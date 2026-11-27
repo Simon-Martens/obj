@@ -1,5 +1,0 @@
-Q069 collection=agents FTS=None FILTER=Some("pseudonyms ~ \"\"") sort=[] limit=50 offset=0 mode=Locator count=true evidence=true | ascii-off: 16528.216 / 16785.500 / 17640.496 µs (ok) | unicode-off: 16126.432 / 17562.921 / 18925.099 µs (ok)
-build "ascii": 2.618 s; snapshot_write=0.430 s; parses=148486; resident_bytes=479461376; peak_resident_bytes=576249856; estimated_index_bytes=69662968; snapshot_bytes=129139458; restore_min/median/max=1.332/1.342/1.378 s (5 runs)
-build "unicode": 2.605 s; snapshot_write=0.451 s; parses=148486; resident_bytes=742219776; peak_resident_bytes=742219776; estimated_index_bytes=72571368; snapshot_bytes=131650034; restore_min/median/max=1.325/1.331/1.414 s (5 runs)
-reports: bench/results/borrowed-segment-verification/overnight-2026-11-11/old3
-reproduce: cargo run --release --example bench_musenalm -- "--root" "examples/musenalm" "--extended" "--cases" "Q069" "--profiles" "ascii-off,unicode-off" "--repetitions" "7" "--query-workers" "4" "--verified-cache-bytes" "0" "--result-dir" "bench/results/borrowed-segment-verification/overnight-2026-11-11/old3"

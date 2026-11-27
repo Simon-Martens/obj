@@ -1,7 +1,0 @@
-case_id,profile,status,min_ns,median_ns,p95_ns,max_ns,samples,total_matches,returned_records,candidates,files_opened,bytes_read,record_parses,exact_posting_matches,scanned_records,residual_evaluations,verified_result_hits,preparation_median_ns,planning_median_ns
-Q031,ascii-off,ok,15181,15410,72344,72344,7,203,50,203,0,0,0,203,0,0,0,0,0
-Q061,ascii-off,ok,11599,12564,50752,50752,7,1,1,1,1,267,1,0,1,1,0,0,0
-Q067,ascii-off,ok,75019,77556,113650,113650,7,1,1,1,1,53845,0,0,1,1,0,0,0
-Q099,ascii-off,ok,195456,199740,265610,265610,7,59586,50,59586,0,0,0,59586,0,0,0,0,0
-Q104,ascii-off,ok,47017,49494,97378,97378,7,106,50,106,0,0,0,106,0,0,0,0,0
-Q111,ascii-off,ok,152378,154024,179394,179394,7,4928,50,4928,0,0,0,4928,0,0,0,0,0

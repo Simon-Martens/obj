@@ -1,4 +1,0 @@
-Q119 collection=contents FTS=None FILTER=Some("@file.modified >= \"2026-01-01T00:00:00Z\"") sort=[] limit=50 offset=0 mode=Locator count=true evidence=true | unicode-off: 7805.654 / 12368.909 / 13269.228 µs (ok)
-build "unicode": 1.248 s; snapshot_write=0.257 s; parses=148486; resident_bytes=513142784; peak_resident_bytes=610422784; estimated_index_bytes=71872324; snapshot_bytes=119772881; restore_min/median/max=0.521/0.534/0.558 s (5 runs)
-reports: /home/simon/source/objekte-obj-integration/bench/results/obj/cli-integration-20261107/q119-paired/old-unicode
-reproduce: cargo run --release --example bench_musenalm -- "--root" "/home/simon/source/objekte-optional-musenalm-fixture-20261107" "--result-dir" "/home/simon/source/objekte-obj-integration/bench/results/obj/cli-integration-20261107/q119-paired/old-unicode" "--extended" "--cases" "Q119" "--profiles" "unicode-off" "--repetitions" "20" "--query-workers" "32"

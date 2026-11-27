@@ -1,9 +1,0 @@
-phase	ms	rss_kb	hwm_kb	revision	files	records	detail
-build	4.965	10568	10568	3	1	3	collection_count=3
-add	1.983	10792	10792	4	2	5	strategy=AppendReplacement;records=2
-update_append	0.181	10768	10756	5	2	5	strategy=AppendReplacement;fallback=None
-update_verified	0.231	10588	10576	6	2	5	strategy=VerifiedPhysicalRemoval;fallback=None
-move	0.079	10672	10672	7	2	5	strategy=ContentPreservingMove;records=2
-delete_verified	0.058	10672	10672	8	1	3	strategy=VerifiedPhysicalRemoval;fallback=None
-compact	0.001	10672	10672	8	1	3	retired_slots_removed=0;remaining=0;records_examined=0;input_bytes_budgeted=0;temporary_bytes_estimated=0;slots_after=3;
-reconcile_no_change	0.165	10692	10692	8	1	3	examined=1;unchanged=1;issues=0

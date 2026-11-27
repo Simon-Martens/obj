@@ -1,9 +1,0 @@
-[workspace]
-members = ["crates/cli", "crates/core", "crates/desktop", "crates/loader-json", "crates/loader-jsonl"]
-default-members = ["crates/cli", "crates/core"]
-resolver = "3"
-
-[workspace.package]
-edition = "2024"
-license = "Unlicense"
-rust-version = "1.99"

@@ -1,9 +1,0 @@
-[package]
-name = "objekte-q1-timing"
-version = "0.0.0"
-edition = "2024"
-
-[workspace]
-
-[dependencies]
-objekte-search-core = { path = "../../../../../crates/core" }

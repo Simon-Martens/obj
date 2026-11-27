@@ -1,5 +1,0 @@
-case_id,profile,status,min_ns,median_ns,max_ns,samples,total_matches,returned_records,candidates,files_opened,bytes_read,record_parses,exact_posting_matches,scanned_records,residual_evaluations,prepared_plan_hits,verified_result_hits,preparation_median_ns,planning_median_ns
-Q174,ascii-off,ok,43973701,55977279,92190782,21,4296,50,9398,9398,11058374,9398,0,9398,0,20,0,40276,5529736
-Q182,ascii-off,ok,7229480,10326568,23137171,21,1037,50,2251,2251,5640528,2251,0,2251,0,20,0,48542,232306
-Q174,unicode-off,ok,43962460,55444037,92067891,21,4296,50,9398,9398,11058374,9398,0,9398,0,20,0,32341,5429709
-Q182,unicode-off,ok,7093685,10772886,18896665,21,1037,50,2251,2251,5640528,2251,0,2251,0,20,0,39865,242445

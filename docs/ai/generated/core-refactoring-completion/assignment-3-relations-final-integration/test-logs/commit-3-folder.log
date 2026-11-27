@@ -1,9 +1,0 @@
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.07s
-     Running unittests src/lib.rs (target/debug/deps/objekte_search_core-88b092d832395dd8)
-
-running 3 tests
-test tests::folder::folder_identity_defaults_and_relative_path_eligibility_follow_format ... ok
-test tests::folder::recursive_schema_free_folder_uses_relative_path_identity_and_no_typed_fields ... ok
-test tests::folder::jsonl_folder_uses_distinct_generated_record_ids ... ok
-
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 624 filtered out; finished in 0.01s

@@ -1,3 +1,0 @@
-case_id,profile,status,min_ns,median_ns,max_ns,samples,total_matches,returned_records,candidates,files_opened,bytes_read,record_parses,exact_posting_matches,scanned_records,residual_evaluations,prepared_plan_hits,verified_result_hits,preparation_median_ns,planning_median_ns
-Q190,ascii-warm,ok,75977367,88017117,121342505,21,3821,25,0,3821,8695984,3821,0,0,0,21,21,5650,0
-Q190,unicode-warm,ok,74740694,88718154,108874261,21,3821,25,0,3821,8695984,3821,0,0,0,21,21,3146,0

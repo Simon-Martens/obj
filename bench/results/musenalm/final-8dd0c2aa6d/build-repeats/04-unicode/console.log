@@ -1,6 +1,0 @@
-    Finished `release` profile [optimized] target(s) in 0.02s
-     Running `target/release/examples/bench_musenalm --cases Q031 --profiles unicode-off --verified-cache-bytes 67108864 --repetitions 1 --result-dir bench/results/musenalm/final-8dd0c2aa6d/build-repeats/04-unicode`
-Q031 collection=places FTS=None FILTER=Some("fictional = false") sort=[] limit=50 offset=0 mode=Locator count=true evidence=true | unicode-off: 151.642 / 151.642 / 151.642 µs (ok)
-build "unicode": 15.203 s; snapshot_write=0.337 s; parses=148486; resident_bytes=277147648; peak_resident_bytes=372973568; estimated_index_bytes=80763860; snapshot_bytes=117932485; restore_min/median/max=0.549/0.560/0.567 s (5 runs)
-reports: bench/results/musenalm/final-8dd0c2aa6d/build-repeats/04-unicode
-reproduce: cargo run --release --example bench_musenalm -- "--cases" "Q031" "--profiles" "unicode-off" "--verified-cache-bytes" "67108864" "--repetitions" "1" "--result-dir" "bench/results/musenalm/final-8dd0c2aa6d/build-repeats/04-unicode"
