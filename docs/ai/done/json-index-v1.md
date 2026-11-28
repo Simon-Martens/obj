@@ -474,3 +474,17 @@ using `_ms` fields. This applies to loading, build samples, diagnostic phases, f
 times, query samples, and medians. Archived durations retain their original precision.
 
 Formatting, Clippy, all 30 tests, both release profiles, and all 106 jq comparisons passed.
+
+### Review fixes for comparisons and inventory
+
+Commit `72da30c213` fixes resident equality and inequality comparisons between an
+out-of-range number and a nonnumeric literal. Numeric comparisons still enforce the
+decimal limits. The inventory now counts each distinct field key or Unicode bigram once
+across all segments. Posting memberships and payload bytes sum the physical segment
+entries. The archived baseline uses the earlier segment-local key counts.
+
+Both regression tests reproduced the review findings before the fixes. Workspace
+formatting, Clippy with warnings denied, and all 32 tests passed. The release quick
+benchmark passed 100 cases, jq matched all 106 collection queries, and the full
+benchmark passed 16 cases and all seven count anchors over 148,486 records. Median
+build times were 77.4 ms for quick and 2,318 ms for full.
