@@ -43,10 +43,6 @@ impl<'records> Collection<'records> {
         backend: Backend,
     ) -> Result<Self, Error> {
         validate_fields(&settings.fields)?;
-        if settings.auto_fts {
-            return Err(Error::IndexesUnavailable);
-        }
-
         let segments = segmentation::layout(records.len(), segment_size)?;
         let mut indexes: Vec<_> = settings
             .fields
@@ -54,6 +50,9 @@ impl<'records> Collection<'records> {
             .map(|path| Index::field(path, segments.len()))
             .collect();
 
+        if settings.auto_fts {
+            indexes.push(Index::text(segments.len()));
+        }
         if !indexes.is_empty() {
             for segment in &segments {
                 build_segment(&mut indexes, &records[segment.ordinals()], backend)?;
@@ -67,7 +66,7 @@ impl<'records> Collection<'records> {
         })
     }
 
-    /// Describe indexes in configuration order.
+    /// Describe configured field indexes followed by whole-record text when enabled.
     pub fn indexes(&self) -> impl ExactSizeIterator<Item = &IndexInfo> {
         self.indexes.iter().map(|index| &index.info)
     }

@@ -26,6 +26,14 @@ impl<'query> Needle<'query> {
         })
     }
 
+    pub(crate) fn folded(&self) -> &str {
+        &self.folded
+    }
+
+    pub(crate) fn has_pairs(&self) -> bool {
+        self.folded.chars().nth(1).is_some()
+    }
+
     pub(crate) fn matches(&self, record: &Value, folded: &mut String) -> bool {
         spans(record).any(|span| match self.case {
             CaseSensitivity::Sensitive => span.contains(self.literal),
@@ -52,6 +60,11 @@ fn fold_into(text: &str, output: &mut String) {
         output.push_str(text);
         output.make_ascii_lowercase();
     } else {
-        output.extend(text.case_fold_with(Variant::Full, Locale::NonTurkic));
+        output.extend(folded_chars(text));
     }
+}
+
+/// Full non-Turkic Unicode folding shared by construction and verification.
+pub(crate) fn folded_chars(text: &str) -> impl Iterator<Item = char> + '_ {
+    text.case_fold_with(Variant::Full, Locale::NonTurkic)
 }

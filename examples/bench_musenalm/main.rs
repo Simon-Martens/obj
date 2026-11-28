@@ -23,7 +23,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let load_ns = started.elapsed().as_nanos();
     let started = Instant::now();
     let collections = fixture.build(|name| Settings {
-        auto_fts: false,
+        auto_fts: true,
         fields: workload::fields(name),
     })?;
     let build_ns = started.elapsed().as_nanos();

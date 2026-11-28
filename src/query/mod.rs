@@ -5,7 +5,7 @@ mod execute;
 mod merge;
 mod sort;
 pub(crate) mod term;
-mod text;
+pub(crate) mod text;
 
 use serde_json::Value;
 
@@ -93,3 +93,7 @@ mod tests;
 #[cfg(test)]
 #[path = "postings.test.rs"]
 mod postings_tests;
+
+#[cfg(test)]
+#[path = "fts.test.rs"]
+mod fts_tests;

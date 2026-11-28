@@ -32,7 +32,7 @@ pub(super) fn compare(path: Path, comparison: Comparison, literal: Value) -> Ter
     }
 }
 
-fn fts(needle: &str, case: CaseSensitivity) -> Term {
+pub(super) fn fts(needle: &str, case: CaseSensitivity) -> Term {
     Term::Fts {
         needle: needle.into(),
         case,
@@ -50,7 +50,7 @@ pub(super) fn run(collection: &Collection<'_>, query: &Query) -> (QuerySummary, 
     (summary, hits)
 }
 
-fn matching(collection: &Collection<'_>, terms: Vec<Term>) -> Vec<u64> {
+pub(super) fn matching(collection: &Collection<'_>, terms: Vec<Term>) -> Vec<u64> {
     run(
         collection,
         &Query {

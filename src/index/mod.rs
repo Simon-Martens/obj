@@ -1,5 +1,6 @@
 //! Logical index instances and their segment dictionaries.
 
+mod fts;
 mod lookup;
 
 use serde_json::Value;
@@ -16,6 +17,7 @@ use crate::{
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum IndexTarget {
     Field(Path),
+    WholeRecord,
 }
 
 /// Public capabilities and coverage of a logical index.
@@ -36,7 +38,12 @@ pub struct IndexInfo {
 /// One index owns a dictionary for each segment in its collection.
 pub(crate) struct Index {
     pub(crate) info: IndexInfo,
-    postings: Vec<Box<dyn Store<ScalarKey>>>,
+    data: Dictionaries,
+}
+
+enum Dictionaries {
+    Field(Vec<Box<dyn Store<ScalarKey>>>),
+    Text(Vec<Box<dyn Store<u64>>>),
 }
 
 impl Index {
@@ -62,35 +69,74 @@ impl Index {
                 covered_segments: 0,
                 covered_slots: 0,
             },
-            postings: Vec::with_capacity(segment_capacity),
+            data: Dictionaries::Field(Vec::with_capacity(segment_capacity)),
+        }
+    }
+
+    pub(crate) fn text(segment_capacity: usize) -> Self {
+        Self {
+            info: IndexInfo {
+                target: IndexTarget::WholeRecord,
+                equality: false,
+                range: false,
+                literal_text: true,
+                scalar_order: false,
+                covered_segments: 0,
+                covered_slots: 0,
+            },
+            data: Dictionaries::Text(Vec::with_capacity(segment_capacity)),
         }
     }
 
     pub(crate) fn start_segment(&mut self, backend: Backend) {
-        assert_eq!(self.postings.len(), self.info.covered_segments as usize);
-        self.postings.push(backend.create());
+        assert_eq!(self.segment_count(), self.info.covered_segments as usize);
+        match &mut self.data {
+            Dictionaries::Field(stores) => stores.push(backend.create()),
+            Dictionaries::Text(stores) => stores.push(backend.create()),
+        }
     }
 
     pub(crate) fn insert(&mut self, record: &Value, slot: u32) -> Result<(), Error> {
-        let IndexTarget::Field(path) = &self.info.target;
-        let store = self
-            .postings
-            .last_mut()
-            .expect("start a segment before inserting");
-        for value in path.select(record) {
-            if matches!(value, Value::Array(_) | Value::Object(_)) {
-                self.info.scalar_order = false;
+        match (&self.info.target, &mut self.data) {
+            (IndexTarget::Field(path), Dictionaries::Field(stores)) => {
+                let store = last_store_mut(stores);
+                for value in path.select(record) {
+                    if matches!(value, Value::Array(_) | Value::Object(_)) {
+                        self.info.scalar_order = false;
+                    }
+                    store.insert(ScalarKey::from_value(value)?, slot)?;
+                }
             }
-            store.insert(ScalarKey::from_value(value)?, slot)?;
+            (IndexTarget::WholeRecord, Dictionaries::Text(stores)) => {
+                fts::insert(last_store_mut(stores), record, slot)?;
+            }
+            _ => unreachable!("dictionary family must match its descriptor"),
         }
         Ok(())
     }
 
     pub(crate) fn seal_segment(&mut self, count: u32) {
-        assert_eq!(self.postings.len(), self.info.covered_segments as usize + 1);
+        assert_eq!(
+            self.segment_count(),
+            self.info.covered_segments as usize + 1
+        );
         self.info.covered_segments += 1;
         self.info.covered_slots += u64::from(count);
     }
+
+    fn segment_count(&self) -> usize {
+        match &self.data {
+            Dictionaries::Field(stores) => stores.len(),
+            Dictionaries::Text(stores) => stores.len(),
+        }
+    }
+}
+
+fn last_store_mut<Key: Clone>(stores: &mut [Box<dyn Store<Key>>]) -> &mut dyn Store<Key> {
+    stores
+        .last_mut()
+        .expect("start a segment before inserting")
+        .as_mut()
 }
 
 #[cfg(test)]

@@ -4,10 +4,10 @@ use crate::{
     Comparison, Error,
     model::ScalarKey,
     query::term::BoundTerm,
-    storage::{Cursor, KeyBounds, Slots},
+    storage::{Cursor, KeyBounds, Slots, Store},
 };
 
-use super::{Index, IndexTarget};
+use super::{Dictionaries, Index, IndexTarget, fts};
 
 /// Whether a lookup returns final matches or candidates needing verification.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -18,26 +18,20 @@ pub(crate) enum Proof {
 
 impl Index {
     pub(crate) fn proof(&self, term: &BoundTerm<'_>) -> Option<Proof> {
-        let BoundTerm::Compare {
-            path,
-            comparison,
-            key,
-            ..
-        } = term
-        else {
-            return None;
-        };
-        if !matches!(&self.info.target, IndexTarget::Field(indexed) if indexed == *path) {
-            return None;
-        }
-        match comparison {
-            Comparison::Ne => None,
-            Comparison::Eq
-                if matches!(key, ScalarKey::NonEmptyArray | ScalarKey::NonEmptyObject) =>
-            {
+        match (&self.info.target, term) {
+            (
+                IndexTarget::Field(indexed),
+                BoundTerm::Compare {
+                    path,
+                    comparison,
+                    key,
+                    ..
+                },
+            ) if indexed == *path => field_proof(*comparison, key),
+            (IndexTarget::WholeRecord, BoundTerm::Fts(needle)) if needle.has_pairs() => {
                 Some(Proof::Candidates)
             }
-            _ => Some(Proof::Exact),
+            _ => None,
         }
     }
 
@@ -47,35 +41,63 @@ impl Index {
         segment_index: usize,
         term: &BoundTerm<'_>,
     ) -> Result<Option<Cow<'_, Slots>>, Error> {
-        let Some(store) = self.postings.get(segment_index) else {
-            return Ok(None);
-        };
         debug_assert!(self.proof(term).is_some());
-        let BoundTerm::Compare {
-            comparison, key, ..
-        } = term
-        else {
-            unreachable!("field access requires a bound comparison");
-        };
-
-        if *comparison == Comparison::Eq {
-            let slots = store
-                .get(key)?
-                .unwrap_or_else(|| Cow::Owned(Slots::default()));
-            return Ok(Some(slots));
+        match (&self.data, term) {
+            (
+                Dictionaries::Field(stores),
+                BoundTerm::Compare {
+                    comparison, key, ..
+                },
+            ) => {
+                let Some(store) = stores.get(segment_index) else {
+                    return Ok(None);
+                };
+                Ok(Some(field_probe(store.as_ref(), *comparison, key)?))
+            }
+            (Dictionaries::Text(stores), BoundTerm::Fts(needle)) => {
+                let Some(store) = stores.get(segment_index) else {
+                    return Ok(None);
+                };
+                Ok(Some(fts::probe(store.as_ref(), needle)?))
+            }
+            _ => unreachable!("planning must select a compatible index"),
         }
-        let mut slots = Slots::default();
-        for entry in store.range(range_bounds(key, *comparison))? {
-            slots.union(&entry?.slots);
-        }
-        Ok(Some(Cow::Owned(slots)))
     }
 
     pub(crate) fn ordered(&self, segment_index: usize) -> Result<Cursor<'_, ScalarKey>, Error> {
         assert!(self.info.scalar_order);
-        let store = &self.postings[segment_index];
-        Ok(store.range((Bound::Unbounded, Bound::Unbounded))?)
+        let Dictionaries::Field(stores) = &self.data else {
+            unreachable!("only field dictionaries provide scalar ordering");
+        };
+        Ok(stores[segment_index].range((Bound::Unbounded, Bound::Unbounded))?)
     }
+}
+
+fn field_proof(comparison: Comparison, key: &ScalarKey) -> Option<Proof> {
+    match comparison {
+        Comparison::Ne => None,
+        Comparison::Eq if matches!(key, ScalarKey::NonEmptyArray | ScalarKey::NonEmptyObject) => {
+            Some(Proof::Candidates)
+        }
+        _ => Some(Proof::Exact),
+    }
+}
+
+fn field_probe<'index>(
+    store: &'index dyn Store<ScalarKey>,
+    comparison: Comparison,
+    key: &ScalarKey,
+) -> Result<Cow<'index, Slots>, Error> {
+    if comparison == Comparison::Eq {
+        return Ok(store
+            .get(key)?
+            .unwrap_or_else(|| Cow::Owned(Slots::default())));
+    }
+    let mut slots = Slots::default();
+    for entry in store.range(range_bounds(key, comparison))? {
+        slots.union(&entry?.slots);
+    }
+    Ok(Cow::Owned(slots))
 }
 
 fn range_bounds(key: &ScalarKey, comparison: Comparison) -> KeyBounds<'_, ScalarKey> {

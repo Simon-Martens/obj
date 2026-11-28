@@ -5,7 +5,6 @@ use crate::{NumberError, Path};
 /// A build or query request that cannot be evaluated.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Error {
-    IndexesUnavailable,
     DuplicateField(Path),
     TooManySegments,
     Storage(String),
@@ -31,9 +30,6 @@ impl From<io::Error> for Error {
 impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::IndexesUnavailable => {
-                formatter.write_str("this checkpoint supports field indexes only")
-            }
             Self::DuplicateField(path) => write!(formatter, "duplicate field path {path:?}"),
             Self::TooManySegments => formatter.write_str("segment count exceeds u32"),
             Self::Storage(message) => write!(formatter, "index storage error: {message}"),

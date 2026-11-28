@@ -38,7 +38,9 @@ fn segments_share_slots_and_cover_records_even_with_missing_fields() {
         assert!(collection.indexes().all(|index| !index.scalar_order));
 
         let key = ScalarKey::String("ger".to_owned());
-        let postings = &collection.indexes[0].postings;
+        let super::Dictionaries::Field(postings) = &collection.indexes[0].data else {
+            panic!("expected a field dictionary");
+        };
         for segment in postings {
             assert!(segment.get(&key).unwrap().unwrap().iter().eq([0]));
         }
