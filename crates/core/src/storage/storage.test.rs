@@ -1,11 +1,15 @@
 use std::{borrow::Cow, io, ops::Bound};
 
-use super::{Backend, Cursor, KeyBounds, Posting, Slots, Store};
+use super::{Cursor, KeyBounds, Memory, Posting, Slots, Store, Writer};
 
 /// A sorted vector backend that returns owned read results.
-pub(super) struct Sorted<Key>(pub(super) Vec<(Key, Slots)>);
+pub(crate) struct Sorted<Key>(Vec<(Key, Slots)>);
 
-impl<Key: Clone + Ord> Store<Key> for Sorted<Key> {
+impl<Key: Clone + Ord + 'static> Writer<Key> for Sorted<Key> {
+    fn empty() -> Self {
+        Self(Vec::new())
+    }
+
     fn insert(&mut self, key: Key, slot: u32) -> io::Result<()> {
         let index = match self
             .0
@@ -20,7 +24,9 @@ impl<Key: Clone + Ord> Store<Key> for Sorted<Key> {
         self.0[index].1.insert(slot);
         Ok(())
     }
+}
 
+impl<Key: Clone + Ord> Store<Key> for Sorted<Key> {
     fn get(&self, key: &Key) -> io::Result<Option<Cow<'_, Slots>>> {
         Ok(self
             .0
@@ -51,24 +57,26 @@ impl<Key: Clone + Ord> Store<Key> for Sorted<Key> {
 
 #[test]
 fn both_backends_support_point_reads_and_bidirectional_ranges() {
+    check_store(Memory::empty());
+    check_store(Sorted::empty());
+}
+
+fn check_store(mut store: impl Writer<u32>) {
     use Bound::{Excluded, Included, Unbounded};
-    for backend in [Backend::Memory, Backend::Sorted] {
-        let mut store = backend.create::<u32>();
-        for (key, slot) in [(30, 4), (10, 2), (20, 1), (10, 0), (10, 2), (40, 3)] {
-            store.insert(key, slot).unwrap();
-        }
-
-        assert!(store.get(&9).unwrap().is_none());
-        let posting = store.get(&10).unwrap().unwrap();
-        assert!(posting.iter().eq([0, 2]));
-        let mut range = store.range((Excluded(&10), Included(&30))).unwrap();
-        assert_eq!(*range.next_back().unwrap().unwrap().key, 30);
-        let entry = range.next().unwrap().unwrap();
-        assert_eq!(*entry.key, 20);
-        assert!(entry.slots.iter().eq([1]));
-        assert!(range.next().is_none());
-
-        let range = store.range((Unbounded, Excluded(&10))).unwrap();
-        assert_eq!(range.count(), 0);
+    for (key, slot) in [(30, 4), (10, 2), (20, 1), (10, 0), (10, 2), (40, 3)] {
+        store.insert(key, slot).unwrap();
     }
+
+    assert!(store.get(&9).unwrap().is_none());
+    let posting = store.get(&10).unwrap().unwrap();
+    assert!(posting.iter().eq([0, 2]));
+    let mut range = store.range((Excluded(&10), Included(&30))).unwrap();
+    assert_eq!(*range.next_back().unwrap().unwrap().key, 30);
+    let entry = range.next().unwrap().unwrap();
+    assert_eq!(*entry.key, 20);
+    assert!(entry.slots.iter().eq([1]));
+    assert!(range.next().is_none());
+
+    let range = store.range((Unbounded, Excluded(&10))).unwrap();
+    assert_eq!(range.count(), 0);
 }

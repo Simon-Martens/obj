@@ -64,22 +64,33 @@ pub(crate) struct Posting<'store, Key: Clone> {
     pub(crate) slots: Cow<'store, Slots>,
 }
 
-pub(crate) trait Store<Key: Clone> {
+/// A concrete dictionary under construction. The same allocation serves sealed reads.
+pub(crate) trait Writer<Key: Clone>: Store<Key> + Sized + 'static {
+    fn empty() -> Self;
     fn insert(&mut self, key: Key, slot: u32) -> io::Result<()>;
+}
 
+/// Read operations on a sealed segment dictionary.
+pub(crate) trait Store<Key: Clone> {
     fn get(&self, key: &Key) -> io::Result<Option<Cow<'_, Slots>>>;
     fn range(&self, bounds: KeyBounds<'_, Key>) -> io::Result<Cursor<'_, Key>>;
 }
 
 /// A per-segment ordered dictionary and its compressed postings.
-struct Memory<Key>(BTreeMap<Key, Slots>);
+pub(crate) struct Memory<Key>(BTreeMap<Key, Slots>);
 
-impl<Key: Clone + Ord> Store<Key> for Memory<Key> {
+impl<Key: Clone + Ord + 'static> Writer<Key> for Memory<Key> {
+    fn empty() -> Self {
+        Self(BTreeMap::new())
+    }
+
     fn insert(&mut self, key: Key, slot: u32) -> io::Result<()> {
         self.0.entry(key).or_default().insert(slot);
         Ok(())
     }
+}
 
+impl<Key: Clone + Ord> Store<Key> for Memory<Key> {
     fn get(&self, key: &Key) -> io::Result<Option<Cow<'_, Slots>>> {
         Ok(self.0.get(key).map(Cow::Borrowed))
     }
@@ -94,22 +105,15 @@ impl<Key: Clone + Ord> Store<Key> for Memory<Key> {
     }
 }
 
-/// Select the physical read and write implementation at construction.
+#[cfg(test)]
+pub(crate) use tests::Sorted;
+
+/// Select a backend for storage parity tests.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Backend {
     Memory,
-    #[cfg(test)]
     Sorted,
-}
-
-impl Backend {
-    pub(crate) fn create<Key: Clone + Ord + 'static>(self) -> Box<dyn Store<Key>> {
-        match self {
-            Self::Memory => Box::new(Memory(BTreeMap::new())),
-            #[cfg(test)]
-            Self::Sorted => Box::new(tests::Sorted(Vec::new())),
-        }
-    }
 }
 
 #[cfg(test)]

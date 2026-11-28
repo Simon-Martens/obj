@@ -11,7 +11,7 @@ pub(crate) use lookup::Proof;
 use crate::{
     Error, Path, PathStep,
     model::ScalarKey,
-    storage::{Backend, Store},
+    storage::{Store, Writer},
 };
 
 /// The selection indexed by one logical index instance.
@@ -45,6 +45,12 @@ pub(crate) struct Index {
 enum Dictionaries {
     Field(Vec<Box<dyn Store<ScalarKey>>>),
     Text(Vec<Box<dyn Store<u64>>>),
+}
+
+/// The concrete writer for one logical index during ingestion of a segment.
+pub(crate) enum SegmentWriter<Field, Text> {
+    Field(Field),
+    Text(Text),
 }
 
 impl Index {
@@ -89,18 +95,23 @@ impl Index {
         }
     }
 
-    pub(crate) fn start_segment(&mut self, backend: Backend) {
-        assert_eq!(self.segment_count(), self.info.covered_segments as usize);
-        match &mut self.data {
-            Dictionaries::Field(stores) => stores.push(backend.create()),
-            Dictionaries::Text(stores) => stores.push(backend.create()),
+    pub(crate) fn start_segment<Field: Writer<ScalarKey>, Text: Writer<u64>>(
+        &self,
+    ) -> SegmentWriter<Field, Text> {
+        match self.data {
+            Dictionaries::Field(_) => SegmentWriter::Field(Field::empty()),
+            Dictionaries::Text(_) => SegmentWriter::Text(Text::empty()),
         }
     }
 
-    pub(crate) fn insert(&mut self, record: &Value, slot: u32) -> Result<(), Error> {
-        match (&self.info.target, &mut self.data) {
-            (IndexTarget::Field(path), Dictionaries::Field(stores)) => {
-                let store = last_store_mut(stores);
+    pub(crate) fn insert<Field: Writer<ScalarKey>, Text: Writer<u64>>(
+        &mut self,
+        writer: &mut SegmentWriter<Field, Text>,
+        record: &Value,
+        slot: u32,
+    ) -> Result<(), Error> {
+        match (&self.info.target, writer) {
+            (IndexTarget::Field(path), SegmentWriter::Field(store)) => {
                 for value in path.select(record) {
                     if matches!(value, Value::Array(_) | Value::Object(_)) {
                         self.info.scalar_order = false;
@@ -108,36 +119,31 @@ impl Index {
                     store.insert(ScalarKey::from_value(value)?, slot)?;
                 }
             }
-            (IndexTarget::WholeRecord, Dictionaries::Text(stores)) => {
-                fts::insert(last_store_mut(stores), record, slot)?;
+            (IndexTarget::WholeRecord, SegmentWriter::Text(store)) => {
+                fts::insert(store, record, slot)?;
             }
             _ => unreachable!("dictionary family must match its descriptor"),
         }
         Ok(())
     }
 
-    pub(crate) fn seal_segment(&mut self, count: u32) {
-        assert_eq!(
-            self.segment_count(),
-            self.info.covered_segments as usize + 1
-        );
+    pub(crate) fn seal_segment<Field: Writer<ScalarKey>, Text: Writer<u64>>(
+        &mut self,
+        writer: SegmentWriter<Field, Text>,
+        count: u32,
+    ) {
+        match (&mut self.data, writer) {
+            (Dictionaries::Field(stores), SegmentWriter::Field(store)) => {
+                stores.push(Box::new(store))
+            }
+            (Dictionaries::Text(stores), SegmentWriter::Text(store)) => {
+                stores.push(Box::new(store))
+            }
+            _ => unreachable!("writer must match its index"),
+        }
         self.info.covered_segments += 1;
         self.info.covered_slots += u64::from(count);
     }
-
-    fn segment_count(&self) -> usize {
-        match &self.data {
-            Dictionaries::Field(stores) => stores.len(),
-            Dictionaries::Text(stores) => stores.len(),
-        }
-    }
-}
-
-fn last_store_mut<Key: Clone>(stores: &mut [Box<dyn Store<Key>>]) -> &mut dyn Store<Key> {
-    stores
-        .last_mut()
-        .expect("start a segment before inserting")
-        .as_mut()
 }
 
 #[cfg(test)]

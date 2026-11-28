@@ -4,10 +4,10 @@ use serde_json::Value;
 
 use crate::{
     query::text::{Needle, folded_chars, spans},
-    storage::{Slots, Store},
+    storage::{Slots, Store, Writer},
 };
 
-pub(super) fn insert(store: &mut dyn Store<u64>, record: &Value, slot: u32) -> io::Result<()> {
+pub(super) fn insert(store: &mut impl Writer<u64>, record: &Value, slot: u32) -> io::Result<()> {
     for span in spans(record) {
         for pair in pairs(folded_chars(span)) {
             store.insert(pair, slot)?;
