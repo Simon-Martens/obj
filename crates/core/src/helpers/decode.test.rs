@@ -69,8 +69,29 @@ fn xml_and_html_follow_their_respective_character_reference_rules() {
         xml_text("&lt;&amp;&quot;&apos;&gt;&#x1f642;&#65;").unwrap(),
         "<&\"'>🙂A"
     );
-    for bad in ["&copy;", "&amp", "&#0;", "&#xD800;", "&#xFFFF;", "&#-1;"] {
-        assert!(xml_text(bad).is_err());
+    assert_eq!(
+        xml_text("&amp;lt;&#9;&#10;&#13;&#xFFFD;").unwrap(),
+        "&lt;\t\n\r�"
+    );
+    for bad in [
+        "&copy;",
+        "&amp",
+        "&#0;",
+        "&#8;",
+        "&#xB;",
+        "&#31;",
+        "&#xD800;",
+        "&#xFFFE;",
+        "&#xFFFF;",
+        "&#x110000;",
+        "&#-1;",
+        "&#+65;",
+    ] {
+        assert_eq!(
+            xml_text(bad).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData,
+            "{bad}"
+        );
     }
     assert_eq!(
         html_text("&copy &NotEqualTilde; &amp;lt; &#x80 &#0; &#x110000; &#xD800;"),

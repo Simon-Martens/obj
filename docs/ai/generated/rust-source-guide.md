@@ -38,7 +38,7 @@ Suppose the caller has 5,000 entries in a Rust slice, indexes the `year` field, 
 | --- | --- |
 | [helpers/mod.rs](../../../crates/core/src/helpers/mod.rs) | Exposes the loader helpers and shows when decoded text can borrow its input. A loader keeps any owned text produced by decoding available for as long as its records need it. |
 | [helpers/serde.rs](../../../crates/core/src/helpers/serde.rs) | Implements the record reader for Serde `Serialize` types. It turns struct fields, sequences, map entries and enum variants into shallow visits. This lets an ordinary Rust struct go directly into a collection. It also handles the case where Serde supplies a map key separately from its value. |
-| [helpers/decode.rs](../../../crates/core/src/helpers/decode.rs) | Decodes a whole JSON document into a caller-chosen type, or decodes a quoted JSON string, unquoted escaped JSON text, XML references, or HTML references. The HTML helpers use htmlize’s separate decoders for text and attribute values. The string helpers return borrowed text when the bytes can be reused. |
+| [helpers/decode.rs](../../../crates/core/src/helpers/decode.rs) | Decodes a whole JSON document into a caller-chosen type, or decodes a quoted JSON string, unquoted escaped JSON text, XML references, or HTML references. The XML helper uses quick-xml to resolve named and numeric references and enforces XML 1.0 character validity. The HTML helpers use htmlize’s separate decoders for text and attribute values. The string helpers return borrowed text when the bytes can be reused. |
 
 ## Indexes and storage
 

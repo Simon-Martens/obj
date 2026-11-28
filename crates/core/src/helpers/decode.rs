@@ -47,44 +47,23 @@ pub fn xml_text(text: &str) -> io::Result<Cow<'_, str>> {
         let (name, plain) = part
             .split_once(';')
             .ok_or_else(|| invalid("unterminated XML reference"))?;
-        out.push(xml_reference(name)?);
+        if let Some(value) = quick_xml::escape::resolve_xml_entity(name) {
+            out.push_str(value);
+        } else {
+            let ch = quick_xml::events::BytesRef::new(name)
+                .resolve_char_ref()
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?
+                .ok_or_else(|| invalid("unknown XML entity"))?;
+            // quick-xml checks Unicode scalar validity. XML 1.0 also excludes these scalars.
+            if matches!(ch, '\0'..='\u{8}' | '\u{b}'..='\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}')
+            {
+                return Err(invalid("invalid XML character reference"));
+            }
+            out.push(ch);
+        }
         out.push_str(plain);
     }
     Ok(Cow::Owned(out))
-}
-
-fn xml_reference(name: &str) -> io::Result<char> {
-    Ok(match name {
-        "amp" => '&',
-        "lt" => '<',
-        "gt" => '>',
-        "apos" => '\'',
-        "quot" => '"',
-        _ => {
-            let (digits, radix) = if let Some(s) = name.strip_prefix("#x") {
-                (s, 16)
-            } else if let Some(s) = name.strip_prefix('#') {
-                (s, 10)
-            } else {
-                return Err(invalid("unknown XML entity"));
-            };
-            if !digits.bytes().all(|b| {
-                if radix == 16 {
-                    b.is_ascii_hexdigit()
-                } else {
-                    b.is_ascii_digit()
-                }
-            }) {
-                return Err(invalid("invalid XML number"));
-            }
-            let n =
-                u32::from_str_radix(digits, radix).map_err(|_| invalid("invalid XML number"))?;
-            if !matches!(n,9|10|13|0x20..=0xd7ff|0xe000..=0xfffd|0x10000..=0x10ffff) {
-                return Err(invalid("invalid XML character reference"));
-            }
-            char::from_u32(n).unwrap()
-        }
-    })
 }
 
 /// Decode HTML character references in text context.
