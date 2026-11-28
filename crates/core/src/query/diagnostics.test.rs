@@ -72,9 +72,8 @@ fn trace_counts_exact_work_in_caller_order() {
             },
             TermWork {
                 input_slots: 2,
-                index_hits: 2,
-                candidates_checked: 2,
-                candidates_rejected: 1,
+                index_hits: 1,
+                candidates_checked: 1,
                 output_slots: 1,
                 ..TermWork::default()
             },
@@ -106,9 +105,8 @@ fn reversed_work_and_empty_delivery_are_reported() {
         [
             TermWork {
                 input_slots: 5,
-                index_hits: 3,
-                candidates_checked: 3,
-                candidates_rejected: 1,
+                index_hits: 2,
+                candidates_checked: 2,
                 output_slots: 2,
                 ..TermWork::default()
             },
@@ -207,6 +205,15 @@ fn build_inventory_reports_keys_and_posting_memberships() {
         assert_eq!(inventory.info.covered_slots, 4);
         assert!(inventory.payload_bytes > 16);
     }
+}
+
+#[test]
+fn text_inventory_counts_adjacent_and_skip_one_memberships_independently() {
+    let records = [json!("aaa"), json!("aa")];
+    let (_, report) = Collection::build_with_diagnostics(&records, Settings::default()).unwrap();
+    let inventory = &report.indexes[0];
+    assert_eq!(inventory.distinct_keys, 2);
+    assert_eq!(inventory.posting_memberships, 3);
 }
 
 #[test]

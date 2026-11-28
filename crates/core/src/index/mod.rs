@@ -1,5 +1,6 @@
 //! Logical index instances and their segment dictionaries.
 
+pub(crate) mod bigram;
 mod fts;
 mod inventory;
 mod lookup;

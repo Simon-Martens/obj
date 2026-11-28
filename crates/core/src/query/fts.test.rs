@@ -8,6 +8,38 @@ use super::{
 };
 
 #[test]
+fn skip_one_postings_restrict_candidates_before_literal_verification() {
+    let records = [
+        json!(["ab", "bc", "ac"]),
+        json!(["ab", "bc", "axc"]),
+        json!("abc"),
+    ];
+    let query = Query {
+        terms: vec![fts("abc", CaseSensitivity::Sensitive)],
+        ..Query::default()
+    };
+    for backend in [Backend::Memory, Backend::Sorted] {
+        let collection =
+            Collection::build_segmented(&records, Settings::default(), 1, backend).unwrap();
+        let mut ordinals = Vec::new();
+        let report = collection
+            .execute_with_diagnostics(&query, |hit| {
+                ordinals.push(hit.ordinal);
+                Ok::<_, std::convert::Infallible>(())
+            })
+            .unwrap();
+        let candidates: Vec<_> = report
+            .observations
+            .iter()
+            .map(|segment| segment.work.candidates_checked)
+            .collect();
+        assert_eq!(candidates, [0, 1, 1]);
+        assert_eq!(report.work_by_term[0].candidates_rejected, 1);
+        assert_eq!(ordinals, [2]);
+    }
+}
+
+#[test]
 fn text_candidates_preserve_literal_span_and_case_rules() {
     use CaseSensitivity::{Insensitive, Sensitive};
     let records = [
@@ -21,6 +53,8 @@ fn text_candidates_preserve_literal_span_and_case_rules() {
         json!("a"),
     ];
     let corpus = Collection::build(&records, Settings::default()).unwrap();
+    let sorted =
+        Collection::build_segmented(&records, Settings::default(), 2, Backend::Sorted).unwrap();
     let oracle = scan(&records);
     let index = corpus.indexes().next().unwrap();
     assert_eq!(index.target, IndexTarget::WholeRecord);
@@ -42,6 +76,7 @@ fn text_candidates_preserve_literal_span_and_case_rules() {
     ] {
         let terms = vec![fts(needle, case)];
         assert_eq!(matching(&corpus, terms.clone()), expected);
+        assert_eq!(matching(&sorted, terms.clone()), expected);
         assert_eq!(matching(&oracle, terms), expected);
     }
 }

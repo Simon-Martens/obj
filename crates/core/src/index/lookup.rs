@@ -28,7 +28,7 @@ impl Index {
                     ..
                 },
             ) if indexed == *path => field_proof(*comparison, key),
-            (IndexTarget::WholeRecord, BoundTerm::Fts(needle)) if needle.has_pairs() => {
+            (IndexTarget::WholeRecord, BoundTerm::Fts(needle)) if !needle.grams().is_empty() => {
                 Some(Proof::Candidates)
             }
             _ => None,
