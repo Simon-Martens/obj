@@ -1,0 +1,96 @@
+{
+  "annotation": "mit kleinen Graphiken (Holzschnitten) über und unter den Beiträgen; s. als Beispiel Photo 87642 /) Die (unbezeichneten) Beiträge wohl von Müchler",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.161Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, verso G, T, S 1 W, SS 3-6 Vrwrt d Hrsg, SS 7-188",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch fürs Frauenzimmer 1784",
+    "norm": "~",
+    "biblio": 200113,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-02-19T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2872,
+  "parallel_title": "",
+  "place_statement": "Berlin (Lange)",
+  "places": [
+    "0tnbaim8zcehbp7"
+  ],
+  "preferred_title": "Taschenbuch fürs Frauenzimmer 1784",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 116; L/R 61",
+  "responsibility_statement": "Karl Müchler",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / fürs / Frauenzimmer / Mit einem Kupfer von J. H. Meil. / Berlin, 1784. / bey Gottlieb August Lange, / dem Königl. Schlosse gegen über",
+  "updated": "2026-06-11 10:18:55.046Z",
+  "variant_title": "",
+  "year": 1784,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.671Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "200113",
+      "location": "105E09",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.671Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "zjewl2rzasf7049"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.090Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.090Z",
+      "agent": "us8oq2olriutzks",
+      "source_id": "ecb29llyy8za7n0"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.156Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.156Z",
+      "agent": "cqrs6fj7ecvzmh8",
+      "source_id": "k8uaq2jbyvuf9kb"
+    }
+  ]
+}

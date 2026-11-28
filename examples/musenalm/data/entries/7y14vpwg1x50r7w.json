@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.785Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, S 1 T, S 2 Anm d Hrsg, SS 3-242 darin 3 MusBB, SS 243-248 Nwrt d Hrsg, S 249 C, SS 250-252 I-Verz C",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach, Salzburger 1788",
+    "norm": "~",
+    "biblio": 405969,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2003-02-21T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 435,
+  "parallel_title": "",
+  "place_statement": "Salzburg (Verlag der hochfürstl. Waisenhausbuchhandlung)",
+  "places": [
+    "rf9k8kvx4ugh24k"
+  ],
+  "preferred_title": "Musenalmanach, Salzburger 1788",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 88; nicht bei L/R; Goed IV/1. 965, 34 a",
+  "responsibility_statement": "Lorenz Hübner",
+  "subtitle_statement": "",
+  "title_statement": "Salzburger / Musenalmanach / auf das Jahr / 1788. / Herausgegeben / von / Lorenz Hübner. / Salzburg, / Im Verlage der hochfürstl. Waisen- / hausbuchhandlung",
+  "updated": "2026-06-11 10:18:55.977Z",
+  "variant_title": "",
+  "year": 1788,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.489Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "405969",
+      "location": "105T09",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.489Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "ayzrnxj0jj1a7xk"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.662Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.662Z",
+      "agent": "0b9nelfb23buwgh",
+      "source_id": "u0wqyp7roherdp8"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.172Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.172Z",
+      "agent": "kp79ci5vhkzjixy",
+      "source_id": "yg8rj67rhqty3d3"
+    }
+  ]
+}

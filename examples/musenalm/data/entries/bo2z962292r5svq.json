@@ -1,0 +1,85 @@
+{
+  "annotation": "§ Musikbeigabe fehlt; § Karte fehlt",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.310Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, verso G, S I T, SS III-VI Vrwrt d Hrsg, SS VII-VIII I-Verz, S IX G-Verz, S X C, B VrlgM, G, SS 1-360 darin 2 GG",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch für Freunde der Geschichte des Griechischen Volkes 1824",
+    "norm": "~",
+    "biblio": 408233,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2013-10-14T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 4058,
+  "parallel_title": "",
+  "place_statement": "Heidelberg (Winter)",
+  "places": [
+    "qe6pgmcamgwms1j"
+  ],
+  "preferred_title": "Taschenbuch für Freunde der Geschichte des Griechischen Volkes 1824",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 118; nicht bei L/R; Goed VIII. 109, 225",
+  "responsibility_statement": "D. A. Schott und M. Mebold",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / für / Freunde der Geschichte / des / Griechischen Volkes / älterer und neuerer Zeit. / Zweiter Jahrgang. 1824. / Herausgegegeben / von / D. A. Schott und M. Mebold. / Mit dem Bildnisse des Maurokordato, Demosthenes und des / Grafen v. Normann (ehemal. K. W. General der Cavallerie), / einer Ansicht von Akrokorinth und der Wohnung Mauro- / kardato's, einer Karte und einem Musikblatte. / Heidelberg, / bei Christian Friedrich Winter",
+  "updated": "2026-06-11 10:18:54.713Z",
+  "variant_title": "",
+  "year": 1824,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "K kennt nur Jg 1823\n§ Musikbeigabe fehlt; § Karte fehlt, § Graphik fehlt",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.738Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "408233",
+      "location": "105K03",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.738Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "r7suh0acouxmfiv"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.188Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.188Z",
+      "agent": "vat9hwzpij5f5uz",
+      "source_id": "ejk9cgojvttv2i7"
+    }
+  ]
+}

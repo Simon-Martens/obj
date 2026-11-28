@@ -1,0 +1,116 @@
+{
+  "annotation": "2 Jgg 1829, 1830 (1. und 2. Buch); Berlin (Reimer); Herausgeber und Autor der unbezeichneten literarischen Beiträge: W. Waiblinger",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.125Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, S I- Verz, SS 1-4, SS 5- 28 G-Verz darin 7 GG, SS 29-406",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch aus Italien und Griechenland 1829",
+    "norm": "~ +++ 406036",
+    "biblio": 100700,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-02-12T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2654,
+  "parallel_title": "",
+  "place_statement": "Berlin (Reimer)",
+  "places": [
+    "0tnbaim8zcehbp7"
+  ],
+  "preferred_title": "Taschenbuch aus Italien und Griechenland 1829",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 127; L/R 151; Goed VIII, 122, 315",
+  "responsibility_statement": "Wilhelm Waiblinger",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / aus / Italien und Griechenland / auf das Jahr 1829. / Herausgegeben / von / Wilhelm Waiblinger. / Erstes Buch: Rom. / Mit acht Kupfern / Berlin, / bei G. Reimer",
+  "updated": "2026-06-11 10:18:55.449Z",
+  "variant_title": "",
+  "year": 1829,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1829 ( 1.Buch ) - 1830 ( 2.Buch ).\nKartonierter Einband mit Goldschnitt.\n1829: (K: M. Ku 8 ) Mit Tku 1, Bl 2, Ku 6 und 406 SS. \n§1§ G fehlt, §2§ UG v. fehlt",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.639Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100700",
+      "location": "105P08",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.639Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "8e6kzolxwkqikay"
+    },
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.639Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "406036",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.639Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "9s3yxa3xp0471t8"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.135Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.135Z",
+      "agent": "qtba1dg2hv0ov1a",
+      "source_id": "0gzr8um1snc9t6f"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.116Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.116Z",
+      "agent": "6li7ibbf1vr3nv9",
+      "source_id": "ct1046mky4f3sa5"
+    }
+  ]
+}

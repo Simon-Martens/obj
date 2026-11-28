@@ -1,0 +1,85 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.413Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, SS 1-13 Kal, SS 15-100 darin    GG, S Anm d Hrsg, C",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Almanach für Spaziergänger um Regensburg 1809",
+    "norm": "~",
+    "biblio": 411154,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": false,
+    "bearbeitet_am": "2021-11-17T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 4799,
+  "parallel_title": "",
+  "place_statement": "Regensburg (Augustin)",
+  "places": [
+    "y65j24bd8l6si3d"
+  ],
+  "preferred_title": "Almanach für Spaziergänger um Regensburg 1809",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 17; nicht bei L/R",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "Almanach / für / Spaziergänger um Regensburg / auf / das Jahr 1809. / Erstes Jahr. / Regensburg, / im Verlage bei Heinrich Augustin, Buchdrucker",
+  "updated": "2026-06-11 10:18:54.929Z",
+  "variant_title": "",
+  "year": 1809,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.814Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "411154",
+      "location": "105G03",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.814Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "rmyxq50tkggeo9h"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.489Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.489Z",
+      "agent": "ccnp5rk6qbt6eej",
+      "source_id": "mzmd9zsj8ay5xz8"
+    }
+  ]
+}

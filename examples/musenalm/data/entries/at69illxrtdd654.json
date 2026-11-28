@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.751Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, T, 8 BB Kal, ar: SS 1-8 Vrwrt d Hrsg, S 9 zT, SS 10-154, ar1: S 1 zT, SS 3-218, SS 219-224 I-Verz, B VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Almanach der deutschen Musen 1773",
+    "norm": "~",
+    "biblio": 100358,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2000-12-19T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 180,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Schwickert)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Almanach der deutschen Musen 1773",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 14; L/R 28; Goed IV/1. 944, 1",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "Almanach / der deutschen Musen / auf / das Jahr 1773. / Leipzig, / in der Schwickertschen Buchhandlung",
+  "updated": "2026-06-11 10:18:55.515Z",
+  "variant_title": "",
+  "year": 1773,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1770-1781.\nKartonierter Einband.\n1773: (K: 154 SS, 224 SS und Tku 1) Mit Tku 1, Bl 10, 154 SS, 224 SS und Bl 1.",
+      "condition": "4b",
+      "created": "2026-06-11 10:17:37.468Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100358",
+      "location": "105E04",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.468Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "ckjc2eztg6ydvtt"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.203Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.203Z",
+      "agent": "fnudzska0mwt3r3",
+      "source_id": "2b6umna1eh5xzi1"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.152Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.152Z",
+      "agent": "z46fpt3pssi6nti",
+      "source_id": "dxv0svemh29n3pm"
+    }
+  ]
+}

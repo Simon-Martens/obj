@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.954Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Anekdotenalmanach (Müchler) 1832",
+    "norm": "",
+    "biblio": 100066,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2010-01-12T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1516,
+  "parallel_title": "",
+  "place_statement": "Berlin (Duncker und Humblot)",
+  "places": [
+    "0tnbaim8zcehbp7"
+  ],
+  "preferred_title": "Anekdotenalmanach (Müchler) 1832",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 23; L/R 213; Goed VIII. 66, 108",
+  "responsibility_statement": "Karl Müchler",
+  "subtitle_statement": "",
+  "title_statement": "Anekdotenalmanach / auf / das Jahr 1832. / Gesammelt und herausgegeben / von / Karl Müchler. / Mit einem Titelkupfer. / Berlin, / bei Duncker und Humblot",
+  "updated": "2026-06-11 10:18:54.601Z",
+  "variant_title": "",
+  "year": 1832,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1808-1813, 1815 ,  1817 , 1818-1834, 1837-1838-1840.\nKartonierter Einband mit Muster.(leicht beschädigt)\n1832: Mit Tku 1, 240 SS.",
+      "condition": "4b",
+      "created": "2026-06-11 10:17:37.558Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100066",
+      "location": "105E10",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.558Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "ncm2b1t88nq7g23"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.923Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.923Z",
+      "agent": "cqrs6fj7ecvzmh8",
+      "source_id": "ebz7h00kkxsxa3n"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.751Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.751Z",
+      "agent": "rgoxvg7uuoc3chb",
+      "source_id": "uaqkdlgyq114jfw"
+    }
+  ]
+}

@@ -1,0 +1,108 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.829Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, T, 2 SS I-Verz, SS 1-444 darin 5 GG",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Iris (Mailath, Saphir) 1846",
+    "norm": "~",
+    "biblio": 100277,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2008-06-16T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 773,
+  "parallel_title": "",
+  "place_statement": "Pesth (Heckenast); Leipzig (Wigand)",
+  "places": [
+    "d7kbujq7399g22j",
+    "4l7d1jb3frhhulr"
+  ],
+  "preferred_title": "Iris (Mailath, Saphir) 1846",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 67; L/R 100",
+  "responsibility_statement": "Johann Graf Mailáth",
+  "subtitle_statement": "",
+  "title_statement": "IRIS. / Taschenbuch für das Jahr 1846. / Herausgegeben / von / Johann Grafen Mailáth. / Siebenter Jahrgang. / Mit sechs Stahlstichen / Pesth. / Verlag von Gustav Heckenast. / Leipzig, bei Georg Wigand",
+  "updated": "2026-06-11 10:18:55.715Z",
+  "variant_title": "",
+  "year": 1846,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1840-1848.\nLeineneinband und Goldschnitt.(Bucheinband lose)\n1846: (K: Stahlst 6) Mit Stahlst 6, Bl 3 und 444 SS.\n1847-1848 Iris Deutscher Almanach.\nInhalt lose.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.517Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100277",
+      "location": "105T09",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.517Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "j0bsbqwv87adnsd"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.186Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.186Z",
+      "agent": "k8e1epqeqxplo0k",
+      "source_id": "hq212x0y4wwf8jl"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.776Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.776Z",
+      "agent": "ynz1wrh0mfk3t8y",
+      "source_id": "pfrflkay09haicy"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.980Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.980Z",
+      "agent": "q7zyxdz5dehimfg",
+      "source_id": "zd7m1tt3h8t1yar"
+    }
+  ]
+}

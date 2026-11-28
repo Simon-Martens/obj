@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.312Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, verso G, T, B Vrwrt d Hrsg, SS 1- 187 darin 11 GG, 3 SS VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Almanach, Mythologischer für Damen (K. Ph. Moritz) 1792",
+    "norm": "~",
+    "biblio": 408249,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2013-10-28T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 4074,
+  "parallel_title": "",
+  "place_statement": "Berlin (Unger)",
+  "places": [
+    "0tnbaim8zcehbp7"
+  ],
+  "preferred_title": "Almanach, Mythologischer für Damen (K. Ph. Moritz) 1792",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 15; nicht bei L/R; Goed V. 491, 16",
+  "responsibility_statement": "Karl Philipp Moritz",
+  "subtitle_statement": "",
+  "title_statement": "Mythologischer / Almanach / für / Damen. / Herausgegeben / von / Karl Philipp Moritz. / Berlin. / Bei Johann Friedrich Unger. / 1792",
+  "updated": "2026-06-11 10:18:55.177Z",
+  "variant_title": "",
+  "year": 1792,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.741Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "408249",
+      "location": "105E05",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.741Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "f2low72fl8nx3u8"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.170Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.170Z",
+      "agent": "a3shc7qhwl84u6i",
+      "source_id": "tpj29923o5l7r1v"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.328Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.328Z",
+      "agent": "qapn0q7880prdww",
+      "source_id": "zdkisn2be491ovf"
+    }
+  ]
+}

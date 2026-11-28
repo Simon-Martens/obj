@@ -1,0 +1,85 @@
+{
+  "annotation": "mit Illustrationen",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.135Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, vT, G, T, I-Verz, SSI–CXII, darin 2 GG, SS1–372, darin 2 GG",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch dramatischer Originalien 1838",
+    "norm": "~",
+    "biblio": 106785,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-02-15T00:00:00",
+    "bearbeitet_von": "jb"
+  },
+  "musenalm_id": 2731,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Brockhaus)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Taschenbuch dramatischer Originalien 1838",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 140; nicht bei L/R",
+  "responsibility_statement": "Dr. Franck",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / dramatischer Originalien. / Herausgegeben / von / Dr. Franck. / Zweiter Jahrgang. / Mit fünf Kupfern und einem Facsimile. / Leipzig: / F. A. Brockhaus. / 1838",
+  "updated": "2026-06-11 10:18:55.825Z",
+  "variant_title": "",
+  "year": 1838,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1837-1842",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.650Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "106785",
+      "location": "105C06",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.650Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "atbs8yiarngqfj1"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.595Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.595Z",
+      "agent": "4q8m33atzehjoms",
+      "source_id": "0qxzwi209zx2bbk"
+    }
+  ]
+}

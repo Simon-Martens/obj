@@ -1,0 +1,96 @@
+{
+  "annotation": "einziger Jahrgang",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.286Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Maiblumen (H. v. Hohenhausen) 1830",
+    "norm": "",
+    "biblio": 407392,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2012-07-25T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3848,
+  "parallel_title": "",
+  "place_statement": "Rinteln (Osterwald)",
+  "places": [
+    "ow2fk84o35krxtf"
+  ],
+  "preferred_title": "Maiblumen (H. v. Hohenhausen) 1830",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 77; nicht bei L/R",
+  "responsibility_statement": "Henriette von Hohenhausen",
+  "subtitle_statement": "",
+  "title_statement": "MAIBLUMEN / Taschenbuch / für / die heranwachsende Jugend. / Ein Angebinde / für den Kreis der Häuslichkeit und Liebe. / Erster Jahrgang / Herausgegeben / von / Henriette von Hohenhausen. / Rinteln, bei A. Osterwald. / 1830",
+  "updated": "2026-06-11 10:18:55.926Z",
+  "variant_title": "",
+  "year": 1830,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "weitere Jahrgänge nicht ermittelt",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.721Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "407392",
+      "location": "105G07",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.721Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "4g1hs7bgdbjam4b"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.120Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.120Z",
+      "agent": "6fkdkdec282m82p",
+      "source_id": "178ellffpdqlepq"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.304Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.304Z",
+      "agent": "2omaqukxwrs4fqe",
+      "source_id": "oyrs775unso76av"
+    }
+  ]
+}

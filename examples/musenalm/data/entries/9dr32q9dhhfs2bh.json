@@ -1,0 +1,97 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.071Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Miniatur-Almanach, Payne’s 1849",
+    "norm": "",
+    "biblio": 106685,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2010-01-28T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2258,
+  "parallel_title": "",
+  "place_statement": "Leipzig u. Dresden (Vrlg. d. engl. Kunstanstalt)",
+  "places": [
+    "rwbojfo6ivkzocy",
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Miniatur-Almanach, Payne’s 1849",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "nicht bei K; nicht bei L/R",
+  "responsibility_statement": "A. H. Payne",
+  "subtitle_statement": "",
+  "title_statement": "Payne's / Miniatur-Almanach / für / 1849. / Fünfter Jahrgang. / Mit 6 brillanten Stahlstichen / Leipzig und Dresden. / Verlag der Englischen Kunstanstalt / von A. H. Payne",
+  "updated": "2026-06-11 10:18:55.941Z",
+  "variant_title": "",
+  "year": 1849,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.597Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "106685",
+      "location": "105H01",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.597Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "mv397jlf9q8kkb9"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.022Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.022Z",
+      "agent": "vns4sg0j1neru7c",
+      "source_id": "4xv9cusx9zzfvsj"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.178Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.178Z",
+      "agent": "hbe8zlyztkc7y0i",
+      "source_id": "esb1v6mwa3iuuq4"
+    }
+  ]
+}

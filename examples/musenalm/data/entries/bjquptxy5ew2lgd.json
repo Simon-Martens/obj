@@ -1,0 +1,107 @@
+{
+  "annotation": "Buchdruckerei von J. G. Schmitt in Darmstadt",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.877Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, S I T, S III G-Verz I-Verz, SS V-XVI G-Verz, gT, 6 GG, SS 1-359",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Cornelia 1869 [var.]: Thalia. Ausgabe der Cornelia für Oesterreich 1869",
+    "norm": "~ Identisch mit Cornelia 1869. Umschlaggraphik recto und Titel sind als Vollbild gegeben",
+    "biblio": 200441,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2009-06-10T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1078,
+  "parallel_title": "",
+  "place_statement": "Wien (Dirnböck. G. Draudt)",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Cornelia 1869 [var.]: Thalia. Ausgabe der Cornelia für Oesterreich 1869",
+  "pseudonym": true,
+  "publication_statement": "",
+  "refs": "K 39; K 160; L/R 93; Goed VIII. 90, 177",
+  "responsibility_statement": "Frater Hilarius",
+  "subtitle_statement": "",
+  "title_statement": "Thalia. / Taschenbuch für 1869. / Ausgabe der Cornelia für Oesterreich. / Sechsundfünfzigster Jahrgang. / Mit sechs Stahlstichen. / Wien. / Verlag von Jacob Dirnböck's Buchhandlung / (Georg Draudt)",
+  "updated": "2026-06-11 10:18:55.596Z",
+  "variant_title": "",
+  "year": 1869,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Österreichische Ausgabe von »Cornelia« 1869 Biblio Nr 106372 s. Goed VIII. 92",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.534Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "200441",
+      "location": "105N04",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.534Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "czt6l3ers9mh2dw"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.732Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.732Z",
+      "agent": "ogvv0aphvy1zxcd",
+      "source_id": "6v0zppbdmupqwwh"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.817Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.817Z",
+      "agent": "euexsjcr9ar4su1",
+      "source_id": "mohpzrqvka3c9vc"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.739Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.739Z",
+      "agent": "idlig2tliyyubpm",
+      "source_id": "qnqzy2hkqu8uxyq"
+    }
+  ]
+}

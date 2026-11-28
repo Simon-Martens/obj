@@ -1,0 +1,96 @@
+{
+  "annotation": "§$ vermutl. fehlt Titelgraphik",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.985Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, T, 2 BB, B I-Verz, SS 1-441 darin 5 GG",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Fortuna 1828",
+    "norm": "~",
+    "biblio": 408002,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2013-08-23T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1773,
+  "parallel_title": "",
+  "place_statement": "Wien (Tendler u. von Manstein)",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Fortuna 1828",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 46; L/R 96; Goed VIII. 113, 265",
+  "responsibility_statement": "Franz Xaver Told",
+  "subtitle_statement": "",
+  "title_statement": "FORTUNA. / Ein Taschenbuch / für / das Jahr 1828. / Herausgegeben / von / FRANZ XAVER TOLD. / Fünfter Jahrgang / mit Sechs Kupferstichen / WIEN / bey Tendler und von Manstein",
+  "updated": "2026-06-11 10:18:54.631Z",
+  "variant_title": "",
+  "year": 1828,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Jgg 1824-1831, 1832-1840",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.569Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "408002",
+      "location": "105A06",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.569Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "vaygw2s8b8faqry"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.163Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.163Z",
+      "agent": "lxngazxhjdim5r0",
+      "source_id": "4zwjiou6k83dygt"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.970Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.970Z",
+      "agent": "tglq0d4pyb420do",
+      "source_id": "d92t1ty0g74ibx8"
+    }
+  ]
+}

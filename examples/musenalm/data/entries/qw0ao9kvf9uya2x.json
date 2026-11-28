@@ -1,0 +1,96 @@
+{
+  "annotation": "Der Jg erscheint wieder in Frakturtype und kleinerem Duodezformat; s. Anm. Jgg 1797, 1798",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.751Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, T, SS I-VIII I-Verz, SS 1-238",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach (Hamburger) 1800",
+    "norm": "~ K gibt Titelgraphik an",
+    "biblio": 105914,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2001-01-04T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 184,
+  "parallel_title": "",
+  "place_statement": "Neustrelitz (Albanus)",
+  "places": [
+    "9t7dbmfhwbmre40"
+  ],
+  "preferred_title": "Musenalmanach (Hamburger) 1800",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 85; L/R 26; Goed IV/1. 950, 4",
+  "responsibility_statement": "Johann Heinrich Voß",
+  "subtitle_statement": "",
+  "title_statement": "Musenalmanach / für / 1800. / Von / Johann Heinrich Voß. / Der lezte. / Neustrelitz, / beym Hofbuchhändler Ferdinand Albanus",
+  "updated": "2026-06-11 10:18:56.000Z",
+  "variant_title": "",
+  "year": 1800,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.469Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "105914",
+      "location": "105E03",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.469Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "igm0ongawulqu6g"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.471Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.471Z",
+      "agent": "7nx3crjctdebmxy",
+      "source_id": "5jhms01aq3228my"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.203Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.203Z",
+      "agent": "e9fuwd867vi6q65",
+      "source_id": "f01coy55p2qrsf6"
+    }
+  ]
+}

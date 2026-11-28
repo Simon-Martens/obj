@@ -1,0 +1,96 @@
+{
+  "annotation": "keine weiteren Jgg ermittelt",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.273Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, S 1 T, S 3 W, SS 5-204, 2 BB I-Verz, C",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Kinder-Almanach, Deutscher 1788",
+    "norm": "~",
+    "biblio": 406994,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2011-12-19T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3741,
+  "parallel_title": "",
+  "place_statement": "Hamburg (Bohn)",
+  "places": [
+    "n1t0pzrvxoessrs"
+  ],
+  "preferred_title": "Kinder-Almanach, Deutscher 1788",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "nicht bei K; nicht bei L/R",
+  "responsibility_statement": "J. H. Jacobi",
+  "subtitle_statement": "",
+  "title_statement": "Deutscher / Kinder-Allmanach / auf / das Jahr 1788, / Ein / Weihnachtsgeschenk / zur / angenehmen und lehrreichen / Unterhaltung / für Kinder und die Jugend. / Herausgegeben von / J. H. Jacobi. Ph. Mr. / Hamburg, / bey Carl Ernst Bohn",
+  "updated": "2026-06-11 10:18:55.901Z",
+  "variant_title": "",
+  "year": 1788,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.715Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "406994",
+      "location": "105D05",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.715Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "5gw4jbtzdr7ogbw"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.558Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.558Z",
+      "agent": "joj1rtyh5pzrab4",
+      "source_id": "70sgh1o4pzcwmjf"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.291Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.291Z",
+      "agent": "02o1v7ogp6q644r",
+      "source_id": "fwr6jbxa2cqn8ed"
+    }
+  ]
+}

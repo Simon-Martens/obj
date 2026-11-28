@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.722Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, verso G, T, 7 BB Kal, SS 1-247, S VrlgM, 2 BB I-Verz",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach (Schiller) 1799",
+    "norm": "~",
+    "biblio": 100370,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2000-07-28T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 35,
+  "parallel_title": "",
+  "place_statement": "Tübingen (Cotta)",
+  "places": [
+    "5jnnomzb8g6ysm6"
+  ],
+  "preferred_title": "Musenalmanach (Schiller) 1799",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 80; L/R 32; Goed V. 207, 5",
+  "responsibility_statement": "Schiller",
+  "subtitle_statement": "",
+  "title_statement": "Musen-Almanach / für / das Jahr 1799. / herausgegeben / von / SCHILLER. / Tübingen, / in der J. G. Cottaischen Buchhandlung",
+  "updated": "2026-06-11 10:18:55.999Z",
+  "variant_title": "",
+  "year": 1799,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1796-1800.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.452Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100370",
+      "location": "107AlmDB",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.452Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "i4j8ez96ectpi6g"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.194Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.194Z",
+      "agent": "z7x6qq4zgxumydc",
+      "source_id": "n7d7dl5ddri5to5"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.676Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.676Z",
+      "agent": "iw1wamvrel0t4g4",
+      "source_id": "ymc7zbcu57k6h9g"
+    }
+  ]
+}

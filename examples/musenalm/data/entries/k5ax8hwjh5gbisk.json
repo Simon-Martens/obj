@@ -1,0 +1,85 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.084Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach, Schlesischer 1833",
+    "norm": "",
+    "biblio": 106000,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2010-02-01T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2343,
+  "parallel_title": "",
+  "place_statement": "Breslau (Bremer u. Minuth)",
+  "places": [
+    "knek0hbqukjht1p"
+  ],
+  "preferred_title": "Musenalmanach, Schlesischer 1833",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 88; L/R 44; Goed VIII. 118, 294",
+  "responsibility_statement": "Theodor Brand",
+  "subtitle_statement": "",
+  "title_statement": "Schlesischer / Musen-Almanach / 1833 / Herausgegeben / von / Theodor Brand. / BRESLAU / bei Brehmer & Minuth",
+  "updated": "2026-06-11 10:18:55.976Z",
+  "variant_title": "",
+  "year": 1833,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Jgg 1826-1830, 1833-1835, 1839, (Jg 1839 nicht bei K 88; nicht bei L/R 44; nicht bei Goed VIII. 118, 294); 1826, 1827: Breslau (Grass, Barth u. Comp.), 1833, 1839: Breslau (Bremer und Minuth); Hrsg.: Theodor Brand\n1833:",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.602Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "106000",
+      "location": "105G02",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.602Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "bsrpr9hrifdb8l6"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.574Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.574Z",
+      "agent": "702zbmy914jmcjx",
+      "source_id": "ny17f2btkkrqygh"
+    }
+  ]
+}

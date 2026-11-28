@@ -1,0 +1,108 @@
+{
+  "annotation": "§1§ Graphik »Richard Löwenherz auf Cypern« fehlt",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.963Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, gT, T, S, 8 BB G-Verz darin §1§ 4 GG, nT, SS 1-270, B I-Verz",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Aurora (Gräffer, Seidl) 1844",
+    "norm": "~",
+    "biblio": 106430,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-01-13T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1599,
+  "parallel_title": "",
+  "place_statement": "Wien (Riedl) Leipzig (Liebeskind)",
+  "places": [
+    "d7kbujq7399g22j",
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Aurora (Gräffer, Seidl) 1844",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 25; L/R 96; Goed VIII. 111, 264",
+  "responsibility_statement": "Johann Gabriel Seidl",
+  "subtitle_statement": "",
+  "title_statement": "AURORA. / Taschenbuch für das Jahr / 1844. / Herausgegeben / von / Johann Gabriel Seidl. / Zwanzigster Jahrgang. / WIEN. / bei Franz Riedl's sel. Witwe & Sohn / Leipzig, bei A. G. Liebeskind",
+  "updated": "2026-06-11 10:18:55.527Z",
+  "variant_title": "",
+  "year": 1844,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "1b",
+      "created": "2026-06-11 10:17:37.562Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "106430",
+      "location": "105B10",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.562Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "za4g6ts2fv4riic"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.936Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.936Z",
+      "agent": "uto0tazb8xl0ih3",
+      "source_id": "2dsm8jggddi0psj"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.096Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.096Z",
+      "agent": "2gh9s9bmjxl8x1h",
+      "source_id": "4lg11dxq4p2ucr6"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.139Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.139Z",
+      "agent": "o5dngso79tmajfb",
+      "source_id": "lfzb57gb3tgq2hw"
+    }
+  ]
+}

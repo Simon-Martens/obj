@@ -1,0 +1,96 @@
+{
+  "annotation": "s.a.: Titelauflage: Taschenbuch (Reinhard) 1812, alm-3984",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.098Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, S I T, SS III W, SS V-VI Vrwrt d Hrsg, SS VII-XII, S 1 nT, ar: SS 1- 31 Kal darin 5 GG, ar1: S 1 nT, SS 3-210 darin 2 MusBB, SS 211-212 G-Verz",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Polyanthea (Reinhard) 1807",
+    "norm": "~",
+    "biblio": 103907,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-02-03T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2447,
+  "parallel_title": "",
+  "place_statement": "Münster (Waldeck)",
+  "places": [
+    "k89qkv6pdm7h9jh"
+  ],
+  "preferred_title": "Polyanthea (Reinhard) 1807",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 95; nicht bei L/R; Goed V. 423, 84,5",
+  "responsibility_statement": "Karl Reinhard",
+  "subtitle_statement": "",
+  "title_statement": "Polyanthea / Ein / Taschenbuch / für das Jahr 1807. / Herausgegeben / von / Karl Reinhard. / Mit Kupferstichen und Musik. / Münster / Bei Peter Waldeck",
+  "updated": "2026-06-11 10:18:55.297Z",
+  "variant_title": "",
+  "year": 1807,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Titelauflage:Taschenbuch (Reinhard) 1812\nMit Port 1, XII, Ku 5, 31 SS, Mu 2 und 212 SS.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.623Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "103907",
+      "location": "105E01",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.623Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "x91dmet7iy3womx"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.180Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.180Z",
+      "agent": "jh4yjp6i5j22i66",
+      "source_id": "kqnr8pxqagpviod"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.098Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.098Z",
+      "agent": "11ylx5z0u965md8",
+      "source_id": "xoqm9o1jac7hcc3"
+    }
+  ]
+}

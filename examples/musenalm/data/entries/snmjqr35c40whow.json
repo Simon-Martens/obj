@@ -1,0 +1,96 @@
+{
+  "annotation": "1768-1991, Ulm (Wohler) Hrsg: Christoph Ferdiand Moser",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.267Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "T, 3 BB W, SS I-XII Vrwrt d Hrsg, S C, B I-Verz, SS 1-126",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch für teutsche Schulmeister 1786",
+    "norm": "~",
+    "biblio": 406739,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2011-07-27T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3686,
+  "parallel_title": "",
+  "place_statement": "Ulm (Wohler)",
+  "places": [
+    "7j5sscot2sb7ova"
+  ],
+  "preferred_title": "Taschenbuch für teutsche Schulmeister 1786",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "nicht bei K; L/R 165",
+  "responsibility_statement": "Christoph Ferdiand Moser",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / für / teutsche / Schulmeister / auf / das Jahr 1786. / Herausgegeben / von / Christoph Ferdinand Moser, / Pfarrer in Wippingen und Lautern. / Ulm / bey Johann Conrad Wohler",
+  "updated": "2026-06-11 10:18:55.057Z",
+  "variant_title": "",
+  "year": 1786,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "L/R 165 gibt Jgg 1786-1791 an; KVK: Deutsche Nationalbibliothek: Jgg 1786-1797",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.712Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "406739",
+      "location": "105D05",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.712Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "ycbqsyqavn0mnil"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.281Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.281Z",
+      "agent": "opllmisqfx4rssx",
+      "source_id": "6zs0qvmrn4vn1im"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.189Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.189Z",
+      "agent": "skp0g12v6742tpg",
+      "source_id": "mjbgaf1a6h33yva"
+    }
+  ]
+}

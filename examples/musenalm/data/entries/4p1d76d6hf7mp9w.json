@@ -1,0 +1,96 @@
+{
+  "annotation": "s. Vorwort des Verlegers INr 60386 und Anmerkung /) Sammlungen mit mehreren Beiträgen werden lediglich mit Incipit des ersten Beitrags dargestellt",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.860Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, verso G, gT, 3 BB Vrwrt d Vrlg, B I-Verz, G, SS 1-248 darin 13 GG, SS 249-256 G-Verz darin 2 GG, S 256 C, 2 GG",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Revolutions-Almanach 1802",
+    "norm": "~",
+    "biblio": 101062,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2008-10-14T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 943,
+  "parallel_title": "",
+  "place_statement": "Göttingen (Dieterich)",
+  "places": [
+    "auiohpkcp2mbx23"
+  ],
+  "preferred_title": "Revolutions-Almanach 1802",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 98; L/R 18",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "Revolutions- / Almanach / von / 1802. / Göttingen, / in der Dieterichschen Buchhandlung",
+  "updated": "2026-06-11 10:18:55.951Z",
+  "variant_title": "",
+  "year": 1802,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.527Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "101062",
+      "location": "105K08",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.527Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "p9zp80e5oagnevc"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.782Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.782Z",
+      "agent": "wrhrh5ct20xv6c8",
+      "source_id": "51zkhhe8qx0f044"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.723Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.723Z",
+      "agent": "3k6mygjjaagwbj8",
+      "source_id": "tmku6c7u5b3u79e"
+    }
+  ]
+}

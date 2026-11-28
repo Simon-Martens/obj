@@ -1,0 +1,97 @@
+{
+  "annotation": "ohne Illustrationen",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.916Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "T, I-Verz, SS1–286",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Almanach dramatischer Spiele für Gesellschaftstheater 1815",
+    "norm": "~",
+    "biblio": 111741,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-01-04T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1243,
+  "parallel_title": "",
+  "place_statement": "Wien u. Triest (Geistinger)",
+  "places": [
+    "31n865keags4n1n",
+    "dp43n1va7to3kqu"
+  ],
+  "preferred_title": "Almanach dramatischer Spiele für Gesellschaftstheater 1815",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 18 u. 76; L/R 123; Goed VIII. 128, 7; Goed III. 813",
+  "responsibility_statement": "Franz August von Kurländer",
+  "subtitle_statement": "",
+  "title_statement": "Almanach / Dramatischer Spiele / für / Gesellschaftstheater / Von / Franz August von Kurländer / Fünfter Jahrgang. / Wien und Triest, / bey Joseph Geistinger / 1815",
+  "updated": "2026-06-11 10:18:55.138Z",
+  "variant_title": "",
+  "year": 1815,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Almanach dramatischer Spiele für Gesellschaftstheater Jgg 1811-1837, Hrsg: F. A. v. Kurländer; ab 1819: Lustspiele oder dramatischer Alamanach für das Jahr; fortgesetzt als: F. A. von Kurländers dramatischer Alamanach für das Jahr Leipzig 1838-1841. Hrsg: C. W. Koch\nAuswahl Fr. Kaminski 10.2023zurück",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.543Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "111741",
+      "location": "105C09",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.543Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "3g5muaockuna4nc"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.860Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.860Z",
+      "agent": "cp675a99tnl2fek",
+      "source_id": "0hqsgdej4csgu3o"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.888Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.888Z",
+      "agent": "fhg4akhxy4ralg4",
+      "source_id": "tynusv7nwpg630e"
+    }
+  ]
+}

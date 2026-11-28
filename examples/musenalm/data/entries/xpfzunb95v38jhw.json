@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.413Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, UG, VB, verso G, gT, S, 25 SS Kal darin 12 GG 24 SS, SS 1-56, B I-Verz",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Kalender (Offenbach: Brede) 1801",
+    "norm": "~",
+    "biblio": 411179,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2021-10-27T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 4798,
+  "parallel_title": "",
+  "place_statement": "Offenbach (Brede)",
+  "places": [
+    "d456jtegcum96ql"
+  ],
+  "preferred_title": "Kalender (Offenbach: Brede) 1801",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 107; K 158; nicht bei L/R; Goed. VIII. 42, 1; Goed VIII. 101, 223",
+  "responsibility_statement": "Buri",
+  "subtitle_statement": "",
+  "title_statement": "Calender / für das Jahr / 1801 / Offenbach / bey C. L. Brede",
+  "updated": "2026-06-11 10:18:55.740Z",
+  "variant_title": "",
+  "year": 1801,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.814Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "411179",
+      "location": "105G03",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.814Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "tzdzflijsrslu4l"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.572Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.572Z",
+      "agent": "7d3jxs1yyjk5gwl",
+      "source_id": "sf7m1b7unktgtbe"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.426Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.426Z",
+      "agent": "g8prxnhm5z8oc6o",
+      "source_id": "svg2bklll2s0ur7"
+    }
+  ]
+}

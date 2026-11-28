@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.933Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Almanach oder Taschenbuch für Scheidekünstler und Apotheker 1788",
+    "norm": "",
+    "biblio": 404407,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2010-01-08T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1364,
+  "parallel_title": "",
+  "place_statement": "Weimar (Hoffmann)",
+  "places": [
+    "lvwi5tdquuz526c"
+  ],
+  "preferred_title": "Almanach oder Taschenbuch für Scheidekünstler und Apotheker 1788",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 19; L/R 172",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "Almanach / oder / Taschen-Buch / für / Scheidekünstler und Apotheker / auf das Jahr 1788. / Neuntes Jahr. / Weimar, / in der Hoffmannischen Buchhandlung",
+  "updated": "2026-06-11 10:18:54.940Z",
+  "variant_title": "",
+  "year": 1788,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "50 Jgg 1780-1829",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.551Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "404407",
+      "location": "105O07",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.551Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "xh0tsi2a84ueaht"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.031Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.031Z",
+      "agent": "bfuo4gd8o0bm87p",
+      "source_id": "7kn4vew43mhxsnr"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.885Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.885Z",
+      "agent": "oy4mic2xjf77sh0",
+      "source_id": "8ox5a8uq30tcwbd"
+    }
+  ]
+}

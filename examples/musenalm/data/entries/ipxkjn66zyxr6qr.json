@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.752Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, T, 8 BB Kal, S 5 zT, SS 7-185, SS 186- 201, S 202, B I-Verz C, S 203 zT, SS 205-284",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Almanach der deutschen Musen 1779",
+    "norm": "~",
+    "biblio": 106354,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2001-01-09T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 188,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Weygand)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Almanach der deutschen Musen 1779",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 14; L/R 28; Goed IV/1. 944, 1",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "Almanach / der deutschen Musen / auf / das Jahr 1779. / Leipzig, / in der Weygandschen Buchhandlung",
+  "updated": "2026-06-11 10:18:55.516Z",
+  "variant_title": "",
+  "year": 1779,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.469Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "106354",
+      "location": "105E04",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.469Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "bqlydgbz3kvlypk"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.185Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.185Z",
+      "agent": "99i2vg2qluqxmv6",
+      "source_id": "f72pvqogkqe9csj"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.514Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.514Z",
+      "agent": "fnudzska0mwt3r3",
+      "source_id": "fpfz43fe5wwgbbt"
+    }
+  ]
+}

@@ -1,0 +1,93 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.065Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Libussa 1854",
+    "norm": "",
+    "biblio": 405460,
+    "status": null,
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2010-01-28T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2226,
+  "parallel_title": "",
+  "place_statement": "Prag (Calve); Leipzig (Mayer)",
+  "places": [
+    "d7kbujq7399g22j",
+    "io20468di3l63af"
+  ],
+  "preferred_title": "Libussa 1854",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 75; nicht bei L/R",
+  "responsibility_statement": "Paul Aloys Klar",
+  "subtitle_statement": "",
+  "title_statement": "Libussa. / Jahrbuch für 1854. / Herausgegeben / von / Paul Aloys Klar, / [...] / Dreizehnter Jahrgang. / Mit einem gestochenen Portrait und zwei gestochenen Kunstblättern. / Prag. / J. G. Calve's / Buchhandlung / in Prag. / C. H. Mayer's / Buchhandlung / in Leipzig",
+  "updated": "2026-06-11 10:18:55.916Z",
+  "variant_title": "",
+  "year": 1854,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.595Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "405460",
+      "location": "105R05",
+      "media": [],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.595Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "b70l5ta7xvy1yef"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.104Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.104Z",
+      "agent": "w7fv2ee9xso2h80",
+      "source_id": "lh01r87eadpm6wy"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.636Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.636Z",
+      "agent": "ysfde24avhult3h",
+      "source_id": "powskl5aww54t6v"
+    }
+  ]
+}

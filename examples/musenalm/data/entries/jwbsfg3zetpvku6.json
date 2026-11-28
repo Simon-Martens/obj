@@ -1,0 +1,116 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.828Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, S I T, SS III-IV I-Verz, SS 1-394 darin 5 GG",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Iris (Mailath, Saphir) 1843",
+    "norm": "~+++409702 (div. SS, G)",
+    "biblio": 100274,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2008-06-11T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 770,
+  "parallel_title": "",
+  "place_statement": "Pesth (Heckenast)",
+  "places": [
+    "4l7d1jb3frhhulr"
+  ],
+  "preferred_title": "Iris (Mailath, Saphir) 1843",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 67; L/R 100",
+  "responsibility_statement": "Johann Graf Mailáth",
+  "subtitle_statement": "",
+  "title_statement": "Iris / Taschenbuch / für das Jahr 1843. / Herausgegeben / von / Johann Graf Mailáth / Vierter Jahrgang. / Mit sechs Stahlstichen / Pesth. / Verlag von Gustav Heckenast",
+  "updated": "2026-06-11 10:18:55.714Z",
+  "variant_title": "",
+  "year": 1843,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "div. SS, G",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.517Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "409702",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.517Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "0u4in2fm5nubm40"
+    },
+    {
+      "annotation": "§1§ es fehlt SS 227, §3§ G fehlt, §2-5§ es fehlen SS 228-230 mit 3 Beiträgen <br> Apparat Wien/Pesth 1840-1845\n§1§ es fehlt SS 227, §3§ G fehlt, §2-5§ es fehlen SS 228-230 mit 3 Beiträgen",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.517Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100274",
+      "location": "105T09",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.517Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "znt3z2dtlbwrk87"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.978Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.978Z",
+      "agent": "q7zyxdz5dehimfg",
+      "source_id": "2oxm5iey8brugdj"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.775Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.775Z",
+      "agent": "ynz1wrh0mfk3t8y",
+      "source_id": "d43ewrvxhz5clgn"
+    }
+  ]
+}

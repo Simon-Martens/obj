@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.199Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch, Schlesisches 1829",
+    "norm": "",
+    "biblio": 100752,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2010-02-26T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3095,
+  "parallel_title": "",
+  "place_statement": "Hirschberg (Krahn)",
+  "places": [
+    "7e9t6imwsruyjsi"
+  ],
+  "preferred_title": "Taschenbuch, Schlesisches 1829",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 147; L/R 97; Goed VIII. 115, 268",
+  "responsibility_statement": "W. L. Schmidt",
+  "subtitle_statement": "",
+  "title_statement": "Schlesisches / TASCHENBUCH / 1829 / Herausgegeben / Dr. W. C. SCHMIDT. / Hirschberg bei C. W. I. Krahn",
+  "updated": "2026-06-11 10:18:55.284Z",
+  "variant_title": "",
+  "year": 1829,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1824-1829.\nKartonierter Einband mit Goldschnitt.\n1829: (K: M. Bl 7, 323 SS und Ku 6.) Mit Tku 1, Ku 4, Bl 8 und 323 SS.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.684Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100752",
+      "location": "105G02",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.684Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "2k018r77k0bfvhm"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.454Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.454Z",
+      "agent": "17xjqe49v1xcoot",
+      "source_id": "36a7ncwdhpuo8au"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.080Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.080Z",
+      "agent": "vqnaizzipesdgiq",
+      "source_id": "614r82mqxio5qzc"
+    }
+  ]
+}

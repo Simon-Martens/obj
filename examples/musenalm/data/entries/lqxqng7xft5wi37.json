@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.248Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Weihnachtsblüthen 1862",
+    "norm": "",
+    "biblio": 405965,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2010-03-16T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3528,
+  "parallel_title": "",
+  "place_statement": "Stuttgart (Hallberger)",
+  "places": [
+    "fe70yed2z4cnne1"
+  ],
+  "preferred_title": "Weihnachtsblüthen 1862",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 174; nicht bei L/R",
+  "responsibility_statement": "Dr. Gustav Plieninger",
+  "subtitle_statement": "",
+  "title_statement": "Weihnachtsblüthen. / Ein / Taschenbuch für die Jugend. / In Verbindung mit Andern / herausgegeben / von / Dr. Gustav Plieninger. / Fünfundzwanzigster Jahrgang. / Mit acht Bildern. / Stuttgart. / Druck und Verlag von Eduard Hallberger. / 1862",
+  "updated": "2026-06-11 10:18:54.540Z",
+  "variant_title": "",
+  "year": 1862,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.703Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "405965",
+      "location": "105R08",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.703Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "ldc0p8k9wvkecrd"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.956Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.956Z",
+      "agent": "d5fnfuwmwqfsxjp",
+      "source_id": "nzpcuhttwedasp5"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.254Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.254Z",
+      "agent": "biz64svfje4o2xo",
+      "source_id": "scvxx3a0f3hx9am"
+    }
+  ]
+}

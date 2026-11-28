@@ -1,0 +1,96 @@
+{
+  "annotation": "auch erschienen als Taschenbuch zur Beförderung der Vaterlandsliebe von C. G. Salzmann [...] 1802",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.306Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "Ug, VB, verso G, T, 6 BB Kal darin 6 GG, SS 1-44 G-Verz, SS 45-205, SS 206-210 Nwrt u Anm d Hrsg",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch zur Beförderung der Vaterlandsliebe 1801",
+    "norm": "~",
+    "biblio": 408512,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2014-04-08T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 4017,
+  "parallel_title": "",
+  "place_statement": "Schnepfenthal (Buchhhandlung der Erziehungsanstalt)",
+  "places": [
+    "vre8r4u738ul09k"
+  ],
+  "preferred_title": "Taschenbuch zur Beförderung der Vaterlandsliebe 1801",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 109; nicht bei L/R; nicht bei Goed V. 487, 1",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / zur / Beförderung der Vaterlandsliebe. / Auf das Jahr 1801. / Schnepfenthal, / im Verlage der Buchhandlung der Erziehungsanstalt. / 1801",
+  "updated": "2026-06-11 10:18:55.682Z",
+  "variant_title": "",
+  "year": 1801,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1802 wiederholt",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.735Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "408512",
+      "location": "105F05",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.735Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "8mnzwzamaj15z04"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.324Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.324Z",
+      "agent": "zta4jxuxzdm872n",
+      "source_id": "6pwkg8ja3qzzmcq"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.614Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.614Z",
+      "agent": "uoqf9e8hzzpk623",
+      "source_id": "lggo6jptm43lcgl"
+    }
+  ]
+}

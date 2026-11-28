@@ -1,0 +1,117 @@
+{
+  "annotation": "bibliophiles Ex zusammengebunden mit Jg 1776 (vielleicht aus Goethes Bibliothek)",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.728Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, gT nT, 14 BB Kal, SS 1-233 darin 6 MusBB, 6 SS I-Verz, S C",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach (Göttinger) 1775",
+    "norm": "~ +++ 406286",
+    "biblio": 101028,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2000-08-24T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 76,
+  "parallel_title": "",
+  "place_statement": "Göttingen und Gotha (J. C. Dieterich)",
+  "places": [
+    "kt8fila0v2o8oid",
+    "auiohpkcp2mbx23"
+  ],
+  "preferred_title": "Musenalmanach (Göttinger) 1775",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 84; L/R 24; Goed IV/1. 946, 3",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "MUSENALMANACH / MDCCLXXV / IN SARDONYCHE / GOETTINGEN / BEY I. C. DIEDERICH",
+  "updated": "2026-06-11 10:18:56.015Z",
+  "variant_title": "",
+  "year": 1775,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "bibliophiles Ex. zusammengebunden mit Jg 1776 (vielleicht aus Goethes Bibliothek)",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.455Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "101028",
+      "location": "003Tresor1",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.455Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "i14azdknv4j7qg2"
+    },
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.455Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "406286",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.455Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "j8u9iq9sumzk3jo"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.195Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.195Z",
+      "agent": "e9fuwd867vi6q65",
+      "source_id": "qvj3v8q4fogjr07"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.064Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.064Z",
+      "agent": "ypd7mg7vgkg1ypo",
+      "source_id": "sqawyy6ejg1rkus"
+    }
+  ]
+}

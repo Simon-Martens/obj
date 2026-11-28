@@ -1,0 +1,156 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.921Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, T, S1–2 Vrwt d Hrsg, SS3–256 darin 6 GG, I-Verz",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Almanach dramatischer Spiele zur geselligen Unterhaltung auf dem Lande 1805",
+    "norm": "~ +++ 410769 (UG recto u verso, INr 125385, 125386, Obj 1, 17)",
+    "biblio": 100096,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-01-04T00:00:00",
+    "bearbeitet_von": "jb"
+  },
+  "musenalm_id": 1273,
+  "parallel_title": "",
+  "place_statement": "Berlin (de la Garde)",
+  "places": [
+    "0tnbaim8zcehbp7"
+  ],
+  "preferred_title": "Almanach dramatischer Spiele zur geselligen Unterhaltung auf dem Lande 1805",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 18; L/R 121; Goed VIII. 127, 1",
+  "responsibility_statement": "A. von Kotzebue",
+  "subtitle_statement": "",
+  "title_statement": "Almanach / Dramatischer Spiele / zur geselligen Unterhaltung / auf dem Lande / von / A. von Kotzebue. / Dritter Jahrgang / Berlin / bei F. J.de La Garde / 1805",
+  "updated": "2026-06-11 10:18:54.994Z",
+  "variant_title": "",
+  "year": 1805,
+  "editor": "",
+  "items": [
+    {
+      "annotation": ",",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.546Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "125385",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.546Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "f2j4lpgh1620iu2"
+    },
+    {
+      "annotation": ", Obj 1, 17",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.546Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "125386",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.546Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "h1t3y3d4rxox1um"
+    },
+    {
+      "annotation": "1803-1820?.\nSchwarzer Ledereinband gut erhalten.\n1805: Mit Ku 6 und 256 SS+Anhang Inhalt Jg 1-2 .",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.545Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100096",
+      "location": "105C05",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.545Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "ioy1vw7glv7swa8"
+    },
+    {
+      "annotation": "UG recto u verso, INr",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.545Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "410769",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.545Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "zvtsta9w3hqiabk"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.711Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.711Z",
+      "agent": "yg492s8okv0njn9",
+      "source_id": "3djytl1wu65f0wd"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.869Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.869Z",
+      "agent": "sse24vstbh0jbtd",
+      "source_id": "ruzmsup6kgqq2ve"
+    }
+  ]
+}

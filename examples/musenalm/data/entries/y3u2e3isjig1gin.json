@@ -1,0 +1,116 @@
+{
+  "annotation": "18 Jgg: Wien (Wallishauser) 1815-1832; Hrsgg: 1815-1816: Jos. Sonnleithner, 1817-1825: Jos. Schreyvogel, 1826-1830: W. Tremler, 1831 u. 1832: (?). Neuauflage von 12 Jgg 1821-1832 als »Neue wohlfeilere Ausgabe«",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.756Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, G, VB, verso G, gT, S G-Verz, G, S 1 nT, SS 3-292 darin 5 GG, B Anm d Hrsg, S I-Verz",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Aglaja (Wien) 1815",
+    "norm": "~ +++ 100115 (varianter Titel INr 67747, Obj 2,01)",
+    "biblio": 200192,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2001-04-20T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 222,
+  "parallel_title": "",
+  "place_statement": "Wien",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Aglaja (Wien) 1815",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 6; L/R 91; Goed IX. 33, 23; Goed VIII. 84,163",
+  "responsibility_statement": "Joseph Sonnleithner",
+  "subtitle_statement": "",
+  "title_statement": "AGLAJA. / Ein Taschenbuch / für das Jahr 1815 / Erster / Jahrgang. / WIEN / gedruckt und im Verlag / bey Joh. Bapt. Wallishausser",
+  "updated": "2026-06-11 10:18:55.495Z",
+  "variant_title": "",
+  "year": 1815,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "GG komplett, UG",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.472Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "200192",
+      "location": "105B07",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.472Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "kz42knenltwb7rk"
+    },
+    {
+      "annotation": "varianter Titel INr 67747, Obj 2,01",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.472Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "100115",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.472Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "xsonvya44uni401"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.535Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.535Z",
+      "agent": "v2707y6y5mu8c55",
+      "source_id": "4p40nzd2bkgfv35"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.438Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.438Z",
+      "agent": "1ernx4twed64bul",
+      "source_id": "y2byxie1m8j1mqd"
+    }
+  ]
+}

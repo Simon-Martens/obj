@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.947Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Almanach, Literarischer 1830",
+    "norm": "",
+    "biblio": 100249,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2010-01-11T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1457,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Glück)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Almanach, Literarischer 1830",
+  "pseudonym": true,
+  "publication_statement": "",
+  "refs": "K 13; nicht bei L/R",
+  "responsibility_statement": "Lic. Simon Ratzeberger der Jüngste",
+  "subtitle_statement": "",
+  "title_statement": "LITERARISCHER / ALMANACH / für / 1830. / So nützlich und angenehm, als unterhaltend und / lustig zu lesen. / Von / Lic. Simon Ratzeberger / dem Jüngsten. / Vierter Jahrgang. / Leipzig, / Johann Friedrich Glück.",
+  "updated": "2026-06-11 10:18:55.171Z",
+  "variant_title": "",
+  "year": 1830,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1827-1832, Jg 1-6.\nKartonierter Einband.\n1830:Mit XII und 324 SS.\nJg 5-6 (1831-1832) auch unter dem Titel, Literarisches Taschenbuch.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.555Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100249",
+      "location": "105R10",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.555Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "1iw8wnnt5c6i41o"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.912Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.912Z",
+      "agent": "g3gaoet7dc8k1bx",
+      "source_id": "05k1k6q6f1jd0w6"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.909Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.909Z",
+      "agent": "hjzso88gvqk6ag5",
+      "source_id": "b8jnrm44s628dye"
+    }
+  ]
+}

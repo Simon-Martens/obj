@@ -1,0 +1,85 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.098Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Philomele 1826",
+    "norm": "",
+    "biblio": 200575,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2010-02-03T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2446,
+  "parallel_title": "",
+  "place_statement": "Brünn (Traßler)",
+  "places": [
+    "mlac40mytl30b3z"
+  ],
+  "preferred_title": "Philomele 1826",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 95; L/R 97; Goed VIII. 116, 284",
+  "responsibility_statement": "Franz Gräffer",
+  "subtitle_statement": "",
+  "title_statement": "PHILOMELE / Herausgegeben / von / Franz Gräffer. / Zweiter Jahrgang. / 1826. / BRÜNN BEI J. G. TRASSL",
+  "updated": "2026-06-11 10:18:55.296Z",
+  "variant_title": "",
+  "year": 1826,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.623Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "200575",
+      "location": "105T10",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.623Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "vp9nvijau5h3jva"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.164Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.164Z",
+      "agent": "w5h9y9l3v23rdps",
+      "source_id": "zuds1s4sy7zvusm"
+    }
+  ]
+}

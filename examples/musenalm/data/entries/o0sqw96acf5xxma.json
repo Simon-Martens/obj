@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.079Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, vT, verso G, S I T, G, S III W, SS V-XXXI I-Verz, S nT, SS 1-443, SS 444-454 Nwrt d Hrsg, MusB",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach, Deutscher (Schad) 1859",
+    "norm": "~",
+    "biblio": 405476,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-01-29T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2306,
+  "parallel_title": "",
+  "place_statement": "Würzburg (Stahel)",
+  "places": [
+    "7q54mvk5779ovsc"
+  ],
+  "preferred_title": "Musenalmanach, Deutscher (Schad) 1859",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 83; L/R 47",
+  "responsibility_statement": "Christian Schad",
+  "subtitle_statement": "",
+  "title_statement": "Deutscher / Musenalmanach. / Herausgegeben / von / Christian Schad. / Mit dem Bildniß Joseph Freiherr von Eichendorff's und / einer Musikbeilage von Louis Spohr. / Neunter Jahrgang. / Würzburg. / Stahel'sche Buchhandlung & 1859",
+  "updated": "2026-06-11 10:18:55.986Z",
+  "variant_title": "",
+  "year": 1859,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.601Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "405476",
+      "location": "105D09",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.601Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "ftpzbjf8vsjn0r7"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.041Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.041Z",
+      "agent": "ozbm86woe020u89",
+      "source_id": "mxgdtyfvimhae7k"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.158Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.158Z",
+      "agent": "jghad53yr3vjrxg",
+      "source_id": "ufkmctmeeexbx0j"
+    }
+  ]
+}

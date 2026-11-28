@@ -1,0 +1,108 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.966Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, gT, T, S, 6 BB G-Verz darin 4 GG, SS 1-288, B I-Verz",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Aurora (Gräffer, Seidl) 1856",
+    "norm": "~",
+    "biblio": 106441,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-01-14T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1611,
+  "parallel_title": "",
+  "place_statement": "Wien (Lienhart) Leipzig (Liebeskind)",
+  "places": [
+    "d7kbujq7399g22j",
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Aurora (Gräffer, Seidl) 1856",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 25; L/R 96; Goed VIII. 111, 264",
+  "responsibility_statement": "Johann Gabriel Seidl",
+  "subtitle_statement": "",
+  "title_statement": "AURORA. / Taschenbuch für das Jahr 1856. / Herausgegeben / von / Johann Gabriel Seidl. / Zwei und dreißigster Jahrgang. / Wien. / Bei Ignaz Lienhart. / Leipzig, bei G. A. Liebeskind",
+  "updated": "2026-06-11 10:18:55.531Z",
+  "variant_title": "",
+  "year": 1856,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1824-1827, Hg Fr. Gräffer und 1828-1858, Hg J.G.Seidel (1832 nicht ersch.).\n§§ Graphiken fehlen; K gibt 6 Stahlstiche an",
+      "condition": "1b",
+      "created": "2026-06-11 10:17:37.563Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "106441",
+      "location": "105B10",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.563Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "f8qsujyn8se8wus"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.139Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.139Z",
+      "agent": "o5dngso79tmajfb",
+      "source_id": "br7wnup0o9eqtnb"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.096Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.096Z",
+      "agent": "2gh9s9bmjxl8x1h",
+      "source_id": "e90s3lw9segv2ev"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.941Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.941Z",
+      "agent": "uto0tazb8xl0ih3",
+      "source_id": "q072m2gftwvd00q"
+    }
+  ]
+}

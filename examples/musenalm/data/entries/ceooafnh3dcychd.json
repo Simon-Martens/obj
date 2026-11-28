@@ -1,0 +1,96 @@
+{
+  "annotation": "falsche Paginierung: SS 1-224, danach SS 215-230 (ebenso im I-Verz)",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.196Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, verso G, T, B Vrwrt d Hrsg, 16 BB Kal, SS 1-224, 215-234 darin 6 GG 2 MusBB, SS 235-237 I-Verz, S C",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch, Niederrheinisches für Liebhaber des Schönen und Guten 1802",
+    "norm": "~",
+    "biblio": 101193,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-02-25T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3075,
+  "parallel_title": "",
+  "place_statement": "Düsseldorf (Schreiner)",
+  "places": [
+    "b2xy9eljcrkiwuh"
+  ],
+  "preferred_title": "Taschenbuch, Niederrheinisches für Liebhaber des Schönen und Guten 1802",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 139; L/R 81; Goed VIII. 51, 15",
+  "responsibility_statement": "Fr. Mohn",
+  "subtitle_statement": "",
+  "title_statement": "Niederrheinisches / Taschenbuch / für / Liebhaber des Schönen und Guten. / 1802. / Herausgegeben / von / Fr Mohn / Düsseldorf / bey J. H. L. Schreiner",
+  "updated": "2026-06-11 10:18:55.380Z",
+  "variant_title": "",
+  "year": 1802,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1799-1803, 1805.\nKartonierter Einband.(Buchrücken leicht beschädigt.)\n1802: (K: M.Bl 19, 237 (247) SS, Tku 1, Ku 6 und Mu 2.) Mit Tku 1, Bl 19, Ku 6, Mu 2 und 237 SS.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.683Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "101193",
+      "location": "105D06",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.683Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "fy85wvht1q81ukc"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.148Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.148Z",
+      "agent": "3wjy72aekvzvykh",
+      "source_id": "iytw3oy5bkhepnc"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.181Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.181Z",
+      "agent": "gmsxseq0l1x8zfa",
+      "source_id": "l5epalu5j295ikr"
+    }
+  ]
+}

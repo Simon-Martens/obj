@@ -1,0 +1,96 @@
+{
+  "annotation": "2 Jgg 1792-1793 Stuttgart (Akad. Buchdruckerei); Hrsg: G. F. Stäudlin. Fortsetzung von: Musenalmanach, Schwäbischer. Hrsg: G. F. Stäudlin. 1782-1787 Alm-283 - Alm-288",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.764Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, T, 2 BB Vrwt d Hrsg, 2 BB I-Verz, 7 BB Kal, SS 1-200 darin 2 MusBB",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach (Stäudlin) 1792",
+    "norm": "~",
+    "biblio": 106753,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2002-01-30T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 282,
+  "parallel_title": "",
+  "place_statement": "Stuttgart (Herausgeber)",
+  "places": [
+    "fe70yed2z4cnne1"
+  ],
+  "preferred_title": "Musenalmanach (Stäudlin) 1792",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 30, 81; L/R 31; Goed IV/1. 955, 22",
+  "responsibility_statement": "Gotthold Friedrich Stäudlin",
+  "subtitle_statement": "",
+  "title_statement": "Musenalmanach / fürs / Jahr 1792. / Herausgegeben / von / Gotthold Friedrich Stäudlin. / Stuttgart, / auf Kosten des Herausgebers. / Gedruckt in der Akademischen Buchdruckerei",
+  "updated": "2026-06-11 10:18:55.998Z",
+  "variant_title": "",
+  "year": 1792,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Fortsetzung von »Musenalmanach, Schwäbischer« 1782-1787",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.478Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "106753",
+      "location": "003Tresor1",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.478Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "dgh76z3y82mvyuc"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.154Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.154Z",
+      "agent": "2f965te58psi6tx",
+      "source_id": "9vg2qbwi5g8j5rv"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.576Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.576Z",
+      "agent": "2f965te58psi6tx",
+      "source_id": "fome75vpsstvcqo"
+    }
+  ]
+}

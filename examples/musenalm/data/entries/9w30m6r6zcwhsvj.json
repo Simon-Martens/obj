@@ -1,0 +1,85 @@
+{
+  "annotation": "$ Anm. »mit Musik« am Gedicht oder im I-Verz vermutl. Hinweis auf Musikbeigabe",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.791Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, 8 BB Kal darin 5 GG, S I nT, SS III-IV Vrwrt d Hrsg, SS V-X G-Verz, SS XI-XIII I-Verz, S C, SS 1-224 darin 2 GG 6 MusBB, 2 BB mit 3 MusBB",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Almanach und Taschenbuch für häusliche und gesellschaftliche Freuden 1801",
+    "norm": "~",
+    "biblio": 100139,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2003-08-15T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 490,
+  "parallel_title": "",
+  "place_statement": "Frankfurt (Guilhauman)",
+  "places": [
+    "inpa0koig1pzpcp"
+  ],
+  "preferred_title": "Almanach und Taschenbuch für häusliche und gesellschaftliche Freuden 1801",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 117; L/R 105; Goed VIII. 48, 6",
+  "responsibility_statement": "Ludwig Lang",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / für / Haeusliche und Gesellschaftliche / FREUDEN / auf das Jahr / 1801 / von / LANG / mit Kupfern von Chodowiecky und andern / FRANKFURT am MAYN / bei / Phillipp Heinrich Guilhauman",
+  "updated": "2026-06-11 10:18:54.805Z",
+  "variant_title": "",
+  "year": 1801,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1796-1802.\nKartonierter Einband mit Grafik.\n1801: Mit Port 1, Ku 7, Mu 8 und Kalender+Bl 13+224 SS. \n",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.493Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100139",
+      "location": "105E08",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.493Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "bztqqj5f92mgya5"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.938Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.938Z",
+      "agent": "fao1gdwq2he58u0",
+      "source_id": "zatkpor74tk9cxg"
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.826Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "verso G, T, S I nT, SS III-IV I- Verz, V-XVI G- Verz darin 5 GG, SS 1-376, MusB",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Rheinblüten 1825",
+    "norm": "~",
+    "biblio": 100472,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2008-03-18T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 756,
+  "parallel_title": "",
+  "place_statement": "Karlsruhe (Braun)",
+  "places": [
+    "ouysrvcrf9nrnri"
+  ],
+  "preferred_title": "Rheinblüten 1825",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 98; L/R 95; Goed VIII. 99, 211",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "Rheinblüthen. / Vierter Jahrgang. / Taschenbuch / auf das Jahr 1825. / Mit 6 Kupfern und 1 Musikbeilage. / CARLSRUHE. / Verlag von Gottlieb Braun",
+  "updated": "2026-06-11 10:18:55.952Z",
+  "variant_title": "",
+  "year": 1825,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1819/1822/1824-1825.\nKartonierter Einband mit Goldschnitt.\n1825: (K: 375 SS, Stahlst 6 und Mu 1.) Mit Ku 5, XVI, 376 SS und Mu 1.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.516Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100472",
+      "location": "105F05",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.516Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "ysojw14e64fz8yx"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.768Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.768Z",
+      "agent": "mo7kunctv2y3z7j",
+      "source_id": "7xc005wt4u6np9v"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.569Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.569Z",
+      "agent": "7gdav6vfi7cd56a",
+      "source_id": "qfskh87q2mbffj0"
+    }
+  ]
+}

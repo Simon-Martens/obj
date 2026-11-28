@@ -1,0 +1,107 @@
+{
+  "annotation": "Die vier Graphiken mit den separat paginerten Textbezügen vor den Beiträgen SS 1-152",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.719Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, 4 GG dazu 4 BB, 2 SS I-Verz, S 1 zT, SS 3-86, S 87 zT, SS 89-152,15 SS VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch (Wieland, Goethe) 1804",
+    "norm": "~",
+    "biblio": 100684,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2007-06-21T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 6,
+  "parallel_title": "",
+  "place_statement": "Tübingen (Cotta)",
+  "places": [
+    "5jnnomzb8g6ysm6"
+  ],
+  "preferred_title": "Taschenbuch (Wieland, Goethe) 1804",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 106; L/R 53",
+  "responsibility_statement": "Wieland und Goethe",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / auf das Jahr 1804. / Herausgegeben / von / Wieland und Goethe. / Tübingen, / in der Cotta'schen Buchhandlung",
+  "updated": "2026-06-11 10:18:55.447Z",
+  "variant_title": "",
+  "year": 1804,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Die vier Graphiken mit den separat paginerten Textbezügen vor den Beiträgen SS 3-152\nAuswahl Fr. Kaminski 10.2023zurück",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.450Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100684",
+      "location": "105E05",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.450Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "vkcexhr3pqit7o2"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.192Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.192Z",
+      "agent": "1rzr5ghkrk52eb2",
+      "source_id": "a3euexo001qers7"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.192Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.192Z",
+      "agent": "dn0yjm1srfyi7cs",
+      "source_id": "u7s6ama4y55pzl0"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.680Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.680Z",
+      "agent": "iw1wamvrel0t4g4",
+      "source_id": "vywsh5cnpwg5edm"
+    }
+  ]
+}

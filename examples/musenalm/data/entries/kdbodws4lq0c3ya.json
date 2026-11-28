@@ -1,0 +1,116 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.756Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, T, W, B I-Verz, 5 GG dazu 6 BB, S 1 nT, SS 3-228",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Aglaja (Wien) 1816",
+    "norm": "~ +++ 200932, mit leicht verändertem Titel ( »Zweyter« Jahrgang)",
+    "biblio": 100116,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2001-04-25T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 223,
+  "parallel_title": "",
+  "place_statement": "Wien",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Aglaja (Wien) 1816",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 6; L/R 91; Goed IX. 33, 23; Goed VIII. 84,163",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "AGLAJA. / Ein Taschenbuch / für das Jahr 1816 / Zweiter / Jahrgang. / WIEN / gedruckt und im Verlag / bey Joh. Bapt. Wallishausser",
+  "updated": "2026-10-16 09:31:07.666Z",
+  "variant_title": "",
+  "year": 1816,
+  "editor": "gpj6tpa1lmk3vpy",
+  "items": [
+    {
+      "annotation": ", mit leicht verändertem Titel  »Zweyter« Jahrgang",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.473Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "200932",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-10-16 09:31:07.672Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "dbcaxbxo01c8b4u"
+    },
+    {
+      "annotation": "1815-1832.\nSchöner kartonierter Einband mit vergoldeten Muster, Goldschnitt und Schuber.\n1816:(K: 6 Ku und 228 SS) Mit 228 SS.\nLose Blätter am Anfang (Deckblatt und Inhaltsangabe) \n \n§1§ GG fehlen, §2§ 6 Gedichte zu den GG fehlen",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.472Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100116",
+      "location": "105B07",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-10-16 09:31:07.670Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "mf4un00b6v3jaht"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.535Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-10-16 09:31:07.673Z",
+      "agent": "v2707y6y5mu8c55",
+      "source_id": "hf6wou5n7e9bgnp"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.439Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-10-16 09:31:07.674Z",
+      "agent": "1ernx4twed64bul",
+      "source_id": "i3ndwcz5gkc3ppr"
+    }
+  ]
+}

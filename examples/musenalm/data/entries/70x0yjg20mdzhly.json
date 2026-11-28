@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.243Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Vorwärts ! Volkstaschenbuch 1846",
+    "norm": "",
+    "biblio": 106710,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2010-03-15T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3492,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Friese)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Vorwärts ! Volkstaschenbuch 1846",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 173; nicht bei L/R",
+  "responsibility_statement": "Robert Blum",
+  "subtitle_statement": "",
+  "title_statement": "Vorwärts ! / Volks-Taschenbuch / für das Jahr 1846. / Unter Mitwirkung mehrerer freisinnigen Schriftsteller / Deutschlands / herausgegeben von / Robert Blum / Vierter Jahrgang: / Partei! Partei; Wer sollte sie nicht nehmen, / Die noch die Mutter aller Siege war! [....] / Georg Herwegh. / Leipzig 1846, / Verlag von Robert Friese",
+  "updated": "2026-06-11 10:18:54.518Z",
+  "variant_title": "",
+  "year": 1846,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1844-1847",
+      "condition": "4b",
+      "created": "2026-06-11 10:17:37.701Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "106710",
+      "location": "105M01",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.701Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "1qejhu35w8d1p9s"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.240Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.240Z",
+      "agent": "29bzu7e1ijooqgq",
+      "source_id": "0q70jikpbuhi8j6"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.877Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.877Z",
+      "agent": "evdvttatpeb3kfh",
+      "source_id": "pxrfduolrv3oav5"
+    }
+  ]
+}

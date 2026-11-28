@@ -1,0 +1,96 @@
+{
+  "annotation": "Erster Jg mit Lichtenbergs Erläuterungen zu Werken von Hogarth (noch ohne graph. Beigaben)",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.747Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "gT, 16 GG, 28 BB Kal darin 12 GG, ar: SS 1-76, ar1: S 1 T, SS 3-115, SS 116-117 I-Verz, S 118 VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenkalender, Göttinger 1784",
+    "norm": "~",
+    "biblio": 100566,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2000-11-28T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 149,
+  "parallel_title": "",
+  "place_statement": "Göttingen (J. C. Dieterich)",
+  "places": [
+    "auiohpkcp2mbx23"
+  ],
+  "preferred_title": "Taschenkalender, Göttinger 1784",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 154; L/R 15",
+  "responsibility_statement": "Lichtenberg",
+  "subtitle_statement": "",
+  "title_statement": "Goettinger Taschen / CALENDER / vom Jahr / 1784 / bey Joh. Chr. Dietrich",
+  "updated": "2026-06-11 10:18:55.231Z",
+  "variant_title": "",
+  "year": 1784,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1776-1813.\nKartonierter Einband und Goldschnitt.\n1784: (K: M. gest. Titel, Modeku 16 und Monatsku 12.) Mit  gest Titel, Modeku 16, Monatsku 12,  Bl 28, 76 SS und 118 SS.\n\\par Forts. u.d.Tit.:Taschenkalender, Göttingischer oder Taschenbuch Göttingisches.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.466Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100566",
+      "location": "105E02",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.466Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "q31zi36pb0tub6t"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.202Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.202Z",
+      "agent": "b349lt9abynr81b",
+      "source_id": "lv6ry84ocwgn0s7"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.056Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.056Z",
+      "agent": "ypd7mg7vgkg1ypo",
+      "source_id": "vsfeuhldj5rl420"
+    }
+  ]
+}

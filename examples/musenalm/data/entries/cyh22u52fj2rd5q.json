@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.025Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Kalender, Historischer (Westenrieder) 1813",
+    "norm": "",
+    "biblio": 404839,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2010-01-25T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2004,
+  "parallel_title": "",
+  "place_statement": "München (Lindauer)",
+  "places": [
+    "yx82iqb6vfm5jql"
+  ],
+  "preferred_title": "Kalender, Historischer (Westenrieder) 1813",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 174; L/R 20",
+  "responsibility_statement": "L. Westenrieder",
+  "subtitle_statement": "",
+  "title_statement": "Historischer / CALENDER / von / L. Westenrieder / Jahrgang XIX. / München bey Jos. Lindauer 1813",
+  "updated": "2026-06-11 10:18:55.866Z",
+  "variant_title": "",
+  "year": 1813,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.582Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "404839",
+      "location": "105L01",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.582Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "puabq7wwgbfjs3l"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.100Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.100Z",
+      "agent": "za3rrugqnv9cute",
+      "source_id": "1sdbzy5r7r6ji1s"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.000Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.000Z",
+      "agent": "nx4goeqb48r7zw8",
+      "source_id": "tzdhvtkm01gppb3"
+    }
+  ]
+}

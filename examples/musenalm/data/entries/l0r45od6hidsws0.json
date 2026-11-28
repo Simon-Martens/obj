@@ -1,0 +1,107 @@
+{
+  "annotation": "im Schuber",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.216Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, gT, S I T, S II, SS III-VIII W, 4 BB darin 4 GG, SS 1-334, SS 335-336 I-Verz",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Thalia (Vogl, Ziegelhauser) 1866",
+    "norm": "~",
+    "biblio": 110582,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-03-05T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3233,
+  "parallel_title": "",
+  "place_statement": "Wien (Dirnböck) (Draudt)",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Thalia (Vogl, Ziegelhauser) 1866",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 159; nicht bei L/R",
+  "responsibility_statement": "Ziegelhauser jun.",
+  "subtitle_statement": "",
+  "title_statement": "THALIA. / Taschenbuch / für / 1866. / Redigirt / von / Friedrich Steinebach. / Dreiundünfzigster Jahrgang. / Mit sechs Stahlstichen. / Herausgegeben von dem Sohne des Gründers / Carl Ziegelhauser. / Wien. / Jacob Dirnböck's (Georg Draut's) Commissions-Verlag",
+  "updated": "2026-06-11 10:18:55.150Z",
+  "variant_title": "",
+  "year": 1866,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.689Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "110582",
+      "location": "105A05",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.689Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "z3oro18w4jllbsu"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.741Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.741Z",
+      "agent": "idlig2tliyyubpm",
+      "source_id": "larel2mst229q7q"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.732Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.732Z",
+      "agent": "ogvv0aphvy1zxcd",
+      "source_id": "puttx4m9srlm1pk"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.741Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.741Z",
+      "agent": "idlig2tliyyubpm",
+      "source_id": "y63y7hdfbcvxwkn"
+    }
+  ]
+}

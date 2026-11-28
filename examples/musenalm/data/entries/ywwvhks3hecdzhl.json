@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.194Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, T, S 1 nT, SS 3-179 darin 3 GG, S 179 C, S I-Verz",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch, Mahlerisches für Freunde interessanter Gegenden 1813",
+    "norm": "~",
+    "biblio": 100705,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-02-25T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3057,
+  "parallel_title": "",
+  "place_statement": "Wien (Doll)",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Taschenbuch, Mahlerisches für Freunde interessanter Gegenden 1813",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "nicht bei K; L/R 148",
+  "responsibility_statement": "Dr. Fr. Sartori",
+  "subtitle_statement": "",
+  "title_statement": "Mahlerisches / Taschenbuch / für / Freunde interessanter Gegenden, / Natur- und Kunst-Merkwürdigkeiten / der Österreichischen Monarchie. / Zweyter Jahrgang. / Wien, 1813. / Im Verlage bey Anton Doll",
+  "updated": "2026-06-11 10:18:55.396Z",
+  "variant_title": "",
+  "year": 1813,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Sammelband /Nr 100705-100706 zus. mit Jg. 1817",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.683Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100705",
+      "location": "105A04",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.683Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "xtl60y0st14yh1l"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.178Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.178Z",
+      "agent": "swlf1imgk3sevcl",
+      "source_id": "h3lpi8kucgkvrml"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.735Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.735Z",
+      "agent": "tm0le2wfgxvk1ai",
+      "source_id": "hd9i25ifqxgevwg"
+    }
+  ]
+}

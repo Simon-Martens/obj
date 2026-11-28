@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.799Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, S I-Verz, SS 1-308 darin 2 GG",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Märchenalmanach (Hauff) 1827",
+    "norm": "~",
+    "biblio": 105991,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2005-12-12T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 550,
+  "parallel_title": "",
+  "place_statement": "Stuttgart (Gebr. Franck)",
+  "places": [
+    "fe70yed2z4cnne1"
+  ],
+  "preferred_title": "Märchenalmanach (Hauff) 1827",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 76; L/R 166; Goed IX. 196, 4",
+  "responsibility_statement": "Wilhelm Hauff",
+  "subtitle_statement": "",
+  "title_statement": "MAEHRCHENALMANACH / für / Söhne und Töchter / gebildeter Stände / auf das Jahr / 1827 / herausgegeben / von / WILHELM HAUFF / mit Kupfern / STUTTGART / bei Gebrüder Franckh. / 1827",
+  "updated": "2026-06-11 10:18:55.927Z",
+  "variant_title": "",
+  "year": 1827,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1826-1828\nMit Bl 2, Ku 3 und 308 SS.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.499Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "105991",
+      "location": "105F05",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.499Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "6txtch9w4egxl5q"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.886Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.886Z",
+      "agent": "x3c2jreffd6rcqa",
+      "source_id": "kfglb9pwksktx6v"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.699Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.699Z",
+      "agent": "ntl4yryhhmz1v3s",
+      "source_id": "x2sunjxud0wfs7o"
+    }
+  ]
+}

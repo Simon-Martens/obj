@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.395Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch, Ostfriesisches zur Belehrung und Unterhaltung 1832",
+    "norm": "",
+    "biblio": 410743,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2020-05-28T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 4732,
+  "parallel_title": "",
+  "place_statement": "Norden ( J. F. Schmidt)",
+  "places": [
+    "gmz7x1bidfoik0z"
+  ],
+  "preferred_title": "Taschenbuch, Ostfriesisches zur Belehrung und Unterhaltung 1832",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 141; nicht bei L/R; Goed VIII. 80, 155",
+  "responsibility_statement": "J. Ch. Gittermann",
+  "subtitle_statement": "",
+  "title_statement": "Ostfriesisches / Taschenbuch / zur / Belehrung und Unterhaltung / auf das Jahr / 1832. / Herausgegeben / von / J. Ch. H. Gittermann, / Prediger in Emden. / Norden, / bei Johann Friedrich Schmidt",
+  "updated": "2026-06-11 10:18:55.371Z",
+  "variant_title": "",
+  "year": 1832,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.802Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "410743",
+      "location": "105G09",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.802Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "wkfvx4i6s6scjy9"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.413Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.413Z",
+      "agent": "csr350ne0svibrz",
+      "source_id": "i1438i7dto1vvaz"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.069Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.069Z",
+      "agent": "329f7zhnhejch5u",
+      "source_id": "qsmelx1spotelq2"
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.992Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "verso G, T, 3 BB I-Verz, SS 1- 247 darin 4 GG",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Grotesken, Satyren und Naivitäten (Falk) 1807",
+    "norm": "~",
+    "biblio": 404246,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-01-20T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1827,
+  "parallel_title": "",
+  "place_statement": "Tübingen (Cotta)",
+  "places": [
+    "5jnnomzb8g6ysm6"
+  ],
+  "preferred_title": "Grotesken, Satyren und Naivitäten (Falk) 1807",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 53; L/R 207; Goed VIII. 48, 7b; ADB VI, 549",
+  "responsibility_statement": "Johannes Daniel Falk",
+  "subtitle_statement": "",
+  "title_statement": "GROTESKEN, / SATYREN UND NAIVITÄTEN / AUF DAS JAHR 1807. / Mit fünf Umrissen, nach Parmegiano, / Annibal, Carrach, und Raphael. / Herausgegeben / von / J. D. Falk. / Zweiter Jahrgang. / Tübingen / in der J. G. Cotta'schen Buchhandlung.",
+  "updated": "2026-06-11 10:18:55.647Z",
+  "variant_title": "",
+  "year": 1807,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.573Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "404246",
+      "location": "105F03",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.573Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "onsd9e2ayr8vfhh"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.674Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.674Z",
+      "agent": "iw1wamvrel0t4g4",
+      "source_id": "agjdflnd9aldovk"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.975Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.975Z",
+      "agent": "bjik5dzyzk4cu0g",
+      "source_id": "eo8ehz3g5wn9yvf"
+    }
+  ]
+}

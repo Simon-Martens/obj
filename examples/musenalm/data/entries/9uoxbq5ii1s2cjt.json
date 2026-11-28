@@ -1,0 +1,116 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.773Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, UG, verso G, gT, 11 BB G-Verz darin 10 GG, B VrlgM, SS 1-428, 2 BB I-Verz",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Frauentaschenbuch 1820",
+    "norm": "~ +++ 409242 (Schuber)",
+    "biblio": 100155,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2002-07-18T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 350,
+  "parallel_title": "",
+  "place_statement": "Nürnberg (J. L. Schrag)",
+  "places": [
+    "hbh4vxva6bxz8au"
+  ],
+  "preferred_title": "Frauentaschenbuch 1820",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 47; L/R 75; Goed VIII. 86, 165",
+  "responsibility_statement": "de la Motte Fouqué",
+  "subtitle_statement": "",
+  "title_statement": "Frauentaschenbuch / für das Jahr / 1820 / von / de la Motte Fouqué. / Nürnberg, / bei / Joh. Leonh. Schrag",
+  "updated": "2026-06-11 10:18:54.640Z",
+  "variant_title": "",
+  "year": 1820,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1815-1831.\nKartonierter Einband mit schöner Grafik und Goldschnitt.\n1820:(K:BL 13, 428 SS, Bl 2 und Ku 12) Mit Bl 12, Ku 12, 428 SS und Bl 2.\n1815/21 Hg : Frz. Horn, Fr. Kind, L.Uhland.\n1822/25 Hg : Fr. Rückert.\n1826/31 Hg : Gg. Döring.    \n§1§ Schuber fehlt",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.483Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100155",
+      "location": "105F10",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.483Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "f0k7ozqlati23kx"
+    },
+    {
+      "annotation": "Schuber",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.483Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "409242",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.483Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "wdbhbdwmabnrz1d"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.070Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.070Z",
+      "agent": "spbxl251etd1dvt",
+      "source_id": "9my0a7jexqq7vpo"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.620Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.620Z",
+      "agent": "vwa4f73bcjeod59",
+      "source_id": "qhj8hp2opp0cs25"
+    }
+  ]
+}

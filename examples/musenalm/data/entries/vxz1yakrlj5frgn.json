@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.783Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, T, 2 BB Vrwrt d Hrsg, 3 BB I-Verz, zT, SS 1-120",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach, Wiener 1795",
+    "norm": "~",
+    "biblio": 100384,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2003-01-31T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 425,
+  "parallel_title": "",
+  "place_statement": "Wien (J. Camesina & Comp.)",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Musenalmanach, Wiener 1795",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 89; L/R 30; Goed IV/1. 952, 11",
+  "responsibility_statement": "Gottlieb Leon",
+  "subtitle_statement": "",
+  "title_statement": "WIENER / MUSEN- / ALMANACH / für das Jahr / 1795 / Herausgegeben / von Gottlieb Leon. / WIEN / bey Jos. Camesina / & Comp.",
+  "updated": "2026-06-11 10:18:55.968Z",
+  "variant_title": "",
+  "year": 1795,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1777-1808-?.\nLedereinband mit vergoldetem Muster und Goldschnitt.\n1795:Mit Bl 6 und 120 SS.\n1777-1785 Wienerische Musenalmanach.\n1786-1797 Wiener Musenalmanach.\n1798-1801 Neuer Wiener Musenalmanach.\n1802-1803 Wiener Musenalmanch.\n1804-1808 Musenalmanach.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.489Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100384",
+      "location": "105B02",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.489Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "eu3a7351n0ad9dw"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.065Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.065Z",
+      "agent": "qq2td6qujv5dc3y",
+      "source_id": "o2d2o96a8etfpm7"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.657Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.657Z",
+      "agent": "r0cj8qhqzdwnywn",
+      "source_id": "yimgwftd8509xlm"
+    }
+  ]
+}

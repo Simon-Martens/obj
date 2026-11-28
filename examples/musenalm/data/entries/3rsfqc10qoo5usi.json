@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.132Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, S I T, SS IIII-XXI, SS 23-225",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch vom k.k. privil. Theater in der Leopoldstadt 1826",
+    "norm": "~",
+    "biblio": 405641,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-02-15T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2708,
+  "parallel_title": "",
+  "place_statement": "Wien (Stöckhölzer v. Hirschfeld)",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Taschenbuch vom k.k. privil. Theater in der Leopoldstadt 1826",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 148; L/R 119; Goed VIII. 81, 161",
+  "responsibility_statement": "Carl Meisl",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / des / kaiserl. königl. privil. / Leopoldstädter Theaters, / für das Jahr / 1826. / Herausgegeben / zum Besten der hinterlassenen Familie des Schauspielers / Ziegelhauser, / von / Carl Meisl. / Dreyzehnter Jahrgang. / Wien, 1826. / Gedruckt bey Felix Stöckholzer v. Hirschfeld",
+  "updated": "2026-06-11 10:18:55.039Z",
+  "variant_title": "",
+  "year": 1826,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.647Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "405641",
+      "location": "105A04",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.647Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "ishm3y922qf5rjq"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.159Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.159Z",
+      "agent": "qvadmgxfvt4g8yt",
+      "source_id": "3eaj5lz8l0scgrq"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.126Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.126Z",
+      "agent": "7hwx2whrgf8fkrg",
+      "source_id": "r84bsz57vmahtgh"
+    }
+  ]
+}

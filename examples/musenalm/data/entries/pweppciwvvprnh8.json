@@ -1,0 +1,73 @@
+{
+  "annotation": "<div>Nachtitel lautet: Taschenbuch für 1824. Herausgegeben&nbsp; von Georg Döring&nbsp;<br>unter dem I-Verz: Sämmtliche, in diesem Jahrgange enthaltene Aufsätze, sind vom Herausgeber</div>",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.421Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, verso G, gT, S 1 T, SS 3-103 darin 6 GG, S I-Verz",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch (Offenbach: Doering) 1824",
+    "norm": "",
+    "biblio": 411406,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2023-12-06T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 4858,
+  "parallel_title": "",
+  "place_statement": "Offenbach",
+  "places": [],
+  "preferred_title": "Taschenbuch (Offenbach: Döring) 1824",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 107; K 158; nicht bei L/R; Goed. VIII. 42, 1; Goed VIII. 101, 223",
+  "responsibility_statement": "Georg Doering",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / für / 1824. / im Verlag / von C. L. Brede / in Offenbach",
+  "updated": "2026-06-17 10:15:16.414Z",
+  "variant_title": "",
+  "year": 1824,
+  "editor": "gpj6tpa1lmk3vpy",
+  "items": [],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.205Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-17 10:15:16.417Z",
+      "agent": "7d3jxs1yyjk5gwl",
+      "source_id": "u7lfjd49fa8cyge"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.205Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-17 10:15:16.416Z",
+      "agent": "g7ovzuyzi8c0g2c",
+      "source_id": "wj21wqfyugqbnpi"
+    }
+  ]
+}

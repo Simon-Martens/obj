@@ -1,0 +1,85 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.339Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, SS I-II Vrwrt d Hrsg, SS III-IV I-Verz, SS 1-332 darin 5 GG",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Jugendalmanach (Schrag) 1820",
+    "norm": "~",
+    "biblio": 409262,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2016-03-23T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 4300,
+  "parallel_title": "",
+  "place_statement": "Nürnberg (Schrag)",
+  "places": [
+    "hbh4vxva6bxz8au"
+  ],
+  "preferred_title": "Jugendalmanach (Schrag) 1820",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 67; nicht bei L/R",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "Jugendalmanach. / Mit 7 Kupfertafeln. / Nürnberg, / bei Johann Leonhard Schrag",
+  "updated": "2026-06-11 10:18:55.737Z",
+  "variant_title": "",
+  "year": 1820,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.761Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "409262",
+      "location": "105D05",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.761Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "lgif4tbqdzf76fh"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.148Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.148Z",
+      "agent": "86iq2bt8qq3xx61",
+      "source_id": "c89290cbp7pxx46"
+    }
+  ]
+}

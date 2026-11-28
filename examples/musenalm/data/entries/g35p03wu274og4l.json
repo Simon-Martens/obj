@@ -1,0 +1,97 @@
+{
+  "annotation": "$ vermutl. fehlen Musikbeigaben",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.080Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "T, 2 BB W, 6 BB Vrwrt d Hrsg, SS 1-120, 2 BB I-Verz C",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach, Hessischer 1784",
+    "norm": "~",
+    "biblio": 404981,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-01-29T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2310,
+  "parallel_title": "",
+  "place_statement": "Marburg und Leipzig (Buchhandlung der Gelehrten)",
+  "places": [
+    "d7kbujq7399g22j",
+    "xmm598zbmohl3y6"
+  ],
+  "preferred_title": "Musenalmanach, Hessischer 1784",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 28, K 85; L/R 31; Goed VIII. 368, 20",
+  "responsibility_statement": "H. A. Fr. v. Eschstruth",
+  "subtitle_statement": "",
+  "title_statement": "Hessische / Poetische Blumenlese / mit Musik. / Zweiter Jargang. / Mit einer Vorrede über die Bildung des Dichters / und über die Rechtschreibung / herausgegeben / von / H. A. Fr. v. Eschstruth. Marpurg und Leipzig. / In Commission in der Buchhandl. der Gelerten. / 1784",
+  "updated": "2026-06-11 10:18:55.983Z",
+  "variant_title": "",
+  "year": 1784,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "$§ vermutl. fehlen Musikbeigaben",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.601Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "404981",
+      "location": "105E03",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.601Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "hedcnrays96fz0x"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.613Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.613Z",
+      "agent": "tdghytbjppjo44b",
+      "source_id": "734yk14srktlzi6"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.043Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.043Z",
+      "agent": "wyoix05eehnfe9p",
+      "source_id": "zkfrl23tvf0pgw9"
+    }
+  ]
+}

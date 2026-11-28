@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.226Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, 5 GG, 13 SS Kal darin 6 GG, 7 SS Tabb, S 1 T, SS 2-120",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Veilchen, Das 1820",
+    "norm": "",
+    "biblio": 405858,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-03-08T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3331,
+  "parallel_title": "",
+  "place_statement": "Wien (Riedl)",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Veilchen, Das 1820",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 164; L/R 94; Goed VIII. 98, 201",
+  "responsibility_statement": "Joh. Carl Unger",
+  "subtitle_statement": "",
+  "title_statement": "Das Veilchen / EIN TASCHENBUCH / guten Menschen / geweiht / von / Joh. Carl Unger. / Dritter Jahrgang / 1820. / WIEN / bey Jos Riedl bürgl. Buchbinder im Schottenhof",
+  "updated": "2026-06-18 08:45:58.362Z",
+  "variant_title": "",
+  "year": 1820,
+  "editor": "gpj6tpa1lmk3vpy",
+  "items": [
+    {
+      "annotation": "mit Inhalten aufgenommen; vorläufiger Standort",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.693Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "405858",
+      "location": "105B05",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-18 08:45:58.363Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "q4l73usi48xzsnz"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.138Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-18 08:45:58.364Z",
+      "agent": "o5dngso79tmajfb",
+      "source_id": "dvkjdi86x8hr116"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.204Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-18 08:45:58.366Z",
+      "agent": "14s4e7sp59idp02",
+      "source_id": "s8ds7rwrq0p083l"
+    }
+  ]
+}

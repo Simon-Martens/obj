@@ -1,0 +1,96 @@
+{
+  "annotation": "Jgg 1845; 1846 [nur bei K 127]; 1845: Leipzig (Teubner); Hrsg.: Otto von Corvin-Wiersbitzki",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.158Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "Ug, verso G, gT, S I T, SS III-IV Vrwrt d Hrsg, SS V- VIII I-Verz, SS 1-310 darin 5 GG,",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch für Jäger und Naturfreunde 1845",
+    "norm": "~",
+    "biblio": 404290,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-02-18T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2851,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Teubner)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Taschenbuch für Jäger und Naturfreunde 1845",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 127; L/R 140",
+  "responsibility_statement": "Otto von Corvin-Wiersbitzki",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / für / Jäger und Naturfreunde. / Herausgegeben / von / Otto von Corvin-Wiersbitzki. / Mit einem Stahlstich und vier colorirten Kupferstichen. / Leipzig, / Druck und Verlag von B. G. Teubner. / 1845",
+  "updated": "2026-06-11 10:18:54.734Z",
+  "variant_title": "",
+  "year": 1845,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.669Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "404290",
+      "location": "105P05",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.669Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "xqkzskcwxc7g9ll"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.153Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.153Z",
+      "agent": "cmylaolo9dbcgmr",
+      "source_id": "8kd0nkdyctt9np5"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.163Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.163Z",
+      "agent": "2mpqn36c4imse0n",
+      "source_id": "oc4ekebp7c62ez5"
+    }
+  ]
+}

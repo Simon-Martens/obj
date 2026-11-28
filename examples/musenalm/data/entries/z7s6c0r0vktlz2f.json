@@ -1,0 +1,107 @@
+{
+  "annotation": "einziger Jahrgang",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.784Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, T, nT, SS I-IV I-Verz, SS 1-176, S C",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach (Wien: Streckfuß, Treitschke) 1805",
+    "norm": "~",
+    "biblio": 100387,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2003-02-07T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 430,
+  "parallel_title": "",
+  "place_statement": "Wien (J. V. Degen)",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Musenalmanach (Wien: Streckfuß, Treitschke) 1805",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 80, 81; L/R 39; Goed IV/1. 959, 58; Goed VI, 520 nn; Goed VII. 792, 182-4",
+  "responsibility_statement": "Streckfuss und Treitschke",
+  "subtitle_statement": "",
+  "title_statement": "MUSENALMANACH / FÜR DAS JAHR / MDCCCV. / Herausgegeben / von Streckfuss und Treitschke. / WIEN. / BEY J. V. DEGEN, / Buchdrucker und Buchhändler",
+  "updated": "2026-06-11 10:18:55.996Z",
+  "variant_title": "",
+  "year": 1805,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.489Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100387",
+      "location": "105B02",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.489Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "q15lj4e47y157d9"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.071Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.071Z",
+      "agent": "zqhyg6m21azg1co",
+      "source_id": "hbk475jnskrgl5f"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.659Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.659Z",
+      "agent": "ctofceimdkjw1f4",
+      "source_id": "m2kwsev5dc9gad5"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.659Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.659Z",
+      "agent": "zxn7he3vfca86w3",
+      "source_id": "p4l4w4sd151cbp0"
+    }
+  ]
+}

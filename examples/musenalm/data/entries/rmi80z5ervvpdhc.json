@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.772Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, W, B G-Verz, 6 GG, nT, SS 1-274, SS 275-276 I-Verz",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Vesta 1832",
+    "norm": "~",
+    "biblio": 100951,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2002-07-09T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 343,
+  "parallel_title": "",
+  "place_statement": "Wien (F. Ludwig)",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Vesta 1832",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 166; L/R 99; Goed VIII. 127, 343",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "VESTA / Taschenbuch für das Jahr 1832. / II. Jahrgang. / Druck und Verlag von Franz Ludwig / in / WIEN",
+  "updated": "2026-06-11 10:18:54.496Z",
+  "variant_title": "",
+  "year": 1832,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1831-1836.\nKartonierter Einband mit Goldschnitt.\n1832: (K: Bl 5, 276 SS, 8 SS. M. gest Tit. u. Stahlst 7. ) Mit Port 1, Tku 1, Ku 6, Bl 3 und 276 SS.\n\\par",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.483Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100951",
+      "location": "105A08",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.483Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "dcvcxvjtjzj4om2"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.615Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.615Z",
+      "agent": "3n3zxa07vk2vm3e",
+      "source_id": "mpw3nrnjbklqami"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.824Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.824Z",
+      "agent": "iv736zv501v5sxx",
+      "source_id": "yotlo8ut5iybg5t"
+    }
+  ]
+}

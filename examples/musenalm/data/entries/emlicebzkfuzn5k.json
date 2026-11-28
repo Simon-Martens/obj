@@ -1,0 +1,85 @@
+{
+  "annotation": "einziger Jahrgang",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.966Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Bad-Almanach 1836",
+    "norm": "",
+    "biblio": 108809,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2010-01-14T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1615,
+  "parallel_title": "",
+  "place_statement": "Stuttgart (Liesching)",
+  "places": [
+    "fe70yed2z4cnne1"
+  ],
+  "preferred_title": "Bad-Almanach 1836",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 26; nicht bei L/R",
+  "responsibility_statement": "August Lewald",
+  "subtitle_statement": "",
+  "title_statement": "Bad-Almanach / 1836. / herausgegeben / von / August Lewald. / Mit sieben Stahlstichen. / Wenn steigend sich der Wasserstrahl entfaltet, / Allspielende, wie froh erkenn' ich Dich ! / Göthe. / Stuttgart. / Verlag von S.G. Liesching.",
+  "updated": "2026-06-11 10:18:55.532Z",
+  "variant_title": "",
+  "year": 1836,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Mit Stahlst. 7, Bl VI und 514 SS.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.563Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "108809",
+      "location": "107L01",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.563Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "chatf6swfumycvn"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.098Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.098Z",
+      "agent": "91gk2gxphbmab8g",
+      "source_id": "hwsevrj8e21v4w8"
+    }
+  ]
+}

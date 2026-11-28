@@ -1,0 +1,96 @@
+{
+  "annotation": "einziger Jahrgang (mit Graphiken von J. P. Lyser) Als Autor der Prosabeiträge und Gedichte ist der Herausgeber Herloßsohn anzunehmen",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.069Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, SS 1-289 darin 7 GG",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Mephistopheles 1833",
+    "norm": "~",
+    "biblio": 404389,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-01-28T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2248,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Brüggemann)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Mephistopheles 1833",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "nicht bei K; L/R 212; Goed X. 450, 218",
+  "responsibility_statement": "C. Herloßsohn",
+  "subtitle_statement": "",
+  "title_statement": "Mephistopheles. / Ein politisch-satyrisches / Taschenbuch / auf das Jahr / 1833. / Herausgegeben von C. Herloßsohn. / Mit Kupfern von J. P. Lyser. / Leipzig, / Brüggemann's Verlags-Expedition",
+  "updated": "2026-06-11 10:18:55.929Z",
+  "variant_title": "",
+  "year": 1833,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.597Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "404389",
+      "location": "105F04",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.597Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "zj5yoeuvc07smoh"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.018Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.018Z",
+      "agent": "16uxlf73ehnhqr1",
+      "source_id": "3931q16vhrz102q"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.612Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.612Z",
+      "agent": "5915933g44sa0it",
+      "source_id": "qbae8nq3qi5va27"
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "annotation": "lediglich UG recto vorhanden",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.985Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, SS 1-278 darin 5 GG, B I-Verz",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Fortuna 1830",
+    "norm": "~",
+    "biblio": 404016,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-01-19T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1775,
+  "parallel_title": "",
+  "place_statement": "Wien (Tendler)",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Fortuna 1830",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 46; L/R 96; Goed VIII. 113, 265",
+  "responsibility_statement": "Franz Xaver Told",
+  "subtitle_statement": "",
+  "title_statement": "FORTUNA / Ein Taschenbuch / für das Jahr 1830. / Herausgegeben / von / FRANZ XAV. TOLD. / Siebenter Jahrgang / mit Sechs Kupferstichen / WIEN. / Bei Fr. Tendler",
+  "updated": "2026-06-11 10:18:54.632Z",
+  "variant_title": "",
+  "year": 1830,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Jgg 1824-1831, 1832-1840",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.569Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "404016",
+      "location": "105A06",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.569Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "jp5kerj3ye9zg47"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.161Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.161Z",
+      "agent": "21vzp0r4uzcromq",
+      "source_id": "l3c995zy5lttes9"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.970Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.970Z",
+      "agent": "tglq0d4pyb420do",
+      "source_id": "lhr6vnfk9dhmq86"
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "annotation": "bibliophiles Ex zusammengebunden mit Jg 1775 (vielleicht aus Goethes Bibliothek)",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.728Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "gT, recto G, nT, SS 1-192 darin 5 MusBB, 7 SS I-Verz u C",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach (Göttinger) 1776",
+    "norm": "~+++ Kal Reprint Hildesheim, New York (Olms) 1979",
+    "biblio": 110579,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2000-08-30T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 77,
+  "parallel_title": "",
+  "place_statement": "Göttingen (J. C. Dieterich)",
+  "places": [
+    "auiohpkcp2mbx23"
+  ],
+  "preferred_title": "Musenalmanach (Göttinger) 1776",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 84; L/R 24; Goed IV/1. 946, 3",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "MusenAlmanach / in Sardonica / Vestalis / ex Mus. Walmod. / A MDCCLXXVI / Göttingen, bey J. C. Dieterich",
+  "updated": "2026-06-11 10:18:56.015Z",
+  "variant_title": "",
+  "year": 1776,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "bibliophiles Ex. zusammengebunden mit Jg 1775 (vielleicht aus Goethes Bibliothek)",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.455Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "110579",
+      "location": "003Tresor1",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.455Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "62ay4dw4ce4v7sn"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.195Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.195Z",
+      "agent": "1miqgfh3e5edmw6",
+      "source_id": "b6ag6vj5cls2w66"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.063Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.063Z",
+      "agent": "ypd7mg7vgkg1ypo",
+      "source_id": "jj0je5yzjheyx4s"
+    }
+  ]
+}

@@ -1,0 +1,85 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.268Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, verso G, T, G, 7 BB Tabb darin 6 GG, G, 2 BB I-Verz darin G, G, ar: SS 1-8 darin 3 GG, G, ar1: SS 1-192",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch für Freunde und Freundinnen des Schönen und Nützlichen (Leipzig) 1804",
+    "norm": "~",
+    "biblio": 406754,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2011-07-28T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3702,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Hinrichs)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Taschenbuch für Freunde und Freundinnen des Schönen und Nützlichen (Leipzig) 1804",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 130; nicht bei L/R",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "TASCHENBUCH / AUF DAS / SCHALTJAHR 1804. / FÜR / FREUNDE UND FREUNDINNEN / DES SCHÖNEN UND NÜTZLICHEN, / BESONDERS / FÜR EDLE GATTINNEN UND MÜTTER / UND SOLCHE / DIE ES WERDEN WOLLEN. / MIT 15 Kupfertafeln. / LEIPZIG, / BEY J. C. HINRICHS, 1804",
+  "updated": "2026-06-11 10:18:54.725Z",
+  "variant_title": "",
+  "year": 1804,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "KVK-GVK mit Standorten für Jgg 1800, 1801, 1804-1807",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.713Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "406754",
+      "location": "105F06",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.713Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "r1doqrkkprosfdn"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.024Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.024Z",
+      "agent": "qzgmcc7lsiw9r6w",
+      "source_id": "sciee4b9dr7nsic"
+    }
+  ]
+}

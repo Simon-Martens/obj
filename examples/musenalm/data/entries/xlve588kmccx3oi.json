@@ -1,0 +1,96 @@
+{
+  "annotation": "Ratschky: Beitrag INr 30860-30863, Obj 33-36 sowie Vorbericht INr 30830, Obj 3 mit Ankündigung des Rücktritts als Herausgeber. Nachrede INr 30911 mit Ankündigung Joseph Richters als neuem Herausgeber",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.781Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, S 1 T, SS 3-6 Vrwrt d Hrsg, SS 7-32 Tab, S 33 zT, SS 35-58, SS 59-72, MusB, S 73 zT, SS 75-162, S 162 Nwrt d Hrsg, 3 BB I-Verz",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach, Wiener 1779",
+    "norm": "~",
+    "biblio": 100379,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2003-01-21T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 409,
+  "parallel_title": "",
+  "place_statement": "Wien (Joseph Edler von Kurzbök)",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Musenalmanach, Wiener 1779",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 89; L/R 30; Goed IV/1. 952, 11",
+  "responsibility_statement": "J. F. Ratschky",
+  "subtitle_statement": "",
+  "title_statement": "Wienerischer / Musenalmanach / auf / das Jahr / 1779. / Wien, / bey Joseph Edlen von Kurzbök",
+  "updated": "2026-06-11 10:18:55.972Z",
+  "variant_title": "",
+  "year": 1779,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1777-1808-?.\nLedereinband mit vergoldetem Muster und Goldschnitt.\n1779:Mit Tku 1, Mu 1 und 168 SS.\n1777-1785 Wienerische Musenalmanach.\n1786-1797 Wiener Musenalmanach.\n1798-1801 Neuer Wiener Musenalmanach.\n1802-1803 Wiener Musenalmanch.\n1804-1808 Musenalmanach.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.488Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100379",
+      "location": "105B02",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.488Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "vvmnk0hn2gqkasc"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.648Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.648Z",
+      "agent": "y0pp926xdweonfb",
+      "source_id": "bqud40jdq3u1c1u"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.073Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.073Z",
+      "agent": "i3236xlcm7najy0",
+      "source_id": "t51vtwtp0vxcsoz"
+    }
+  ]
+}

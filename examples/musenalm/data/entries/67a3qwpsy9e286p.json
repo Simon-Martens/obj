@@ -1,0 +1,116 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.755Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, T, 16 BB Kal, SS 3-188 darin 5 MusBB, 4 SS I-Verz",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach (Hamburger) 1795",
+    "norm": "~ +++ 105911",
+    "biblio": 200003,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2001-08-08T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 213,
+  "parallel_title": "",
+  "place_statement": "Hamburg (C. E. Bohn)",
+  "places": [
+    "n1t0pzrvxoessrs"
+  ],
+  "preferred_title": "Musenalmanach (Hamburger) 1795",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 85; L/R 26; Goed IV/1. 950, 4",
+  "responsibility_statement": "Johann Heinrich Voß",
+  "subtitle_statement": "",
+  "title_statement": "Musen-Almanach / fürs Jahr 1795. / Herausgegeben / von / Johann Heinrich Voß. / Hamburg / bei Carl Ernst Bohn",
+  "updated": "2026-06-11 10:18:56.002Z",
+  "variant_title": "",
+  "year": 1795,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.471Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "200003",
+      "location": "105E03",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.471Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "4rs24vhuhxlidcw"
+    },
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.471Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "105911",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.471Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "p8stsd1d173j175"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.528Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.528Z",
+      "agent": "e9fuwd867vi6q65",
+      "source_id": "3q3oty1p0cm2od4"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.564Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.564Z",
+      "agent": "joj1rtyh5pzrab4",
+      "source_id": "q2kc2p0em2qekc8"
+    }
+  ]
+}

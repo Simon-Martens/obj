@@ -1,0 +1,85 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.294Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Almanach der Ritterorden 1818",
+    "norm": "",
+    "biblio": 407555,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2012-11-20T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3897,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Göschen)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Almanach der Ritterorden 1818",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 55; nicht bei L/R",
+  "responsibility_statement": "Friedrich Gottschalk",
+  "subtitle_statement": "",
+  "title_statement": "ALMANACH / DER / RITTER-ORDEN / VON / FRIEDRICH GOTTSCHALCK, / Herzogl. Anhalt-Bernburg-Assistenzrathe. / ZWEITE ABTHEILUNG. / Die Ritter-Orden ausser den deutschen. / LEIPZIG, / bei Georg Joachim Goeschen. / MDCCCXVIII",
+  "updated": "2026-06-11 10:18:55.107Z",
+  "variant_title": "",
+  "year": 1818,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.725Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "407555",
+      "location": "105K02",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.725Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "du3jg1wcc6u1l39"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.914Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.914Z",
+      "agent": "r83dqus7bs9zi38",
+      "source_id": "deo8oivrt17qsib"
+    }
+  ]
+}

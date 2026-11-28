@@ -1,0 +1,116 @@
+{
+  "annotation": "§ B mit SS VII, VIII fehlt",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.804Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, gT, S I I-Verz, SS III-XVI darin 6 GG, SS 1-342, 5 BB VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch, Rheinisches 1835",
+    "norm": "~ +++ 411091(SS VI-VIII G, G)",
+    "biblio": 101209,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2006-06-13T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 590,
+  "parallel_title": "",
+  "place_statement": "Frankfurt (J. D. Sauerländer)",
+  "places": [
+    "inpa0koig1pzpcp"
+  ],
+  "preferred_title": "Taschenbuch, Rheinisches 1835",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 144; L/R 86; Goed VIII. 70, 127",
+  "responsibility_statement": "Dr. Adrian",
+  "subtitle_statement": "",
+  "title_statement": "RHEINISCHES / TASCHENBUCH / auf das Jahr / 1835. / Herausgegeben von / Dr. ADRIAN. / Frankfurt a/ M., / bei Johann David Sauerländer",
+  "updated": "2026-06-11 10:18:55.357Z",
+  "variant_title": "",
+  "year": 1835,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1810-1858. (1849 & 1854 nicht erschienen.)\nKartonierter Einband mit Goldschnitt und Schuber.(Buchrücken fehlt, Vorder und Hinterbuchdeckel lose .)\n1835: (K: Port 1, Stahlst. 7.) Mit Port 1, Ku 5, XVI, 342 SS und Bl 5\nRheinisches TB Hg .:1824/44 = Dr. Adrian.\nRheinisches TB Hg .:1845/58 = C. Dräxler-Manfred.\n\\par Auch Zeitgleich als Großherzoglich Hessischer Hofkalender verlegt. \n\\par \\plain\\f3\\fs16\\cf0 K 85, LR 26.\n\\par 997 bea\n§ B mit SS VII u. VIII fehlt; Graphiken unvollständig",
+      "condition": "4b",
+      "created": "2026-06-11 10:17:37.502Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "101209",
+      "location": "105J09",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.502Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "4n7b3m5cdsd7dqf"
+    },
+    {
+      "annotation": "SS VI-VIII G, G",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.502Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "411091",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.502Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "cg46esxzh8gysp1"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.066Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.066Z",
+      "agent": "vo2zh5esv5g3ixu",
+      "source_id": "7h89usd2cjgihi3"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.711Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.711Z",
+      "agent": "meerjmdgjan7zwy",
+      "source_id": "vzekape8rhcsbe3"
+    }
+  ]
+}

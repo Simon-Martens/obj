@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.924Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, vT, VrlgM, G, T, I-Verz, I-Verz, G-Verz, S1–368, darin 4GG",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Almanach dramatischer Spiele zur geselligen Unterhaltung auf dem Lande 1831",
+    "norm": "~",
+    "biblio": 405191,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-01-05T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1299,
+  "parallel_title": "",
+  "place_statement": "Hamburg (Hoffmann und Campe)",
+  "places": [
+    "n1t0pzrvxoessrs"
+  ],
+  "preferred_title": "Almanach dramatischer Spiele zur geselligen Unterhaltung auf dem Lande 1831",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 18; L/R 121; Goed VIII. 128",
+  "responsibility_statement": "Carl Lebrun",
+  "subtitle_statement": "",
+  "title_statement": "ALMANACH / Dramatischer Spiele / zur geselligen Unterhaltung / auf dem Lande. / Begründet / von / AUG. VON KOTZEBUE, / Neun und zwanzigster Jahrgang. / herausgegeben / von / CARL LEBRÜN / Fünfte Fortsetzung. / Hamburg, / bei Hoffmann und Campe. / 1831",
+  "updated": "2026-06-11 10:18:55.005Z",
+  "variant_title": "",
+  "year": 1831,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Umschlaggraphiken: Lithos von J. P. Lyser / Burmeister",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.547Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "405191",
+      "location": "105C05",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.547Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "mepl0gta3q7ut50"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.877Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.877Z",
+      "agent": "dlpgk2os95jpmjk",
+      "source_id": "flk5l0c4a3f2qje"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.042Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.042Z",
+      "agent": "oyn6mwwsetv5gjt",
+      "source_id": "ksfnij77imt0nl5"
+    }
+  ]
+}

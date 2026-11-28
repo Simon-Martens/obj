@@ -1,0 +1,107 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.783Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, S 1 T, S 3 Vrwrt d Hrsg, S 5 zT, SS 7-172, 7 SS I-Verz, S C",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach, Wiener 1792",
+    "norm": "~",
+    "biblio": 100381,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2003-01-28T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 422,
+  "parallel_title": "",
+  "place_statement": "Wien (Rudolph Gräffer & Co.)",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Musenalmanach, Wiener 1792",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 89; L/R 30; Goed IV/1. 952, 11",
+  "responsibility_statement": "J. F. Ratschky und A. Blumauer",
+  "subtitle_statement": "",
+  "title_statement": "Wiener / Musenalmanach / auf das Jahr / 1792. / Herausgegeben / von / J. F. Ratschky / und / A. Blumauer. / Wien, / bey Rudolph Gräffer und Compagnie",
+  "updated": "2026-06-11 10:18:55.969Z",
+  "variant_title": "",
+  "year": 1792,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1777-1808-?.\nLedereinband mit vergoldetem Muster und Goldschnitt.\n1792:Mit 172 SS und Bl 4.\n1777-1785 Wienerische Musenalmanach.\n1786-1797 Wiener Musenalmanach.\n1798-1801 Neuer Wiener Musenalmanach.\n1802-1803 Wiener Musenalmanch.\n1804-1808 Musenalmanach.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.488Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100381",
+      "location": "105B02",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.488Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "jkwdx4by0kyalck"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.145Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.145Z",
+      "agent": "zlcwe6vx7o2khnk",
+      "source_id": "oq01jg4onto8gue"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.656Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.656Z",
+      "agent": "y0pp926xdweonfb",
+      "source_id": "s3esdpm4r8cj7ke"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.655Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.655Z",
+      "agent": "p56m9esfl91y36d",
+      "source_id": "x3sccw1kjpaki4y"
+    }
+  ]
+}

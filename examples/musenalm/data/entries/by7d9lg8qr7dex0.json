@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.276Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Album der Wohlthätigkeit 1841",
+    "norm": "",
+    "biblio": 406710,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2012-02-02T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3763,
+  "parallel_title": "",
+  "place_statement": "Wien (Strauß’ sel. Wittwe)",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Album der Wohlthätigkeit 1841",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "nicht bei K; nicht L/R",
+  "responsibility_statement": "Joseph Wache",
+  "subtitle_statement": "",
+  "title_statement": "ALBUM / der / Wohlthätigkeit / durch Beiträge / der / vorzüglichsten Dichter und Künstler. / Wien, 1841",
+  "updated": "2026-06-11 10:18:54.845Z",
+  "variant_title": "",
+  "year": 1841,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.717Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "406710",
+      "location": "105A01",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.717Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "9sdjve9reqvlk6u"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.444Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.444Z",
+      "agent": "oi0cby1mdcgj2q7",
+      "source_id": "8y10nanshx0gt64"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.160Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.160Z",
+      "agent": "oi0cby1mdcgj2q7",
+      "source_id": "u6ewvdecdy0z8jp"
+    }
+  ]
+}

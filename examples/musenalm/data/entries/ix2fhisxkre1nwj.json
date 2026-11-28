@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.792Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, T, 8 BB Kal darin 6 GG, SS I-XXX, SS XXXI-XXXV G-Verz, S XXXVI nT, SS XIL-XL VWrt d Hrsg; S XLI-XLII I-Verz, SS 1-391, S C",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Aglaia (Frankfurt) 1802",
+    "norm": "~",
+    "biblio": 100544,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2005-03-24T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 504,
+  "parallel_title": "",
+  "place_statement": "Frankfurt",
+  "places": [
+    "inpa0koig1pzpcp"
+  ],
+  "preferred_title": "Aglaia (Frankfurt) 1802",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 5, 150; L/R 71; Goed VIII. 55, 20; Goed VIII. 75,131",
+  "responsibility_statement": "N. P. Stampeel",
+  "subtitle_statement": "",
+  "title_statement": "AGLAIA. / Jahrbuch / für / Frauenzimmer / auf / 1802. / Herausgegeben / von / N. P. Stampeel. / Mit 7 Kupfern von W. Jury. / Frankfurt a. M. / bei August Hermann",
+  "updated": "2026-06-11 10:18:55.494Z",
+  "variant_title": "",
+  "year": 1802,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1801-1803.\nKartonierter Einband mit Goldschnitt.\n1802: (K:Bl 9,  XLII,  Ku 7, 391 SS) Mit Ku 7, Bl 9, XLII und 391 SS. ",
+      "condition": "4b",
+      "created": "2026-06-11 10:17:37.494Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100544",
+      "location": "105D07",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.494Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "7xn1bq6d3chf80b"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.437Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.437Z",
+      "agent": "3z83et291u8n9cb",
+      "source_id": "8kn275k662vz9u1"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.688Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.688Z",
+      "agent": "s96imdco8knk8xx",
+      "source_id": "9pvtz7qes4ll8oe"
+    }
+  ]
+}

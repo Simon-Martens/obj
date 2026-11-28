@@ -1,0 +1,97 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.066Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Libussa 1858",
+    "norm": "",
+    "biblio": 404040,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2010-01-28T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2230,
+  "parallel_title": "",
+  "place_statement": "Prag (Calve); Leipzig (Mayer)",
+  "places": [
+    "d7kbujq7399g22j",
+    "io20468di3l63af"
+  ],
+  "preferred_title": "Libussa 1858",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 75; nicht bei L/R",
+  "responsibility_statement": "Paul Aloys Klar",
+  "subtitle_statement": "",
+  "title_statement": "Libussa. / Jahrbuch für 1858. / Herausgegeben / von / Paul Aloys Klar, / [...] / Siebzehnter Jahrgang. / Mit zwei gestochenen Portraits, fünf gestochenen Kunstblättern und drei / Lithographien. / Prag. / F. Ehrlich's / Buchhandlung / in Prag. / C. H. Mayer's / [Buchhandlung] / in Leipzig",
+  "updated": "2026-06-11 10:18:55.917Z",
+  "variant_title": "",
+  "year": 1858,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.596Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "404040",
+      "location": "105R05",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.596Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "ka874jt67bezs8l"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.105Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.105Z",
+      "agent": "w7fv2ee9xso2h80",
+      "source_id": "pgcr1quuaw18vbm"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.637Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.637Z",
+      "agent": "ysfde24avhult3h",
+      "source_id": "qtclkoe4k5gaeni"
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.263Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, T, 12 BB mit 12 GG, ar SS 1-72, ar1: SS 1-270, SS 270-272 G-Verz, BI-Verz, B VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Almanach, Gemeinnütziger (Berlin) 1795",
+    "norm": "~§$ Kalendarium fehlt vermutlich",
+    "biblio": 410864,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2011-03-29T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3652,
+  "parallel_title": "",
+  "place_statement": "Berlin (Felisch)",
+  "places": [
+    "0tnbaim8zcehbp7"
+  ],
+  "preferred_title": "Almanach, Gemeinnütziger (Berlin) 1795",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 11; L/R 183",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "Gemeinnütziger / Almanach / für / das Jahr / 1795. / Berlin bey Ernst Felisch",
+  "updated": "2026-06-11 10:18:54.828Z",
+  "variant_title": "",
+  "year": 1795,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "KVK, SBB: Jgg 1794-1796, a. u. d. T. Gemeinnütziger Almanach für Bauleute, Kaufleute, Bankiers und Geschäftsmänner",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.710Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "410864",
+      "location": "105O01",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.710Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "sw6blb4jtwtdbwf"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.273Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.273Z",
+      "agent": "kmojoi6xgoadif1",
+      "source_id": "btbzt7lsjevzuu9"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.840Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.840Z",
+      "agent": "3p5feso82l0p40c",
+      "source_id": "j4ejgvf8d0oc732"
+    }
+  ]
+}

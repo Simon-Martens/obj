@@ -1,0 +1,96 @@
+{
+  "annotation": "einziger Jahrgang /) Bezeichnung der Beiträge aus dem I-Verz",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.256Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, S I T, SS III-VIII I-Verz; SS 1-362",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Dichter-Garten 1807",
+    "norm": "~",
+    "biblio": 406133,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-08-30T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3595,
+  "parallel_title": "",
+  "place_statement": "Würzburg (Stahel)",
+  "places": [
+    "7q54mvk5779ovsc"
+  ],
+  "preferred_title": "Dichter-Garten 1807",
+  "pseudonym": true,
+  "publication_statement": "",
+  "refs": "K 42; L/R 38; Goed VI. 52, 3, 2; Goed VIII. 65, 105",
+  "responsibility_statement": "Rostorf",
+  "subtitle_statement": "",
+  "title_statement": "Dichter-Garten. / Erster Gang. / Violen. / Herausgegeben / von / Rostorf. / Würzburg, / bei Joseph Stahel, 1807",
+  "updated": "2026-06-11 10:18:55.608Z",
+  "variant_title": "",
+  "year": 1807,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.707Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "406133",
+      "location": "105E09",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.707Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "ee9ula74bigte8h"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.266Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.266Z",
+      "agent": "nt4h9rywajl3p54",
+      "source_id": "1h4hmlvf7wij0nb"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.158Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.158Z",
+      "agent": "jghad53yr3vjrxg",
+      "source_id": "ga3qa6uj9hyy93y"
+    }
+  ]
+}

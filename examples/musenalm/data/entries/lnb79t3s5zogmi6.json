@@ -1,0 +1,96 @@
+{
+  "annotation": "Musikbeigaben mit Incipits der vertonten Gedichte, deren Autoren im Anmerkungsfeld",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.827Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, sep. 8 BB mit 3 MusBB, T, verso G, gT, W, nT, S B I-Verz MusBB-Verz, SS 1-372 darin 2 GG, sep. 3 MusBB",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Orpheus 1841",
+    "norm": "~",
+    "biblio": 106697,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2008-04-02T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 758,
+  "parallel_title": "",
+  "place_statement": "Wien (Riedl)",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Orpheus 1841",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 92; nicht bei L/R",
+  "responsibility_statement": "August Schmidt",
+  "subtitle_statement": "",
+  "title_statement": "ORPHEUS / musikalisches / Taschenbuch / für das Jahr / 1841. / Herausgegeben / von / AUGUST SCHMIDT / Zweiter Jahrgang / Eigenthum der Verleger. / Eingetragen in das / Vereins-Archiv. / WIEN / bey Franz Riedl' s Witwe & Sohn",
+  "updated": "2026-06-11 10:18:55.327Z",
+  "variant_title": "",
+  "year": 1841,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.516Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "106697",
+      "location": "105A02",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.516Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "dd4ucbd9xg58dwr"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.769Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.769Z",
+      "agent": "17xjqe49v1xcoot",
+      "source_id": "dni6qq0qhd669yj"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.142Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.142Z",
+      "agent": "o5dngso79tmajfb",
+      "source_id": "dvah5rf7u6a1hed"
+    }
+  ]
+}

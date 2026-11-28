@@ -1,0 +1,96 @@
+{
+  "annotation": "einziger Jahrgang",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.881Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, S 1 T, SS 3-309, SS 311-312 I-Verz",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach, Erlanger 1838",
+    "norm": "~",
+    "biblio": 111318,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2009-07-30T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1104,
+  "parallel_title": "",
+  "place_statement": "Erlangen (Enke)",
+  "places": [
+    "wj30yx71okckkk5"
+  ],
+  "preferred_title": "Musenalmanach, Erlanger 1838",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 83; L/R 45; Goed VIII.166, 133",
+  "responsibility_statement": "Friedrich Rückert",
+  "subtitle_statement": "",
+  "title_statement": "Erlanger / Musenalmanach / für / das Jahr 1838. / Herausgegeben / von / Friedrich Rückert. / Erlangen. / Bei Ferdinand Enke",
+  "updated": "2026-06-11 10:18:55.985Z",
+  "variant_title": "",
+  "year": 1838,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.536Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "111318",
+      "location": "105D10",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.536Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "3tkrcb2f2xou3no"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.784Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.784Z",
+      "agent": "1d71ukk7gjqxw88",
+      "source_id": "s5pwkoitdh1zp8m"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.823Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.823Z",
+      "agent": "m5fhxx0l8loyyhu",
+      "source_id": "vwxzbcbrqo81yj2"
+    }
+  ]
+}

@@ -1,0 +1,107 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.771Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G,S I T, SSIII- VIII, nT, SS 1-322",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach, Deutscher (Chamisso, Schwab, Gaudy) 1838",
+    "norm": "~",
+    "biblio": 100398,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2002-06-12T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 337,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Weidmann)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Musenalmanach, Deutscher (Chamisso, Schwab, Gaudy) 1838",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 82; L/R 45; Goed VIII. 123, 328 b",
+  "responsibility_statement": "A. v. Chamisso und G. Schwab",
+  "subtitle_statement": "",
+  "title_statement": "Deutscher / Musenalmanach / für / das Jahr 1838. / Herausgegeben / von A. v. Chamisso und G. Schwab. / Neunter Jahrgang. / Mit Uhland's Bildniß. / Leipzig, / Weidmann'sche Buchhandlung",
+  "updated": "2026-06-11 10:18:55.990Z",
+  "variant_title": "",
+  "year": 1838,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1833-1839.\nKartonierter Einband mit Goldschnitt.\n1838:(K:VIII, Bl 1, 322 SS und Port 1) Mit Port 1, VIII, Bl 1 und 322 SS.\nS.a. Musenalmanach (Wendt) 1830-1832.",
+      "condition": "4b",
+      "created": "2026-06-11 10:17:37.482Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100398",
+      "location": "105D09",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.482Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "f8r6jo3zkkm3uwl"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.183Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.183Z",
+      "agent": "jc7s1i1svozt3z2",
+      "source_id": "1rcqlpqajz9fedq"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.610Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.610Z",
+      "agent": "3emdj29jey7pglq",
+      "source_id": "48a1umv5qj2e8ow"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.611Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.611Z",
+      "agent": "iz27nbfvrc0qfs3",
+      "source_id": "9rv6m48o30i8k7r"
+    }
+  ]
+}

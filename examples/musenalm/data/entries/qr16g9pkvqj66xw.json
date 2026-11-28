@@ -1,0 +1,116 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.772Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, 6 GG, 2 BB G-Verz, nT, SS 1-364, S 365 I-Verz",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Vesta 1834",
+    "norm": "~+++409314 (var. Umschlagprägung)",
+    "biblio": 100954,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2002-07-09T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 341,
+  "parallel_title": "",
+  "place_statement": "Wien (F. Ludwig)",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Vesta 1834",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 166; L/R 99; Goed VIII. 127, 343",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "VESTA / Taschenbuch für das Jahr 1834. / Auf Kosten des Herausgebers. / IV. Jahrgang. / Gedruckt von Franz Ludwig / WIEN",
+  "updated": "2026-06-11 10:18:54.497Z",
+  "variant_title": "",
+  "year": 1834,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "var. Umschlagprägung",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.483Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "409314",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.483Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "grwet9yatrh6unc"
+    },
+    {
+      "annotation": "1831-1836.\nKartonierter Einband mit Goldschnitt.\n1834: (K: Bl 3, 365 SS. M. gest Tit. u. Stahlst 7. ) Mit  Port 1, Tku 1, Ku 6, Bl 2 und 365 SS.\n\\par",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.482Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100954",
+      "location": "105A08",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.482Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "h41zjwk748gypea"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.825Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.825Z",
+      "agent": "iv736zv501v5sxx",
+      "source_id": "t3nero7dfbwwxb9"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.613Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.613Z",
+      "agent": "3n3zxa07vk2vm3e",
+      "source_id": "u3rw4wnnz79qb7c"
+    }
+  ]
+}

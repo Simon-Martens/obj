@@ -1,0 +1,117 @@
+{
+  "annotation": "$§ vermutl. fehlt Titelgraphik",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.055Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, §$ verso G, T, 6 GG, 15 BB Kal darin 12 GG, ar: SS 1-8 G-Verz, ar1: S 1 T, SS 3-205, 2 SS I-Verz, S VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Kalender, Königlich Großbritannischer Genealogischer 1792",
+    "norm": "~+++100175 (Titel)",
+    "biblio": 405016,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-01-26T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2170,
+  "parallel_title": "",
+  "place_statement": "Lauenburg (Berenberg); Frankfurt (Jaeger)",
+  "places": [
+    "inpa0koig1pzpcp",
+    "d25pys9h5895ilp"
+  ],
+  "preferred_title": "Kalender, Königlich Großbritannischer Genealogischer 1792",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 33; L/R 14",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "Königl / Grosbritannischer / Historischer / Genealogischer / CALENDER / für 1792. / mit Kupfern von Chodowiecki / in gemeinschaftlichem Verlag / von Berenberg im Lauenburg / und / der Jägerische Buchhandlung / in Frankfurt a/m.",
+  "updated": "2026-06-11 10:18:55.891Z",
+  "variant_title": "",
+  "year": 1792,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.592Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "405016",
+      "location": "105D02",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.592Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "990begvw0mybsn4"
+    },
+    {
+      "annotation": "Titel",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.592Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "100175",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.592Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "uxrdue61cekhqdm"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.533Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.533Z",
+      "agent": "kopasy0vt6efhhq",
+      "source_id": "2pm90krfjz3re06"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.071Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.071Z",
+      "agent": "pedc7hwrjrkbbit",
+      "source_id": "v4e0chvug5ivid6"
+    }
+  ]
+}

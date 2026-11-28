@@ -1,0 +1,96 @@
+{
+  "annotation": "weitere Jahrgänge nicht ermittelt; SS2–16, SS115–127 fehlen",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.258Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, SSI–VIII, darin vT, T, VrWrt, SS1–184, darin VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Almanach dramatischer Scherze zur Darstellung in Familienkreisen 1847",
+    "norm": "",
+    "biblio": 406182,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-09-21T00:00:00",
+    "bearbeitet_von": "jb"
+  },
+  "musenalm_id": 3610,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Köhler; Winter)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Almanach dramatischer Scherze zur Darstellung in Familienkreisen 1847",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "nicht bei K; nicht bei L/R",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "Almanach / dramatischer Scherze / zur Darstellung in Familienkreisen. / 1847. / Erster Jahrgang. / Leipzig, / Köhler’sche Verlagsbuchhandlung, / Adolph Winter",
+  "updated": "2026-06-11 10:18:55.135Z",
+  "variant_title": "",
+  "year": 1847,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "weitere Jahrgänge nicht ermittelt",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.708Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "406182",
+      "location": "105C07",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.708Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "sqnbb5l41za5fru"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.187Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.187Z",
+      "agent": "vat9hwzpij5f5uz",
+      "source_id": "1wfh06prq3qcgxh"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.078Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.078Z",
+      "agent": "fkz9jp4inegki77",
+      "source_id": "fz4nvckvos45hu1"
+    }
+  ]
+}

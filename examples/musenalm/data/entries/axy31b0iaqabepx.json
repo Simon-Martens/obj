@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.973Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Christoterpe 1839",
+    "norm": "",
+    "biblio": 404957,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2010-01-14T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1676,
+  "parallel_title": "",
+  "place_statement": "Tübingen (Osiander)",
+  "places": [
+    "5jnnomzb8g6ysm6"
+  ],
+  "preferred_title": "Christoterpe 1839",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 39; nicht bei L/R",
+  "responsibility_statement": "Albert Knapp in Verbindung mit Andern",
+  "subtitle_statement": "",
+  "title_statement": "Christotherpe. / Ein Taschenbuch / für / christliche Leser / auf das Jahr 1839. / Herausgegeben, / in Verbindung mit Andern, / von / Albert Knapp. / Mit Kupfern. / Tübingen, / C. F. Osiander",
+  "updated": "2026-06-11 10:18:55.574Z",
+  "variant_title": "",
+  "year": 1839,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1833-1853",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.565Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "404957",
+      "location": "105R04",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.565Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "ixt0gnfau8o23r3"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.119Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.119Z",
+      "agent": "t8ioujaesyqxzn9",
+      "source_id": "603rrguvizrug9r"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.952Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.952Z",
+      "agent": "uz72vpkdh9al15l",
+      "source_id": "fpip1fpam5flhyv"
+    }
+  ]
+}

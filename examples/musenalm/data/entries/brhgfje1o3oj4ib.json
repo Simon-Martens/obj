@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.785Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, verso G, S I T, SS III- XX Tab, SS XXI-XXVIII Vrwrt d Hrsg, S I-Verz, S C, SS 1- 367 darin 8 MusBB 3 GG, S, S VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Hortensia 1827",
+    "norm": "~",
+    "biblio": 200197,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2003-02-21T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 436,
+  "parallel_title": "",
+  "place_statement": "Berlin (Pauli'sche Buchhandlung)",
+  "places": [
+    "0tnbaim8zcehbp7"
+  ],
+  "preferred_title": "Hortensia 1827",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 64; nicht bei L/R; Goed VIII. 76, 137; Goed VIII. 119, 300",
+  "responsibility_statement": "Dr. August Kuhn",
+  "subtitle_statement": "",
+  "title_statement": "Hortensia. / Ein / Taschenbuch für Damen / auf das Jahr / 1827. / Herausgegeben / von / Dr. August Kuhn. / Mit dem Bildnisse des Herausgebers / und drei Scenekupfern, nach L. Wolf gestochen von F. W. / Meyer sen. und L. Meyer jun., und Compositionen von / Carl Blum, C. F. Ebers, Carl Klage, I. Moscheles, / A. Neithardt, G. A. Schneider und dem / Ritter Spontini. / Berlin: / Pauli'sche Buchhandlung",
+  "updated": "2026-06-11 10:18:55.671Z",
+  "variant_title": "",
+  "year": 1827,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.489Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "200197",
+      "location": "105F06",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.489Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "xv1vwmfba78mwhy"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.121Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.121Z",
+      "agent": "x8bkr2tuh816gl5",
+      "source_id": "c0t2ooa24tmaoaw"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.662Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.662Z",
+      "agent": "ijn3e3gugtz46hh",
+      "source_id": "j43647zf2x9wj7i"
+    }
+  ]
+}

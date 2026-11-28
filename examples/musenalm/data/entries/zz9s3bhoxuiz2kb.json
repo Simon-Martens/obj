@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.079Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, S I T, SS 3-XIV I-Verz, S C, SS 1–428 darin G, MusB",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach, Deutscher (Schad) 1853",
+    "norm": "~",
+    "biblio": 410862,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-01-29T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2300,
+  "parallel_title": "",
+  "place_statement": "Würzburg (Stahel)",
+  "places": [
+    "7q54mvk5779ovsc"
+  ],
+  "preferred_title": "Musenalmanach, Deutscher (Schad) 1853",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 83; L/R 47",
+  "responsibility_statement": "Christian Schad",
+  "subtitle_statement": "",
+  "title_statement": "Deutscher / Musenalmanach. / Herausgegeben / von / Christian Schad. / Mit den Bildnissen (in Stahl) von Robert Reinick und Fried- / rich Hebbel, und einer Musikbeilage von Ferdinand / Hiller. / Dritter Jahrgang. / Würzburg. / Stahel’sche Buchhandlung. / 1853",
+  "updated": "2026-06-11 10:18:55.987Z",
+  "variant_title": "",
+  "year": 1853,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.600Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "410862",
+      "location": "105D09",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.600Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "dndv3xn95mxkhz9"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.158Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.158Z",
+      "agent": "jghad53yr3vjrxg",
+      "source_id": "1dgoznfp4h862b8"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.038Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.038Z",
+      "agent": "ozbm86woe020u89",
+      "source_id": "z1eznj8w0lz1crt"
+    }
+  ]
+}

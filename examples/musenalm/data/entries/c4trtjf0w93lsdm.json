@@ -1,0 +1,97 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.055Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, T, 12 GG, ar1: SS 1-31 G-Verz, 15 BB Kal darin 12 GG, ar1: S 1 T, SS 3-270, S I-Verz, S VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Kalender, Königlich Großbritannischer Genealogischer 1793",
+    "norm": "~",
+    "biblio": 106619,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-01-26T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2171,
+  "parallel_title": "",
+  "place_statement": "Lauenburg (Berenberg); Frankfurt (Jaeger)",
+  "places": [
+    "inpa0koig1pzpcp",
+    "d25pys9h5895ilp"
+  ],
+  "preferred_title": "Kalender, Königlich Großbritannischer Genealogischer 1793",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 33; L/R 14",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "Königl / Grosbritanischer / Historischer / Genealogischer / CALENDER / für / 1793. / mit Kupfern v. Chodowiecki / in gemeinschaftlichem Verlag / von Berenberg in Lauenburg / und der / Jaegerischen Buchhandl. / in Frankfurt / a/M",
+  "updated": "2026-06-11 10:18:55.892Z",
+  "variant_title": "",
+  "year": 1793,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1770-1799",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.592Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "106619",
+      "location": "105D02",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.592Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "6ijxkimq1j725l8"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.071Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.071Z",
+      "agent": "pedc7hwrjrkbbit",
+      "source_id": "ijdif1ugsqezicn"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.533Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.533Z",
+      "agent": "kopasy0vt6efhhq",
+      "source_id": "xwd7a8960ln61n5"
+    }
+  ]
+}

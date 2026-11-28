@@ -1,0 +1,96 @@
+{
+  "annotation": "Titelauflagen: Taschenbuch für Freunde und Freundinnen des Schönen auf das Jahr 1813. Mit Beiträgen der vorzüglichsten deutschen Schriftsteller Mannheim bei Tobias Loeffler; sowie: Taschenbuch für das Jahr 1814. Mit Beiträgen der vorzüglichsten deutschen Schriftsteller. Mannheim bei Tobias Loeffler",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.760Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, S I T, S III W, S V W, SS VII-VIII Vrwrt d Hrsg, SS IX-XII I- Verz SS XIIIXX G-Verz dazu 5 GG, SS 1- 255",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch, Heidelberger 1811",
+    "norm": "~",
+    "biblio": 106545,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2001-05-30T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 252,
+  "parallel_title": "",
+  "place_statement": "Mannheim (Loeffler)",
+  "places": [
+    "siwp3jn1focgmbs"
+  ],
+  "preferred_title": "Taschenbuch, Heidelberger 1811",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 125; L/R 39, 83; Goed VIII. 68, 117",
+  "responsibility_statement": "Aloys Schreiber",
+  "subtitle_statement": "",
+  "title_statement": "Heidelberger / Taschenbuch / auf das Jahr 1811. / Herausgegeben / von / Aloys Schreiber. / Mannheim / bey Tobias Löffler",
+  "updated": "2026-06-11 10:18:54.784Z",
+  "variant_title": "",
+  "year": 1811,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Titelauflage: Taschenbuch für das Jahr 1814. Mit / Beiträgen der vorzüglichsten deutschen / Schriftsteller. Mannheim bei Tobias Loeffler;",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.475Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "106545",
+      "location": "105N02",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.475Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "jgub9a5zmzkb1q5"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.101Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.101Z",
+      "agent": "wx5owcq6aybe5f5",
+      "source_id": "8zchkcp7c424xqw"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.554Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.554Z",
+      "agent": "mo7kunctv2y3z7j",
+      "source_id": "trbu0y5puau25v7"
+    }
+  ]
+}

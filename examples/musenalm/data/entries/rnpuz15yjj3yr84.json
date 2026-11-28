@@ -1,0 +1,96 @@
+{
+  "annotation": "2 Jgg",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.317Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch, Marburger für Geschichte [...] der Steiermark 1854",
+    "norm": "",
+    "biblio": 408542,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2014-06-25T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 4113,
+  "parallel_title": "",
+  "place_statement": "Graz (Leykams Erben)",
+  "places": [
+    "qww1pxzqibaxvpt"
+  ],
+  "preferred_title": "Taschenbuch, Marburger für Geschichte [...] der Steiermark 1854",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "nicht bei K; nicht bei L/R",
+  "responsibility_statement": "Dr. Rudolf Gustav Puff",
+  "subtitle_statement": "",
+  "title_statement": "Marburger / Taschenbuch / für / Geschichte, / Landes- und Sagenkunde / der / Steiermark / und der / an dieselbe grenzenden Länder / von / Dr. Rudolf Gustav Puff. / Zweiter Jahrgang. / Graz, 1854. / Druck und Papier von A. Leykam's Erben",
+  "updated": "2026-06-11 10:18:55.393Z",
+  "variant_title": "",
+  "year": 1854,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "es erschien wohl noch ein dritter Jahrgang",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.747Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "408542",
+      "location": "105T10",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.747Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "g73aijoaoho0sla"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.095Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.095Z",
+      "agent": "wyeh9ra9496txz7",
+      "source_id": "7eoprdmav1llhel"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.459Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.459Z",
+      "agent": "z276kpo6m8d5nvd",
+      "source_id": "emphra84e3eobnm"
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "annotation": "5 Jgg 1841-1845. Berlin (G. Reimer). Hrsg: O. F. Gruppe",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.809Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, S I T, SS III-X I-Verz, nT, SS 1-348, S C",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach, Deutscher (Gruppe) 1851",
+    "norm": "~",
+    "biblio": 105936,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2006-09-11T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 625,
+  "parallel_title": "",
+  "place_statement": "Berlin (G. Reimer)",
+  "places": [
+    "0tnbaim8zcehbp7"
+  ],
+  "preferred_title": "Musenalmanach, Deutscher (Gruppe) 1851",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 83, L/R 47",
+  "responsibility_statement": "O. F. Gruppe",
+  "subtitle_statement": "",
+  "title_statement": "Deutscher / Musen-Almanach / für / das Jahr 1851. / Herausgegeben / von O. F. Gruppe. / Berlin. / Druck und Verlag von G. Reimer",
+  "updated": "2026-06-11 10:18:55.989Z",
+  "variant_title": "",
+  "year": 1851,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1851- 1855.\nLeineneinband mit schöner Goldprägung und Goldschnitt.\n1851",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.505Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "105936",
+      "location": "105D09",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.505Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "yd30m5dm39z15g3"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.883Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.883Z",
+      "agent": "c9rmd09c346j37q",
+      "source_id": "d614u3za9dxy43y"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.721Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.721Z",
+      "agent": "9kqncyvdpl96r3o",
+      "source_id": "f4l3hgwjvp2wy9q"
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "annotation": "Einziger Jahrgang",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.128Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, verso G, T, SS I-II Vrwrt d Hrsg, SS III-VI I-Verz, SS VII-X G-Verz, 4 GG, S 1 nT, SS 3-176, 11 BB VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch der Liebe und des Frohsinns 1811",
+    "norm": "~",
+    "biblio": 200261,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-02-12T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2677,
+  "parallel_title": "",
+  "place_statement": "Berlin (Braunes)",
+  "places": [
+    "0tnbaim8zcehbp7"
+  ],
+  "preferred_title": "Taschenbuch der Liebe und des Frohsinns 1811",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 134; nicht bei L/R; Goed VIII. 78, 141; Goed VI. 377, 1, 46",
+  "responsibility_statement": "Kall Müchler",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / der / Liebe und des Frohsinns / auf das Jahr 1811 / von / Karl Müchler / BERLIN. / bei Friedrich Braunes",
+  "updated": "2026-06-11 10:18:55.854Z",
+  "variant_title": "",
+  "year": 1811,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.643Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "200261",
+      "location": "105E09",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.643Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "anur7mgwwdumrrv"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.570Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.570Z",
+      "agent": "hnw9mmujaqrvfh8",
+      "source_id": "0ii6v6995bborf6"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.118Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.118Z",
+      "agent": "cqrs6fj7ecvzmh8",
+      "source_id": "f4y9x54raes8ua3"
+    }
+  ]
+}

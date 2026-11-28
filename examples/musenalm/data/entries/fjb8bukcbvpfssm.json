@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.745Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, gT, T, S I-Verz, 8 BB G-Verz darin 6 GG, SS 1-318",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Vergißmeinnicht (Spindler) 1840",
+    "norm": "~",
+    "biblio": 100974,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-03-12T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3413,
+  "parallel_title": "",
+  "place_statement": "Stuttgart (Hallberger)",
+  "places": [
+    "fe70yed2z4cnne1"
+  ],
+  "preferred_title": "Vergißmeinnicht (Spindler) 1840",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 165; L/R 99; Goed VIII. 126, 332 a",
+  "responsibility_statement": "C. Spindler",
+  "subtitle_statement": "",
+  "title_statement": "Vergiß mein nicht. / Taschenbuch / für das Jahr / 1840. / Herausgegeben / von / C. Spindler. / STUTTGART, / Hallberger'sche / Verlagshandlung",
+  "updated": "2026-06-11 10:18:54.856Z",
+  "variant_title": "",
+  "year": 1840,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1830-1843.\nKartonierter Einband mit Prägung , Goldschnitt und Schuber.\n1840: (K: M. 7 Stahlst.) Mit Tku 1, Bl 4, Ku 6, VII, Bl 1 und 318 SS.  \n\\par Forts. u.d.T.: Vergiss mein nicht, Taschenbuch der Liebe, der Freundschaft... gewidm. s.d.\nim Schuber",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.465Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100974",
+      "location": "105R02",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.465Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "t14u76oa8xlelff"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.216Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.216Z",
+      "agent": "jo3symqxy3hqpd5",
+      "source_id": "co1u9put3ribrwz"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.955Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.955Z",
+      "agent": "d5fnfuwmwqfsxjp",
+      "source_id": "njxkg8esw5l9jn6"
+    }
+  ]
+}

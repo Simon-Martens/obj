@@ -1,0 +1,108 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.887Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, verso G, S I T, S III W, SS V-VI G-Verz, SS VII- VIII I-Verz, SS 1-218 darin 6 GG, B C",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Sylvan ein Jahrbuch für Forstmänner, Jäger und Jagdfreunde 1822",
+    "norm": "~",
+    "biblio": 110638,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2009-10-29T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1150,
+  "parallel_title": "",
+  "place_statement": "Marburg und Kassel (Krieger)",
+  "places": [
+    "apkqc58a7boazsc",
+    "xmm598zbmohl3y6"
+  ],
+  "preferred_title": "Sylvan ein Jahrbuch für Forstmänner, Jäger und Jagdfreunde 1822",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 115; L/R 138",
+  "responsibility_statement": "C. P. Laurop und V. F. Fischer",
+  "subtitle_statement": "",
+  "title_statement": "Sylvan, / ein Jahrbuch / für / Forstmänner, Jäger und / Jagdfreunde / auf das Jahr 1822. / von / C. P. LAUROP, / Grosh. Badischem Oberforstrathe / und / V. F. FISCHER, / Grosh. Badischem / Forstrathe. / Marburg und Cassel. / bey / Johann Christian Krieger",
+  "updated": "2026-06-11 10:18:55.433Z",
+  "variant_title": "",
+  "year": 1822,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "K gibt an: Taschenbuch für Forst u. Jagdfreunde Jgg 1800-1812 in 8 Bdn; Forts.: Sylvan 1813-1828 (ab 1823 bei K. Groß, Leipzig, Heidelberg); und: TB z. Nutzen und Vergnügen f. Wald- u. Jagdfreunde (1827/28?; 1831?). K 90 u. L/R 137 ff geben als Vorläuferreihe an: Neujahrsgeschenk für Forst- und Jagdliebhaber (L/R: Jgg 1793-1799; K: 1794-1798)",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.538Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "110638",
+      "location": "105P05",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.538Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "8al1puf7ttaahtb"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.082Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.082Z",
+      "agent": "9v69tnrkt52hdxy",
+      "source_id": "905tgjtmdc8clhi"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.840Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.840Z",
+      "agent": "ju4ru5jtl9hri75",
+      "source_id": "c8ho6suphhgyabc"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.841Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.841Z",
+      "agent": "20ldxbr4i8whm1q",
+      "source_id": "vkchhjsb3zl0wza"
+    }
+  ]
+}

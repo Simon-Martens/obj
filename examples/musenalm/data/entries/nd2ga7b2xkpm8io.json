@@ -1,0 +1,96 @@
+{
+  "annotation": "Aus dem Vorwort des Herausgebers Ebersberg: Die sieben Jahrgänge des Ziegelhauserschen Taschenbuches waren eigentlich Leopoldstädter-Theater-Almanache. Ich kann und will von dieser Bestimmung, mit Ausnahme einiger Veränderungen, nicht abgehen.",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.131Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, nT, B Vrwrt d Hrsg, B I-Verz, SS 2-160, G, S 161 zT, SS 163-164 Vrwrt d Hrsg, SS 165- 216",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch vom k.k. privil. Theater in der Leopoldstadt 1821",
+    "norm": "~",
+    "biblio": 409682,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-02-15T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2703,
+  "parallel_title": "",
+  "place_statement": "Wien (Akkermann)",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Taschenbuch vom k.k. privil. Theater in der Leopoldstadt 1821",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 148; L/R 119; Goed VIII. 81, 161",
+  "responsibility_statement": "Ebersberg",
+  "subtitle_statement": "",
+  "title_statement": "Erato. / Taschenbuch für das Jahr 1821. / Eine / Sammlung mannigfaltiger Original-Aufsätze / von / Ebersberg. / Wien, / gedruckt bey J. C. Akkermann",
+  "updated": "2026-06-11 10:18:55.053Z",
+  "variant_title": "",
+  "year": 1821,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.646Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "409682",
+      "location": "105A03",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.646Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "jklgk0r0ggs4v8d"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.124Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.124Z",
+      "agent": "drgggov8zm070kb",
+      "source_id": "4xnflxemhozz26g"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.469Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.469Z",
+      "agent": "tnzgvgiqxvd16ek",
+      "source_id": "deskaiek28cwnb8"
+    }
+  ]
+}

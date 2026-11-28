@@ -1,0 +1,96 @@
+{
+  "annotation": "Die Musikbeigaben sind, auf einem Blatt gedruckt, am Ende des Almanachs beigebunden.",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.732Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, gT, S 1 nT, SS 3-236 darin, SS 237-246 I-Verz, S 247 VrlgM u C, 16 BB Kal, 5 MusBB",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach (Göttinger) 1801",
+    "norm": "~",
+    "biblio": 105896,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2001-09-10T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 106,
+  "parallel_title": "",
+  "place_statement": "Göttingen (J. C. Dieterich)",
+  "places": [
+    "auiohpkcp2mbx23"
+  ],
+  "preferred_title": "Musenalmanach (Göttinger) 1801",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 84; L/R 24; Goed IV/1. 946, 3",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "MUSEN- / ALMANACH. / 1801. / Göttingen, / in der Dieterichischen Buchhandlung",
+  "updated": "2026-06-11 10:18:56.008Z",
+  "variant_title": "",
+  "year": 1801,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1770-1804.\nKartonierter Einband mit Goldschnitt.\n1797: (K: M. Tku 1, Port 1, Ku 6 u. Bl 10 Mu.) Mit Port 1, Tku 1, Bl 16, Ku 6, Mu 10 und 296 SS. \n\\par Auch unter Titel: Poetische Blumenlese a.d.J.  (Göttingen, Gotha.)\n\\par Hg: 1770-1774 =  H.C. Boie, 1775 = J.H.Voss, 1776-1778 = Goegingk, 1779-1794 = Bürger, 1795-1804 = Reinhard.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.457Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "105896",
+      "location": "105E01",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.457Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "hql8gdw4xx4lbe7"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.198Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.198Z",
+      "agent": "11ylx5z0u965md8",
+      "source_id": "4eoqlqq9vvbq658"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.060Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.060Z",
+      "agent": "ypd7mg7vgkg1ypo",
+      "source_id": "lddbtczmmqcx1x7"
+    }
+  ]
+}

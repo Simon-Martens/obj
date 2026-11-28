@@ -1,0 +1,116 @@
+{
+  "annotation": "§1§ und §4§ Umschlaggraphiken fehlen; §2§ Titelportrait fehlt; §3§ Graphik mit 3 Portraits fehlt /) Sammlungen mit mehreren Beiträgen werden lediglich mit Incipit des ersten Beitrags dargestellt",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.860Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "gT, 3 BB Vrwrt d Hrsg, B I-Verz, SS 1-334 darin 2 GG, G, SS 335-368 G-Verz darin 12 GG, 2 BB",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Revolutions-Almanach 1797",
+    "norm": "~ +++ 409259 (UGG, verso G, G mit 3 Portraits, SS",
+    "biblio": 100460,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2008-09-29T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 938,
+  "parallel_title": "",
+  "place_statement": "Göttingen (J. C. Dieterich)",
+  "places": [
+    "auiohpkcp2mbx23"
+  ],
+  "preferred_title": "Revolutions-Almanach 1797",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 98; L/R 18",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "Revolutions- / Almanach / von / 1797. / Göttingen, / bey Johann Christian Dieterich",
+  "updated": "2026-06-11 10:18:55.950Z",
+  "variant_title": "",
+  "year": 1797,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "UGG, verso G, G mit 3 Portraits, SS",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.527Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "409259",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.527Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "l5cn4ezie5h8k5z"
+    },
+    {
+      "annotation": "§1§ und §4§ Umschlaggraphiken fehlen; §2§ Titelportrait fehlt; §3§ Graphik mit 3 Portraits fehlt",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.526Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100460",
+      "location": "105K08",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.526Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "xv579i4at4knprt"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.781Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.781Z",
+      "agent": "wrhrh5ct20xv6c8",
+      "source_id": "iplmgsg64j1pbqu"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.065Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.065Z",
+      "agent": "ypd7mg7vgkg1ypo",
+      "source_id": "qr6bz4choq01txy"
+    }
+  ]
+}

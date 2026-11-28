@@ -1,0 +1,107 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.783Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, S 1 T, S 3 VrlgM, S 5 zT, SS 7-130, 9 SS I-Verz",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach, Wiener 1787",
+    "norm": "~",
+    "biblio": 200187,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2003-01-23T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 417,
+  "parallel_title": "",
+  "place_statement": "Wien (Wappler)",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Musenalmanach, Wiener 1787",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 89; L/R 30; Goed IV/1. 952, 11",
+  "responsibility_statement": "J. F. Ratschky und A. Blumauer",
+  "subtitle_statement": "",
+  "title_statement": "Wiener / Musenalmanach / auf das Jahr / 1787. / Herausgegeben / von / J. F. Ratschky / und / A. Blumauer. / Wien, / bey Christian Friederich Wappler",
+  "updated": "2026-06-11 10:18:55.970Z",
+  "variant_title": "",
+  "year": 1787,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.488Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "200187",
+      "location": "105B02",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.488Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "upiij0ow9r2hdpo"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.652Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.652Z",
+      "agent": "y0pp926xdweonfb",
+      "source_id": "90jhhquzfaadyxb"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.182Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.182Z",
+      "agent": "xdbnjj5aoxa2hqo",
+      "source_id": "a3befkftzl33l5p"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.652Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.652Z",
+      "agent": "p56m9esfl91y36d",
+      "source_id": "sve9na665hdd867"
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.125Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, T, T, B G-Verz I-Verz, SS I-XXVI G-Verz darin 6 GG, SS 1-270, B VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch dem Edeln und Schönen gewidmet 1804",
+    "norm": "~",
+    "biblio": 100680,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-02-12T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2658,
+  "parallel_title": "",
+  "place_statement": "Hannover (Hahn)",
+  "places": [
+    "imy1rici488e5cf"
+  ],
+  "preferred_title": "Taschenbuch dem Edeln und Schönen gewidmet 1804",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 106; nicht bei L/R; Goed VIII. 60, 60",
+  "responsibility_statement": "C. F. Pockels",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / auf das Jahr / 1804. / Dem / Edeln und Schönen, / der frohen Laune und der Philosophie des / Lebens gewidmet / von Hofrath C. F. Pockels / in Braunschweig. / Mit Kupfern. / Hannover. / bey den Gebrüdern Hahn",
+  "updated": "2026-06-11 10:18:55.451Z",
+  "variant_title": "",
+  "year": 1804,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1803-1804.\nKartonierter Einband.\n1804: (K: M. Bl 2, XXVI, 270 SS und Bl 1.) Mit Tku 1, Bl 2, XXVI, Ku 6, 270 SS und Bl 1.  \n§ Umschlaggraphik fehlt",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.640Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100680",
+      "location": "105F02",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.640Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "5qx2qm64nvlo7on"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.951Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.951Z",
+      "agent": "4vob6y8vk0x4foi",
+      "source_id": "460w6c4g2d7waj7"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.118Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.118Z",
+      "agent": "byawwvreucy8ohr",
+      "source_id": "8rb36ikud26zxwd"
+    }
+  ]
+}

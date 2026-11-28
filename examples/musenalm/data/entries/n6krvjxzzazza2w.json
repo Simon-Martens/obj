@@ -1,0 +1,116 @@
+{
+  "agents": [
+    {
+      "agent": "1ernx4twed64bul",
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.443Z",
+      "edit_comment": "",
+      "source_id": "36ux7u3v69pa09f",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.443Z"
+    },
+    {
+      "agent": "uylk38bu9ebsams",
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.541Z",
+      "edit_comment": "",
+      "source_id": "ng9rzrmn200ameh",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.541Z"
+    }
+  ],
+  "annotation": "Hrsg 1826-1830 lt. Goed IX, 33: Wenzel Tremler; Pseud.: Lembert",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.758Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "editor": "",
+  "extent": "UG, verso G, VB, T, W, 5 GG dazu 6 BB G-Verz, S 1 nT, SS 3-327, S 328 I-Verz",
+  "incipit_statement": "",
+  "items": [
+    {
+      "annotation": "1815-1832.\nSchöner kartonierter Einband mit Grafik, Goldschnitt und Schuber.\n1830: (K: 6 Ku und 328 SS) Mit 328 SS.\n\n§§ GG fehlen",
+      "basis": true,
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.474Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "editor": "",
+      "identifier": "100131",
+      "location": "105B08",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "public": false,
+      "scans": [],
+      "source_id": "4fyv08le02ieiz4",
+      "updated": "2026-06-11 10:17:37.474Z",
+      "uri": ""
+    },
+    {
+      "annotation": "",
+      "basis": true,
+      "condition": "",
+      "created": "2026-06-11 10:17:37.474Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "editor": "",
+      "identifier": "404927",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "public": false,
+      "scans": [],
+      "source_id": "eo6e59izu13xnvj",
+      "updated": "2026-06-11 10:17:37.474Z",
+      "uri": ""
+    }
+  ],
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "bearbeitet_am": "2001-05-11T00:00:00",
+    "bearbeitet_von": "ms",
+    "biblio": 100131,
+    "erfasst": true,
+    "gesichtet": true,
+    "norm": "~ +++ 404927",
+    "reihentitel": "Aglaja (Wien) 1830",
+    "status": [
+      "Original vorhanden"
+    ]
+  },
+  "musenalm_id": 237,
+  "parallel_title": "",
+  "place_statement": "Wien",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Aglaja (Wien) 1830",
+  "pseudonym": true,
+  "publication_statement": "",
+  "refs": "K 6; L/R 91; Goed IX. 33, 23; Goed VIII. 84,163",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "AGLAJA / Taschenbuch / für das Jahr / 1830. / Sechzehnter Jahrgang. / WIEN / gedruckt und im Verlage / bey Joh. B. Wallishausser",
+  "updated": "2026-06-11 10:18:54.843Z",
+  "variant_title": "",
+  "year": 1830
+}

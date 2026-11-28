@@ -1,0 +1,96 @@
+{
+  "annotation": "im Schuber mit aufgeklebtem Titel",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.737Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "T, T, verso G, gT, B I-Verz, B G-Verz, 10 GG, ar: S 1 nT, SS 3-414, B VrlgM, ar1: SS 1-16 mit 3 MusBB",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch zum geselligen Vergnügen 1827 (2: Gleditsch)",
+    "norm": "~ K gibt 12 GG an",
+    "biblio": 108622,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2003-06-18T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 482,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Voß)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Taschenbuch zum geselligen Vergnügen 1827 (2: Gleditsch)",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 26; K 150; K 152; L/R 101; Goed VIII. 42, 3 a u. b",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "TASCHENBUCH / zum / geselligen Vergnügen / auf das Jahr 1827. / Mit Königl. Sächs. allergnädigstem Privilegio. / LEIPZIG, / bei Leopold Voss",
+  "updated": "2026-06-11 10:18:55.687Z",
+  "variant_title": "",
+  "year": 1827,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1819-1829.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.461Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "108622",
+      "location": "105J07",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.460Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "poidl4xt0q7ulw0"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.685Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.685Z",
+      "agent": "03ne3lu95zmw8rf",
+      "source_id": "jehuarac8owlid9"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.177Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.177Z",
+      "agent": "xudfiqqcci27qw5",
+      "source_id": "rh57nwkphr6thja"
+    }
+  ]
+}

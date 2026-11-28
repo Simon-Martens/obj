@@ -1,0 +1,96 @@
+{
+  "annotation": "Samteinband mit Schließe",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.213Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, gT, T, 2 BB W, 3 GG, B G-Verz, SS 1-314, MusB, B I-Verz",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Thalia (Vogl, Ziegelhauser) 1842",
+    "norm": "~",
+    "biblio": 109123,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-03-04T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3209,
+  "parallel_title": "",
+  "place_statement": "Wien (Bauer und Dirnböck)",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Thalia (Vogl, Ziegelhauser) 1842",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 159; nicht bei L/R",
+  "responsibility_statement": "Joh. Nep. Vogl",
+  "subtitle_statement": "",
+  "title_statement": "THALIA / Taschenbuch / für das Jahr / 1842 / Neun und zwanzigster Jahrgang / Herausgegeben von / Johann Nep. Vogl. / WIEN / in Commission bei Bauer & Dirnböck",
+  "updated": "2026-06-11 10:18:55.158Z",
+  "variant_title": "",
+  "year": 1842,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Samteinband mit Schließe",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.688Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "109123",
+      "location": "105A05",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.688Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "dox3kklarzl02jr"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.495Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.495Z",
+      "agent": "amq8c4gg7skzy8x",
+      "source_id": "6tlzd4uhvl4y31q"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.185Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.185Z",
+      "agent": "zx75lnlmbmrud1g",
+      "source_id": "7a6oejaavoa6mh5"
+    }
+  ]
+}

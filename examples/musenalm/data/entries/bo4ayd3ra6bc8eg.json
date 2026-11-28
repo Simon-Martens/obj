@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.096Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Phantasiegemälde (Döring) 1824",
+    "norm": "",
+    "biblio": 100616,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2010-02-03T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2431,
+  "parallel_title": "",
+  "place_statement": "Frankfurt (Hermann)",
+  "places": [
+    "inpa0koig1pzpcp"
+  ],
+  "preferred_title": "Phantasiegemälde (Döring) 1824",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 94; nicht bei L/R; Goed VIII. 105, 240",
+  "responsibility_statement": "Dr. Georg Doering",
+  "subtitle_statement": "",
+  "title_statement": "Phantasiegemälde / von / Dr. Georg Doering. / Für 1824. / Frankfurt am Main / Verlag der Hermannschen Buchhandlung / 1823",
+  "updated": "2026-06-11 10:18:55.959Z",
+  "variant_title": "",
+  "year": 1824,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1822-1833.\nKartonierter Einband mit Muster und Grafik.\n1824: (K: M. Ku 1.) Mit Port 1, Bl 3, 312 SS und Bl 1. \nFormat beachten bei Standortwahl",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.621Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100616",
+      "location": "105Q01",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.621Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "0mtpk2mbinf1vfr"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.091Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.091Z",
+      "agent": "g7ovzuyzi8c0g2c",
+      "source_id": "d1ustrgkb629fwf"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.994Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.994Z",
+      "agent": "w3vdcm9ewwhgul8",
+      "source_id": "hsoxexvm6ny6wuh"
+    }
+  ]
+}

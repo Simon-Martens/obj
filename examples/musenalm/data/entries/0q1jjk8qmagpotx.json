@@ -1,0 +1,96 @@
+{
+  "annotation": "Musikbeigaben mit Incipits der vertonten Gedichte, deren Autoren im Anmerkungsfeld",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.721Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, verso G, T, ar: SS 1-20 Vrwrt d Hrsg, SS 21-392 darin 5 MusBB, SS 1-31 13 MusBB",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch, Musikalisches 1805",
+    "norm": "~",
+    "biblio": 106596,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2008-03-27T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 24,
+  "parallel_title": "",
+  "place_statement": "Penig (Dienemann)",
+  "places": [
+    "zhw9exxyjhb60hb"
+  ],
+  "preferred_title": "Taschenbuch, Musikalisches 1805",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 137; L/R 189; Goed VIII. 60, 61",
+  "responsibility_statement": "Friedr. Theodor Mann",
+  "subtitle_statement": "",
+  "title_statement": "Musicalisches / Taschenbuch / auf das Jahr / 1805. / herausgegeben / von / Friedr. Theodor Mann / mit Music von / Wilhelm Schneider. / Zweiter Jahrgang. / Penig / bey F. Dienemann & Comp.",
+  "updated": "2026-06-11 10:18:54.782Z",
+  "variant_title": "",
+  "year": 1805,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "2 Jgg: 1803 Hgg.: J.u. A. Werden d.i. Friedrich Mann u. Alexander Mann; 1805 Hg.: Fr. Th. Mann. s. DBI 1314, 2185; Musik von Johann Georg Wilhelm Schneider 1781-1811\n§ Titelgraphik fehlt",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.451Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "106596",
+      "location": "105G07",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.451Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "agtnmxyqval2n4w"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.720Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.720Z",
+      "agent": "shokddp8awia8mk",
+      "source_id": "0y00jhlalb9bymp"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.194Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.194Z",
+      "agent": "nlhzvqpr8pan6w2",
+      "source_id": "8y83l55fom97r4t"
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.346Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Nazional-Garde Almanach 1815",
+    "norm": "",
+    "biblio": 409349,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2016-12-09T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 4360,
+  "parallel_title": "",
+  "place_statement": "München (Giel)",
+  "places": [
+    "yx82iqb6vfm5jql"
+  ],
+  "preferred_title": "Nazional-Garde Almanach 1815",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 75; K 90; L/R 181",
+  "responsibility_statement": "Lipowsky",
+  "subtitle_statement": "",
+  "title_statement": "NAZIONALGARDE / Jahrbuch / für das / Königreich / Baiern / 1815. / von Lipowsky / MÜNCHEN / bey Jakob Giel / (Dienersgasse No. 156.)",
+  "updated": "2026-06-11 10:18:55.961Z",
+  "variant_title": "",
+  "year": 1815,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.765Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "409349",
+      "location": "105K09",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.765Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "6gwtz4wvqfgl7mr"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.372Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.372Z",
+      "agent": "46kejxdgsiggk3k",
+      "source_id": "4mp100au078x8ji"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.904Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.904Z",
+      "agent": "9t2s4flpytby3wu",
+      "source_id": "ol4vfikytzl8xzr"
+    }
+  ]
+}

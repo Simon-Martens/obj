@@ -1,0 +1,116 @@
+{
+  "annotation": "S. 264 unten: Gedruckt in Basel, bei Wilhelm Haas, dem Sohne",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.790Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, T, B, 8 BB Kal darin 8 GG, ar: SS 3-9 G- Verz, S 9 Anm d Hrsg, SS 11-16 I-Verz, ar1: SS 1-262 darin 5 MusBB, 8 MusBB",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Almanach und Taschenbuch für häusliche und gesellschaftliche Freuden 1799",
+    "norm": "~+++ 409931 (Graphik im Kalendarium Dezember; SS 215-218 mit 4 Beiträgen; SS 263, 264; Musikbeigabe INr 35658)",
+    "biblio": 100138,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2003-08-11T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 488,
+  "parallel_title": "",
+  "place_statement": "Heilbronn (Industriecomptoir)",
+  "places": [
+    "a518s47qiaq9s47"
+  ],
+  "preferred_title": "Almanach und Taschenbuch für häusliche und gesellschaftliche Freuden 1799",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 117; L/R 105; Goed VIII. 48, 6",
+  "responsibility_statement": "Carl Lang",
+  "subtitle_statement": "",
+  "title_statement": "ALMANACH / und / Taschenbuch / für / HAEUSLICHE / u. GESELLSCHAFTL. / FREUDEN. / 1799. / von / Carl Lang / mit Kupfern / von D. Chodowieki, H. Guttenberg etc / HEILBRONN an NEKAR im INDUSTRIE / COMPTOIR",
+  "updated": "2026-06-11 10:18:54.804Z",
+  "variant_title": "",
+  "year": 1799,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1796-1802.\nKartonierter Einband.\n1799: Mit Port 1, Ku 7, Mu 6 und Kalender+Bl 15+271 SS. \nSeite 50 eingerissen.\n§1-4§ SS 215-218 mit 4 Beiträgen fehlen; §5§ Musikbeigabe INr 35658 unvollständig; §6-7§ SS 263, 264 fehlen Graphik fehlt",
+      "condition": "4b",
+      "created": "2026-06-11 10:17:37.493Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100138",
+      "location": "105E08",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.493Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "9hb8l3bjtqf5l7f"
+    },
+    {
+      "annotation": "Graphik im Kalendarium Dezember; SS 215-218 mit 4 Beiträgen; SS 263, 264; Musikbeigabe INr 35658",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.493Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "409931",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.493Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "y987bywlan2989i"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.687Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.687Z",
+      "agent": "0vejvx9ns82bwxr",
+      "source_id": "1ccphrwx9sgrihk"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.049Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.049Z",
+      "agent": "17i1gp82v2e47in",
+      "source_id": "4qxwbom4d6mtes8"
+    }
+  ]
+}

@@ -1,0 +1,108 @@
+{
+  "annotation": "§1§-§4§ MusBB fehlen $§ vermutl fehlen weitere MusBB (Tänze) vielleicht als separate Beigabe (?)",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.762Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, S I nT, SS III- VI I-Verz, SS VII-VIII G-Verz SS IX-XI Vrwrt d Hrsg, S XII VrlgM, 12 GG, SS 1-400, 4 BB gTzAA , SS 401-404, SS 405-412 VrlgM, B VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch zum geselligen Vergnügen 1819 (1: Göschen)",
+    "norm": "~",
+    "biblio": 101157,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2001-12-03T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 267,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Göschen); Wien (Gerold)",
+  "places": [
+    "d7kbujq7399g22j",
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Taschenbuch zum geselligen Vergnügen 1819 (1: Göschen)",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 26; K 150; K 152; L/R 101; Goed VIII. 42, 3 a u. b",
+  "responsibility_statement": "Friedrich Kind",
+  "subtitle_statement": "",
+  "title_statement": "W. G. BECKER'S / TASCHENBUCH / zum / geselligen Vergnügen. / Herausgegeben / von / Friedrich Kind / Auf das Jahr 1819. / Mit Königl. Sächsischem allergnädigstem Privilegio. / LEIPZIG, / bei Georg Joachim Göschen. / Wien, in der Carl Geroldschen Buchhandlung",
+  "updated": "2026-06-11 10:18:55.693Z",
+  "variant_title": "",
+  "year": 1819,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "§1§-§4§ MusBB fehlen $§ vermutl fehlen weitere MusBB (Tänze) <br> Verlagsbroschur mit Goldschnitt (Buchrücken beschädigt); UG, VB, verso G, T, S I nT, SS III- VI I-VerzSS VII-VIII G-Verz SSIX-XI Vrwrt d Hrsg, S XII VrlgM, 12 GG, SS 1-400, 4 BB gTzA , SS 401-404, SS 405-412 Vrlg M, B VrlgM",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.477Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "101157",
+      "location": "105J06",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.477Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "hhfnrt6br0opwr5"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.563Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.563Z",
+      "agent": "optixied5re5eqj",
+      "source_id": "c5ms4z3yrcnsoi8"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.922Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.922Z",
+      "agent": "r83dqus7bs9zi38",
+      "source_id": "dynr6e71ng9qkxa"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.895Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.895Z",
+      "agent": "nurakxtx6easbnq",
+      "source_id": "hiso5fre3h7pdcv"
+    }
+  ]
+}

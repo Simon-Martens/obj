@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.775Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, 15 BB Kal darin 5 GG, B I-Verz, SS 1-202, 8 BB Tab",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch der Liebe und Freundschaft gewidmet 1802",
+    "norm": "~",
+    "biblio": 106777,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2002-10-09T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 364,
+  "parallel_title": "",
+  "place_statement": "Bremen (Wilmans)",
+  "places": [
+    "vicuz8irdyy1b34"
+  ],
+  "preferred_title": "Taschenbuch der Liebe und Freundschaft gewidmet 1802",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 132; L/R 71; Goed VIII. 51, 16a",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / auf / das Jahr 1802. / Der / Liebe und Freundschaft / gewidmet. / Bremen, / bei Friedrich Wilmans",
+  "updated": "2026-06-11 10:18:55.853Z",
+  "variant_title": "",
+  "year": 1802,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "80",
+      "created": "2026-06-11 10:17:37.484Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "106777",
+      "location": "105F08",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.484Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "h62srn9z6s1uevn"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.627Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.627Z",
+      "agent": "6bba95qi5qffiw1",
+      "source_id": "acbffgdy4x5co25"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.187Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.187Z",
+      "agent": "7ksfp6wn4xztxen",
+      "source_id": "yhd6bc5ziqhngaw"
+    }
+  ]
+}

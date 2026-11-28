@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.779Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, ar: S 1 zT, SS 3-24 dazu 8 GG, ar1: SS 1-310 darin 3 GG, B I-Verz",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch der Liebe und Freundschaft gewidmet 1829",
+    "norm": "~",
+    "biblio": 101111,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2002-11-15T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 392,
+  "parallel_title": "",
+  "place_statement": "Frankfurt (F. Wilmans)",
+  "places": [
+    "inpa0koig1pzpcp"
+  ],
+  "preferred_title": "Taschenbuch der Liebe und Freundschaft gewidmet 1829",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 132; L/R 71; Goed VIII. 51, 16a",
+  "responsibility_statement": "Dr. St. Schütze",
+  "subtitle_statement": "",
+  "title_statement": "TASCHENBUCH / für das Jahr 1829. / DER / Liebe und Freundschaft gewidmet / Herausgegeben / von / Dr. ST. SCHÜTZE / FRANKFURT a/M / bei Friedrich Wilmans",
+  "updated": "2026-06-11 10:18:55.845Z",
+  "variant_title": "",
+  "year": 1829,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1801-1841.\nKartonierter Einband mit Goldschnitt.(Kupfer lose.)\n1829:(K:24, 310, (314 SS) und Ku 12.) Mit Tku 1, Bl 1, 24 SS,  Ku 11, 310 SS und Bl 1.   \nAuch unter Titel : TB a.d.J Der Liebe und Freundschaft gewidmet \n\\par Hg:   1811-1839  St. Schütz\n\\par         1840-1841  L. Storch",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.487Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "101111",
+      "location": "105F09",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.487Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "j93d8f0iufmlgnc"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.834Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.834Z",
+      "agent": "0qaz8c0e7e434j0",
+      "source_id": "m23lchf8o03j9mx"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.639Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.639Z",
+      "agent": "wmmsyhgqh7dhs7c",
+      "source_id": "wss2fwbial8c7xl"
+    }
+  ]
+}

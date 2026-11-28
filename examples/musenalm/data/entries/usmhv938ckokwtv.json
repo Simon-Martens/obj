@@ -1,0 +1,85 @@
+{
+  "annotation": "unzensierte Ausgabe",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.034Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, T, 4 GG, 3 BB G-Verz, 47 SS Kal darin 8 GG, S Tab, B Tab, ar: SS 1-108 Tabb, 12 BB Tabb, ar1: SS 1-99, 2 SS I-Verz, S",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Kalender, Gothaischer 1808 (unzensiert)",
+    "norm": "",
+    "biblio": 100310,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-01-25T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2058,
+  "parallel_title": "",
+  "place_statement": "Gotha (Ettinger)",
+  "places": [
+    "kt8fila0v2o8oid"
+  ],
+  "preferred_title": "Kalender, Gothaischer 1808 (unzensiert)",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 57; L/R 12",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "Historisch-Genealogischer / Kalender / auf / das Jahr 1808. / Mit Kupfern / Leipzig",
+  "updated": "2026-06-11 10:18:55.790Z",
+  "variant_title": "",
+  "year": 1808,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Unzensierte Ausgabe mit fingierten Titelblatt und 4 Porträt-Kupfern",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.585Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100310",
+      "location": "105T03",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.585Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "zu0ltgnv5jnu9zr"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.802Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.802Z",
+      "agent": "57058q4ca487ing",
+      "source_id": "pkoaisprdln1e9o"
+    }
+  ]
+}

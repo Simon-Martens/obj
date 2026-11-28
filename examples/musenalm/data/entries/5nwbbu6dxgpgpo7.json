@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.263Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, T, BB Kal darin 12 GG, ar: SS 1-62 Tab, nT, ar1: SS 1-188, SS 189-196 G-Verz, B I-Verz, B VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Almanach, Gemeinnütziger (Berlin) 1796",
+    "norm": "~",
+    "biblio": 406559,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2011-03-29T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3653,
+  "parallel_title": "",
+  "place_statement": "Berlin (Felisch)",
+  "places": [
+    "0tnbaim8zcehbp7"
+  ],
+  "preferred_title": "Almanach, Gemeinnütziger (Berlin) 1796",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 11; L/R 183",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "Gemeinnütziger / ALMANACH / für das Jahr / MDCCXCVI. / Berlin. / bey Ernst Felisch",
+  "updated": "2026-06-11 10:18:54.828Z",
+  "variant_title": "",
+  "year": 1796,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.710Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "406559",
+      "location": "105O01",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.710Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "84n6n61mvjonf7y"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.840Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.840Z",
+      "agent": "3p5feso82l0p40c",
+      "source_id": "h1nz1pq8we4l5ra"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.273Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.273Z",
+      "agent": "kmojoi6xgoadif1",
+      "source_id": "ucp0fwy3c4ttx1t"
+    }
+  ]
+}

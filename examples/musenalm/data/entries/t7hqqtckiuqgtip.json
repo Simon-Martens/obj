@@ -1,0 +1,107 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.828Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, S I vT, verso G, S III T, SS V-VI Vrwrt d Hrsgg, SS VII-VIII I-Verz, SS 1-431 darin 5 GG, S",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Iris (Mailath, Saphir) 1841",
+    "norm": "~",
+    "biblio": 100273,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2008-06-09T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 768,
+  "parallel_title": "",
+  "place_statement": "Pesth (Heckenast)",
+  "places": [
+    "4l7d1jb3frhhulr"
+  ],
+  "preferred_title": "Iris (Mailath, Saphir) 1841",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 67; L/R 100",
+  "responsibility_statement": "Johann Graf Mailáth und Dr. S. Saphir",
+  "subtitle_statement": "",
+  "title_statement": "Iris / Taschenbuch / für das Jahr 1841. / Herausgegeben / von / Johann Graf Mailáth und Dr. S. Saphir. / Zweiter Jahrgang. / Mit sechs Stahlstichen / Pesth. / Verlag von Gustav Heckenast",
+  "updated": "2026-06-11 10:18:55.714Z",
+  "variant_title": "",
+  "year": 1841,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Apparat Wien/Pesth 1840-1845",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.517Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100273",
+      "location": "105T09",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.517Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "wfisbe8l3w1tx8i"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.976Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.976Z",
+      "agent": "q7zyxdz5dehimfg",
+      "source_id": "qybt1icouj9u42c"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.774Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.774Z",
+      "agent": "ynz1wrh0mfk3t8y",
+      "source_id": "sqo0hx06wx2nd36"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.775Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.775Z",
+      "agent": "iggeurabfw5ya7h",
+      "source_id": "wkriox3adchsdzs"
+    }
+  ]
+}

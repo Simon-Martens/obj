@@ -1,0 +1,96 @@
+{
+  "annotation": "§1§ Schuber fehlt",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.773Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, gT, 10 BB G-Verz dazu 10 GG, 4 BB I-Verz, SS 1-456",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Frauentaschenbuch 1819",
+    "norm": "~ lt. G-Verz: Graphik auf dem Schuber",
+    "biblio": 100205,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2002-07-18T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 349,
+  "parallel_title": "",
+  "place_statement": "Nürnberg (J. L. Schrag)",
+  "places": [
+    "hbh4vxva6bxz8au"
+  ],
+  "preferred_title": "Frauentaschenbuch 1819",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 47; L/R 75; Goed VIII. 86, 165",
+  "responsibility_statement": "de la Motte Fouqué",
+  "subtitle_statement": "",
+  "title_statement": "Frauentaschenbuch / für das Jahr / 1819 / von / de la Motte Fouqué. / Nürnberg, / bei / Joh. Leonh. Schrag",
+  "updated": "2026-06-11 10:18:54.640Z",
+  "variant_title": "",
+  "year": 1819,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1815-1831.\nLedereinband mit Muster, Grafik und Goldschnitt.\n1819:(K:BL 12, 456 SS und Ku 12) Mit Bl 12, Ku 11und 456 SS .\n1815/21 Hg : Frz. Horn, Fr. Kind, L.Uhland.\n1822/25 Hg : Fr. Rückert.\n1826/31 Hg : Gg. Döring.    \n§1§ UG fehlt, §2§ Schuber fehlt",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.483Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100205",
+      "location": "105F10",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.483Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "zg2cehgc1uz8vsw"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.619Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.619Z",
+      "agent": "vwa4f73bcjeod59",
+      "source_id": "9kcjc96vnc0kw7g"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.070Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.070Z",
+      "agent": "spbxl251etd1dvt",
+      "source_id": "carh73i7g5xmyz5"
+    }
+  ]
+}

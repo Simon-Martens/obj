@@ -1,0 +1,96 @@
+{
+  "annotation": "3 Jgg 1830-1833. Leipzig (Weidmann, G. Reimer). Hrsg: A. Wendt. Fortgesetzt durch: Musenalmanach, Deutscher (Chamisso, Schwab, Gaudy) 1833-1839 Alm-332 - Alm-338",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.770Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, S I T, SS III-VI I-Verz, SS 1 zT, SS 3-288",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach (Wendt) 1830",
+    "norm": "~",
+    "biblio": 100394,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2002-05-31T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 329,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Weidmann)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Musenalmanach (Wendt) 1830",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 82; L/R 45; Goed VIII. 123, 328 a",
+  "responsibility_statement": "Amadeus Wendt",
+  "subtitle_statement": "",
+  "title_statement": "Musenalmanach / für das Jahr 1830 / Herausgegeben / von Amadeus Wendt. / Leipzig / Weidmannsche Buchhandlung / G. Reimer",
+  "updated": "2026-06-11 10:18:55.997Z",
+  "variant_title": "",
+  "year": 1830,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1830-1832.\nKartonierter Einband und Goldschnitt.(Buchrücken beschädigt)\n1830: (K: Bl 1, VI, Port 1 und 288 SS) Mit Port 1, Bl 1, VI und 288 SS.\nFortgeführt als Deutscher Musenalmanach 1833-1839.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.482Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100394",
+      "location": "105D09",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.482Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "dhzz8qmh74l8zyb"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.183Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.183Z",
+      "agent": "jc7s1i1svozt3z2",
+      "source_id": "jn9qns54or96qpb"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.603Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.603Z",
+      "agent": "67zaqw1ahn1z54k",
+      "source_id": "k2vyakac93wb5wx"
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "annotation": "KVK mit Standorten für Jg 1768",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.340Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, S 1 T, SS 1-112",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Etrennes pour les dames (Breslau) 1773/1774",
+    "norm": "~",
+    "biblio": 409272,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2016-04-06T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 4309,
+  "parallel_title": "",
+  "place_statement": "Breslau (Korn)",
+  "places": [
+    "knek0hbqukjht1p"
+  ],
+  "preferred_title": "Etrennes pour les dames (Breslau) 1773/1774",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "nicht bei K; nicht bei L/R; nicht bei G-C",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "ETRENNES / POUR / LES DAMES. / POUR L'ANNÉE / 1773 & 1774. / A BRESLAU, / CHEZ GUILLAUME THÉOPHYLE KORN",
+  "updated": "2026-06-11 10:18:55.622Z",
+  "variant_title": "",
+  "year": 1774,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "KVK, DVB mit Standorten für 1768",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.762Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "409272",
+      "location": "105E09",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.762Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "r4j6phxcm4xrxmp"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.079Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.079Z",
+      "agent": "k0fk4lrvgxeyjnw",
+      "source_id": "df5ee0f9c8ilur3"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.362Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.362Z",
+      "agent": "tqvlvx4apcuc880",
+      "source_id": "hrbyhrvb4mz84p2"
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.418Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenkalender, Lübeckischer 1825",
+    "norm": "",
+    "biblio": 411320,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2022-11-08T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 4828,
+  "parallel_title": "",
+  "place_statement": "Lübeck (Schmidt)",
+  "places": [
+    "9hlnoi7oavbn5np"
+  ],
+  "preferred_title": "Taschenkalender, Lübeckischer 1825",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "nicht bei K; nicht bei L/R",
+  "responsibility_statement": "J. H. Sahn",
+  "subtitle_statement": "",
+  "title_statement": "Lübeckischer / Taschen-Kalender / auf / das Jahr / 1825. / Von / J. H. Sahn, / Lehrer der Schiffahrtskunde. / Lübeck. / Bey G. C. Schmidt",
+  "updated": "2026-06-11 10:18:55.207Z",
+  "variant_title": "",
+  "year": 1825,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Kleinformat",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.819Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "411320",
+      "location": "105H01",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.819Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "u2luso90d7q33n4"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.147Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.147Z",
+      "agent": "is9nc7qv76i3cjj",
+      "source_id": "4dfj9oeaesh5lh2"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.431Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.431Z",
+      "agent": "lpm72imjaybslg9",
+      "source_id": "w5ilur3sf211d8b"
+    }
+  ]
+}

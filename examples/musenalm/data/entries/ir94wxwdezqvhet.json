@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.792Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, 8 BB Kal darin 6 GG, SS I-XVI G-Verz, SS XVII- XX I-Verz, zT, ar: SS 1-202, ar1: S 1 zT, SS 3-82 darin 2 MusBB, B C",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Aglaia (Frankfurt) 1803",
+    "norm": "~",
+    "biblio": 406075,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-08-17T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 505,
+  "parallel_title": "",
+  "place_statement": "Frankfurt",
+  "places": [
+    "inpa0koig1pzpcp"
+  ],
+  "preferred_title": "Aglaia (Frankfurt) 1803",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 5, 150; L/R 71; Goed VIII. 55, 20; Goed VIII. 75,131",
+  "responsibility_statement": "N. P. Stampeel",
+  "subtitle_statement": "",
+  "title_statement": "AGLAIA / Jahrbuch / für / Frauenzimmer / auf / 1803. / Herausgegeben / von / N. P. Stampeel. / Mit 7 Kupfern von W. Jury. / Frankfurt a. M. / bei August Hermann.",
+  "updated": "2026-06-11 10:18:55.494Z",
+  "variant_title": "",
+  "year": 1803,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.494Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "406075",
+      "location": "105D07",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.494Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "lzij0kvz9ycjkx1"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.688Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.688Z",
+      "agent": "s96imdco8knk8xx",
+      "source_id": "bx0p4sae1314vun"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.438Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.438Z",
+      "agent": "3z83et291u8n9cb",
+      "source_id": "kxcoa8jysp196y4"
+    }
+  ]
+}

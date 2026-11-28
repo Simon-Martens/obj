@@ -1,0 +1,96 @@
+{
+  "annotation": "der Titel des Taschenbuchs ist lesbar aus im einleitenden Text rot gedruckten Wörtern und Silben; s. Photo",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.879Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, S T, 4 SS, 4 SS Vrwrt d Hrsg, 2 SS I-Verz, SS 1-231",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch ohne Titel 1832",
+    "norm": "~",
+    "biblio": 100711,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2009-07-07T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1089,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Brockhaus)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Taschenbuch ohne Titel 1832",
+  "pseudonym": true,
+  "publication_statement": "",
+  "refs": "K 140, L/R 210; Goed VIII. 105, 241; VI. 395, 34",
+  "responsibility_statement": "Anastasius Spiridion, Prior fraternitalis humoristicae",
+  "subtitle_statement": "",
+  "title_statement": "Taschen Buch ohne Titel aufs Jahr 1832 Leipzig bei F. A. Brockhaus",
+  "updated": "2026-06-11 10:18:55.050Z",
+  "variant_title": "",
+  "year": 1832,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "der Titel  des Taschenbuchs ist lesbar aus in diesem Vorwort rot gedruckten Wörtern und Silben; s. Photo",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.535Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100711",
+      "location": "105F04",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.535Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "1w22oqhbuziy7lb"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.594Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.594Z",
+      "agent": "4q8m33atzehjoms",
+      "source_id": "ugmxu3lbd5g30qr"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.819Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.819Z",
+      "agent": "lebe2rmk32ewec6",
+      "source_id": "w3sm9x9wycq62f9"
+    }
+  ]
+}

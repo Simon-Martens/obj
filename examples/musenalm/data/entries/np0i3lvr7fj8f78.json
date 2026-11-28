@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.252Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, S I T, SS III-VI, G, SS 1-146 darin 3 GG, 15 SS VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Menander und Glycerion (Wieland) Taschenbuch für 1804",
+    "norm": "~",
+    "biblio": 406029,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-05-20T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3563,
+  "parallel_title": "",
+  "place_statement": "Tübingen (Cotta)",
+  "places": [
+    "5jnnomzb8g6ysm6"
+  ],
+  "preferred_title": "Menander und Glycerion (Wieland) Taschenbuch für 1804",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 106; K 174; L/R 53; Goed VIII. 56, 27; H.-G. VII, 593",
+  "responsibility_statement": "C. M. Wieland",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / für / 1804. / Menander und Glycerion / von / C. M. Wieland. / Tübingen / in der J. G. Cotta'schen Buchhandlung",
+  "updated": "2026-06-11 10:18:55.928Z",
+  "variant_title": "",
+  "year": 1804,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.705Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "406029",
+      "location": "105E05",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.705Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "59mwzzugv15rrus"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.263Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.263Z",
+      "agent": "dn0yjm1srfyi7cs",
+      "source_id": "k59xcwtufhx0rvp"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.684Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.684Z",
+      "agent": "iw1wamvrel0t4g4",
+      "source_id": "s2dhztr1rjaryb9"
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "annotation": "einziger Jahrgang",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.012Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, verso G, S I T, S II, SS III-VII W, SS IX-XX Vrwrt d Hrsg, SS XXI-XXIV Tab, SS XXV- XXX I-Verz, S C, SS 1-168, SS 169-177 NWrt d Hrsg, SS 178-208 Tab",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Idunna. Ein Taschenbuch für Freunde und Freundinnen vaterländischer anspruchsloser Dichtung 1813",
+    "norm": "~",
+    "biblio": 200127,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-01-21T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1925,
+  "parallel_title": "",
+  "place_statement": "Berlin (Hayn)",
+  "places": [
+    "0tnbaim8zcehbp7"
+  ],
+  "preferred_title": "Idunna. Ein Taschenbuch für Freunde und Freundinnen vaterländischer anspruchsloser Dichtung 1813",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 66, nicht bei L/R; Goed VIII. 80, 156",
+  "responsibility_statement": "Mann Friedr. Bauer Fallenstein",
+  "subtitle_statement": "",
+  "title_statement": "Idunna. / Ein / Taschenbuch / für / Freunde und Freundinnen / vaterländischer anspruchsloser Dichtung. / Von / Mann Friedr. Bauer Fallenstein. / Mit drei Kupfern und fünf Tonweisen. / Berlin, / bei Gottfried Hayn. / 1813",
+  "updated": "2026-06-11 10:18:55.710Z",
+  "variant_title": "",
+  "year": 1813,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "UG,verso G, S I T, S III W, S V W, S VII W, SS IX-XX Vrwrt d Hrsg, SS XXI-XXIV, SS XXV-XXX I-Verz, S C, SS 1-168 darin 2 GG 5 MusBB, SS 169-208 Nwrt d Hrsg",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.577Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "200127",
+      "location": "105D07",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.577Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "bg1yjfqmonlzdrz"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.987Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.987Z",
+      "agent": "3gtxsu95wib1zui",
+      "source_id": "as0jnvldcw4e01m"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.975Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.975Z",
+      "agent": "oxcelo5luqof0jj",
+      "source_id": "rzwqv0eqrwbzn22"
+    }
+  ]
+}

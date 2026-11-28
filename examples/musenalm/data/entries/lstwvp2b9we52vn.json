@@ -1,0 +1,96 @@
+{
+  "annotation": "§ B mit 141/142 fehlt",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.083Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, verso G, S I T, SS III-VI I-Verz, SS 1- 202 §",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach, Nordischer 1822",
+    "norm": "~",
+    "biblio": 404951,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-02-01T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2331,
+  "parallel_title": "",
+  "place_statement": "Hamburg (Herold)",
+  "places": [
+    "n1t0pzrvxoessrs"
+  ],
+  "preferred_title": "Musenalmanach, Nordischer 1822",
+  "pseudonym": true,
+  "publication_statement": "",
+  "refs": "K 29, 87; L/R 43; Goed VIII. 95, 188",
+  "responsibility_statement": "Winfried",
+  "subtitle_statement": "",
+  "title_statement": "Nordischer / Musenalmanach, / für / 1822. / Poetische Blumenlese, / herausgegeben / von / Winfried. / Hamburg, / in der Herold'schen Buchhandlung, / große Johannisstraße (Ecke vom Plan.)",
+  "updated": "2026-06-11 10:18:55.980Z",
+  "variant_title": "",
+  "year": 1822,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "§§ B mit SS 141/142 fehlt",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.601Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "404951",
+      "location": "105D08",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.601Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "64rp97guay1mscf"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.997Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.997Z",
+      "agent": "p61edzq4yde43sv",
+      "source_id": "jotw3ru1elgzvtf"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.046Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.046Z",
+      "agent": "gj3r3a4y3md15rv",
+      "source_id": "m0gg9z3ltcaq1fj"
+    }
+  ]
+}

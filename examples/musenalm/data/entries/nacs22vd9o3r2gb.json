@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.773Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, verso G, gT, 5 GG mit 3 BB G-Verz, B I-Verz, nT, SS 3-496, S 496 C",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Frauentaschenbuch 1824",
+    "norm": "~",
+    "biblio": 100161,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2002-08-21T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 354,
+  "parallel_title": "",
+  "place_statement": "Nürnberg (J. L. Schrag)",
+  "places": [
+    "hbh4vxva6bxz8au"
+  ],
+  "preferred_title": "Frauentaschenbuch 1824",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 47; L/R 75; Goed VIII. 86, 165",
+  "responsibility_statement": "Friedrich Rückert",
+  "subtitle_statement": "",
+  "title_statement": "Frauentaschenbuch / für das Jahr / 1824. / Nürnberg / bei / Joh. Leonh. Schrag",
+  "updated": "2026-06-11 10:18:54.642Z",
+  "variant_title": "",
+  "year": 1824,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1815-1831.\nKartonierter Einband (Nachträglicher Einband).\n1824:(K:BL 5, 496 SS und Ku 6) Mit Bl 5,  Ku 6 und 496 SS. \n1815/21 Hg : Frz. Horn, Fr. Kind, L.Uhland.\n1822/25 Hg : Fr. Rückert.\n1826/31 Hg : Gg. Döring.    ",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.484Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100161",
+      "location": "105F10",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.484Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "fkjfnv9povcj9cj"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.622Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.622Z",
+      "agent": "m5fhxx0l8loyyhu",
+      "source_id": "ksa4yrhomwdi2xl"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.070Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.070Z",
+      "agent": "spbxl251etd1dvt",
+      "source_id": "lfitsqmo6nzi1g0"
+    }
+  ]
+}

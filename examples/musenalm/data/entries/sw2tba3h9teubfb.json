@@ -1,0 +1,118 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.787Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, B W, 6 GG dazu SS I-IV G-Verz, SS 1-259 darin 6 GG, 2 SS I-Verz, 3 SS VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch für Damen 1801",
+    "norm": "~",
+    "biblio": 100742,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2003-04-04T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 456,
+  "parallel_title": "",
+  "place_statement": "Tübingen (Cotta)",
+  "places": [
+    "5jnnomzb8g6ysm6"
+  ],
+  "preferred_title": "Taschenbuch für Damen 1801",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 112; L/R 64; Goed VIII. 49, 11",
+  "responsibility_statement": "Huber, Lafontaine, Pfeffel und andere",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / für / Damen / auf das Jahr 1801. / Herausgegeben / von / Huber, Lafontaine, Pfeffel / und andern. / Mit Kupfern. / Tübingen / in der J. G. Cotta'schen Buchhandlung",
+  "updated": "2026-06-11 10:18:55.820Z",
+  "variant_title": "",
+  "year": 1801,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1798-1831.(1823-1827 nicht erschienen.)\nKartonierter Einband mit Goldschnitt.(Buchrücken leicht beschädigt.)\n1801: (K: Bl 2, IV, 259 SS und 5 unb S(Göthe u. Schiller) M. Ku.) Mit Tku 1, Bl 2, Ku 12, IV, 259 SS und Bl 3.\nJg 1798-1799 a.u.d. Tit.: Taschenkalender f. Damen.\n",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.491Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100742",
+      "location": "105F01",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.491Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "ej37hzifsm4ehc3"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.676Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.676Z",
+      "agent": "6pw6iul8mmx44oj",
+      "source_id": "f9a1ndd4zm253g0"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.677Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.677Z",
+      "agent": "w9gq57fj1dkxv1n",
+      "source_id": "m9gkp49arokdhcf"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.677Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.677Z",
+      "agent": "0w2k67v3yzi61te",
+      "source_id": "p11vwilq6ppeiov"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.684Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.684Z",
+      "agent": "iw1wamvrel0t4g4",
+      "source_id": "v27ijq9mxr6gkyx"
+    }
+  ]
+}

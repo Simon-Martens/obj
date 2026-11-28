@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.344Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, T, 11 GG, S I-II Vrwrt d Hrsg, SS III-LVI G-Verz, SS 1-512",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch für Freunde des Scherzes und der Satire (Falk, Gretscher) 1804",
+    "norm": "~+++ Separatdruck Bout rimés pittoresques (2. Graphik der Suite)",
+    "biblio": 409411,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2016-09-20T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 4337,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Sommer)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Taschenbuch für Freunde des Scherzes und der Satire (Falk, Gretscher) 1804",
+  "pseudonym": true,
+  "publication_statement": "",
+  "refs": "nicht bei K 119; L/R 205, Goed VIII, 48, 7a; ADB VI, 549",
+  "responsibility_statement": "Janus Eremita",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / für / Freunde des Scherzes / und / der Satire. / Angefangen von / J. D. Falk, / fortgesezt / von / Janus Eremita. / Mit 12 satirischen Kupfern. / Leipzig, / in der Sommerschen Buchhandlung. / 1804",
+  "updated": "2026-06-11 10:18:54.720Z",
+  "variant_title": "",
+  "year": 1804,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.764Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "409411",
+      "location": "105F03",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.764Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "uh1zkif9zssjmkq"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.367Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.367Z",
+      "agent": "769r8tmydq2o7xf",
+      "source_id": "9xdgodk1093h2cq"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.157Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.157Z",
+      "agent": "6rmzsvbwuijenn9",
+      "source_id": "h7fk9hbzosc1ziw"
+    }
+  ]
+}

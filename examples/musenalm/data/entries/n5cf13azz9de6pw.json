@@ -1,0 +1,96 @@
+{
+  "annotation": "2 Jgg 1824, 1825; Ulm (Stettin); Hrsg.: C. L. Neuffer",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.162Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, SS I-IV I-Verz,SS V- XII Vrwrt d Hrsg, SS 1-373 darin 6 GG, S G, S C",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch von der Donau 1824",
+    "norm": "~",
+    "biblio": 101194,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-02-19T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2875,
+  "parallel_title": "",
+  "place_statement": "Ulm (Stettin)",
+  "places": [
+    "7j5sscot2sb7ova"
+  ],
+  "preferred_title": "Taschenbuch von der Donau 1824",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 114; L/R 97; Goed VIII. 111, 262",
+  "responsibility_statement": "Ludwig Neuffer",
+  "subtitle_statement": "",
+  "title_statement": "TASCHENBUCH / von der Donau / Auf das Jahr 1824 / Herausgegeben / von / Ludwig Neuffer / ULM / in der Stettin'schen Buchhandlung",
+  "updated": "2026-06-11 10:18:54.748Z",
+  "variant_title": "",
+  "year": 1824,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1824-1825.\nKartonierter Einband mit Goldschnitt.(Buchrücken leicht beschädigt.)\n1824: (K: M. Bl 1, XII, 373 SS, 2 Bl, gest Tit und Stahlst 7.) Mit  Tku 1, XII, Bl 1, 373 SS, Ku 6 und Bl 1.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.671Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "101194",
+      "location": "105F05",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.671Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "7fxetxtazuvto1e"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.159Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.159Z",
+      "agent": "uc3mc2xfjaiifd3",
+      "source_id": "7we43uhldi2yiip"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.156Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.156Z",
+      "agent": "uimoj64mrnawl5d",
+      "source_id": "yxhyl2u37v5ndud"
+    }
+  ]
+}

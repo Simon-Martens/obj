@@ -1,0 +1,96 @@
+{
+  "annotation": "§2§ UG fehlt",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.753Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, vT, S I T, SS III-XX G-Verz, SS 1-226 darin 13 GG, S 227 zT, SS 229-375 darin 2 MusBB, 15 SS VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch für die neuste Geschichte (Posselt) 1798",
+    "norm": "~ ## G zusätzlich §2§ UG fehlt",
+    "biblio": 100498,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2001-01-09T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 194,
+  "parallel_title": "",
+  "place_statement": "Nürnberg (Bauer und Mannische Buchhandlung)",
+  "places": [
+    "hbh4vxva6bxz8au"
+  ],
+  "preferred_title": "Taschenbuch für die neuste Geschichte (Posselt) 1798",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 122; L/R 20; Goed VI. 309, 13",
+  "responsibility_statement": "D. Ernst Ludwig Posselt",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / für / die neuste Geschichte. / Herausgegeben / von / D. Ernst Ludwig Posselt. / Vierter Jahrgang. / Feldzug 1795. / Mit Küffnerischen Kupfern. / Nürnberg, / in der Bauer- und Mannischen Buchhandlung. / 1798",
+  "updated": "2026-06-11 10:18:55.804Z",
+  "variant_title": "",
+  "year": 1798,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Jgg 1794-1803. (1797 nicht erschienen.) Jg 1804:  unvollst.  und ergänzt Nürnberg, Hrsg. anonym s. Goed. VI, 309, 13. Fortgesetzt durch: Staaatsgeschichte Europas (Cotta) 1805, 1806\n§ G zusätzlich §2§ UG fehlt <br> Halbledereinband; VB, verso G, vT, S I T, SS III-XX, SS 1-226 darin 13 GG, S 227 zT, SS 229-375 darin 2 MusBB, 15 SS VlgM",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.469Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100498",
+      "location": "105K01",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.469Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "xyvznq7f3t9zdra"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.517Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.517Z",
+      "agent": "b68wiq4xeilaqf3",
+      "source_id": "dp5n78htah0lj19"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.497Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.497Z",
+      "agent": "vlu1loei07juwaw",
+      "source_id": "qq9ys0nws2vggsg"
+    }
+  ]
+}

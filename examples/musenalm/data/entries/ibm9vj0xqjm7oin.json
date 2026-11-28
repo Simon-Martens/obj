@@ -1,0 +1,96 @@
+{
+  "annotation": "Jgg 1817-1818; Leizig (Göschen); Hrsg: A. G. A. Müllner /) mit Illustrationen",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.929Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, SS I–XV: T, Vrwrt, Vrwrt, I-Verz, SS 1–346, darin 2 GG, C, VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Almanach für Privatbühnen",
+    "norm": "~",
+    "biblio": 106357,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": true,
+    "bearbeitet_am": "2010-01-07T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1337,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Göschen)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Almanach für Privatbühnen (Müllner) 1817",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 16; L/R 125; Goed VIII. 130, 17",
+  "responsibility_statement": "Amandus Gottfried Adolph Müllner",
+  "subtitle_statement": "",
+  "title_statement": "Almanach / für / Privatbühnen. / Erstes Bändchen / auf / das Jahr 1817. / Herausgegeben / von / Adolph Müllner. / Leipzig / bei Georg Joachim Göschen",
+  "updated": "2026-06-11 10:18:54.900Z",
+  "variant_title": "",
+  "year": 1817,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Deckentitel: Dilettantenbühne",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.549Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "106357",
+      "location": "105C06",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.549Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "lgrczivrie22m2r"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.915Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.915Z",
+      "agent": "r83dqus7bs9zi38",
+      "source_id": "mzz1dzjzofrrhbc"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.878Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.878Z",
+      "agent": "fy9yit4uuer2yhm",
+      "source_id": "zf07zlvngrsucum"
+    }
+  ]
+}

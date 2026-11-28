@@ -1,0 +1,85 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.128Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch der Liebe 1806",
+    "norm": "",
+    "biblio": 404011,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2010-02-12T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2676,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Industrie-Compoir)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Taschenbuch der Liebe 1806",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 132; nicht bei L/R; Goed VIII. 64, 89",
+  "responsibility_statement": "Ernst Müller",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / der / Liebe / für / 1806. / Herausgegeben / von / Ernst Müller / Mit 25 Kupfern. / Leipzig, / Industrie-Comptoir",
+  "updated": "2026-06-11 10:18:55.854Z",
+  "variant_title": "",
+  "year": 1806,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.642Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "404011",
+      "location": "105F07",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.642Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "gpeu41qew335ike"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.046Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.046Z",
+      "agent": "b3cnf3kh3hgg77o",
+      "source_id": "mc2cqrufsik7bk5"
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.872Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "verso G, T, SS I-XXIII G-Verz, S XXIV I-Verz, 6 GG, SS 1-288, MusB",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Cornelia 1832",
+    "norm": "~",
+    "biblio": 100529,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2009-04-15T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1040,
+  "parallel_title": "",
+  "place_statement": "Heidelberg (Engelmann)",
+  "places": [
+    "qe6pgmcamgwms1j"
+  ],
+  "preferred_title": "Cornelia 1832",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 39; L/R 93; Goed VIII. 90, 177",
+  "responsibility_statement": "Aloys Schreiber",
+  "subtitle_statement": "",
+  "title_statement": "CORNELIA / TASCHENBUCH / für / Deutsche Frauen / AUF DAS JAHR / 1832. / Herausgegeben / von / ALOYS SCHREIBER. / 17. Jahrgang. Neue Folge 9. Jahrgang. / HEIDELBERG / IM VERLAG BEI J. ENGELMANN",
+  "updated": "2026-06-11 10:18:55.586Z",
+  "variant_title": "",
+  "year": 1832,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1816-1873.\nKartonierter Einband mit aufgeprägtes Muster und Goldschnitt(Vorderbuchdeckel samt Buchrücken lose.)\n1832: (K:Stahlst 7) Mit Port 1, Bl 1, XXIV und 288 SS. \nHg:1816-1842 = A. Schreiber. \n     1843-1844 = A. Schoppe.\n     1845-1848 = W. Tesche\n     1849-1856 = J.W. Appell.\n     1857-1862 = A. Henninger.\n     1863-1873 = Frater Hilarius (pseude).   ",
+      "condition": "4b",
+      "created": "2026-06-11 10:17:37.531Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100529",
+      "location": "105N03",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.531Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "8wkiydcde03pil6"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.774Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.774Z",
+      "agent": "tm2yf7qv5t9ul7m",
+      "source_id": "bb9lmrgensjz6dc"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.803Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.803Z",
+      "agent": "mo7kunctv2y3z7j",
+      "source_id": "zkza3rdogpj3arv"
+    }
+  ]
+}

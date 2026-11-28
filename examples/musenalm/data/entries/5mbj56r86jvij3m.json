@@ -1,0 +1,97 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.403Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach der Ostseeprovinzen 1855",
+    "norm": "",
+    "biblio": 410866,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2020-11-18T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 4759,
+  "parallel_title": "",
+  "place_statement": "Mitau und Leipzig (Reyher)",
+  "places": [
+    "d7kbujq7399g22j",
+    "k2g10axhas6rd1h"
+  ],
+  "preferred_title": "Musenalmanach der Ostseeprovinzen 1855",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "nicht bei K; nicht bei L/R",
+  "responsibility_statement": "N. Graf Rehbinder",
+  "subtitle_statement": "",
+  "title_statement": "Musenalmanach / der / Ostseeprovinzen Rußland's / für das Jahr / 1854. / Herausgegeben / von / R. Graf Rehbinder. / Mitau und Leipzig, / G. A. Reyher's Verlagsbuchhandlung. / 1855",
+  "updated": "2026-06-11 10:18:55.996Z",
+  "variant_title": "",
+  "year": 1855,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Jgg 1854-1856; weitere Jgg nicht ermittelt",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.807Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "410866",
+      "location": "105G03",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.807Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "4ygupuppurrupuc"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.419Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.419Z",
+      "agent": "cps3h4d485yb0f9",
+      "source_id": "5iph2qyyu6vkmoj"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.137Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.137Z",
+      "agent": "cswj1lvinsqc1rw",
+      "source_id": "jv27wh6kva4as1m"
+    }
+  ]
+}

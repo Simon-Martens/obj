@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.088Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, UG, VB, verso G, T, S I-Verz, zT, SS I-XIV dazu 7 GG, SS 1-348",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Orphea 1831",
+    "norm": "~",
+    "biblio": 100438,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-02-02T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2375,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Fleischer)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Orphea 1831",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 92; L/R 96; Goed VIII. 114, 266",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "ORPHEA / TASCHENBUCH / FÜR / 1831. / Achter Jahrgang. / Mit acht Kupfern nach Heinr. Ramberg / zu dem / VAMPYR. / LEIPZIG. / Ernst Fleischer",
+  "updated": "2026-06-11 10:18:55.327Z",
+  "variant_title": "",
+  "year": 1831,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1824-1831.\nKartonierter Einband mit Goldschnitt und Schuber.\n1831: (K:Bl 3, XVI, 348 SS und Ku 8) Mit Tku 1, Bl 2,  XIV,Ku 7, und 348 SS.  \nInhalt lose.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.608Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100438",
+      "location": "105R03",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.608Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "15fmer00wuekico"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.851Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.851Z",
+      "agent": "x4wg42bezwsq9i8",
+      "source_id": "c6yv742ggi7vaf3"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.058Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.058Z",
+      "agent": "orvggoshiht8kde",
+      "source_id": "w1lgqu85gi5d7ot"
+    }
+  ]
+}

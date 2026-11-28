@@ -1,0 +1,96 @@
+{
+  "annotation": "I-Verz unvollständig /) § MusBB fehlen",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.979Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, T, S 1-4 W, SS 3-280, SS III-V I-Verz",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Egeria (Müchler) 1805",
+    "norm": "~",
+    "biblio": 100860,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-01-15T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1724,
+  "parallel_title": "",
+  "place_statement": "Berlin (Unger)",
+  "places": [
+    "0tnbaim8zcehbp7"
+  ],
+  "preferred_title": "Egeria (Müchler) 1805",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 43; nicht bei L/R; Goed VIII. 58, 45",
+  "responsibility_statement": "Karl Müchler",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / für das Jahr 1805. / Egeria, / herausgegeben / von / Karl Müchler / Berlin. / Bei Johann Friedrich Unger. / 1805",
+  "updated": "2026-06-11 10:18:55.610Z",
+  "variant_title": "",
+  "year": 1805,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1802 und 1805.\nKartonierter Einband.\n1805: (K: M. 280 SS.) Mit 280 SS und VI.\n802 unter Titel: Egeria. Ein Musenalmanach auf ..... .\n\\par 1805 unter Titel: Egeria Taschenbuch f.d.J",
+      "condition": "4b",
+      "created": "2026-06-11 10:17:37.567Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100860",
+      "location": "105E09",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.567Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "93fqxr66cfta8pz"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.170Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.170Z",
+      "agent": "a3shc7qhwl84u6i",
+      "source_id": "guaw5lfqaicdfe9"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.958Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.958Z",
+      "agent": "cqrs6fj7ecvzmh8",
+      "source_id": "j077ipg3u11yaa0"
+    }
+  ]
+}

@@ -1,0 +1,97 @@
+{
+  "annotation": "im Schuber",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.279Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, S I T, S III-IV Vrwrt d Hrsg, SS V-X, SS XI-LX Kal darin 7 GG, ar SS 1-242, 3 SS I-Verz, C",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch, Herzogl. S. Coburg-Meiningisches jährliches gemeinnütziges 1803",
+    "norm": "~",
+    "biblio": 407219,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2012-03-09T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3786,
+  "parallel_title": "",
+  "place_statement": "Meiningen (Hartmann, Klein); Leipzig (Richter)",
+  "places": [
+    "d7kbujq7399g22j",
+    "gz5hdmtcyhd5d45"
+  ],
+  "preferred_title": "Taschenbuch, Herzogl. S. Coburg-Meiningisches jährliches gemeinnütziges 1803",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "nicht bei K; nicht bei L/R",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "Herzogl. S. Coburg-Meiningisches / jährliches / gemeinnütziges Taschenbuch. / 1803. / Mit Kupfern. / Meiningen, / bey dem Hofbuchdrucker Hartmann und dem / Buchbinder Klein. / Leipzig, in Commission bey Carl Friedrich / Enoch Richter",
+  "updated": "2026-06-11 10:18:54.783Z",
+  "variant_title": "",
+  "year": 1803,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.719Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "407219",
+      "location": "105K02",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.719Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "221d2n4dpk0f7hn"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.971Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.971Z",
+      "agent": "p9ks1mekociw0y5",
+      "source_id": "3er7rye9dg64ap2"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.137Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.137Z",
+      "agent": "b4ztpbye7xb6uqv",
+      "source_id": "xp0a7d66cs3e03l"
+    }
+  ]
+}

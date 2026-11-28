@@ -1,0 +1,138 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.787Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, T, 7 BB Kal, T, B W, G, SS 1-189 darin 10 GG, S I-Verz, SS 191-196",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch für Damen 1799",
+    "norm": "~ +++ 406031",
+    "biblio": 100933,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2003-04-02T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 454,
+  "parallel_title": "",
+  "place_statement": "Tübingen (Cotta)",
+  "places": [
+    "5jnnomzb8g6ysm6"
+  ],
+  "preferred_title": "Taschenbuch für Damen 1799",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 112; L/R 64; Goed VIII. 49, 11",
+  "responsibility_statement": "Huber, Lafontaine, Pfeffel und andern",
+  "subtitle_statement": "",
+  "title_statement": "Taschenkalender / für / Damen. / auf das Jahr 1799. / Herausgegeben / von / Huber, Lafontaine, Pfeffel / und andern. / Mit Kupfern. / Tübingen / in der J. G. Cotta'schen Buchhandlung",
+  "updated": "2026-06-11 10:18:55.821Z",
+  "variant_title": "",
+  "year": 1799,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1798-1831.\nKartonierter Einband.( Buchrücken fehlt ganz.) \n1799: (K: Bl 10, 196 SS u. Ku 12.) Mit Tku 1, Bl 10. Ku 10 und 196 SS.\n\\par Jg 1798-1799 a.u.d. Tit.: Taschenkalender f. Damen.\n\\par Jg 1800-1831 a.u.d. Tit.: Taschenbuch f. Damen a.d.J.\n$§ vermutl. fehlt G",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.491Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100933",
+      "location": "105F01",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.491Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "1lzx1cjyqna2bko"
+    },
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.491Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "406031",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.491Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "laonlhnyq7n05c5"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.673Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.673Z",
+      "agent": "6pw6iul8mmx44oj",
+      "source_id": "aiebo7b38c3jlvs"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.674Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.674Z",
+      "agent": "w9gq57fj1dkxv1n",
+      "source_id": "fv74nx8lxuuh30e"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.699Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.699Z",
+      "agent": "iw1wamvrel0t4g4",
+      "source_id": "lts7m941uzpqcix"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.674Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.674Z",
+      "agent": "0w2k67v3yzi61te",
+      "source_id": "zq70m79qzvgt2a6"
+    }
+  ]
+}

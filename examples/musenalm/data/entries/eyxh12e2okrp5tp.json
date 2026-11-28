@@ -1,0 +1,116 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.093Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, S I T, SS III-IV I-Verz G-Verz, SS V-XIV dazu 6 GG, SS 1-408",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Penelope 1836",
+    "norm": "~+++ 407915 (6. Graphik)",
+    "biblio": 100443,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-02-02T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2407,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Hinrichs)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Penelope 1836",
+  "pseudonym": true,
+  "publication_statement": "",
+  "refs": "K 93; L/R 87; Goed VIII. 76, 139",
+  "responsibility_statement": "Theodor Hell",
+  "subtitle_statement": "",
+  "title_statement": "PENELOPE. / Taschenbuch / für das Jahr 1836. / Herausgegeben / von / Theodor Hell. / Fünfundzwanzigster Jahrgang. / Mit 7 Stahl- und Kupferstichen. / Leipzig, / J. C. Hinrichssche Buchhandlung",
+  "updated": "2026-06-11 10:18:55.954Z",
+  "variant_title": "",
+  "year": 1836,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1811-1848.\n1836: ( K: XVI, 392 SS und Ku 8 ) Mit Tku 1, XVI, 393 SS und Ku 5.\nEin Kupfer fehlt.\n§1§ 5. Graphik der Sammlung « Zweite Ausstellung von Scenen aus dem italienischen Volksleben«(Loggia auf der Insel Procida; Törmer del. Geißler sc.) fehlt",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.616Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100443",
+      "location": "105Q04",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.615Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "pqexua20lhk6cgr"
+    },
+    {
+      "annotation": "6. Graphik",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.616Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "407915",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.616Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "z8qw0ba3j03qg1v"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.077Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.077Z",
+      "agent": "xf5qiko3g7u0aeu",
+      "source_id": "lh3oppyibutg37f"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.021Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.021Z",
+      "agent": "qzgmcc7lsiw9r6w",
+      "source_id": "wff58y746mde31v"
+    }
+  ]
+}

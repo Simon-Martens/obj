@@ -1,0 +1,107 @@
+{
+  "annotation": "s. Rezension d. Jg 1805 in: Jenaer Allgemeine Literatur-Zeitung 1805 Nr. 104, 105, 107",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.770Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, T, S, 3 BB I-Verz, SS 1-227, S C",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach (Chamisso, Varnhagen) 1805",
+    "norm": "~",
+    "biblio": 106680,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2002-05-31T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 327,
+  "parallel_title": "",
+  "place_statement": "Berlin (Fröhlich)",
+  "places": [
+    "0tnbaim8zcehbp7"
+  ],
+  "preferred_title": "Musenalmanach (Chamisso, Varnhagen) 1805",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 80; L/R 36; Goed VI. 145, 2; Goed IV/1. 959, 56",
+  "responsibility_statement": "L. A. v. Chamisso, K. A. Varnhagen",
+  "subtitle_statement": "",
+  "title_statement": "Musenalmanach / auf / das Jahr 1805. / Herausgegeben / von / L. A. v. Chamisso und K. A. Varnhagen. / Zweiter Jahrgang. / Berlin, / bei Heinrich Frölich. / 1805",
+  "updated": "2026-06-11 10:18:56.017Z",
+  "variant_title": "",
+  "year": 1805,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1804-1806.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.482Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "106680",
+      "location": "105E09",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.482Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "wkaszckwh7hah8g"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.600Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.600Z",
+      "agent": "3emdj29jey7pglq",
+      "source_id": "6ixyw4myl6ahxth"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.601Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.601Z",
+      "agent": "ep8tm0egvn3ld0y",
+      "source_id": "ayqp1q9g2j4l7zk"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.877Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.877Z",
+      "agent": "glw848jvw4zdegn",
+      "source_id": "f393gxrd2kxz2yw"
+    }
+  ]
+}

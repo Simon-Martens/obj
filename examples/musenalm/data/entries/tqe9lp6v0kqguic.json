@@ -1,0 +1,97 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.723Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, S I T, SS III-VIII Vrwrt d Hrsg, SS XI-XII I-Verz, SS XIII, SS XV-XXII, S XXIII zT, SS XXV-XXXII, 9 GG, SS 1 zT, SS 1-413, 3 SS VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Urania 1817",
+    "norm": "~",
+    "biblio": 100984,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2000-08-03T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 40,
+  "parallel_title": "",
+  "place_statement": "Leipzig und Altenburg (Brockhaus)",
+  "places": [
+    "93tq11w9rpbjgwx",
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Urania 1817",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 163; L/R 84; Goed VIII. 72, 128; Goed X. 145, 51-4",
+  "responsibility_statement": "F. A. Brockhaus",
+  "subtitle_statement": "",
+  "title_statement": "Urania. / Taschenbuch für Damen / auf das Jahr / 1817. / Mit zehn Kupfern. / Leipzig und Altenburg. / F. A. Brockhaus",
+  "updated": "2026-06-11 10:18:55.500Z",
+  "variant_title": "",
+  "year": 1817,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1810-1848 (1811, 1814, 1816, 1825 sind nicht erschienen, 1813 Titelauflage von 1812)\nVerlagsbroschur mit Goldschnitt( Buchrücken berieben); UG, VB, verso G, S I T, SS III-VIII VWort d Hrsg, SS XI-XII I-Verz, S XIII zT, SS XV-XXII, S XXIII zT, SS XXV-XXXII, 9 GG, SS 1 zT, SS 1-413, 3 SS VrlgM",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.452Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100984",
+      "location": "105J01",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.452Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "eqcuobdywpmnwof"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.194Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.194Z",
+      "agent": "manlqagw1uz9rp2",
+      "source_id": "d6ljltuh29n1e2d"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.608Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.608Z",
+      "agent": "4q8m33atzehjoms",
+      "source_id": "new0bf2tqvbdqlm"
+    }
+  ]
+}

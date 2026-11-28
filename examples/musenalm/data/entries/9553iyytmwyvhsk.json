@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.812Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "verso G, T, 8 BB darin 7 GG, T, B I-Verz C, SS 1-282, gAA, 2 BB Anm d Hrsg VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Frauenzimmer-Almanach 1806",
+    "norm": "~ keine detaillierte Angabe zum Jg bei K; der 2. Titel gibt 10 GG an",
+    "biblio": 100228,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2007-01-17T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 651,
+  "parallel_title": "",
+  "place_statement": "Leipzig (A. Fr. Böhme)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Frauenzimmer-Almanach 1806",
+  "pseudonym": true,
+  "publication_statement": "",
+  "refs": "K 130; L/R 61; Goed VIII. 94, 187",
+  "responsibility_statement": "Franz Ehrenberg",
+  "subtitle_statement": "",
+  "title_statement": "Frauenzimmer / ALMANACH / zum / NUTZEN u. VERGNÜGEN. / für das Jahr / 1806. / Leipzig / bey A. F. Böhme",
+  "updated": "2026-06-11 10:18:54.654Z",
+  "variant_title": "",
+  "year": 1806,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1784-1820.\nKartonierter Einband mit Muster und Goldschnitt.\n1805: Mit Tku 1,  Ku 7, Strickm 2 und +Bl 11+284 SS.\nMit einem Bl Anzeige lose im Heft.\nFrauenzimmer Allmanach Zum Nutzen und Vergnügen, auch unter Titel Leipziger Taschenbuch für Frauenzimmer Zum Nutzen und Vergnügen. \nSiehe auch Leipziger Taschenbuch für Frauenzimmer..... .",
+      "condition": "4b",
+      "created": "2026-06-11 10:17:37.507Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100228",
+      "location": "105D01",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.507Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "fsw06vc3fmjdvwv"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.552Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.552Z",
+      "agent": "azooh24aw3k5jg4",
+      "source_id": "ksxmakwc0ao3jcd"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.729Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.729Z",
+      "agent": "p2324zi05z6zxr4",
+      "source_id": "w9tn28ahqaqfqfa"
+    }
+  ]
+}

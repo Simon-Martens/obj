@@ -1,0 +1,116 @@
+{
+  "annotation": "Musikbeigaben in separatem Anhang",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.756Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, gT, 11 GG, S I nT, SS II-VII I -Verz, S VIII G-Verz, SS 1-360, B, 3 BB 6 gTzA, 2 BB VrlgM; ar1: S 1 T, SS 2-55 mit 15 MusBB",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch zum geselligen Vergnügen 1809",
+    "norm": "~ +++ 404539 (Musikbeigaben)",
+    "biblio": 101145,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2001-04-03T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 216,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Gleditsch)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Taschenbuch zum geselligen Vergnügen 1809",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 26; K 150; K 152; L/R 101; Goed VIII. 42, 3 a u. b",
+  "responsibility_statement": "W. G. Becker",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / zum / geselligen Vergnügen / Neunzehnter Jahrgang / 1809. / Herausgegeben / von / W. G. Becker / Mit Königl. Sächsischem allergnädigsten Privilegio. / Leipzig / bei Johann Friedrich Gleditsch",
+  "updated": "2026-06-11 10:18:55.695Z",
+  "variant_title": "",
+  "year": 1809,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Musikbeigaben",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.472Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "404539",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.472Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "4qslmkp3m1h6u7e"
+    },
+    {
+      "annotation": "1794-1814.\nKartonierter Einband mit Goldschnitt.\n1809: (K: M. Bl 1, VIII, 360 SS, 55 SS, Bl 5, Ku 13 und Bl 2 Tanzfig.) Mit Tku 1, Bl 1, Ku 11, VIII, 360 SS, Tanzfig. 2 und Bl 3. \n\\par Forts.s.u.:  Taschenbuch zum. Almanach z. gesell. Vergnügen a.d.J.  1794-1814.  Gleditsch\n\\par                      W.G. Beckers Taschenbuch zum geselligen Vergnügen. 1815-1832.  1815-1818 Verl.Gleditsch,\n\\par                                                                                                                                                             1819-1832 Verl.Göschen\n\\par 1819: erfolgt Teilung in W.G. BeckersTaschenbuch zum geselligen Vergnügen: Verl. Göschen.   1815-1832.    \n\\par                                             Taschenbuch zum geselligen Vergnügen: Verl. Gleditsch. 1819-1829.\n\\par \n\\par\nUG, VB, verso G, gT, 11 GG, S I nT, SS II-VII I -Verz, S VIII G-Verz, SS 1-360, B, 3 BB 6 gTzA, 2 BB VrlgM",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.472Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "101145",
+      "location": "105J05",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.472Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "5pu2upspm8dnu04"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.530Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.530Z",
+      "agent": "n7zgo9f1gh6x37x",
+      "source_id": "0ioek01gzi9xy0o"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.908Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.908Z",
+      "agent": "2gt35w4cn5dv1rw",
+      "source_id": "1xdbhqi4gfrkdqr"
+    }
+  ]
+}

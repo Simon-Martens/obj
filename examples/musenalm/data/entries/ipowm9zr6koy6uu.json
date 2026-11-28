@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.091Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, B, verso G, S I T, 8 BB darin 7 GG, SS III-IV I-Verz, G, SS V-XVI, S XVII-XVIII, SS 1-374",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Penelope 1821",
+    "norm": "~",
+    "biblio": 100436,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-02-02T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2392,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Hinrichs)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Penelope 1821",
+  "pseudonym": true,
+  "publication_statement": "",
+  "refs": "K 93; L/R 87; Goed VIII. 76, 139",
+  "responsibility_statement": "Theodor Hell",
+  "subtitle_statement": "",
+  "title_statement": "Penelope. / Taschenbuch / für das Jahr 1821. / Herausgegeben / von / Theodor Hell. / 10r. Jahrgang. / Mit 9 Kupfern. / Leipzig, / J. C. Hinrichssche Buchhandlung",
+  "updated": "2026-06-11 10:18:55.316Z",
+  "variant_title": "",
+  "year": 1821,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1811-1848.\n1821: ( K: BL 8, XVIII, 374 SS und Ku 9 ) Mit Tku 1, Bl 2, Bl 7, Ku 8, XVIII und 374 SS.\nKartonierter Einband mit Muster, Grafik und Schuber (Buchrücken beschädigt).",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.611Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100436",
+      "location": "105Q03",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.611Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "o7817lnwmr83i92"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.066Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.066Z",
+      "agent": "xf5qiko3g7u0aeu",
+      "source_id": "t3k8exl8gfux9ji"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.017Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.017Z",
+      "agent": "qzgmcc7lsiw9r6w",
+      "source_id": "u483m58ug35bkgc"
+    }
+  ]
+}

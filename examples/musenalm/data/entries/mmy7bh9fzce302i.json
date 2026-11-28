@@ -1,0 +1,85 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.979Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Delphin, Der (Mundt) 1839",
+    "norm": "",
+    "biblio": 101265,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2010-01-15T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1727,
+  "parallel_title": "",
+  "place_statement": "Altona (Hammerich)",
+  "places": [
+    "snvlmxpira867wf"
+  ],
+  "preferred_title": "Delphin, Der (Mundt) 1839",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 42; nicht bei L/R",
+  "responsibility_statement": "Theodor Mundt",
+  "subtitle_statement": "",
+  "title_statement": "Der Delphin. / 1839. / Ein Almanach, / herausgegeben / von / Theodor Mundt. / Zweiter Jahrgang. / Nebst einem Bildniß von Georg Sand / in Stahlstich. / Altona, / J. Fr. Hammerich.",
+  "updated": "2026-06-11 10:18:55.607Z",
+  "variant_title": "",
+  "year": 1839,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "# K gibt lediglich Jg 1848 an1838-1839. Halbledereinband. 1839 Jg 2: Mit Port 1, Bl 3, 309 SS und Bl 2.",
+      "condition": "4b",
+      "created": "2026-06-11 10:17:37.567Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "101265",
+      "location": "105R05",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.567Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "cx5mbe5bczszzbt"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.959Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.959Z",
+      "agent": "51oritw9akg1ukj",
+      "source_id": "3cr82wdujy10nnp"
+    }
+  ]
+}

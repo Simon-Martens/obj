@@ -1,0 +1,96 @@
+{
+  "annotation": "einziger Jahrgang",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.258Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, S I T, SS III-VI I-Verz, S W, SS 1-366, B VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch, Politisches (Struve) 1846",
+    "norm": "~",
+    "biblio": 406191,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-09-28T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3611,
+  "parallel_title": "",
+  "place_statement": "Frankfurt (lit. Anstalt, Rütten)",
+  "places": [
+    "inpa0koig1pzpcp"
+  ],
+  "preferred_title": "Taschenbuch, Politisches (Struve) 1846",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "nicht bei K; nicht bei L/R",
+  "responsibility_statement": "Gustav v. Struve",
+  "subtitle_statement": "",
+  "title_statement": "Politisches / Taschenbuch / für / das deutsche Volk / von / Gustav v. Struve. / Erster Jahrgang. / Frankfurt a/M. / Literarische Anstalt. / (J. Rütten.) / 1846",
+  "updated": "2026-06-11 10:18:55.365Z",
+  "variant_title": "",
+  "year": 1846,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.708Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "406191",
+      "location": "105M01",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.708Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "9v23p54wlp3ps8r"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.270Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.270Z",
+      "agent": "qwibej56fq45fjs",
+      "source_id": "b54zfzy9d9elcln"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.101Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.101Z",
+      "agent": "ue98lo9cgnhe0v6",
+      "source_id": "cxw1p4t12znjgpi"
+    }
+  ]
+}

@@ -1,0 +1,117 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.767Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, T, 2 BB I- Verz, S G-Verz, 7 SS Kal, SS 1-20, S 21 zT, SS 23-72, S 73 zT, SS 75-154, S 155 zT, SS 157-186, S 187 zT, gTzA, SS 189-242, 4 MusBB",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch von J. G. Jacobi und seinen Freunden 1796",
+    "norm": "~ +++ 110613 (UG und Graphiken)",
+    "biblio": 100689,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2002-05-03T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 308,
+  "parallel_title": "",
+  "place_statement": "Königsberg und Leipzig (Nicolovius)",
+  "places": [
+    "estq96n359vg7mv",
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Taschenbuch von J. G. Jacobi und seinen Freunden 1796",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 127; L/R 55",
+  "responsibility_statement": "J. G. Jacobi",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / von / J. G. Jacobi und seinen Freunden / für / 1796. / Mit Kupfern von Penzel / Königsberg und Leipzig, / bei Friedrich Nicolovius",
+  "updated": "2026-06-11 10:18:54.747Z",
+  "variant_title": "",
+  "year": 1796,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1795-1799.\nKartonierter Einband mit Muster und Grafik.\n1796: (K: M.Ku 5, Tanzf 1und Mu 4.) Mit Bl 4, Bl 7, Tanzf 1 und Mu 4. \nMangel: §§§ 5 GG fehlen",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.480Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100689",
+      "location": "105D04",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.480Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "gagb8rby90je1ml"
+    },
+    {
+      "annotation": "UG und Graphiken",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.480Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "110613",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.480Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "znn8ewh9kqv78ru"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.591Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.591Z",
+      "agent": "uiwqqj09qcwc44l",
+      "source_id": "461510wptmc9118"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.113Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.113Z",
+      "agent": "zuiycymwu7vlw2f",
+      "source_id": "aryxxrgekpg298j"
+    }
+  ]
+}

@@ -1,0 +1,130 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.822Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, verso G, T, SS 1-341 darin 5 GG 2 MusBB, SS 342-345 I-Verz, S 346 C, MusB",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Alpenrosen 1817",
+    "norm": "~",
+    "biblio": 200289,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2007-12-05T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 729,
+  "parallel_title": "",
+  "place_statement": "Bern (Burgdorfer); Leipzig (L. G. Schmid)",
+  "places": [
+    "mcsw28bfpni5k8t",
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Alpenrosen 1817",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 22; nicht bei L/R; Goed VIII. 76, 134",
+  "responsibility_statement": "Kuhn, Meisner, Wyß",
+  "subtitle_statement": "",
+  "title_statement": "Alpenrosen / ein / Schweizer Almanach / auf das Jahr / 1817. / Herausgegeben von Kuhn, Meisner, / Wyß, u.a. / Bern bey J. J. Burgdorfer. / Leipzig bey C. G. Schmid",
+  "updated": "2026-06-11 10:18:55.187Z",
+  "variant_title": "",
+  "year": 1817,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.513Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "200289",
+      "location": "105S06",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.513Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "8ho25bv6x5cyvw9"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.750Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.750Z",
+      "agent": "i634jvfoategs25",
+      "source_id": "3x0k3l1ix3nfce1"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.623Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.623Z",
+      "agent": "tt5beu2qsxv9ntf",
+      "source_id": "awuwvc8ik8ypk5v"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.748Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.748Z",
+      "agent": "0v61flsplw084qp",
+      "source_id": "i38ate7newj186d"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.748Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.748Z",
+      "agent": "k4ji2bliezq9pwr",
+      "source_id": "mzviqfz5576jwqs"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.085Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.085Z",
+      "agent": "kgmtu8jiri1pai8",
+      "source_id": "yckz9j75ax9x4xq"
+    }
+  ]
+}

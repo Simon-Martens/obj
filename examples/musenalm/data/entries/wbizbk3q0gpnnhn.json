@@ -1,0 +1,107 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.771Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, S I T, SS III-VII, nT, SS 1-439",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach, Deutscher (Chamisso, Schwab, Gaudy) 1836",
+    "norm": "~",
+    "biblio": 106522,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2002-06-12T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 335,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Weidmann)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Musenalmanach, Deutscher (Chamisso, Schwab, Gaudy) 1836",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 82; L/R 45; Goed VIII. 123, 328 b",
+  "responsibility_statement": "A. v. Chamisso und G. Schwab",
+  "subtitle_statement": "",
+  "title_statement": "Deutscher / Musenalmanach / für / das Jahr 1836. / Herausgegeben / von / A. v. Chamisso und G. Schwab. / Siebenter Jahrgang. / Mit Anastasius Grün's Bildniß. / Leipzig, / Weidmannsche Buchhandlung",
+  "updated": "2026-06-11 10:18:55.990Z",
+  "variant_title": "",
+  "year": 1836,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1833-1839.",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.482Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "106522",
+      "location": "105D09",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.482Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "dizkh976mpvs94h"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.609Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.609Z",
+      "agent": "3emdj29jey7pglq",
+      "source_id": "q3qisqw4iy4u9i3"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.610Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.610Z",
+      "agent": "iz27nbfvrc0qfs3",
+      "source_id": "sllc28nme7hhmnn"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.183Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.183Z",
+      "agent": "jc7s1i1svozt3z2",
+      "source_id": "y5j45nkjvpeh4tw"
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "annotation": "§§ 4 GG fehlen",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.193Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, vT, 7 BB Kal, S I T, S III-VI W, SS VII-VIII Vrwrt d Hrsg, SS IX-XIV G-Verz,  SS XV-XVI I-Verz, SS 1-192",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch, Leipziger für Liebhaber des Schönen und Guten 1802",
+    "norm": "~",
+    "biblio": 106405,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-02-25T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3054,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Weigel)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Taschenbuch, Leipziger für Liebhaber des Schönen und Guten 1802",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 132; K 157; nicht bei L/R; Goed VIII. 57, 33",
+  "responsibility_statement": "J. G. D. Schmiedtgen",
+  "subtitle_statement": "",
+  "title_statement": "Leipziger / Taschenbuch / für / Liebhaber / des / Schönen und Guten. / Auf das Jahr 1802. / Von / J. G. D. Schmiedtgen. / Leipzig / bei C. G. Weigel",
+  "updated": "2026-06-11 10:18:55.398Z",
+  "variant_title": "",
+  "year": 1802,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "§§ Graphiken fehlen",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.683Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "106405",
+      "location": "107 AlmDB",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.683Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "c34tfykz88s5vzs"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.183Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.183Z",
+      "agent": "mawx9so82lzv5uf",
+      "source_id": "1dj6eebp89dpq11"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.177Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.177Z",
+      "agent": "b6kcmfff33vx9hs",
+      "source_id": "gbg9sx6jqz75g38"
+    }
+  ]
+}

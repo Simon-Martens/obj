@@ -1,0 +1,96 @@
+{
+  "annotation": "§1§ Graphik fehlt, K 93 gibt 2 Stickmuster an",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.091Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, B, verso G, S I T, 6 GG, SS III-IV I-Verz, SS V- X, SS XI-XIV darin G, SS 1-387, S VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Penelope 1820",
+    "norm": "~",
+    "biblio": 106029,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-02-02T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2391,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Hinrichs)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Penelope 1820",
+  "pseudonym": true,
+  "publication_statement": "",
+  "refs": "K 93; L/R 87; Goed VIII. 76, 139",
+  "responsibility_statement": "Theodor Hell",
+  "subtitle_statement": "",
+  "title_statement": "Penelope. / Taschenbuch / für das Jahr 1820 / der / Häuslichkeit und Eintracht / gewidmet. / Herausgegeben / von / Theodor Hell. / Mit Kupfern. / Leipzig. / J. C. Hinrichssche Buchhandlung",
+  "updated": "2026-06-11 10:18:55.316Z",
+  "variant_title": "",
+  "year": 1820,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1811-1848.\n1820:",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.611Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "106029",
+      "location": "105Q03",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.611Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "he0o8ivx0znv5vz"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.065Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.065Z",
+      "agent": "xf5qiko3g7u0aeu",
+      "source_id": "66a7ljd1kmed10w"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.017Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.017Z",
+      "agent": "qzgmcc7lsiw9r6w",
+      "source_id": "n5pi2kg0mbdesgs"
+    }
+  ]
+}

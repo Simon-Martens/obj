@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.774Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, verso G, gT, 7 BB G-Verz dazu 6 GG, SS I-II I-Verz, S 1 nT, SS 3-440, 2 BB VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Frauentaschenbuch 1828",
+    "norm": "~ K gibt 10 GG an",
+    "biblio": 100858,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2002-08-28T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 358,
+  "parallel_title": "",
+  "place_statement": "Nürnberg (J. L. Schrag)",
+  "places": [
+    "hbh4vxva6bxz8au"
+  ],
+  "preferred_title": "Frauentaschenbuch 1828",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 47; L/R 75; Goed VIII. 86, 165",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "Frauentaschenbuch / für das Jahr / 1828. / Nürnberg / bei / Joh. Leonh. Schrag",
+  "updated": "2026-06-11 10:18:54.644Z",
+  "variant_title": "",
+  "year": 1828,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1815-1831.\nKartonierter Einband mit Grafik, Muster und Goldschnitt.\n1828:(K: BL 7,  439SS, 5 SS und Ku 10) Mit Ku 8, Bl 8, II, 439 SS und Bl 2.\n\\par 1815/21 Hg : Frz. Horn, Fr. Kind, L.Uhland.\n\\par 1822/25 Hg : Fr. Rückert.\n\\par 1826/31 Hg : Gg. Döring.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.484Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100858",
+      "location": "105F10",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.484Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "deyuz9w3o1f54m9"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.625Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.625Z",
+      "agent": "g7ovzuyzi8c0g2c",
+      "source_id": "780ozvgpnec6dnx"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.070Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.070Z",
+      "agent": "spbxl251etd1dvt",
+      "source_id": "gpmlxe8dg0wbwk9"
+    }
+  ]
+}

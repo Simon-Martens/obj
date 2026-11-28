@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.006Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, 6 BB darin 4 GG, SS 1-400, B I-Verz",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Huldigung den Frauen 1843",
+    "norm": "~",
+    "biblio": 106589,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-01-21T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1880,
+  "parallel_title": "",
+  "place_statement": "Wien (Tendler u. Schaefer)",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Huldigung den Frauen 1843",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 64; L/R 95; Goed VIII. 107, 253",
+  "responsibility_statement": "I. F. Castelli",
+  "subtitle_statement": "",
+  "title_statement": "HULDIGUNG / den / FRAUEN. / Taschenbuch für das Jahr 1843. / Herausgegeben / von / I. F. CASTELLI. / Einundzwanzigster Jahrgang mit Stahlstichen. / WIEN. / Bei Tendler & Schaefer",
+  "updated": "2026-06-11 10:18:54.742Z",
+  "variant_title": "",
+  "year": 1843,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "2b",
+      "created": "2026-06-11 10:17:37.575Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "106589",
+      "location": "105A07",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.575Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "ria2wgw9ykxlzk0"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.162Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.162Z",
+      "agent": "nhzknpeqw53fcc1",
+      "source_id": "54ytxerv79d7hug"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.985Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.985Z",
+      "agent": "7dzepqoa9ah8w0r",
+      "source_id": "fq04se9565xjz2v"
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.994Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Herbstgabe (Lyser) 1841",
+    "norm": "",
+    "biblio": 106567,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2010-01-20T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1838,
+  "parallel_title": "",
+  "place_statement": "Meißen (Goedsche)",
+  "places": [
+    "ig7dwbi8oeatj90"
+  ],
+  "preferred_title": "Herbstgabe (Lyser) 1841",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 56; nicht bei L/R",
+  "responsibility_statement": "Caroline Leonhardt-Lyser",
+  "subtitle_statement": "",
+  "title_statement": "Herbstgabe / Taschenbuch auf das Jahr / 1841 / Caroline Leonhardt-Lyser / III. Jahrgang / Meissen, bei F. W. Goedsche",
+  "updated": "2026-06-11 10:18:55.651Z",
+  "variant_title": "",
+  "year": 1841,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1839-1841.\n§ nicht am Standort",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.573Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "106567",
+      "location": "105F07",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.573Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "6kxa9cud2pnjf6l"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.978Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.978Z",
+      "agent": "3tut4t2f7uno1ba",
+      "source_id": "f423scnv7rrt1zt"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.913Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.913Z",
+      "agent": "qeiajwzpusbc92o",
+      "source_id": "k808tn1wm9zyzae"
+    }
+  ]
+}

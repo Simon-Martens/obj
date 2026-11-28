@@ -1,0 +1,87 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.422Z",
+  "dimensions": "",
+  "edit_comment": "Kein Baende.xml-Anreicherungstreffer für AlmNeu-Band > 4849; bitte prüfen.\nReihentitel aus AlmNeu.xml als neue Reihe angelegt; bitte prüfen.\nMehrdeutiger Baende.xml-Titelabgleich; AlmNeu-only importiert, bitte prüfen.",
+  "edit_fielddata": null,
+  "edit_state": "Review",
+  "edition": "",
+  "extent": "UG, T, SS Kal darin 6 GG, 5 BB Tab, SS 1-98 darin MusB, 11 SS Tabb, G",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "",
+    "norm": "",
+    "biblio": 0,
+    "status": null,
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2024-02-21T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 4864,
+  "parallel_title": "",
+  "place_statement": "Wien (Krause)",
+  "places": [],
+  "preferred_title": "Almanach und Taschenbuch zum geselligen Vergnügen (Wien 1799",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "nicht bei K; nicht bei L/R",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "ALMANACH / und TASCHENBUCH / zum / geselligen Vergnügen / für 1799. / Wien bey Eberhardt Krause bürg. / Buchbinder in der / Oberbreuner Strasse No.1209",
+  "updated": "2024-02-21 00:00:00.000Z",
+  "variant_title": "",
+  "year": 1799,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "mit Inhalten aufgenommen; vorläufiger Standort",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.829Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "411411",
+      "location": "107J04",
+      "media": [],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.829Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "nv3m36ixepa2yte"
+    },
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.823Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "411554",
+      "location": "105AlmDB",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.823Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "zdq0cfifmrhj319"
+    }
+  ],
+  "agents": []
+}

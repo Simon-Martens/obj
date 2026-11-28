@@ -1,0 +1,116 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.093Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, S I T, SS III-IV I-Verz, SS V-XV dazu 7 GG, SS 1-392",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Penelope 1833",
+    "norm": "~+++409699 (SS 389,390)",
+    "biblio": 100439,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-02-02T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2404,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Hinrichs)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Penelope 1833",
+  "pseudonym": true,
+  "publication_statement": "",
+  "refs": "K 93; L/R 87; Goed VIII. 76, 139",
+  "responsibility_statement": "Theodor Hell",
+  "subtitle_statement": "",
+  "title_statement": "PENELOPE. / Taschenbuch / für das Jahr 1833. / Herausgegeben / von / Theodor Hell. / 22r Jahrgang. Mit 8 Kupfern. / Leipzig, / J. C. Hinrichssche Buchhandlung",
+  "updated": "2026-06-11 10:18:55.954Z",
+  "variant_title": "",
+  "year": 1833,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "SS 389,390",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.615Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "409699",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.615Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "raxvjz0e7v59czv"
+    },
+    {
+      "annotation": "1811-1848.\n1833: ( K: BL 1, XV, 392 SS und Ku 8 ) Mit Tku 1, Bl 1, XV, 392 SS und Ku 7.\nLoses Blatt.\nKartonierter Einband mit eingeprägten Muster (Buchrücken beschädigt).",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.615Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100439",
+      "location": "105Q03",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.615Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "wrlfixl4atnvrzv"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.074Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.074Z",
+      "agent": "xf5qiko3g7u0aeu",
+      "source_id": "0agegmr2kdwr9e7"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.020Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.020Z",
+      "agent": "qzgmcc7lsiw9r6w",
+      "source_id": "kk3fskc2h2du18h"
+    }
+  ]
+}

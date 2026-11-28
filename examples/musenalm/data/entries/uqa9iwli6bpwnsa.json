@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.898Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Almanach der Fortschritte in Wissenschaften, Künsten, Manufakturen und Handwerken 1800",
+    "norm": "",
+    "biblio": 200124,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2009-12-18T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1192,
+  "parallel_title": "",
+  "place_statement": "Erfurt (Keyser)",
+  "places": [
+    "uviv46pae1cpcuh"
+  ],
+  "preferred_title": "Almanach der Fortschritte in Wissenschaften, Künsten, Manufakturen und Handwerken 1800",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 20; nicht bei L/R",
+  "responsibility_statement": "G. C. B. Busch",
+  "subtitle_statement": "",
+  "title_statement": "Almanach / der / Fortschritte, neuesten Erfindungen / und Entdeckungen / in / Wissenschaften, Künsten, / Manufakturen / und / Handwerken, / von Ostern 1798 bis Ostern 1799 / Herausgegeben / von / G. C. B. Busch. / Mit 3 Kupfertafeln / Vierter Jahrgang. / Erfurt, 1800 / bey Georg Adam Keyser",
+  "updated": "2026-06-11 10:18:55.518Z",
+  "variant_title": "",
+  "year": 1800,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Kart Einband; VB, S I vT, S III T, SS III-XIX, SS XX-LXIV, SS 1-700, 3 SS C, S G-Verz, 3 GG",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.540Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "200124",
+      "location": "105O09",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.540Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "kfhd7oj9et31wad"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.850Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.850Z",
+      "agent": "y7cxehho661g55i",
+      "source_id": "ftptd9pnb4u84so"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.076Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.076Z",
+      "agent": "3afr79ntyk3ash4",
+      "source_id": "s2iq96vrm8ebz6y"
+    }
+  ]
+}

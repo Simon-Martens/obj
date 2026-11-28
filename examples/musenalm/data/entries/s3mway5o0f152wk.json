@@ -1,0 +1,96 @@
+{
+  "annotation": "Erscheinungsweise unklar; # K 77 gibt lediglich 1795 an; vorhanden Jgg 1801 und 1803 /) Aus dem Vorwort des Herausgebers: Dem wißbegierigen Publicum liefere ich hiermit das zwölfte Bändchen einer Sammlung [...] Gräffer der jüngere",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.336Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Militäralmanach, Oesterreichischer 1801",
+    "norm": "",
+    "biblio": 409203,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2016-02-18T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 4281,
+  "parallel_title": "",
+  "place_statement": "Wien (Gräffer)",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Militäralmanach, Oesterreichischer 1801",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 77; nicht bei L/R",
+  "responsibility_statement": "Gräffer",
+  "subtitle_statement": "",
+  "title_statement": "OESTERREICHISCHER / MILITAER- / ALMANACH / für das Jahr / 1801. / Wien bey Cath. Gräffer",
+  "updated": "2026-06-11 10:18:55.932Z",
+  "variant_title": "",
+  "year": 1801,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.760Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "409203",
+      "location": "105B05",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.760Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "cabhoz8cji5orxx"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.926Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.926Z",
+      "agent": "5c5y52yi3jjq5ok",
+      "source_id": "8llm2yofrpfr3rw"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.358Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.358Z",
+      "agent": "ownqf1g5q5avd5y",
+      "source_id": "ikrkf6ahb1otidr"
+    }
+  ]
+}

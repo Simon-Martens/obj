@@ -1,0 +1,119 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.824Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, verso G, T, SS 1-407 darin 5 GG 2 MusBB, SS 408-411 I-Verz, S C",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Alpenrosen 1828",
+    "norm": "~",
+    "biblio": 200305,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2008-01-23T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 740,
+  "parallel_title": "",
+  "place_statement": "Bern (Burgdorfer); Leipzig (L. G. Schmid)",
+  "places": [
+    "mcsw28bfpni5k8t",
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Alpenrosen 1828",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 22; nicht bei L/R; Goed VIII. 76, 134",
+  "responsibility_statement": "Kuhn, Wyß u. a.",
+  "subtitle_statement": "",
+  "title_statement": "ALPENROSEN / EIN / Schweizer-Taschenbuch / AUF DAS JAHR. / 1828. / Herausgegeben / von Kuhn, Wyss u.a. / Bern, bey J. J. Burgdorfer, / Leipzig, bey C. G. Schmid",
+  "updated": "2026-06-11 10:18:55.190Z",
+  "variant_title": "",
+  "year": 1828,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.514Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "200305",
+      "location": "105S07",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.514Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "9lfb0yn82qzetpt"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.760Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.760Z",
+      "agent": "0v61flsplw084qp",
+      "source_id": "eng0vidi8lr6jd1"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.086Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.086Z",
+      "agent": "kgmtu8jiri1pai8",
+      "source_id": "oivcjkkuxnhth01"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.760Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.760Z",
+      "agent": "i634jvfoategs25",
+      "source_id": "y2s1jvzdtm72scb"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.628Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.628Z",
+      "agent": "tt5beu2qsxv9ntf",
+      "source_id": "ymgemea0bho3syg"
+    }
+  ]
+}

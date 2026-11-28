@@ -1,0 +1,107 @@
+{
+  "annotation": "einziger Jahrgang",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.784Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, T, SS 1-206, SS 207-211 I-Verz, S C",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach (Wien: Kuhn, Treitschke) 1808",
+    "norm": "~",
+    "biblio": 100388,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2003-02-07T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 431,
+  "parallel_title": "",
+  "place_statement": "Wien (Wallishausser)",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Musenalmanach (Wien: Kuhn, Treitschke) 1808",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 80; L/R 39; Goed IV. 959, 57; Goed VI. 522 rr; Goed VII, 792,182-4",
+  "responsibility_statement": "August Kuhn u. Friedrich Treitschke",
+  "subtitle_statement": "",
+  "title_statement": "Musen-Almanach / für das Jahr / 1808. / herausgegeben / von / AUGUST KUHN / und / FRIEDRICH TREITSCHKE. / Wien. / auf Kosten und in Verlag bey J. B. / Wallishausser",
+  "updated": "2026-06-11 10:18:55.997Z",
+  "variant_title": "",
+  "year": 1808,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.489Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100388",
+      "location": "105B02",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.489Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "fqvymj23i3mombp"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.661Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.661Z",
+      "agent": "zxn7he3vfca86w3",
+      "source_id": "1w8emm0z1dglopi"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.660Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.660Z",
+      "agent": "ijn3e3gugtz46hh",
+      "source_id": "bgxlgpcfbvmdq9k"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.182Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.182Z",
+      "agent": "28o863twe4o7kyv",
+      "source_id": "cpfhp866oxfdecr"
+    }
+  ]
+}

@@ -1,0 +1,116 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.736Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, 2 BB VrlgM, verso G, T, 16 BB Kal darin 6 GG, S I T S III-VI Vrwrt d Hrsg, SS VII-XIV I-Verz, S G-Verz, ar: SS 1-264 darin G 9 MusBB, zT, ar1: SS 1-28 darin 1 MusB, 3 gTzAA, 4 BB VrlM, zT, ar2: SS 1-16 mit 13 MusBB, zT, 8 BB mit 16 Tab, Kr",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch zum geselligen Vergnügen 1795",
+    "norm": "~ +++ 406942: MusB, Kr, UG  /) varianter Umschlag als Vollbild",
+    "biblio": 404543,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2001-02-09T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 133,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Voß und Compagnie)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Taschenbuch zum geselligen Vergnügen 1795",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 26; K 150; K 152; L/R 101; Goed VIII. 42, 3 a u. b",
+  "responsibility_statement": "W. G. Becker",
+  "subtitle_statement": "",
+  "title_statement": "TASCHENBUCH / und Almanach / zum geselligen Vergnügen / von / W. G. Becker. / für / 1795. / Mit Churfürstl. Saechs. Privilegio. / Leipzig bei Voss und Comp.nie",
+  "updated": "2026-06-11 10:18:55.698Z",
+  "variant_title": "",
+  "year": 1795,
+  "editor": "",
+  "items": [
+    {
+      "annotation": ": MusB, Kr, UG  / varianter Umschlag als Vollbild",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.460Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "406942",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.460Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "g7lj5py38f4rjif"
+    },
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.460Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "404543",
+      "location": "105J04",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.460Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "zlb5vaks85zrwxq"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.177Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.177Z",
+      "agent": "opicouvq1odrmvd",
+      "source_id": "1ms0ipgvozixpgp"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.201Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.201Z",
+      "agent": "n7zgo9f1gh6x37x",
+      "source_id": "emuugm29akoli5b"
+    }
+  ]
+}

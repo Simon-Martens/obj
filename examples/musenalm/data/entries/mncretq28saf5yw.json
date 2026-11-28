@@ -1,0 +1,105 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.737Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, S I T, S III I-Verz, SS V-XXXIV G-Verz darin 10 GG, SS 1-428",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch für Damen 1829",
+    "norm": "~ +++408513 (Graphiken)",
+    "biblio": 101214,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2003-06-03T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 479,
+  "parallel_title": "",
+  "place_statement": "Tübingen (Cotta)",
+  "places": [
+    "5jnnomzb8g6ysm6"
+  ],
+  "preferred_title": "Taschenbuch für Damen 1829",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 112; L/R 64; Goed VIII. 49, 11",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / für / Damen. / Auf das Jahr 1829. / Mit zehn englischen Kupfern. / Stuttgart und Tübingen, / Verlag der J. G. Cotta'schen Buchhandlung. / 1829",
+  "updated": "2026-06-11 10:18:55.814Z",
+  "variant_title": "",
+  "year": 1829,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1798-1831.(1823-1827 nicht erschienen.)\nKartonierter Einband mit Goldschnitt.\n1829: (K: M. XXXIV,428 SS und Ku 10.) Mit XXIV und 429 SS.\n\\par Jg 1798-1799 a.u.d. Tit.: Taschenkalender f. Damen.\n\\par\n§1§ Titelgraphik, §2-10§ GG fehlen",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.460Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "101214",
+      "location": "105F02",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.460Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "azfablq161679ya"
+    },
+    {
+      "annotation": "Graphiken",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.460Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "408513",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.460Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "znr3e3q03fhg87u"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.692Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.692Z",
+      "agent": "iw1wamvrel0t4g4",
+      "source_id": "oicctqhyswywmfr"
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "annotation": "Kleinoktav /) ein 2. Teil erschienen, einziger Jahrgang",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.411Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Blumenstrauß für Musen und Menschenfreunde (München) 1801",
+    "norm": "",
+    "biblio": 411075,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2021-07-15T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 4790,
+  "parallel_title": "",
+  "place_statement": "München (Selbstverlag)",
+  "places": [
+    "yx82iqb6vfm5jql"
+  ],
+  "preferred_title": "Blumenstrauß für Musen und Menschenfreunde (München) 1801",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "nicht bei K; nicht bei L/R; Goed VI. 666, 14",
+  "responsibility_statement": "Joh. Wenzel Rautenkranz",
+  "subtitle_statement": "",
+  "title_statement": "Blumenstrauß / für / Musen und Menschenfreunde / von / Joh. Wenzel Rautenkranz, J. U. C. / Erster Band. / Im Verlage beym Verfasser. / Dritte sehr vermehrte Auflage. / Der Preis des Werkes ist auf Velinpapier 6 fl. - auf / Schreibpapier 4 fl. - auf Druckpapier 3 fl. / München 1801",
+  "updated": "2026-06-11 10:18:55.546Z",
+  "variant_title": "",
+  "year": 1801,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "ein 2. Teil erschienen, einziger Jg.",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.812Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "411075",
+      "location": "107J02",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.812Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "edilm5udqhdoji7"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.424Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.424Z",
+      "agent": "514pg8a98m60xpt",
+      "source_id": "breskr2fwymbo6q"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.154Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.154Z",
+      "agent": "514pg8a98m60xpt",
+      "source_id": "evrgqyctzu5iezb"
+    }
+  ]
+}

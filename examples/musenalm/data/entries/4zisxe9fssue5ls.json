@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.245Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, S I gT, SS III-VI Vrwrt d Hrsg, S VII-VIII G-Verz, SS IX-X I-Verz, SS 1-368 darin 3 GG Kr, S 368 C",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Vorzeit, Die 1828",
+    "norm": "~",
+    "biblio": 108683,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-03-16T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3502,
+  "parallel_title": "",
+  "place_statement": "Marburg (Garthe)",
+  "places": [
+    "xmm598zbmohl3y6"
+  ],
+  "preferred_title": "Vorzeit, Die 1828",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 173; nicht bei L/R",
+  "responsibility_statement": "Dr. Karl Wilhelm Justi",
+  "subtitle_statement": "",
+  "title_statement": "DIE / VORZEIT / Herausgegeben / von / Dr. KARL WILHELM JUSTI / Marburg bei Chr. Garthe / 1828",
+  "updated": "2026-06-11 10:18:54.523Z",
+  "variant_title": "",
+  "year": 1828,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.702Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "108683",
+      "location": "105L07",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.702Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "eslf3si3ujhfuza"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.246Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.246Z",
+      "agent": "8v1rr9tn9rr7ndn",
+      "source_id": "4qe4rcob0mjy6pl"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.884Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.884Z",
+      "agent": "xiivtwlrxcnzenf",
+      "source_id": "msye5w10ze2kn1z"
+    }
+  ]
+}

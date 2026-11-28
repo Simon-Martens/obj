@@ -1,0 +1,96 @@
+{
+  "annotation": "einziger Jahrgang",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.404Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, S I T, SS III-VI Vrwrt d Hrsg, S VI, SS IX-XII I-Verz SS 1-269, SS 259-260 C",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Hesperiden, Die 1816",
+    "norm": "~",
+    "biblio": 410869,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2020-12-02T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 4761,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Göschen)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Hesperiden, Die 1816",
+  "pseudonym": true,
+  "publication_statement": "",
+  "refs": "K 56; nicht bei L/R; Goed VI, 285, 52; Goed VIII, 93, 184",
+  "responsibility_statement": "Isidorus",
+  "subtitle_statement": "",
+  "title_statement": "Die Hesperiden. / Blüthen und Früchte / aus der Heimath der Posie und / des Gemüths. / Herausgegeben / von / Isidorus. / I. / Leipzig / bei Georg Joachim Göschen 1816",
+  "updated": "2026-06-11 10:18:55.652Z",
+  "variant_title": "",
+  "year": 1816,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.807Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "410869",
+      "location": "003Tresor1",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.807Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "aldw2evhxtoicls"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.916Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.916Z",
+      "agent": "r83dqus7bs9zi38",
+      "source_id": "svtnqfkcihjif7r"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.419Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.419Z",
+      "agent": "lqm1xxbbqsqcgwa",
+      "source_id": "umlxb8cyfttbksq"
+    }
+  ]
+}

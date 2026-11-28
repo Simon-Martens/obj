@@ -1,0 +1,96 @@
+{
+  "annotation": "Ebenso: Titelauflage ohne Nachtitel, Vorwort und Kalendarium: Darstellung aus der GESCHICHTE der MENSCHHEIT von F. C. Schlenkert mit 13 Kupfern Leipzig bey Friedr. August Leo. (Alm 1090)",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.861Z",
+  "dimensions": "",
+  "edit_comment": "Doppelte Relation Band–Reihe entfernt; bitte prüfen.",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, verso G, T, nT, B Vrwrt d Hrsg, 14 BB Kal, 5 BB G-Verz, 12 GG, SS 1-340",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Almanach für die Geschichte der Menschheit (Schlenkert) 1796",
+    "norm": "~",
+    "biblio": 201008,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2008-11-18T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 951,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Leo)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Almanach für die Geschichte der Menschheit (Schlenkert) 1796",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 11; L/R 21",
+  "responsibility_statement": "F. C. Schlenkert",
+  "subtitle_statement": "",
+  "title_statement": "ALMANACH / für die / GESCHICHTE der MENSCHHEIT / auf das Jahr / 1796. / von / F. C. SCHLENKERT / mit 13 Kupfern / Leipzig / bey Fried. August Leo",
+  "updated": "2026-06-11 10:18:55.017Z",
+  "variant_title": "",
+  "year": 1796,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "wohl Titelauflage von: Almanach f. d. Geschichte der Menschheit (Schlenkert) 1796",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.527Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "201008",
+      "location": "105K04",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.527Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "xlasvdiagtl43xg"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.784Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.784Z",
+      "agent": "st35mqg7m56yox6",
+      "source_id": "kywn0o1laz28z8m"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.091Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.091Z",
+      "agent": "lqxajiqg196qxgh",
+      "source_id": "n1prrv2jhhebozo"
+    }
+  ]
+}

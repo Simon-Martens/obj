@@ -1,0 +1,96 @@
+{
+  "annotation": "§1§ verso G fehlt",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.195Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "§1§ G, T, 2 BB Vrwrt d Hrsg, 16 BB Kal, SS 1-246 darin 6 GG 4 MusBB, SS 247-249 I-Verz, S G-Verz, B VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch, Niederrheinisches für Liebhaber des Schönen und Guten 1801",
+    "norm": "~",
+    "biblio": 100715,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-02-25T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3074,
+  "parallel_title": "",
+  "place_statement": "Düsseldorf (Schreiner)",
+  "places": [
+    "b2xy9eljcrkiwuh"
+  ],
+  "preferred_title": "Taschenbuch, Niederrheinisches für Liebhaber des Schönen und Guten 1801",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 139; L/R 81; Goed VIII. 51, 15",
+  "responsibility_statement": "Fr. Mohn",
+  "subtitle_statement": "",
+  "title_statement": "Niederrheinisches / Taschenbuch / für / Liebhaber des Schönen und Guten. / 1801. / Herausgegeben / von / Fr Mohn / Düsseldorf / bey J. H. L. Schreiner",
+  "updated": "2026-06-11 10:18:55.381Z",
+  "variant_title": "",
+  "year": 1801,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1799-1803, 1805.\nKartonierter Einband.\n1801: (K: M.Bl 20, 249 SS, Bl 1, Tku 1, Ku 6 und Mu 4.) Mit Bl 19, Ku 6, Mu 4, 249 SS und Bl 1.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.683Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100715",
+      "location": "105D06",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.683Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "afzpxqyc48ptcjs"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.148Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.148Z",
+      "agent": "3wjy72aekvzvykh",
+      "source_id": "mcrr4x644h26bx2"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.181Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.181Z",
+      "agent": "gmsxseq0l1x8zfa",
+      "source_id": "mye39vp0pgj2rnk"
+    }
+  ]
+}

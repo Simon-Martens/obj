@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.061Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, S I T, SS III-IV I-Verz, SS 1-372 darin 4 GG",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Komus (Th. Hell) 1818",
+    "norm": "~",
+    "biblio": 106678,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-01-27T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2204,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Hartknoch)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Komus (Th. Hell) 1818",
+  "pseudonym": true,
+  "publication_statement": "",
+  "refs": "K 73; L/R 214; Goed VIII. 89, 172",
+  "responsibility_statement": "Theodor Hell",
+  "subtitle_statement": "",
+  "title_statement": "Komus. / Dritte Gabe. / Ein Taschenbuch / mit Beiträgen / von / I. F. Castelli, Friedr. Kuhn, A. F. E. Lang- / bein, Fr. Laun, Gustav Schilling, St. Schütze, / Trautschold und andern. / Herausgegeben / von / Theodor Hell. / Mit Kupfern nach Rambergischen Zeichnungen / von W. Böhm und Jury. / Leipzig, 1818. / bei Johann Friedrich Hartknoch",
+  "updated": "2026-06-11 10:18:55.907Z",
+  "variant_title": "",
+  "year": 1818,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Sammelband Nr 106677, 106678.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.594Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "106678",
+      "location": "105F07",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.594Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "n230v8incmg63qr"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.962Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.962Z",
+      "agent": "nsgg4x5hr6bjp4c",
+      "source_id": "40dli6d692kntjc"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.010Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.010Z",
+      "agent": "xf5qiko3g7u0aeu",
+      "source_id": "hes3zej67m12t1s"
+    }
+  ]
+}

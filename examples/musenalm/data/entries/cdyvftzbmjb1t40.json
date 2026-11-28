@@ -1,0 +1,96 @@
+{
+  "annotation": "§§§ Ex. beschädigt, $ vermutlich fehlen Widmung und Vorwort des Herausgebers",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.765Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "verso G, recto G, T, SS 1-4, SS 5-9 G-Verz, G, 14 BB Kal darin 12 GG, G, ar1: SS 1-130, S VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Almanach, Historischer für den deutschen Adel 1794",
+    "norm": "~",
+    "biblio": 100034,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2002-02-07T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 293,
+  "parallel_title": "",
+  "place_statement": "Frankfurt (P. H. Guilhauman)",
+  "places": [
+    "inpa0koig1pzpcp"
+  ],
+  "preferred_title": "Almanach, Historischer für den deutschen Adel 1794",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 12; L/R 21; Goed V. 449, 11; Goed VII. 200, 11",
+  "responsibility_statement": "Carl Lang",
+  "subtitle_statement": "",
+  "title_statement": "Historischer / Almanach / für / den deutschen Adel / und / für Freunde der Geschichte desselben / 1794. / Ritter / Göz von Berlichingen, / mit der eisernen Hand. / von / Carl Lang. / mit Kupfern von Küffner, Lang u. a. / Frankfurt am Main, / bey Philip Heinrich Guilhauman",
+  "updated": "2026-06-11 10:18:55.167Z",
+  "variant_title": "",
+  "year": 1794,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1792-1795\n§§§ Ex. beschädigt, $ vermutlich fehlen Widmung und Vorwort des Herausgebers",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.479Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100034",
+      "location": "105E06",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.479Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "cr6uwqdl191xatk"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.939Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.939Z",
+      "agent": "fao1gdwq2he58u0",
+      "source_id": "4gc1ls5cwdyr6s5"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.583Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.583Z",
+      "agent": "0vejvx9ns82bwxr",
+      "source_id": "vx3riacv6f4069o"
+    }
+  ]
+}

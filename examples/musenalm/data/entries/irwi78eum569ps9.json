@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.748Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, gT, 18 GG, 28 BB Kal darin 12 GG dazu 13 BB G-Verz, S1 T, SS 3- 203 darin 8 GG, SS 204-205 I-Verz, SS 206-208 Anm d Hrsg",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenkalender, Göttinger 1786 (franz. Ausg.: Almanac de Goettingue 1786)",
+    "norm": "~",
+    "biblio": 200759,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2000-11-30T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 159,
+  "parallel_title": "",
+  "place_statement": "Göttingen (J. C. Dieterich)",
+  "places": [
+    "auiohpkcp2mbx23"
+  ],
+  "preferred_title": "Taschenkalender, Göttinger 1786 (franz. Ausg.: Almanac de Goettingue 1786)",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 7; K 154; L/R 15",
+  "responsibility_statement": "Lichtenberg",
+  "subtitle_statement": "",
+  "title_statement": "ALMANAC / de Goettingue / pour l'année / 1786. / chez J. C. Dietrich",
+  "updated": "2026-06-11 10:18:55.230Z",
+  "variant_title": "",
+  "year": 1786,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.467Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "200759",
+      "location": "105E02",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.467Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "mnlqnsusprqt54x"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.053Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.053Z",
+      "agent": "ypd7mg7vgkg1ypo",
+      "source_id": "7slcxut6jykzvr7"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.202Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.202Z",
+      "agent": "b349lt9abynr81b",
+      "source_id": "nabjlce7ljfvcs5"
+    }
+  ]
+}

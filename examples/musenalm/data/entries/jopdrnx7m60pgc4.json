@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.776Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, 12 GG, B I-Verz, SS 1-304 darin 5 GG",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch der Liebe und Freundschaft gewidmet 1810",
+    "norm": "~",
+    "biblio": 101086,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2002-10-18T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 373,
+  "parallel_title": "",
+  "place_statement": "Frankfurt (F. Wilmans)",
+  "places": [
+    "inpa0koig1pzpcp"
+  ],
+  "preferred_title": "Taschenbuch der Liebe und Freundschaft gewidmet 1810",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 132; L/R 71; Goed VIII. 51, 16a",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / für / das Jahr 1810. / Der / Liebe und Freundschaft / gewidmet. / Frankfurt am Mayn / bei Friedrich Wilmans",
+  "updated": "2026-06-11 10:18:55.851Z",
+  "variant_title": "",
+  "year": 1810,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1801-1841.\nKartonierter Einband mit Goldschnitt und Schuber.\n1810:(K:Bl 2, 304 SS,  Ku 6 und Monatsku 12.) Mit  Tku 1, Monatsku 12, Bl 2, Ku 5 und 302 SS.\n\\par Auch unter Titel : TB a.d.J Der Liebe und Freundschaft gewidmet \n\\par Hg:   1811-1839  St. Schütz\n\\par         1840-1841  L. Storch",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.485Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "101086",
+      "location": "105F08",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.485Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "lffm6akwgcft9r5"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.831Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.831Z",
+      "agent": "0qaz8c0e7e434j0",
+      "source_id": "68erhlyzn0daiuv"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.630Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.630Z",
+      "agent": "6bba95qi5qffiw1",
+      "source_id": "x34hj4ymzqz2lgr"
+    }
+  ]
+}

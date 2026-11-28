@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.088Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, S I-IV Vrwrt d Hrsg G-Verz, S I-Verz, 7 GG, SS 1-393, 6 BB VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Orphea 1826",
+    "norm": "~",
+    "biblio": 100636,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-02-02T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2369,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Fleischer)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Orphea 1826",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 92; L/R 96; Goed VIII. 114, 266",
+  "responsibility_statement": "Ernst Fleischer",
+  "subtitle_statement": "",
+  "title_statement": "ORPHEA / TASCHENBUCH / FÜR / 1826. / Dritter Jahrgang. / Mit acht Kupfern nach Heinr. Ramberg / ZU MOZART'S ZAUBERFLÖTE / LEIPZIG. / Ernst Fleischer",
+  "updated": "2026-06-11 10:18:55.329Z",
+  "variant_title": "",
+  "year": 1826,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1824-1831.\nKartonierter Einband mit Prägung und Goldschnitt.\n1826: (K:Bl 1, IV, Bl 2, 393 SS, Bl 6 und Ku 8) Mit Bl 1, IV, Ku 8,  BL2, 393 SS und Bl 6.  ",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.607Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100636",
+      "location": "105R03",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.607Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "zgvgr191bzc82cb"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.850Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.850Z",
+      "agent": "x4wg42bezwsq9i8",
+      "source_id": "n3bzrar1mlytfv5"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.055Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.055Z",
+      "agent": "orvggoshiht8kde",
+      "source_id": "oj95qeukr5v05wo"
+    }
+  ]
+}

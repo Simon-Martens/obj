@@ -1,0 +1,116 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.049Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, verso G, T, 16 BB Kal darin 12 GG, 32 BB G-Verz, SS 1-32, SS 389-472, zT, 21 BB darin 2 GG, SS I-LXIV darin 2 GG, B I-Verz, 7 BB VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Kalender, Historischer für Damen 1792 (Schiller)",
+    "norm": "~ +++407875 (Titelgraphik, Graphik im Kalendarium 11)",
+    "biblio": 100174,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-01-26T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2143,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Göschen)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Kalender, Historischer für Damen 1792 (Schiller)",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 35; L/R 18; Goed V. 187, 27",
+  "responsibility_statement": "Friedrich Schiller",
+  "subtitle_statement": "",
+  "title_statement": "Historischer / CALENDER / für / Damen / für das Jahr 1792. / von / Friedrich Schiller / Leipzig / bey G. J. Göschen",
+  "updated": "2026-06-11 10:18:55.867Z",
+  "variant_title": "",
+  "year": 1792,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Titelgraphik, Graphik im Kalendarium 11",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.590Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "407875",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.590Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "bbc98arv6tigk3z"
+    },
+    {
+      "annotation": "§1§ verso G fehlt, §2§ Graphik im Kalendarium November fehlt",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.590Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100174",
+      "location": "105K05",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.590Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "rk8o3tphtwor5rh"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.003Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.003Z",
+      "agent": "z7x6qq4zgxumydc",
+      "source_id": "5c7cf6fpcziygrj"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.917Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.917Z",
+      "agent": "r83dqus7bs9zi38",
+      "source_id": "nuz1d9xchb24ksf"
+    }
+  ]
+}

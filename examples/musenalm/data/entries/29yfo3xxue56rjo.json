@@ -1,0 +1,96 @@
+{
+  "annotation": "12 Zwischentitel",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.722Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, S I T, SS III-VIII Vrwrt d Hrsg, SS IX-X, X, S 1-152, 2 BB VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch für Männer 1828",
+    "norm": "~",
+    "biblio": 200098,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2008-04-11T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 34,
+  "parallel_title": "",
+  "place_statement": "Berlin (Vossische Buchhandlung)",
+  "places": [
+    "0tnbaim8zcehbp7"
+  ],
+  "preferred_title": "Taschenbuch für Männer 1828",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 136; nicht bei L/R; Goed VIII. 121, 306",
+  "responsibility_statement": "Martin Cunow",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / für / Männer / Eine / Schaltjahrsgabe / für 1828 / von / Martin Cunow. / Berlin, / in der Vossischen Buchhandlung",
+  "updated": "2026-06-11 10:18:55.067Z",
+  "variant_title": "",
+  "year": 1828,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.452Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "200098",
+      "location": "105D05",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.452Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "v16dw0yp0vr0haq"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.178Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.178Z",
+      "agent": "baxq9zlo4hsf9bx",
+      "source_id": "dof7qxufb8nwq9e"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.194Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.194Z",
+      "agent": "doais0yqjhhelne",
+      "source_id": "xgb868gttd876qa"
+    }
+  ]
+}

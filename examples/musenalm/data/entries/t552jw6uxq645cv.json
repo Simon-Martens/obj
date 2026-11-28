@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.866Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, verso S, VB, verso G, T, 6 GG, S, 16 SS Kal darin 6 GG, 7 SS Tab, 1 nT, SS 3-119, S I-Verz",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Freund des schönen Geschlechts, Der 1825",
+    "norm": "~",
+    "biblio": 404509,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2009-01-22T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 989,
+  "parallel_title": "",
+  "place_statement": "Wien (Riedl)",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Freund des schönen Geschlechts, Der 1825",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 48; L/R 64; Goed VIII. 61, 68a",
+  "responsibility_statement": "Dr. Franz Rittler",
+  "subtitle_statement": "",
+  "title_statement": "DER / FREUND / DES / schönen Geschlechtes / Taschenbuch / für das Jahr / 1825. / Verfasst / von / DR. FRANZ RITTLER. / WIEN. / bey Jos. Riedl's bürgerl. Buchbinder im Schottenhof, / sel. Wittwe",
+  "updated": "2026-06-11 10:18:54.674Z",
+  "variant_title": "",
+  "year": 1825,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "mit Inhalten aufgenommen; vorläufiger Standort\nim Schuber",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.529Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "404509",
+      "location": "107J04",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.529Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "eg1pei5nvf1rdsw"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.786Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.786Z",
+      "agent": "9ln1r7p8kwjoxp7",
+      "source_id": "3cbd3rm2x5zji8c"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.141Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.141Z",
+      "agent": "o5dngso79tmajfb",
+      "source_id": "ddlvrqei5ebt006"
+    }
+  ]
+}

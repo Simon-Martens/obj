@@ -1,0 +1,96 @@
+{
+  "annotation": "Graphiken: Ergänzung durch Antiquariat G. Trauzettel Jan. 2010",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.757Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "verso G, VB, T, W, 5 GG dazu 6 BB, S 1 nT, SS 3-248, B I-Verz",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Aglaja (Wien) 1817",
+    "norm": "~",
+    "biblio": 100117,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2001-04-25T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 224,
+  "parallel_title": "",
+  "place_statement": "Wien",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Aglaja (Wien) 1817",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 6; L/R 91; Goed IX. 33, 23; Goed VIII. 84,163",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "AGLAJA. / Ein Taschenbuch / für das Jahr 1817. / Dritter Jahrgang. / WIEN / gedruckt und Im Verlag / bey Joh. Bapt. Wallishausser",
+  "updated": "2026-06-11 10:18:55.495Z",
+  "variant_title": "",
+  "year": 1817,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "GG Ergänzung: Antiquariat Trauzettel\n§1§ 6 GG fehlen, §2§ 6 Gedichte zu den GG fehlen",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.473Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100117",
+      "location": "105B07",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.473Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "sw4h63f4j7jsukd"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.439Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.439Z",
+      "agent": "1ernx4twed64bul",
+      "source_id": "e4ijqzfyle5qv1f"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.535Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.535Z",
+      "agent": "ks6j3ite531t4h3",
+      "source_id": "qbex823k0yop1gy"
+    }
+  ]
+}

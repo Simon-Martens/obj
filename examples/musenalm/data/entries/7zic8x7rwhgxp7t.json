@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.247Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Weihnachtsblüthen 1856",
+    "norm": "",
+    "biblio": 200897,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2010-03-16T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3522,
+  "parallel_title": "",
+  "place_statement": "Stuttgart (Belser)",
+  "places": [
+    "fe70yed2z4cnne1"
+  ],
+  "preferred_title": "Weihnachtsblüthen 1856",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 174; nicht bei L/R",
+  "responsibility_statement": "Dr. Gustav Plieninger",
+  "subtitle_statement": "",
+  "title_statement": "Weihnachtsblüthen. / Ein / Taschenbuch / für / die Jugend / auf das Jahr / 1856. / In Verbindung mit Andern / herausgegeben / von / Dr. Gustav Plieninger. / Neunzehnter Jahrgang. / Mit acht Kupfern. / Stuttgart. / Druck und Verlag der Chr. Belser'schen Buchhandlung / 1856",
+  "updated": "2026-06-11 10:18:54.537Z",
+  "variant_title": "",
+  "year": 1856,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Jgg 1839-1864",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.703Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "200897",
+      "location": "105R08",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.703Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "h5xp0ir0puvxld3"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.253Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.253Z",
+      "agent": "biz64svfje4o2xo",
+      "source_id": "5r92o4re64evoga"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.529Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.529Z",
+      "agent": "2juzxutoc574f19",
+      "source_id": "rfwtoc6hgkvpih5"
+    }
+  ]
+}

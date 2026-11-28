@@ -1,0 +1,116 @@
+{
+  "annotation": "§ Kal fehlt",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.735Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, gT, 15 BB Kal, SS 3-187 darin 4 MusBB, 5 SS I-Verz u Anm d Hrsg",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach (Hamburger) 1793",
+    "norm": "~ +++ 407022 (Kal)",
+    "biblio": 101052,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2000-11-03T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 125,
+  "parallel_title": "",
+  "place_statement": "Hamburg (C. E. Bohn)",
+  "places": [
+    "n1t0pzrvxoessrs"
+  ],
+  "preferred_title": "Musenalmanach (Hamburger) 1793",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 85; L/R 26; Goed IV/1. 950, 4",
+  "responsibility_statement": "Joh. Heinr. Voss",
+  "subtitle_statement": "",
+  "title_statement": "Musen Almanach / für 1793. / Herausgegeben / von Joh. Heinr. Voss / Hamburg bey C. E. Bohn",
+  "updated": "2026-06-11 10:18:56.002Z",
+  "variant_title": "",
+  "year": 1793,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1776-1800.\nKartonierter Einband.\n1793: (K: M. Tku u. Mu 4 .) Mit Tku 1, Mu 4, 187 SS und Bl 2.  \nHg: 1776-79 = J.H. Voss, 1780-88 = Voss u. Goegingk, 1789-1800 = J.H.Voss.\n\\par Auch unter 2.Titel: 1776-1779 = Poetische Blumenlese f.d.J; 1780-1800 = Musenalmanach oder poetische Blumenlese f.d.J.\n§ Kal fehlt",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.459Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "101052",
+      "location": "105E03",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.459Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "an2op4sxqbuvpep"
+    },
+    {
+      "annotation": "Kal",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.459Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "407022",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.459Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "oocn4ejnhlxhdw7"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.562Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.562Z",
+      "agent": "joj1rtyh5pzrab4",
+      "source_id": "fbrcqyihzi7b1cq"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.200Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.200Z",
+      "agent": "e9fuwd867vi6q65",
+      "source_id": "h89rbxoc5a1vzkg"
+    }
+  ]
+}

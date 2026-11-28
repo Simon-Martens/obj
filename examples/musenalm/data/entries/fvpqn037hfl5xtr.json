@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.096Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Perlen 1851",
+    "norm": "",
+    "biblio": 106695,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2010-02-03T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2428,
+  "parallel_title": "",
+  "place_statement": "Nürnberg (Korn)",
+  "places": [
+    "hbh4vxva6bxz8au"
+  ],
+  "preferred_title": "Perlen 1851",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 94; nicht bei L/R",
+  "responsibility_statement": "Ludwig Bechstein",
+  "subtitle_statement": "",
+  "title_statement": "Perlen. / Taschenbuch / für / 1851. / Von / Ludwig Bechstein. / Neue Folge. Erster Jahrgang. / Nürnberg. / Verlag der Friedrich Korn'schen Buchhandlung",
+  "updated": "2026-06-11 10:18:55.958Z",
+  "variant_title": "",
+  "year": 1851,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1842-1851.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.621Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "106695",
+      "location": "105Q02",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.621Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "erftw8ao58qt61q"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.090Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.090Z",
+      "agent": "piabqusdjzazh86",
+      "source_id": "du0odh4bas45htl"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.079Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.079Z",
+      "agent": "k0fk4lrvgxeyjnw",
+      "source_id": "xwj06ecinzv3xma"
+    }
+  ]
+}

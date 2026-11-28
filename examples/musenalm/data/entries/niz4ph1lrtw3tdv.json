@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.763Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, gT, T, I-Verz, VrlgM, 8 GG dazu 8 BB, SS 1-416",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch zum geselligen Vergnügen 1829 (1: Hartmann)",
+    "norm": "~",
+    "biblio": 101176,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2002-01-16T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 277,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Hartmann)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Taschenbuch zum geselligen Vergnügen 1829 (1: Hartmann)",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 26; K 150; K 152; L/R 101; Goed VIII. 42, 3 a u. b",
+  "responsibility_statement": "Fr. Kind",
+  "subtitle_statement": "",
+  "title_statement": "W. G. Becker's / Taschenbuch / zum / geselligen Vergnügen. / Herausgegeben / von / Friedrich Kind. / Auf das Jahr 1829. / Mit Königl. Sächs. allergnädigstem Privilegio. / Leipzig, / bei Chr. Heinrich Ferdinand Hartmann",
+  "updated": "2026-06-11 10:18:55.680Z",
+  "variant_title": "",
+  "year": 1829,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1815-1832.\n\n1829: (K: Bl 10, 416 SS und Ku 9.)Mit  Bl 10, 416 SS und Ku 9.\n\\par Forts.s.u.:  Taschenbuch zum. Almanach z. gesell. Vergnügen a.d.J.  1794-1814.  Gleditsch\n\\par                      W.G. Beckers Taschenbuch zum geselligen Vergnügen. 1815-1832.  1815-1818 Verl.Gleditsch,\n\\par                                                                                                                                                             1819-1832 Verl.Göschen\n\\par 1819: erfolgt Teilung in W.G. BeckersTaschenbuch zum geselligen Vergnügen: Verl. Göschen.   1815-1832.    \n\\par                                             Taschenbuch zum geselligen Vergnügen: Verl. Gleditsch. 1819-1829.\n\\par \n\\par\nKartonierter Einband mit Goldschnitt (Buchrücken leicht beschädigt); VB, verso G, gT, T, I-Verz , VrlgM, 8 GG dazu 8 BB, SS 1-416",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.478Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "101176",
+      "location": "105J06",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.478Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "iwop3wooqgio4fa"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.970Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.970Z",
+      "agent": "p9ks1mekociw0y5",
+      "source_id": "m8ysjhvj6o9kdv1"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.570Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.570Z",
+      "agent": "optixied5re5eqj",
+      "source_id": "tflud5ozt2iuv0o"
+    }
+  ]
+}

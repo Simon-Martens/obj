@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.239Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, gT, T, B I-Verz G-Verz, 6 GG dazu 7 BB , SS 1-396",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Vielliebchen 1854",
+    "norm": "~",
+    "biblio": 101292,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-03-12T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3456,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Baumgärtner)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Vielliebchen 1854",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 167; L/R 99",
+  "responsibility_statement": "Theodor Mügge",
+  "subtitle_statement": "",
+  "title_statement": "Vielliebchen. / Ein Taschenbuch für / 1854. / Neue Folge, fünfter Jahrgang. / Von / Theodor Mügge. / Mit 7 Stahlstichen. / Leipzig, / Baumgärtner's Buchhandlung",
+  "updated": "2026-06-11 10:18:54.505Z",
+  "variant_title": "",
+  "year": 1854,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1850-1861.\nKartonierter Einband mit eingeprägten vergoldetem Muster und Goldschnitt.(Falscher Jahrgang auf Einband.)\n1854: (K: M. Bl 10, 396 SS und Stahlst 7. ) Mit Port 1, Bl 10, Ku 6 und 396 SS.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.699Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "101292",
+      "location": "105Q08",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.699Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "src9a0y730er70t"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.515Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.515Z",
+      "agent": "0vy5nsjd2ks0u3f",
+      "source_id": "711qu6i8vk9osv7"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.223Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.223Z",
+      "agent": "kfaol2n4gz6m4dn",
+      "source_id": "phtcp5delvtoi2c"
+    }
+  ]
+}

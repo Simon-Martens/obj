@@ -1,0 +1,96 @@
+{
+  "annotation": "einziger Jahrgang",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.086Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Neujahrs Taschenbuch von Weimar 1801",
+    "norm": "",
+    "biblio": 100832,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2010-02-01T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2356,
+  "parallel_title": "",
+  "place_statement": "Weimar (Gädicke)",
+  "places": [
+    "lvwi5tdquuz526c"
+  ],
+  "preferred_title": "Neujahrs Taschenbuch von Weimar 1801",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 91; L/R 54; Goed VIII. 57, 36; G 6",
+  "responsibility_statement": "Seckendorf",
+  "subtitle_statement": "",
+  "title_statement": "Neujahrs / Taschenbuch / von / Weimar, / auf das / Jahr 1801. / Herausgegeben von Seckendorf. / Weimar, / gedruckt und verlegt bey den Gebrüdern Gädicke",
+  "updated": "2026-06-11 10:18:55.352Z",
+  "variant_title": "",
+  "year": 1801,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1801+\nKartonierter Einband mit Muster.\n1801: (K: M.Tku.) Mit Tku 1, XXXVI, 248 SS und Bl 2.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.604Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100832",
+      "location": "105E07",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.604Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "k6uzg38l9xyetwr"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.884Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.884Z",
+      "agent": "bp0wy4vzabjbr2y",
+      "source_id": "p67bf2yl01ohrj9"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.051Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.051Z",
+      "agent": "evf4zdjsze706g2",
+      "source_id": "uq4nll4d83q2sfc"
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.025Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Kalender, Historischer (Westenrieder) 1811",
+    "norm": "",
+    "biblio": 404837,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2010-01-25T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2003,
+  "parallel_title": "",
+  "place_statement": "München (Lindauer)",
+  "places": [
+    "yx82iqb6vfm5jql"
+  ],
+  "preferred_title": "Kalender, Historischer (Westenrieder) 1811",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 174; L/R 20",
+  "responsibility_statement": "L. Westenrieder",
+  "subtitle_statement": "",
+  "title_statement": "Historischer / CALENDER / von / L. Westenrieder / Jahrgang XVIII. / München bey Jos. Lindauer. 1811",
+  "updated": "2026-06-11 10:18:55.866Z",
+  "variant_title": "",
+  "year": 1811,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.582Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "404837",
+      "location": "105L01",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.582Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "qxbg9bjvfx7e5r8"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.100Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.100Z",
+      "agent": "za3rrugqnv9cute",
+      "source_id": "4cl3nwqyu6cvznj"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.999Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.999Z",
+      "agent": "nx4goeqb48r7zw8",
+      "source_id": "wsk7fhmbnp2kfb1"
+    }
+  ]
+}

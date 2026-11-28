@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.825Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, T, 4 SS Vrwrt d Hrsg, B I-Verz, SS 1-206, B VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Almanach, Musikalischer für Deutschland (Forkel) 1783",
+    "norm": "~",
+    "biblio": 200918,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2008-03-06T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 750,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Schwickert)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Almanach, Musikalischer für Deutschland (Forkel) 1783",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 15; L/R 188",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "Musikalischer / Almanach / für / Deutschland / auf das Jahr / 1783. / Leipzig, / im Schwickertschen Verlag",
+  "updated": "2026-06-11 10:18:55.176Z",
+  "variant_title": "",
+  "year": 1783,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Jgg 1782-1784, 1789 <br> 1783 erschien ebenfalls : Musikalischer und Künstler-Almanach auf das Jahr 1783 (BiblioNr. 200336)",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.515Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "200918",
+      "location": "105G07",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.515Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "4y0hbbdq4qyn6al"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.152Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.152Z",
+      "agent": "z46fpt3pssi6nti",
+      "source_id": "ao1defgyepvk1gj"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.766Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.766Z",
+      "agent": "xzypb9tyvvvrc9s",
+      "source_id": "xoqvyowasifwps6"
+    }
+  ]
+}

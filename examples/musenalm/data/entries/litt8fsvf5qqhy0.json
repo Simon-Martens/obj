@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.879Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, S G-Verz, S I-Verz, SS 1-379",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Novellen-Almanach, Österreichischer 1844",
+    "norm": "~",
+    "biblio": 404375,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2009-07-24T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1094,
+  "parallel_title": "",
+  "place_statement": "Wien (Tauer u. Sohn)",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Novellen-Almanach, Österreichischer 1844",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 91; nicht bei L/R; Radtke 12, 13, 15, 16",
+  "responsibility_statement": "Andreas Schumacher",
+  "subtitle_statement": "",
+  "title_statement": "Oesterreichischer / Novellen-Almanach. / Herausgegeben / von / Andreas Schumacher. / Zweiter Jahrgang / Wien, 1844. / Verlag von Tauer & Sohn, / Schulhof No. 413",
+  "updated": "2026-06-11 10:18:55.342Z",
+  "variant_title": "",
+  "year": 1844,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "K gibt Jg 1843 an; Radtke 13, 12, 15, 16: Jgg 1843, 1844",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.535Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "404375",
+      "location": "105A03",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.535Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "zk22rvf8bqu137n"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.161Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.161Z",
+      "agent": "46u8ced8j2y0r4z",
+      "source_id": "17gqpldjgmp08m7"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.820Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.820Z",
+      "agent": "w54qzevkgviemdi",
+      "source_id": "8ag9b5rwnbxhu53"
+    }
+  ]
+}

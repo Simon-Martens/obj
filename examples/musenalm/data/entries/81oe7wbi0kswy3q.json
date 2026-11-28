@@ -1,0 +1,107 @@
+{
+  "annotation": "einziger Jahrgang /) TA: Taschenbuch, Altdeutsches [o.J.]; Alm 2193",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.770Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, T, S I Vrwrt d Hrsg, SS III-XXIV Kal, S 1 zT, SS 3-248, SS 249-278 Anm d Hrsg, SS 279-284 I-Verz",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Bardenalmanach (Münchhausen, Gräter) 1802",
+    "norm": "~",
+    "biblio": 111320,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2002-05-28T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 325,
+  "parallel_title": "",
+  "place_statement": "Neustrelitz (Albanus)",
+  "places": [
+    "9t7dbmfhwbmre40"
+  ],
+  "preferred_title": "Bardenalmanach (Münchhausen, Gräter) 1802",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 26; L/R 36; Goed IV/1. 959, 53",
+  "responsibility_statement": "Gräter und Münchhausen",
+  "subtitle_statement": "",
+  "title_statement": "Barden-Almanach / der Teutschen / für / 1802. / herausgegeben / von / Gräter und Münchhausen. / Mit einem Titel-Kupfer. / Neu-Strelitz, / bei F. L. Albanus, Hofbuchhändler",
+  "updated": "2026-06-11 10:18:55.533Z",
+  "variant_title": "",
+  "year": 1802,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "mit einer TA: Taschenbuch; Altdeutsches Biblio 100642",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.481Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "111320",
+      "location": "105D08",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.481Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "jd80i8t2mip9w96"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.598Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.598Z",
+      "agent": "wfk4mi4tbts3zzx",
+      "source_id": "n6q3uvxzyg1a7bg"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.597Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.597Z",
+      "agent": "6b95o6o4p7mql27",
+      "source_id": "pr6j6078jkuc6tx"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.470Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.470Z",
+      "agent": "7nx3crjctdebmxy",
+      "source_id": "qm4felphsz6vxaw"
+    }
+  ]
+}

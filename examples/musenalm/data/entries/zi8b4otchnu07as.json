@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.023Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Kalender, Historischer (Westenrieder) 1794",
+    "norm": "",
+    "biblio": 404607,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2010-01-25T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1989,
+  "parallel_title": "",
+  "place_statement": "München (Lindauer)",
+  "places": [
+    "yx82iqb6vfm5jql"
+  ],
+  "preferred_title": "Kalender, Historischer (Westenrieder) 1794",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 174; L/R 20",
+  "responsibility_statement": "L. Westenrieder",
+  "subtitle_statement": "",
+  "title_statement": "Historischer / CALENDER / für / 1794. / von / L. Westenrieder / München bey Jos. Lindauer",
+  "updated": "2026-06-11 10:18:55.862Z",
+  "variant_title": "",
+  "year": 1794,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Baierisch-historischer Calender 1787-1788\nHistorischer Calender (Westenrieder) 1790-1815.",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.581Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "404607",
+      "location": "105L01",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.581Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "pmb0j4q6fouiui4"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.099Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.099Z",
+      "agent": "za3rrugqnv9cute",
+      "source_id": "kc103l7x5jw393f"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.995Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.995Z",
+      "agent": "nx4goeqb48r7zw8",
+      "source_id": "vfjf2ll8tsi6oy9"
+    }
+  ]
+}

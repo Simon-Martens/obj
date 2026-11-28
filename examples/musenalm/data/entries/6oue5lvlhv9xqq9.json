@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.899Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, G, T, SS I–XX, Vrwrt, Vrwrt, I-Verz, SS 1–204, darin zT, C",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Almanach der Parodien und Travestien 1818",
+    "norm": "~",
+    "biblio": 100025,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2009-12-18T00:00:00",
+    "bearbeitet_von": "jb"
+  },
+  "musenalm_id": 1194,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Franz)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Almanach der Parodien und Travestien 1818",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 15; L/R 214",
+  "responsibility_statement": "M. Gottfr. Günth. Röller",
+  "subtitle_statement": "",
+  "title_statement": "Almanach / Der / Parodien / und / Travestien / Herausgegeben / von / M. Gottfr. Günth. Röller / Zweyter Almanach. / Leipzig, / bey Carl Friedrich Franz. / 1818",
+  "updated": "2026-06-11 10:18:55.103Z",
+  "variant_title": "",
+  "year": 1818,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1816, 1818 Zweiter Almanach und 1826. Hg. : M.G.G.Röller, 2.Aufl. C.F. Solbrig.  \nGrüner kartonierter Einband mit Grafik und Goldschnitt.\n1818: Mit 1 Tku und 203 SS.",
+      "condition": "4b",
+      "created": "2026-06-11 10:17:37.540Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100025",
+      "location": "105C07",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.540Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "794fes3k3xqvcmo"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.872Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.872Z",
+      "agent": "oi7nzik00egzcl5",
+      "source_id": "ifzsd0e69f1iijg"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.850Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.850Z",
+      "agent": "ruqpk5pzwdjeoju",
+      "source_id": "zeptusa0bqvwwfu"
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.730Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, verso G, gT, 15 BB Kal, nT, SS 1-286 darin 6 GG u 10 MusBB, SS 287-296 I-Verz u VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach (Göttinger) 1797",
+    "norm": "~",
+    "biblio": 101041,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2000-09-27T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 94,
+  "parallel_title": "",
+  "place_statement": "Göttingen (J. C. Dieterich)",
+  "places": [
+    "auiohpkcp2mbx23"
+  ],
+  "preferred_title": "Musenalmanach (Göttinger) 1797",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 84; L/R 24; Goed IV/1. 946, 3",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "MUSEN- / ALMANACH / 1797. / Göttingen bei J. C. Dieterich",
+  "updated": "2026-06-11 10:18:56.009Z",
+  "variant_title": "",
+  "year": 1797,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1770-1804.\nKartonierter Einband mit Goldschnitt.\n1797: (K: M. Tku 1, Port 1, Ku 6 u. Bl 10 Mu.) Mit Port 1, Tku 1, Bl 16, Ku 6, Mu 10 und 296 SS. \n\\par Auch unter Titel: Poetische Blumenlese a.d.J.  (Göttingen, Gotha.)\n\\par Hg: 1770-1774 =  H.C. Boie, 1775 = J.H.Voss, 1776-1778 = Goegingk, 1779-1794 = Bürger, 1795-1804 = Reinhard.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.456Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "101041",
+      "location": "105E01",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.456Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "rsz0tnfynxt3jd2"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.197Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.197Z",
+      "agent": "11ylx5z0u965md8",
+      "source_id": "ikh4gocbl3s8zez"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.059Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.059Z",
+      "agent": "ypd7mg7vgkg1ypo",
+      "source_id": "qnak7e5i9vfdvf2"
+    }
+  ]
+}

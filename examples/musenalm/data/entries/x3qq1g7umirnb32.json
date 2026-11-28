@@ -1,0 +1,94 @@
+{
+  "annotation": "ein Jg 1833",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.425Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach. Eine Neujahrsgabe für 1833",
+    "norm": "",
+    "biblio": 412460,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2025-06-11T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 4891,
+  "parallel_title": "",
+  "place_statement": "Darmstadt",
+  "places": [],
+  "preferred_title": "Musenalmanach. Eine Neujahrsgabe für 1833",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 87; nicht bei L/R",
+  "responsibility_statement": "Heinrich Küntzel; Friederich Metz",
+  "subtitle_statement": "",
+  "title_statement": "Musenalmanach. / Eine Neujahrsgabe / für / 1833. / Herausgegeben / von / Heinrich Küntzel und Friedrich Metz. / Darmstadt, / bei Johann Wilhelm Heyer",
+  "updated": "2026-06-11 10:18:56.031Z",
+  "variant_title": "",
+  "year": 1833,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.827Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "411480",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.827Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "ekzcwp0uwydwus9"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.215Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.215Z",
+      "agent": "cf4fgryqdsjs3zb",
+      "source_id": "87azw6i4aml6hl4"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.215Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.215Z",
+      "agent": "eym80jqbzyrn9uv",
+      "source_id": "cgivxtdgv5n09yl"
+    }
+  ]
+}

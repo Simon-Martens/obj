@@ -1,0 +1,116 @@
+{
+  "annotation": "einziger Jahrgang",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.807Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, gT, T, W, röm: SS I-IV Vrwrt d Hrsg, B I-Verz, röm1: SS I-LXIV darin 6 GG, SS 1-237",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch, Schwäbisches 1820",
+    "norm": "~ +++ 104762",
+    "biblio": 200753,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2006-09-05T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 617,
+  "parallel_title": "",
+  "place_statement": "Stuttgart (Sattler)",
+  "places": [
+    "fe70yed2z4cnne1"
+  ],
+  "preferred_title": "Taschenbuch, Schwäbisches 1820",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 147; L/R 23, 97; Goed VI. 324, 27; Goed VIII. 101, 224",
+  "responsibility_statement": "Pfister",
+  "subtitle_statement": "",
+  "title_statement": "Schwäbisches Taschenbuch / auf das Jahr / 1820. / Mit Beiträgen / von / Pfister, Lebret, Th. Huber, Haug, / Neuffer, G. Schwab, u. a. / Stuttgardt, in der J. D. Sattler'schen Buchhandlung",
+  "updated": "2026-06-11 10:18:55.284Z",
+  "variant_title": "",
+  "year": 1820,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.505Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "104762",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.505Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "6pecx2b2q0th0oi"
+    },
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.505Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "200753",
+      "location": "105D04",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.505Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "zt9noboik7e5n5u"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.719Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.719Z",
+      "agent": "hrkytlpebpsdn8x",
+      "source_id": "i1nag7engkbamlg"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.145Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.145Z",
+      "agent": "on3o0hy3iarnbi0",
+      "source_id": "vj4exp0ahn5b4xm"
+    }
+  ]
+}

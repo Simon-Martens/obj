@@ -1,0 +1,97 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.016Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, 8 BB Kal darin 5 GG, SS 1-340 darin 3 MusBB, SS 340-341 G-Verz, S 342 VrlgM, B I-Verz",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Jahrbuch zur belehrenden Unterhaltung für junge Damen 1798",
+    "norm": "~",
+    "biblio": 106638,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-01-22T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1949,
+  "parallel_title": "",
+  "place_statement": "Mannheim u. Leipzig (Seeger)",
+  "places": [
+    "d7kbujq7399g22j",
+    "siwp3jn1focgmbs"
+  ],
+  "preferred_title": "Jahrbuch zur belehrenden Unterhaltung für junge Damen 1798",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 66; nicht bei L/R; Goed VIII. 48, 4",
+  "responsibility_statement": "J. J. Ebert",
+  "subtitle_statement": "",
+  "title_statement": "Jahrbuch / zur / belehrenden Unterhaltung / für / DAMEN / von / J. J. Ebert / Professor zu Wittenberg. / Für / das Jahr 1798. / Mit schwarz. und illum. Kupfern. / Mannheim und Leipzig / bei Theodor Seeger",
+  "updated": "2026-06-11 10:18:55.727Z",
+  "variant_title": "",
+  "year": 1798,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1795-1802.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.579Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "106638",
+      "location": "105G04",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.579Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "ao2i95oxhe6jjxs"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.990Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.990Z",
+      "agent": "pt1hiqrxpeom0l4",
+      "source_id": "fv7d0ff1tl1si1j"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.153Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.153Z",
+      "agent": "jdn0r08l1adif49",
+      "source_id": "soxa5zgubg1hprh"
+    }
+  ]
+}

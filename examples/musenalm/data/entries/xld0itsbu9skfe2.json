@@ -1,0 +1,119 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.825Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "verso G, T, B I-Verz C, SS I-VI, SS 1-406 darin 4 GG, B 2 MusBB",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Alpenrosen 1838",
+    "norm": "~",
+    "biblio": 106007,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2008-02-20T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 747,
+  "parallel_title": "",
+  "place_statement": "Aarau und Thun (Christen)",
+  "places": [
+    "m0gbyp7o5hl2p3l",
+    "js4tnjtapbdivk3"
+  ],
+  "preferred_title": "Alpenrosen 1838",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 22; nicht bei L/R; Goed VIII. 76, 134",
+  "responsibility_statement": "A. E. Fröhlich, H. W. Wackernagel, K. R. Hagenbach",
+  "subtitle_statement": "",
+  "title_statement": "ALPENROSEN / Ein / Taschenbuch / für das Jahr / 1838. / Herausgegeben / von / A. E. Fröhlich, H. W. Wackernagel / und / K. R. Hagenbach. / AARAU u. THUN / bei Johann Jakob Christen",
+  "updated": "2026-06-11 10:18:55.192Z",
+  "variant_title": "",
+  "year": 1838,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1811-1839, 1834-1836 nicht erschienen.\n1838: (K: Ku 6, Mu ) Mit Ku 6, Mu 1 , Bl 2, und 406 SS.\nKartonierter Einband mit  Goldschnitt.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.515Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "106007",
+      "location": "105S07",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.515Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "1ugh2ydq4nzc93j"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.763Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.763Z",
+      "agent": "0nqqxalglgwp4fv",
+      "source_id": "erknl7t6am88mj3"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.654Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.654Z",
+      "agent": "1whf67qwk14y3gh",
+      "source_id": "jqa6xugot6kmqve"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.763Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.763Z",
+      "agent": "94rmjnpm6yfqwop",
+      "source_id": "jyheqx1p2bjldv6"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.764Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.764Z",
+      "agent": "ana89fnya97gfjz",
+      "source_id": "o7eacrtxx6a8nxa"
+    }
+  ]
+}

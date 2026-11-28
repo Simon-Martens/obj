@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.304Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, S 1 T, SS 3-339, S I-Verz, S, B C",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Bilder, Poetische aus der Zeit 1848",
+    "norm": "~",
+    "biblio": 407925,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2013-06-13T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3982,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Verlagsbureau)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Bilder, Poetische aus der Zeit 1848",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 28; nicht bei L/R",
+  "responsibility_statement": "Arnold Ruge",
+  "subtitle_statement": "",
+  "title_statement": "Poetische Bilder / aus der Zeit. / Ein Taschenbuch / herausgegeben / von / Arnold Ruge. / II. / Leipzig. / Verlagsbureau. / 1848",
+  "updated": "2026-06-11 10:18:55.541Z",
+  "variant_title": "",
+  "year": 1848,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.733Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "407925",
+      "location": "105M01",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.733Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "o7wkdi32i6ve40v"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.174Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.174Z",
+      "agent": "7qbkkz8j89sikwy",
+      "source_id": "0067kagguhbpxnk"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.319Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.319Z",
+      "agent": "2dj29f5bkwyeiuj",
+      "source_id": "eqan8974jsn2k0f"
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.356Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, T, S, B Vrwrt d Hrsg, B I-Verz, SS 1-270 darin G, S C",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch vom k.k. privil. Theater in der Leopoldstadt 1822",
+    "norm": "~",
+    "biblio": 405639,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2017-06-27T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 4442,
+  "parallel_title": "",
+  "place_statement": "Wien (Grund u. Gerold)",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Taschenbuch vom k.k. privil. Theater in der Leopoldstadt 1822",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 148; L/R 119; Goed VIII. 81, 161",
+  "responsibility_statement": "Carl Meisl",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / vom / K.K. priv. Theater / in der / LEOPOLDSTADT / Neunter Jahrgang / mit Kupfern / WIEN 1822 / Zu haben in der Grund u. Geroldischen Buch- / handlung und in allen guten Kunsthandlungen",
+  "updated": "2026-06-11 10:18:55.054Z",
+  "variant_title": "",
+  "year": 1822,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.770Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "405639",
+      "location": "105A04",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.770Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "ncf9l0byz2cl3fo"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.378Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.378Z",
+      "agent": "7hwx2whrgf8fkrg",
+      "source_id": "gm6trv0nk0lj9ig"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.936Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.936Z",
+      "agent": "zc4r3grq4q6dam3",
+      "source_id": "mxtjp9vwddv5t1u"
+    }
+  ]
+}

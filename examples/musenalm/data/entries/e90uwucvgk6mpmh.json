@@ -1,0 +1,96 @@
+{
+  "annotation": "einziger Jahrgang",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.829Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G; T, 3 BB W, B Vrwrt d Hrsg, B I-Verz, SS I-XII u 6 BB Kal, SS 1-30 dazu 12 GG, SS 31-207, S C",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Almanach, Stuttgarter zur angenehmen Unterhaltung 1799",
+    "norm": "~",
+    "biblio": 200923,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2008-06-18T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 776,
+  "parallel_title": "",
+  "place_statement": "Stuttgart (Löflund)",
+  "places": [
+    "fe70yed2z4cnne1"
+  ],
+  "preferred_title": "Almanach, Stuttgarter zur angenehmen Unterhaltung 1799",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 19; nicht bei L/R",
+  "responsibility_statement": "F. C. Löflund",
+  "subtitle_statement": "",
+  "title_statement": "Stuttgarter / ALMANACH / zur / angenehmen Unterhaltung / auf das Jahr / 1799. / mit 13 Kupfern. / Stuttgart / bey / Franz Christian Löflund",
+  "updated": "2026-06-11 10:18:55.182Z",
+  "variant_title": "",
+  "year": 1799,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "einziger Jg",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.517Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "200923",
+      "location": "105D04",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.517Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "d475dfzmlvx5fa5"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.101Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.101Z",
+      "agent": "78vxhf4f14c85i1",
+      "source_id": "1bcf2oknq75zgkn"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.777Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.777Z",
+      "agent": "f1yvhyt8r3wpl41",
+      "source_id": "6aoo7pxgz7ism4s"
+    }
+  ]
+}

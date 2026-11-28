@@ -1,0 +1,128 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.887Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, verso G, S I T, S III W, S V-VI G-Verz, SS VII-VIII Vrwrt d Hrsg, SS IX-X I-Verz, SS 1-214, B C",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Sylvan ein Jahrbuch für Forstmänner, Jäger und Jagdfreunde 1817/1818",
+    "norm": "~+++ 405975 (Illustrationen)",
+    "biblio": 405622,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2009-10-27T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1147,
+  "parallel_title": "",
+  "place_statement": "Marburg und Kassel (Krieger)",
+  "places": [
+    "apkqc58a7boazsc",
+    "xmm598zbmohl3y6"
+  ],
+  "preferred_title": "Sylvan ein Jahrbuch für Forstmänner, Jäger und Jagdfreunde 1817/1818",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 115; L/R 138",
+  "responsibility_statement": "C. P. Laurop und V. F. Fischer",
+  "subtitle_statement": "",
+  "title_statement": "SYLVAN, / ein Jahrbuch / für Forstmänner, Jäger / und Jagdfreunde / auf die Jahre 1817 u. 1818. / von / C. P. LAUROP, / Grosh. Badischem Oberforstrathe / und / V. F. FISCHER, / Grosh. Badischem Forstrathe. / Marburg und Cassel / bey Johann Christian Kriege",
+  "updated": "2026-06-11 10:18:55.432Z",
+  "variant_title": "",
+  "year": 1818,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "§§ sämtl. Graphiken fehlen",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.538Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "405622",
+      "location": "105P05",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.538Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "8p2gqnf0oko9l80"
+    },
+    {
+      "annotation": "Illustrationen",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.538Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "405975",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.538Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "twacj9i6kyowlx5"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.837Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.837Z",
+      "agent": "ju4ru5jtl9hri75",
+      "source_id": "1eitmx0uasetwyy"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.837Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.837Z",
+      "agent": "20ldxbr4i8whm1q",
+      "source_id": "1iwu4b00y9ysfqp"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.082Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.082Z",
+      "agent": "9v69tnrkt52hdxy",
+      "source_id": "t6hpgz4g5z03vw9"
+    }
+  ]
+}

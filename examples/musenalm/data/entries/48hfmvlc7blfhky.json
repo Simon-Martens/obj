@@ -1,0 +1,116 @@
+{
+  "annotation": "2 Jgg 1803, 1804; Hannover (Hahn); Hrsg.: C. F. Pockels",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.125Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, 6 GG, SS III-XXVIII G-Verz, SS 1-190, 2 SS G-Verz I-Verz, C, 2 BB VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch dem Edeln und Schönen gewidmet 1803",
+    "norm": "~+++407885 (Umschlag)",
+    "biblio": 100679,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-02-12T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2657,
+  "parallel_title": "",
+  "place_statement": "Hannover (Hahn)",
+  "places": [
+    "imy1rici488e5cf"
+  ],
+  "preferred_title": "Taschenbuch dem Edeln und Schönen gewidmet 1803",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 106; nicht bei L/R; Goed VII. 318, 11; Goed VIII. 60, 60",
+  "responsibility_statement": "C. F. Pockels",
+  "subtitle_statement": "",
+  "title_statement": "Taschenbuch / auf das Jahr / 1803. / Dem / Edeln und Schönen, / der frohen Laune und der Philosophie / des Lebens gewidmet. / von C. F. Pockels / Hofrath zu Braunschweig. / Hannover. / bey den Gebrüdern Hahn",
+  "updated": "2026-06-11 10:18:55.450Z",
+  "variant_title": "",
+  "year": 1803,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Umschlag",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.640Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "407885",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.640Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "1oapg7s1hxp971x"
+    },
+    {
+      "annotation": "1803-1804.\nKartonierter Einband.\n1803: (K: M. Bl 9, XXVIII, 190 SS und Bl 3.) Mit Tku 1, Bl 9, Ku 6, XXVIII, 190 SS und Bl 3.  \nUmschlaggraphik fehlt, dafür Titelgraphik vorhanden",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.640Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100679",
+      "location": "105F02",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.640Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "zmugqpz6rxfj9y1"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.951Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.951Z",
+      "agent": "4vob6y8vk0x4foi",
+      "source_id": "6dtf0zhz52bbhhw"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.117Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.117Z",
+      "agent": "byawwvreucy8ohr",
+      "source_id": "n2h2bsm39nrpz1r"
+    }
+  ]
+}

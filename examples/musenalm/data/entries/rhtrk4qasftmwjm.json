@@ -1,0 +1,96 @@
+{
+  "annotation": "2 Jgg 1830, 1831 Berlin (Fincke); Hrsg.: Moritz Veit",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.801Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, verso G, S I T, SS III-X I-Verz, SS 1-340 darin 6 Musikbeigaben",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach, Berliner 1830",
+    "norm": "~",
+    "biblio": 200656,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2006-03-09T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 560,
+  "parallel_title": "",
+  "place_statement": "Berlin (Fincke)",
+  "places": [
+    "0tnbaim8zcehbp7"
+  ],
+  "preferred_title": "Musenalmanach, Berliner 1830",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 82; L/R 44; Goed VIII. 125, 329",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "Berliner / Musen-Almanach / für / das Jahr 1830 / Berlin, / bei G. Fincke",
+  "updated": "2026-06-11 10:18:55.994Z",
+  "variant_title": "",
+  "year": 1830,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "Jgg 1830, 1831",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.499Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "200656",
+      "location": "105H09",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.499Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "6gqgs8cy8bjjagc"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.840Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.840Z",
+      "agent": "irkalul9twaqpzz",
+      "source_id": "90rxo94zwilda5t"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.705Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.705Z",
+      "agent": "5fdnbj9xwyjpym9",
+      "source_id": "j32uvttdk223lhp"
+    }
+  ]
+}

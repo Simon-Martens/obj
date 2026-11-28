@@ -1,0 +1,116 @@
+{
+  "annotation": "UG recto und verso aus Exemplar BiblioNr. 405907",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.170Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, G, T, SS1–12, SSI–VIII, darin Vrwrt, SS1–220, darin 2 GG",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch, Biographisches deutscher Bühnenkünstler und Künstlerinnen 1836",
+    "norm": "~ +++ 405907",
+    "biblio": 105471,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-02-23T00:00:00",
+    "bearbeitet_von": "jb"
+  },
+  "musenalm_id": 2925,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Fischer und Fuchs)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Taschenbuch, Biographisches deutscher Bühnenkünstler und Künstlerinnen 1836",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 110; nicht bei L/R",
+  "responsibility_statement": "L. v. Alvensleben",
+  "subtitle_statement": "",
+  "title_statement": "Biographisches / Taschenbuch / deutscher / Bühnen-Künstler / und / Künstlerinnen / Herausgegeben / von / L. v. Alvensleben. / 1836. / Erster Jahrgang / Mit 3 Portraits / Leipzig, Verlag von Fischer & Fuchs",
+  "updated": "2026-06-11 10:18:54.570Z",
+  "variant_title": "",
+  "year": 1836,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1836.\n1836 (K. M. Port 3.) Mit Port 3, Bl 1, 12 SS, VIII und 220 SS.\nKartonierter Einband",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.676Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "105471",
+      "location": "105C07",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.676Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "6mh4jr0xqvz837u"
+    },
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.676Z",
+      "edit_comment": "",
+      "edit_state": "Review",
+      "identifier": "405907",
+      "location": "",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.676Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "lyppkuda0pkik1g"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.841Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.841Z",
+      "agent": "bjhd546pvaqik0b",
+      "source_id": "d5snmmujks7cdtj"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.158Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.158Z",
+      "agent": "chd0njp3ogros7m",
+      "source_id": "lpnzwuusyphev4g"
+    }
+  ]
+}

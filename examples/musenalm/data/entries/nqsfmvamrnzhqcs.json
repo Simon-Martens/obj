@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.828Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, S I T, SS III-IV I-Verz, SS 1-468 darin 5 GG",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Iris (Mailath, Saphir) 1842",
+    "norm": "~",
+    "biblio": 200800,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2008-06-10T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 769,
+  "parallel_title": "",
+  "place_statement": "Pesth (Heckenast)",
+  "places": [
+    "4l7d1jb3frhhulr"
+  ],
+  "preferred_title": "Iris (Mailath, Saphir) 1842",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 67; L/R 100",
+  "responsibility_statement": "Johann Graf Mailáth",
+  "subtitle_statement": "",
+  "title_statement": "Iris / Taschenbuch / für das Jahr 1842. / Herausgegeben / von / Johann Graf Mailáth / Dritter Jahrgang. / Mit sechs Stahlstichen / Pesth. / Verlag von Gustav Heckenast",
+  "updated": "2026-06-11 10:18:55.714Z",
+  "variant_title": "",
+  "year": 1842,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "geprägter Ledereinband mit Schloß",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.517Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "200800",
+      "location": "105T09",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.517Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "vzgyzslhd1fyiue"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.977Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.977Z",
+      "agent": "q7zyxdz5dehimfg",
+      "source_id": "jiqa017i9i23zoo"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.775Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.775Z",
+      "agent": "ynz1wrh0mfk3t8y",
+      "source_id": "suqegsba3vg7p6m"
+    }
+  ]
+}

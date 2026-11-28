@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.004Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "verso G, T, S I W, S III nT, SS V-VI I-Verz, SS VII-XXII darin 5 GG, SS 1-310, B",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Huldigung den Frauen 1832",
+    "norm": "~",
+    "biblio": 106578,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-01-21T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1869,
+  "parallel_title": "",
+  "place_statement": "Wien (Tendler)",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Huldigung den Frauen 1832",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 64; L/R 95; Goed VIII. 107, 253",
+  "responsibility_statement": "I. F. Castelli",
+  "subtitle_statement": "",
+  "title_statement": "HULDIGUNG / den / FRAUEN / EIN TASCHENBUCH / für das Jahr 1832. / Herausgegeben / von / I. F. CASTELLI. / Zehnter Jahrgang. / Mit sechs Kupfern. / WIEN / bey Fr. Tendler",
+  "updated": "2026-06-11 10:18:55.673Z",
+  "variant_title": "",
+  "year": 1832,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1823-1848.\nKartonierter Einband mit eingeprägtes Muster und Goldschnitt.\n1831: (K:Bl 1, XXXII, 312 SS und Ku 6). Mit Bl 1, Ku 6 und XXXII, 312 SS. \n",
+      "condition": "2b",
+      "created": "2026-06-11 10:17:37.575Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "106578",
+      "location": "105A07",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.575Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "f9eaq6wio3x2v17"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.982Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.982Z",
+      "agent": "7dzepqoa9ah8w0r",
+      "source_id": "jlzu56oiq5yn09f"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.161Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.161Z",
+      "agent": "21vzp0r4uzcromq",
+      "source_id": "y1fs42end81nbd4"
+    }
+  ]
+}

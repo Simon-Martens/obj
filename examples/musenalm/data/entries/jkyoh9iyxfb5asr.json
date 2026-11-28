@@ -1,0 +1,96 @@
+{
+  "annotation": "3 Jgg 1821-1823; 1821: Hamm; 1822: Hamm und Münster: Schultz u. Wundermann; Hrsg: Fr. Rassmann; der 3 Jg.: Musenalmanach aus Rheinland und Westphalen 1823 /) Fortgesetzt durch: Musenalmanach, Westdeutscher 1823, 1824, Alm-1156, 1157",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.881Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, S I T, S III W, SS V-XI I-Verz, S C, SS 1-192",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Musenalmanach, Rheinisch-westfälischer 1821",
+    "norm": "~ Bindefehler SS 104-113",
+    "biblio": 100390,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2009-08-10T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1106,
+  "parallel_title": "",
+  "place_statement": "Hamm (Schultz u. Wundermann)",
+  "places": [
+    "ho4rovj3ro5ljxe"
+  ],
+  "preferred_title": "Musenalmanach, Rheinisch-westfälischer 1821",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 88; L/R 43",
+  "responsibility_statement": "Friedrich Raßmann",
+  "subtitle_statement": "",
+  "title_statement": "Rheinisch-westfälischer / Musenalmanach, / auf das Jahr / 1821. / Herausgegeben / von / Friedrich Raßmann. / Hamm, / Schultz und Wundermann",
+  "updated": "2026-06-11 10:18:55.978Z",
+  "variant_title": "",
+  "year": 1821,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1821-1822.\nHalbledereinband.\n1821: (K: XXI und 192 SS) Mit XI, Bl 1 und 192 SS.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.536Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100390",
+      "location": "105D06",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.536Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "bdhuc0z2yazbr20"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.824Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.824Z",
+      "agent": "4g2r3ta4uzw1gqd",
+      "source_id": "tjm63ytl2id8n9i"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.149Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.149Z",
+      "agent": "1s3j1fevggkd4qw",
+      "source_id": "w9bcyy7qncy6gta"
+    }
+  ]
+}

@@ -1,0 +1,98 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.425Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Seen",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, S I-Verz, G, SS 1-327, darin    GG",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Märchenalmanach für Jung und Alt aus allen Ständen",
+    "norm": "",
+    "biblio": 411572,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": false,
+    "erfasst": false,
+    "bearbeitet_am": "2025-06-04T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 4887,
+  "parallel_title": "",
+  "place_statement": "Prag (Leitmeritz); Teplitz (Medau)",
+  "places": [
+    "rzdmegqqaryod20",
+    "io20468di3l63af",
+    "ot31zvyx8zx34q2"
+  ],
+  "preferred_title": "Märchenalmanach für Jung und Alt aus allen Ständen 1841",
+  "pseudonym": true,
+  "publication_statement": "",
+  "refs": "nicht bei K; nicht bei L/R",
+  "responsibility_statement": "Dr. Legis-Glückselig",
+  "subtitle_statement": "",
+  "title_statement": "MÄRCHEN- / ALMANACH / für / Jung und Alt / aus allen Ständen. / Herausgegeben / durch / Dr: LEGIS-GLÜCKSELIG. / Mit 20 Bildern. / Prag, Leimeritz und Teplitz. / Bei C. W. Medau",
+  "updated": "2026-10-23 10:26:58.022Z",
+  "variant_title": "",
+  "year": 1841,
+  "editor": "gpj6tpa1lmk3vpy",
+  "items": [
+    {
+      "annotation": "mit Inhalten aufgenommen; vorläufiger Standort; läßt sich nicht in neuen DB einfügen",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.825Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "411444",
+      "location": "107 AlmDB",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-10-23 10:26:58.023Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "j82bz4v6rhaux58"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.218Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-10-23 10:26:58.024Z",
+      "agent": "1k9wqtqdatu7v5n",
+      "source_id": "tbvbmp29ukl2tbt"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.218Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-10-23 10:26:58.023Z",
+      "agent": "cgmvj1ypmw4qftg",
+      "source_id": "z1ozfaykl473b69"
+    }
+  ]
+}

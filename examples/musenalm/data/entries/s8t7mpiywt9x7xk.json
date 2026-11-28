@@ -1,0 +1,96 @@
+{
+  "annotation": "§§ SS 359-376 fehlen; SS 387/ 388 fehlen; SS 393/394 fehlen",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.120Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, gT, T, S W, 2 BB, 8 BB, Kal, 4 BB, SS 1-396 §§ darin 2 GG MusB",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Selam 1816",
+    "norm": "~",
+    "biblio": 100620,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-02-11T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 2616,
+  "parallel_title": "",
+  "place_statement": "Wien (Strauß)",
+  "places": [
+    "31n865keags4n1n"
+  ],
+  "preferred_title": "Selam 1816",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "nicht bei K; L/R 109",
+  "responsibility_statement": "I. F. Castelli",
+  "subtitle_statement": "",
+  "title_statement": "Selam. / Ein Almanach / für / Freunde des Mannigfaltigen. / Herausgegeben / von / I. F.Castelli. / Fünfter Jahrgang. / 1816. / Wien, / gedruckt und im Verlage bey Anton Strauß",
+  "updated": "2026-06-11 10:18:55.408Z",
+  "variant_title": "",
+  "year": 1816,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "§§ SS 359-376 fehlen; SS 387/ 388 fehlen; SS 393/394 fehlen",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.633Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100620",
+      "location": "105A07",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.633Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "n92gniwt9mhatlv"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.108Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.108Z",
+      "agent": "7dzepqoa9ah8w0r",
+      "source_id": "3iiu0iqme90bpnn"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.160Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.160Z",
+      "agent": "syu5031reurgvmm",
+      "source_id": "sdczasr52zj9b8e"
+    }
+  ]
+}

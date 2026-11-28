@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.751Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, T, 8 BB Kal, ar: S zT, SS 2- 95, S 95-106, ar1: S 1 zT, SS 3-232, SS 233-240 I-Verz, B VrlgM",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Almanach der deutschen Musen 1775",
+    "norm": "~",
+    "biblio": 100929,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2000-12-22T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 182,
+  "parallel_title": "",
+  "place_statement": "Leipzig (Schwickert)",
+  "places": [
+    "d7kbujq7399g22j"
+  ],
+  "preferred_title": "Almanach der deutschen Musen 1775",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 14; L/R 28; Goed IV/1. 944, 1",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "Almanach / der deutschen Musen / auf / das Jahr 1775. / Leipzig, / im Schwickertschen Verlage",
+  "updated": "2026-06-11 10:18:55.515Z",
+  "variant_title": "",
+  "year": 1775,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1770-1781.\nLedereinband mit schöner Prägung am Buchrücken.\n1775: (K: 106 SS, 240 SS, Tku und Vign. ) Mit Port 1,Tku 1, Bl 9, 106 SS, 240 SS und Bl 1.",
+      "condition": "4b",
+      "created": "2026-06-11 10:17:37.469Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100929",
+      "location": "105E04",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.469Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "93gzsf8dgjaxeu6"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.152Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.152Z",
+      "agent": "z46fpt3pssi6nti",
+      "source_id": "tx098dzdbd4nw14"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.203Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.203Z",
+      "agent": "fnudzska0mwt3r3",
+      "source_id": "w4givb8fcmw9299"
+    }
+  ]
+}

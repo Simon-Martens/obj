@@ -1,0 +1,96 @@
+{
+  "annotation": "Titelauflage: Taschenbuch für Freunde und Freundinnen des Schönen 1814 /) Fortgesetzt durch: Cornelia 1816 ff",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.760Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, S I T, S III W, S IV, SS VII-VIII Vrwrt d Hrsg, SS IX-XII I-Verz, S 1 zT, SS 3-264 darin 4 GG",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Taschenbuch, Heidelberger 1812",
+    "norm": "~",
+    "biblio": 106546,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2001-05-30T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 253,
+  "parallel_title": "",
+  "place_statement": "Tübingen (Cotta)",
+  "places": [
+    "5jnnomzb8g6ysm6"
+  ],
+  "preferred_title": "Taschenbuch, Heidelberger 1812",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 125; L/R 39, 83; Goed VIII. 68, 117",
+  "responsibility_statement": "Aloys Schreiber",
+  "subtitle_statement": "",
+  "title_statement": "Heidelberger / Taschenbuch / auf das Jahr 1812. / Herausgegeben / von / Aloys Schreiber. / Tübingen, / in der J. G. Cottaschen Buchhandlung",
+  "updated": "2026-06-11 10:18:54.784Z",
+  "variant_title": "",
+  "year": 1812,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1809-1812.\nKartonierter Einband mit Goldschnitt.\n1812: (K: M. XII, 264 SS und Ku 5.) Mit XX, Bl 6, 224 SS und Ku 4.\n1809 Heidelbergerisches TB seit 1810 Heidelberger TB.\nForts. s.u. Cornelia.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.475Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "106546",
+      "location": "105N02",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.475Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "ihil8c55m3dber9"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.554Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.554Z",
+      "agent": "mo7kunctv2y3z7j",
+      "source_id": "nl8ugnqd4lyrchr"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.674Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.674Z",
+      "agent": "iw1wamvrel0t4g4",
+      "source_id": "s8mdu70btl6zewc"
+    }
+  ]
+}

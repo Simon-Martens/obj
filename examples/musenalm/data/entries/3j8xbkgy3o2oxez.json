@@ -1,0 +1,96 @@
+{
+  "annotation": "einziger Jahrgang",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:36.960Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "UG, VB, verso G, T, S W, SS I-XVI G-Verz darin 5 GG, B I-Verz, S 1 nT, 3-234",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Aurora (Bernstein u.a.) 1823",
+    "norm": "~",
+    "biblio": 200268,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-01-13T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 1575,
+  "parallel_title": "",
+  "place_statement": "Mannheim (Schwan u. Götz)",
+  "places": [
+    "siwp3jn1focgmbs"
+  ],
+  "preferred_title": "Aurora (Bernstein u.a.) 1823",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 25; nicht bei L/R; Goed VIII. 106, 249",
+  "responsibility_statement": "unbezeichnet",
+  "subtitle_statement": "",
+  "title_statement": "Aurora. / Taschenbuch für 1823. / Von E. Bernstein, G. Chr. Braun, de la Motte / Fouqué, A. Gebauer, Haug, Theodor Hell, / Franz Horn, Fr. Richter, Wilhelm Müller, / K. Stille, der Verfasserin der »Rolands / Abentheuer«, dem Verfasser von »Wahl / und Führung«, Heinrich Voß und Andern. / Mit Kupfern, / nach Gemälden berühmter Meister gestochen. / Mannheim. / In der Schwan u. Götz'schen Buchhandlung",
+  "updated": "2026-06-11 10:18:55.521Z",
+  "variant_title": "",
+  "year": 1823,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "",
+      "condition": "",
+      "created": "2026-06-11 10:17:37.561Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "200268",
+      "location": "105F02",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.561Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "lf8qbz19vpmwgim"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:54.930Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:54.930Z",
+      "agent": "ep2ivkqi4f7w9jh",
+      "source_id": "2hmemvh25t2v4v9"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:56.150Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:56.150Z",
+      "agent": "u2pc3v2kcjdchft",
+      "source_id": "ke5o43tjpmxxykl"
+    }
+  ]
+}

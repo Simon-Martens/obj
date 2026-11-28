@@ -1,0 +1,96 @@
+{
+  "annotation": "",
+  "carrier_type": [
+    "Band"
+  ],
+  "content_type": [
+    "unbewegtes Bild",
+    "Text"
+  ],
+  "created": "2026-06-11 10:17:37.235Z",
+  "dimensions": "",
+  "edit_comment": "",
+  "edit_fielddata": null,
+  "edit_state": "Edited",
+  "edition": "",
+  "extent": "VB, verso G, S I T, SS III-IV I-Verz, S V Vrwrt d Vrlg, SS VII-XV, S XVI G-Verz, 8 GG, S 1 T, S 2, SS 3-248 darin 10 GG, 2 BB VrlgM, 2 MusBB",
+  "incipit_statement": "",
+  "language": [
+    "ger"
+  ],
+  "musenalm_deprecated": {
+    "reihentitel": "Vergißmeinnicht (Spindler) TB der Liebe, der Freundschaft und dem Familienleben des deutschen Volkes gewidmet 1849",
+    "norm": "~",
+    "biblio": 100980,
+    "status": [
+      "Original vorhanden"
+    ],
+    "gesichtet": true,
+    "erfasst": true,
+    "bearbeitet_am": "2010-03-12T00:00:00",
+    "bearbeitet_von": "ms"
+  },
+  "musenalm_id": 3421,
+  "parallel_title": "",
+  "place_statement": "Stuttgart (Franckh)",
+  "places": [
+    "fe70yed2z4cnne1"
+  ],
+  "preferred_title": "Vergißmeinnicht (Spindler) TB der Liebe, der Freundschaft und dem Familienleben des deutschen Volkes gewidmet 1849",
+  "pseudonym": false,
+  "publication_statement": "",
+  "refs": "K 166; L/R 99; Goed VIII. 126, 332 b",
+  "responsibility_statement": "Carl Spindler",
+  "subtitle_statement": "",
+  "title_statement": "Vergißmeinnicht. / Taschenbuch / der Liebe, der Freundschaft und dem Familienleben / des deutschen Volkes / gewidmet / von / Carl Spindler. / Für das Jahr 1849. / Mit einem Stahlstich, achtzehn Illustrationen und zwei illustrirten Musik- / beilagen aus der xylographischen Anstalt von A. Hohenstein. / Stuttgart. / Franck'scher Verlag",
+  "updated": "2026-06-11 10:18:54.854Z",
+  "variant_title": "",
+  "year": 1849,
+  "editor": "",
+  "items": [
+    {
+      "annotation": "1845-1849.\nHalbleineneinband. (Buchrücken beschädigt.)\n1849: (K: M.  1. Stahlst, 18 ILL[Ku] u. 2 Musikb.) Mit Tku 1[Stahlst.], XVI, Ku 18 [ILL.], 248 SS, BL 4 und Musikb 2.\n\\par Forts. v.: Vergissmeinnicht . TB f.d.J. 1830-1843.",
+      "condition": "3b",
+      "created": "2026-06-11 10:17:37.698Z",
+      "edit_comment": "",
+      "edit_state": "Edited",
+      "identifier": "100980",
+      "location": "105R02",
+      "media": [
+        "Original"
+      ],
+      "owner": "Theodor Springmann Stiftung",
+      "scans": [],
+      "updated": "2026-06-11 10:17:37.698Z",
+      "uri": "",
+      "public": false,
+      "basis": true,
+      "editor": "",
+      "source_id": "tx9u6tub65t7ytg"
+    }
+  ],
+  "agents": [
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.217Z",
+      "edit_comment": "",
+      "type": "Herausgeber:in",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.217Z",
+      "agent": "jo3symqxy3hqpd5",
+      "source_id": "be9h4p20b7h8bxa"
+    },
+    {
+      "annotation": "",
+      "conjecture": false,
+      "created": "2026-06-11 10:18:55.871Z",
+      "edit_comment": "",
+      "type": "Verlag",
+      "uncertain": false,
+      "updated": "2026-06-11 10:18:55.871Z",
+      "agent": "px7obnkeo4tgafv",
+      "source_id": "zdmnmjyjae0qf91"
+    }
+  ]
+}
