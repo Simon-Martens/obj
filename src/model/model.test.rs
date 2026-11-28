@@ -29,8 +29,8 @@ fn paths_select_literal_keys_and_explicit_array_elements() {
 fn scalar_keys_distinguish_empty_and_populated_values() {
     for (value, key) in [
         (json!(null), ScalarKey::Null),
-        (json!(""), ScalarKey::String("")),
-        (json!(" "), ScalarKey::String(" ")),
+        (json!(""), ScalarKey::String("".into())),
+        (json!(" "), ScalarKey::String(" ".into())),
         (json!(false), ScalarKey::Bool(false)),
         (json!([]), ScalarKey::EmptyArray),
         (json!([null]), ScalarKey::NonEmptyArray),

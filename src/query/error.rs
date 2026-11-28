@@ -1,11 +1,14 @@
-use std::{error, fmt};
+use std::{error, fmt, io};
 
-use crate::NumberError;
+use crate::{NumberError, Path};
 
 /// A build or query request that cannot be evaluated.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Error {
     IndexesUnavailable,
+    DuplicateField(Path),
+    TooManySegments,
+    Storage(String),
     EmptyNeedle,
     InvalidRangeLiteral,
     WildcardSort,
@@ -19,10 +22,21 @@ impl From<NumberError> for Error {
     }
 }
 
+impl From<io::Error> for Error {
+    fn from(error: io::Error) -> Self {
+        Self::Storage(error.to_string())
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::IndexesUnavailable => formatter.write_str("this checkpoint supports scans only"),
+            Self::IndexesUnavailable => {
+                formatter.write_str("this checkpoint supports field indexes only")
+            }
+            Self::DuplicateField(path) => write!(formatter, "duplicate field path {path:?}"),
+            Self::TooManySegments => formatter.write_str("segment count exceeds u32"),
+            Self::Storage(message) => write!(formatter, "index storage error: {message}"),
             Self::EmptyNeedle => formatter.write_str("text search requires a nonempty needle"),
             Self::InvalidRangeLiteral => formatter.write_str("ranges compare numbers or strings"),
             Self::WildcardSort => formatter.write_str("sort paths require a single selected value"),

@@ -14,6 +14,21 @@ impl Case {
     }
 }
 
+pub(crate) fn fields(collection: &str) -> Vec<Path> {
+    match collection {
+        "agents" => vec![path("edit_state")],
+        "contents" => vec![path("numbering"), path("entry")],
+        "entries" => vec![
+            path("year"),
+            Path(vec![PathStep::Key("language".into()), PathStep::Each]),
+        ],
+        "items" => vec![path("public")],
+        "places" => vec![path("fictional")],
+        "series" => vec![path("frequency")],
+        _ => vec![],
+    }
+}
+
 pub(crate) fn cases() -> Vec<Case> {
     let mut cases = anchors();
     cases.extend(route_cases());

@@ -30,13 +30,16 @@ impl<'records> Collection<'records> {
     fn scan(&self, terms: &[BoundTerm<'_>]) -> Result<Vec<usize>, Error> {
         let mut matches = Vec::new();
         let mut folded = String::new();
-        'records: for (ordinal, record) in self.records.iter().enumerate() {
-            for term in terms {
-                if !term.matches(record, &mut folded)? {
-                    continue 'records;
+        for segment in &self.segments {
+            debug_assert_eq!(segment.ordinals().len(), segment.count() as usize);
+            'records: for ordinal in segment.ordinals() {
+                for term in terms {
+                    if !term.matches(&self.records[ordinal], &mut folded)? {
+                        continue 'records;
+                    }
                 }
+                matches.push(ordinal);
             }
-            matches.push(ordinal);
         }
         Ok(matches)
     }

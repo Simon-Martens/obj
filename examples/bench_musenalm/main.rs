@@ -22,9 +22,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::load(&root, 512)?;
     let load_ns = started.elapsed().as_nanos();
     let started = Instant::now();
-    let collections = fixture.build(|_| Settings {
+    let collections = fixture.build(|name| Settings {
         auto_fts: false,
-        fields: vec![],
+        fields: workload::fields(name),
     })?;
     let build_ns = started.elapsed().as_nanos();
 

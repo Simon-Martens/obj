@@ -7,9 +7,9 @@ use crate::{PathStep, model::ScalarKey};
 use super::{Error, Sort, SortDirection};
 
 /// A matching ordinal and its one computed sort key.
-struct Rank<'record> {
+struct Rank {
     ordinal: usize,
-    key: Option<ScalarKey<'record>>,
+    key: Option<ScalarKey>,
 }
 
 pub(super) fn validate(sort: Option<&Sort>) -> Result<(), Error> {
@@ -34,11 +34,7 @@ pub(super) fn computed_order(
     Ok(ranks.into_iter().map(|rank| rank.ordinal))
 }
 
-fn compute_rank<'record>(
-    ordinal: usize,
-    record: &'record Value,
-    sort: &Sort,
-) -> Result<Rank<'record>, Error> {
+fn compute_rank(ordinal: usize, record: &Value, sort: &Sort) -> Result<Rank, Error> {
     let key = match sort.path.select(record).next() {
         Some(Value::Array(_) | Value::Object(_)) => {
             return Err(Error::ContainerSortKey {
@@ -52,8 +48,8 @@ fn compute_rank<'record>(
 }
 
 fn compare_keys(
-    left: Option<&ScalarKey<'_>>,
-    right: Option<&ScalarKey<'_>>,
+    left: Option<&ScalarKey>,
+    right: Option<&ScalarKey>,
     direction: SortDirection,
 ) -> Ordering {
     match (left, right) {

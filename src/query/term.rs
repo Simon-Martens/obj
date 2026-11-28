@@ -15,7 +15,7 @@ pub(crate) enum BoundTerm<'query> {
         path: &'query Path,
         comparison: Comparison,
         literal: &'query Value,
-        key: ScalarKey<'query>,
+        key: ScalarKey,
     },
     Fts(Needle<'query>),
 }
@@ -90,7 +90,7 @@ fn selected_matches(
     selected: &Value,
     comparison: Comparison,
     literal: &Value,
-    key: &ScalarKey<'_>,
+    key: &ScalarKey,
 ) -> Result<bool, Error> {
     let order = match (selected, key) {
         (Value::Number(left), ScalarKey::Number(right)) => NumberKey::from_number(left)?.cmp(right),
