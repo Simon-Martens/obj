@@ -19,7 +19,7 @@ pub(super) struct PlannedTerm<'query> {
     pub(super) probe: Probe,
 }
 
-impl Collection<'_> {
+impl<R> Collection<'_, R> {
     /// Describe the query routes without performing lookups or resident scans.
     pub fn explain(&self, query: &Query) -> Result<Explanation, Error> {
         let plan = self.plan(query)?;

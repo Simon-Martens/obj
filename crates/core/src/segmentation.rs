@@ -6,13 +6,13 @@ pub(crate) const RECORDS_PER_SEGMENT: u32 = 4096;
 
 /// One contiguous range shared by all indexes in a collection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Segment {
+pub(crate) struct SegmentRange {
     index: u32,
     base: usize,
     count: u32,
 }
 
-impl Segment {
+impl SegmentRange {
     pub(crate) fn index(self) -> u32 {
         self.index
     }
@@ -31,7 +31,7 @@ impl Segment {
     }
 }
 
-pub(crate) fn layout(records: usize, segment_size: u32) -> Result<Vec<Segment>, Error> {
+pub(crate) fn layout(records: usize, segment_size: u32) -> Result<Vec<SegmentRange>, Error> {
     assert!(segment_size > 0);
     let segment_size = segment_size as usize;
     let segment_count = records.div_ceil(segment_size);
@@ -40,7 +40,7 @@ pub(crate) fn layout(records: usize, segment_size: u32) -> Result<Vec<Segment>, 
     for (index, base) in (0..records).step_by(segment_size).enumerate() {
         let count = (records - base).min(segment_size) as u32;
         debug_assert!(count > 0);
-        segments.push(Segment {
+        segments.push(SegmentRange {
             index: index as u32,
             base,
             count,

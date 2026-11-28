@@ -5,24 +5,34 @@ use super::{NumberError, NumberKey, Path, PathStep, ScalarKey};
 #[test]
 fn paths_select_literal_keys_and_explicit_array_elements() {
     let record = json!({"a.b": {"name:lower": [[3, 3], [], [null]]}, "a": {"b": 9}});
-    let root = Path::default();
-    assert_eq!(root.select(&record).collect::<Vec<_>>(), vec![&record]);
-
+    let selected = |path: &Path| {
+        let mut values = Vec::new();
+        path.visit(&record, |v| {
+            values.push(crate::Literal::from_record(v)?);
+            Ok(())
+        })
+        .unwrap();
+        values
+    };
+    let literal = |v: &Value| crate::Literal::from_record(v).unwrap();
+    assert_eq!(selected(&Path::default()), vec![literal(&record)]);
     let mut path = Path(vec![
         PathStep::Key("a.b".into()),
         PathStep::Key("name:lower".into()),
     ]);
-    assert_eq!(
-        path.select(&record).next(),
-        Some(&json!([[3, 3], [], [null]]))
-    );
+    assert_eq!(selected(&path), vec![literal(&json!([[3, 3], [], [null]]))]);
     path.0.extend([PathStep::Each, PathStep::Each]);
-    let selected: Vec<_> = path.select(&record).cloned().collect();
-    assert_eq!(selected, vec![json!(3), json!(3), Value::Null]);
-
+    assert_eq!(
+        selected(&path),
+        vec![
+            literal(&json!(3)),
+            literal(&json!(3)),
+            literal(&Value::Null)
+        ]
+    );
     path.0.push(PathStep::Key("absent".into()));
-    assert!(path.select(&record).next().is_none());
-    assert!(Path(vec![PathStep::Each]).select(&record).next().is_none());
+    assert!(selected(&path).is_empty());
+    assert!(selected(&Path(vec![PathStep::Each])).is_empty());
 }
 
 #[test]
@@ -107,5 +117,5 @@ fn decimal_reports_resource_limits_without_approximation() {
 }
 
 fn number_key(token: &str) -> Result<NumberKey, NumberError> {
-    NumberKey::from_number(&token.parse().unwrap())
+    NumberKey::parse(token)
 }

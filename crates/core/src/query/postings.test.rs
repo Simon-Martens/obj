@@ -169,7 +169,7 @@ fn a_container_in_an_excluded_record_allows_computed_order() {
         terms: vec![Term::Compare {
             path: path("v"),
             comparison: Comparison::Ge,
-            literal: json!(1),
+            literal: 1.into(),
         }],
         sort: Some(Sort {
             path: path("v"),

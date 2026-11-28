@@ -51,7 +51,7 @@ impl Sample {
 
 fn run(
     fixture: &Fixture,
-    collections: &[Collection<'_>],
+    collections: &[Collection<'_, serde_json::Value>],
     case: &Case,
     sink: Sink,
 ) -> Result<Sample, Box<dyn Error>> {
@@ -95,8 +95,8 @@ const QUERY_REPETITIONS: usize = 5;
 
 pub(crate) fn queries(
     fixture: &Fixture,
-    indexed: &[Collection<'_>],
-    scans: &[Collection<'_>],
+    indexed: &[Collection<'_, serde_json::Value>],
+    scans: &[Collection<'_, serde_json::Value>],
     cases: &[Case],
     checked: &[Verified],
 ) -> Result<Vec<Value>, Box<dyn Error>> {
@@ -130,7 +130,7 @@ pub(crate) fn queries(
 
 fn repetitions(
     fixture: &Fixture,
-    collections: &[Collection<'_>],
+    collections: &[Collection<'_, serde_json::Value>],
     case: &Case,
     sink: Sink,
     verified: &Verified,

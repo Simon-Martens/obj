@@ -5,6 +5,10 @@ edition = "2024"
 license = "Unlicense"
 
 [dependencies]
+serde = "=1.0.229"
 serde_json = { version = "=1.0.154", features = ["arbitrary_precision"] }
 unicode-casefold = "=0.2.0"
 roaring = "=0.11.5"
+
+[dev-dependencies]
+serde = { version = "=1.0.229", features = ["derive"] }

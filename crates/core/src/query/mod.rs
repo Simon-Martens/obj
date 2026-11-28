@@ -8,7 +8,7 @@ mod sort;
 pub(crate) mod term;
 pub(crate) mod text;
 
-use serde_json::Value;
+use crate::Literal;
 
 use crate::Path;
 
@@ -35,11 +35,11 @@ pub enum CaseSensitivity {
 
 /// One predicate in a conjunction. A comparison matches any selected occurrence.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Term {
+pub enum Term<'a> {
     Compare {
         path: Path,
         comparison: Comparison,
-        literal: Value,
+        literal: Literal<'a>,
     },
     Fts {
         needle: String,
@@ -66,8 +66,8 @@ pub struct Sort {
 ///
 /// An empty conjunction matches every record. A zero limit still counts all matches.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct Query {
-    pub terms: Vec<Term>,
+pub struct Query<'a> {
+    pub terms: Vec<Term<'a>>,
     pub sort: Option<Sort>,
     pub offset: u64,
     pub limit: Option<u64>,
@@ -75,9 +75,9 @@ pub struct Query {
 
 /// A result borrowing the original record for its input lifetime.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Hit<'records> {
+pub struct Hit<'a, R> {
     pub ordinal: u64,
-    pub record: &'records Value,
+    pub record: &'a R,
 }
 
 /// Counts from a successful query. The exact total includes matches outside the page.

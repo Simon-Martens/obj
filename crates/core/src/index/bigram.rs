@@ -145,22 +145,24 @@ impl BigramBuilder {
         }
     }
 
-    pub(super) fn add_record<'a>(&mut self, slot: u32, spans: impl Iterator<Item = &'a str>) {
+    pub(super) fn add_span(&mut self, slot: u32, span: &str) {
         assert_eq!(slot, self.count);
         let bit = 1 << (slot % WORD_BITS);
-        for span in spans {
-            for_each_folded(
-                span,
-                pair_walker(|skip, pair| {
-                    let channel = if skip {
-                        &mut self.skip_one
-                    } else {
-                        &mut self.adjacent
-                    };
-                    channel.add(pair, bit, slot - slot % WORD_BITS);
-                }),
-            );
-        }
+        for_each_folded(
+            span,
+            pair_walker(|skip, pair| {
+                let channel = if skip {
+                    &mut self.skip_one
+                } else {
+                    &mut self.adjacent
+                };
+                channel.add(pair, bit, slot - slot % WORD_BITS);
+            }),
+        );
+    }
+
+    pub(super) fn finish_record(&mut self, slot: u32) {
+        assert_eq!(slot, self.count);
         self.count += 1;
         if self.count.is_multiple_of(WORD_BITS) {
             self.flush(slot);

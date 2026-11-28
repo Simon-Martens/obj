@@ -9,7 +9,7 @@ use super::{
     SortDirection, Term,
 };
 
-pub(super) fn scan(records: &[Value]) -> Collection<'_> {
+pub(super) fn scan(records: &[Value]) -> Collection<'_, serde_json::Value> {
     Collection::build(
         records,
         Settings {
@@ -24,22 +24,25 @@ pub(super) fn path(key: &str) -> Path {
     Path(vec![PathStep::Key(key.into())])
 }
 
-pub(super) fn compare(path: Path, comparison: Comparison, literal: Value) -> Term {
+pub(super) fn compare(path: Path, comparison: Comparison, literal: Value) -> Term<'static> {
     Term::Compare {
         path,
         comparison,
-        literal,
+        literal: crate::Literal::from_record(&literal).unwrap(),
     }
 }
 
-pub(super) fn fts(needle: &str, case: CaseSensitivity) -> Term {
+pub(super) fn fts(needle: &str, case: CaseSensitivity) -> Term<'static> {
     Term::Fts {
         needle: needle.into(),
         case,
     }
 }
 
-pub(super) fn run(collection: &Collection<'_>, query: &Query) -> (QuerySummary, Vec<u64>) {
+pub(super) fn run(
+    collection: &Collection<'_, serde_json::Value>,
+    query: &Query,
+) -> (QuerySummary, Vec<u64>) {
     let mut hits = Vec::new();
     let summary = collection
         .execute(query, |hit| {
@@ -50,7 +53,10 @@ pub(super) fn run(collection: &Collection<'_>, query: &Query) -> (QuerySummary, 
     (summary, hits)
 }
 
-pub(super) fn matching(collection: &Collection<'_>, terms: Vec<Term>) -> Vec<u64> {
+pub(super) fn matching(
+    collection: &Collection<'_, serde_json::Value>,
+    terms: Vec<Term<'static>>,
+) -> Vec<u64> {
     run(
         collection,
         &Query {
@@ -275,7 +281,8 @@ fn validates_every_term_and_sort_before_delivering_a_page() {
         limit: Some(1),
         ..Query::default()
     };
-    let reject_emission = |_: Hit<'_>| -> Result<(), Infallible> { panic!("unexpected emission") };
+    let reject_emission =
+        |_: Hit<'_, serde_json::Value>| -> Result<(), Infallible> { panic!("unexpected emission") };
     assert_eq!(
         collection.execute(&query, reject_emission),
         Err(ExecuteError::Query(Error::ContainerSortKey { ordinal: 1 })),

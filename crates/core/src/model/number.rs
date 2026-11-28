@@ -1,7 +1,5 @@
 use std::{cmp::Ordering, error::Error, fmt};
 
-use serde_json::Number;
-
 const COEFFICIENT_DIGITS_MAX: usize = 4096;
 
 /// A JSON decimal normalized to a sign, coefficient and base-ten exponent.
@@ -41,17 +39,12 @@ impl fmt::Display for NumberError {
 impl Error for NumberError {}
 
 impl NumberKey {
-    /// Normalize the resident number without a binary floating-point conversion.
-    pub fn from_number(number: &Number) -> Result<Self, NumberError> {
-        Self::parse(number.as_str())
-    }
-
     pub(crate) fn payload_bytes(&self) -> u64 {
         9 + self.coefficient.len() as u64
     }
 
     // Adapted from Objekte's exact decimal parser and comparator.
-    fn parse(token: &str) -> Result<Self, NumberError> {
+    pub(crate) fn parse(token: &str) -> Result<Self, NumberError> {
         let (mantissa, negative) = match token.strip_prefix('-') {
             Some(mantissa) => (mantissa, true),
             None => (token, false),

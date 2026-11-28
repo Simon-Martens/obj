@@ -5,6 +5,8 @@ use crate::{NumberError, Path};
 /// A build or query request that cannot be evaluated.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Error {
+    Reader(String),
+    DepthLimit,
     DuplicateField(Path),
     TooManySegments,
     Storage(String),
@@ -30,6 +32,8 @@ impl From<io::Error> for Error {
 impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Reader(message) => formatter.write_str(message),
+            Self::DepthLimit => formatter.write_str("record nesting exceeds the supported depth"),
             Self::DuplicateField(path) => write!(formatter, "duplicate field path {path:?}"),
             Self::TooManySegments => formatter.write_str("segment count exceeds u32"),
             Self::Storage(message) => write!(formatter, "index storage error: {message}"),
@@ -84,5 +88,11 @@ impl<E: error::Error + 'static> error::Error for ExecuteError<E> {
             Self::Query(error) => Some(error),
             Self::Callback(error) => Some(error),
         }
+    }
+}
+
+impl serde::ser::Error for Error {
+    fn custom<T: fmt::Display>(msg: T) -> Self {
+        Self::Reader(msg.to_string())
     }
 }

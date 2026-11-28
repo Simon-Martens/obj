@@ -10,7 +10,7 @@ use crate::{
 
 use super::tests::{compare, fts, path, run, worked_records};
 
-fn worked_query() -> Query {
+fn worked_query() -> Query<'static> {
     Query {
         terms: vec![
             compare(path("year"), Comparison::Eq, json!(1808)),

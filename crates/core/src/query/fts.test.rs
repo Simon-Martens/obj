@@ -138,7 +138,11 @@ fn generated_records_agree_with_scans_across_coverage_and_page_shapes() {
     }
 }
 
-fn assert_parity(corpus: &Collection<'_>, oracle: &Collection<'_>, term_sets: &[Vec<crate::Term>]) {
+fn assert_parity(
+    corpus: &Collection<'_, serde_json::Value>,
+    oracle: &Collection<'_, serde_json::Value>,
+    term_sets: &[Vec<crate::Term>],
+) {
     for original in term_sets {
         let mut terms = original.clone();
         for _ in 0..2 {

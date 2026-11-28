@@ -1,7 +1,7 @@
-use serde_json::Value;
+use crate::Record;
 use unicode_casefold::{Locale, UnicodeCaseFold, Variant};
 
-use crate::model::tree;
+use crate::model::record::any_span;
 
 use super::{CaseSensitivity, Error};
 
@@ -30,8 +30,8 @@ impl<'query> Needle<'query> {
         &self.folded
     }
 
-    pub(crate) fn matches(&self, record: &Value, folded: &mut String) -> bool {
-        spans(record).any(|span| match self.case {
+    pub(crate) fn matches(&self, record: &dyn Record, folded: &mut String) -> Result<bool, Error> {
+        any_span(record, 0, &mut |span| match self.case {
             CaseSensitivity::Sensitive => span.contains(self.literal),
             CaseSensitivity::Insensitive => {
                 fold_into(span, folded);
@@ -39,14 +39,6 @@ impl<'query> Needle<'query> {
             }
         })
     }
-}
-
-pub(crate) fn spans(record: &Value) -> impl Iterator<Item = &str> {
-    tree::Values::new(record).filter_map(|value| match value {
-        Value::String(text) => Some(text.as_str()),
-        Value::Number(number) => Some(number.as_str()),
-        _ => None,
-    })
 }
 
 // Full non-Turkic folding matches the Objekte verifier, including expansions.

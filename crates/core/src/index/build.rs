@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use serde_json::Value;
+use crate::Records;
 
 use super::{
     Dictionaries, Index,
@@ -12,7 +12,7 @@ use crate::{
     Error, Settings,
     diagnostics::BuildDiagnostics,
     model::ScalarKey,
-    query::text::spans,
+    model::record::any_span,
     storage::{Backend, Store},
 };
 
@@ -33,8 +33,8 @@ pub(crate) struct SegmentIndexes {
 }
 
 impl SegmentIndexes {
-    pub(crate) fn build(
-        records: &[Value],
+    pub(crate) fn build<R>(
+        records: Records<'_, R>,
         settings: &Settings,
         backend: Backend,
         measure: bool,
@@ -49,17 +49,26 @@ impl SegmentIndexes {
             .collect();
         let mut text = settings.auto_fts.then(|| BigramBuilder::new(backend));
         let (mut field_ns, mut fts_ns) = (0, 0);
-        for (slot, record) in records.iter().enumerate() {
+        for slot in 0..records.rows.len() {
+            let record = records.view(slot);
             let slot = slot as u32;
             if !fields.is_empty() {
                 let started = measure.then(Instant::now);
                 for (field, path) in fields.iter_mut().zip(&settings.fields) {
-                    for value in path.select(record) {
-                        if matches!(value, Value::Array(_) | Value::Object(_)) {
+                    path.visit(&record, |value| {
+                        let key = ScalarKey::from_value(value)?;
+                        if matches!(
+                            key,
+                            ScalarKey::NonEmptyArray
+                                | ScalarKey::EmptyArray
+                                | ScalarKey::EmptyObject
+                                | ScalarKey::NonEmptyObject
+                        ) {
                             field.scalar_order = false;
                         }
-                        field.store.insert(ScalarKey::from_value(value)?, slot)?;
-                    }
+                        field.store.insert(key, slot)?;
+                        Ok(())
+                    })?;
                 }
                 if let Some(started) = started {
                     field_ns += started.elapsed().as_nanos();
@@ -67,13 +76,17 @@ impl SegmentIndexes {
             }
             if let Some(text) = &mut text {
                 let started = measure.then(Instant::now);
-                text.add_record(slot, spans(record));
+                any_span(&record, 0, &mut |span| {
+                    text.add_span(slot, span);
+                    false
+                })?;
+                text.finish_record(slot);
                 if let Some(started) = started {
                     fts_ns += started.elapsed().as_nanos();
                 }
             }
         }
-        let count = records.len() as u32;
+        let count = records.rows.len() as u32;
         let started = measure.then(Instant::now);
         let text = text.map(|builder| builder.finish(count));
         let finalization_ns = started.map_or(0, |start| start.elapsed().as_nanos());

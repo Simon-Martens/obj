@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 pub(crate) struct Case {
     pub(crate) name: &'static str,
     collection: Option<&'static str>,
-    pub(crate) query: Query,
+    pub(crate) query: Query<'static>,
 }
 
 impl Case {
@@ -85,7 +85,7 @@ fn anchors() -> Vec<Case> {
             vec![Term::Compare {
                 path: Path(vec![PathStep::Key("language".into()), PathStep::Each]),
                 comparison: Eq,
-                literal: json!("ger"),
+                literal: "ger".into(),
             }],
         ),
         filter(
@@ -151,7 +151,7 @@ fn route_cases() -> Vec<Case> {
     ]
 }
 
-fn filter(name: &'static str, collection: &'static str, terms: Vec<Term>) -> Case {
+fn filter(name: &'static str, collection: &'static str, terms: Vec<Term<'static>>) -> Case {
     Case {
         name,
         collection: Some(collection),
@@ -187,15 +187,15 @@ fn path(key: &str) -> Path {
     Path(vec![PathStep::Key(key.into())])
 }
 
-fn compare(key: &str, comparison: Comparison, literal: Value) -> Term {
+fn compare(key: &str, comparison: Comparison, literal: Value) -> Term<'static> {
     Term::Compare {
         path: path(key),
         comparison,
-        literal,
+        literal: obj_core::Literal::from_record(&literal).unwrap(),
     }
 }
 
-fn fts(needle: &str, case: CaseSensitivity) -> Term {
+fn fts(needle: &str, case: CaseSensitivity) -> Term<'static> {
     Term::Fts {
         needle: needle.into(),
         case,

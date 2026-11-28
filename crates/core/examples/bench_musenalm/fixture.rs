@@ -41,7 +41,7 @@ impl Fixture {
             };
             for (stem, path) in files.into_iter().take(max_records) {
                 let bytes = fs::read(&path)?;
-                let record = serde_json::from_slice(&bytes)
+                let record = obj_core::helpers::json_from_slice(&bytes)
                     .map_err(|error| io::Error::other(format!("{}: {error}", path.display())))?;
                 fixture.bytes += bytes.len() as u64;
                 fixture.digest.frame(name.as_bytes());
@@ -59,7 +59,7 @@ impl Fixture {
         &self,
         settings: Vec<Settings>,
         options: BuildOptions,
-    ) -> Result<Vec<Collection<'_>>, obj_core::Error> {
+    ) -> Result<Vec<Collection<'_, serde_json::Value>>, obj_core::Error> {
         assert_eq!(self.collections.len(), settings.len());
         self.collections
             .iter()

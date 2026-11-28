@@ -399,11 +399,11 @@ fn text_cases<const COUNT: usize>(
         .map(move |(name, needle, mode)| filter(name, collection, vec![fts(needle, mode)]))
 }
 
-fn equal(path: Path, literal: Value) -> Term {
+fn equal(path: Path, literal: Value) -> Term<'static> {
     Term::Compare {
         path,
         comparison: Eq,
-        literal,
+        literal: obj_core::Literal::from_record(&literal).unwrap(),
     }
 }
 

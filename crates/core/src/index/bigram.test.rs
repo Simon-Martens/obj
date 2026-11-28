@@ -19,7 +19,10 @@ fn bulk_postings_match_scalar_windows_across_word_boundaries() {
                     3 => &["", "🙂"],
                     _ => &[],
                 };
-                builder.add_record(slot, spans.iter().copied());
+                for span in spans {
+                    builder.add_span(slot, span);
+                }
+                builder.finish_record(slot);
                 for span in spans {
                     let chars: Vec<_> = span
                         .case_fold_with(Variant::Full, Locale::NonTurkic)

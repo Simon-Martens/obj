@@ -1,0 +1,84 @@
+//! Shallow value visits. Children are borrowed only for the duration of the callback.
+use crate::{Error, PathStep};
+
+/// Emit one scalar, or an Array/Object marker followed by its elements/fields in order.
+/// Object field names must be unique. Emit decoded Unicode text and valid
+/// decimal number tokens. Return visitor errors to the caller. Readers must
+/// keep values logically immutable for the entire collection lifetime. Traversal supports
+/// up to 128 levels below the root.
+///
+/// All Serde Serialize types implement this trait. A loader can also implement
+/// it directly on its own record type and lend fields from its input buffer.
+/// For existing or foreign row types use [crate::Records::with_reader].
+/// Use field names for map keys. The Serde adapter also accepts numbers and
+/// booleans as map keys and requires finite floating-point values. A Serde
+/// map can lend key and value together with serialize_entry. When a serializer
+/// provides a transient key separately, the adapter retains it until the value.
+pub trait Record {
+    fn read(&self, emit: &mut Visitor<'_>) -> Result<(), Error>;
+}
+
+pub type Visitor<'a> = dyn FnMut(Event<'_>) -> Result<(), Error> + 'a;
+
+/// A scalar value or a borrowed child. Decimal text retains its source spelling.
+#[derive(Clone, Copy)]
+pub enum Event<'a> {
+    Null,
+    Bool(bool),
+    Number(&'a str),
+    Text(&'a str),
+    Array,
+    Object,
+    Element(&'a dyn Record),
+    Field(&'a str, &'a dyn Record),
+}
+
+/// Nested visits can enter caller-provided Serde code. Cap call depth explicitly.
+pub(crate) const DEPTH_MAX: usize = 128;
+
+pub(crate) fn select(
+    record: &dyn Record,
+    path: &[PathStep],
+    emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
+) -> Result<(), Error> {
+    if path.len() > DEPTH_MAX {
+        return Err(Error::DepthLimit);
+    }
+    let Some((step, rest)) = path.split_first() else {
+        return emit(record);
+    };
+    record.read(&mut |event| match (step, event) {
+        (PathStep::Key(key), Event::Field(name, child)) if key == name => select(child, rest, emit),
+        (PathStep::Each, Event::Element(child)) => select(child, rest, emit),
+        _ => Ok(()),
+    })
+}
+
+/// Visit text and numeric spellings until the consumer finds a match.
+pub(crate) fn any_span(
+    record: &dyn Record,
+    depth: usize,
+    visit: &mut dyn FnMut(&str) -> bool,
+) -> Result<bool, Error> {
+    if depth > DEPTH_MAX {
+        return Err(Error::DepthLimit);
+    }
+    let mut found = false;
+    record.read(&mut |event| {
+        if !found {
+            found = match event {
+                Event::Text(span) | Event::Number(span) => visit(span),
+                Event::Field(_, child) | Event::Element(child) => {
+                    any_span(child, depth + 1, visit)?
+                }
+                _ => false,
+            };
+        }
+        Ok(())
+    })?;
+    Ok(found)
+}
+
+#[cfg(test)]
+#[path = "record.test.rs"]
+mod tests;

@@ -21,8 +21,8 @@ pub(crate) struct Verified {
 
 pub(crate) fn query(
     fixture: &Fixture,
-    indexed: &[Collection<'_>],
-    scans: &[Collection<'_>],
+    indexed: &[Collection<'_, serde_json::Value>],
+    scans: &[Collection<'_, serde_json::Value>],
     case: &Case,
     full_profile: bool,
 ) -> Result<Verified, Box<dyn Error>> {
@@ -69,8 +69,8 @@ pub(crate) fn query(
 
 fn shard(
     input: &Input,
-    indexed: &Collection<'_>,
-    scans: &Collection<'_>,
+    indexed: &Collection<'_, serde_json::Value>,
+    scans: &Collection<'_, serde_json::Value>,
     case: &Case,
 ) -> Result<(QueryDiagnostics, Vec<u64>), Box<dyn Error>> {
     let mut all = case.query.clone();
@@ -137,7 +137,7 @@ fn shard(
 }
 
 pub(crate) fn collect(
-    collection: &Collection<'_>,
+    collection: &Collection<'_, serde_json::Value>,
     query: &Query,
 ) -> Result<(QuerySummary, Vec<u64>), obj_core::ExecuteError<Infallible>> {
     let mut ordinals = Vec::new();

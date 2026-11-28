@@ -17,7 +17,7 @@ fn a_slow_first_segment_keeps_its_output_position() {
                 .unwrap()
                 .recv_timeout(Duration::from_secs(5))
                 .unwrap(),
-            // Segment 1 must already have finished on the other worker.
+            // SegmentRange 1 must already have finished on the other worker.
             2 => release.send(()).unwrap(),
             _ => {}
         }

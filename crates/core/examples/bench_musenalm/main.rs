@@ -97,7 +97,7 @@ fn benchmark(
 fn validate(
     fixture: &Fixture,
     settings: &[Settings],
-    scans: &[Collection<'_>],
+    scans: &[Collection<'_, serde_json::Value>],
     cases: &[workload::Case],
     profile: Profile,
 ) -> Result<(Vec<check::Verified>, Vec<Value>), Box<dyn Error>> {
@@ -121,7 +121,13 @@ fn measure_builds<'fixture>(
     fixture: &'fixture Fixture,
     settings: &[Settings],
     options: BuildOptions,
-) -> Result<(Vec<Collection<'fixture>>, [u128; BUILD_REPETITIONS]), obj_core::Error> {
+) -> Result<
+    (
+        Vec<Collection<'fixture, serde_json::Value>>,
+        [u128; BUILD_REPETITIONS],
+    ),
+    obj_core::Error,
+> {
     let mut samples = [0; BUILD_REPETITIONS];
     let mut built = Vec::new();
     for elapsed_ns in &mut samples {

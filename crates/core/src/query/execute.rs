@@ -3,7 +3,7 @@ use std::{ops::Range, time::Instant};
 use crate::{
     Collection, ExecuteError,
     diagnostics::{AccessRoute, QueryDiagnostics, SegmentObservation, SortRoute, TermWork, Trace},
-    segmentation::Segment,
+    segmentation::SegmentRange,
     storage::Slots,
 };
 
@@ -16,16 +16,16 @@ use super::{
 
 /// The exact surviving slots of one segment, in its original coordinates.
 pub(super) struct SegmentHits {
-    pub(super) segment: Segment,
+    pub(super) segment: SegmentRange,
     pub(super) slots: Slots,
 }
 
-impl<'records> Collection<'records> {
+impl<'a, R> Collection<'a, R> {
     /// Evaluate the conjunction and deliver borrowed records in page order.
     pub fn execute<E>(
         &self,
         query: &Query,
-        emit: impl FnMut(Hit<'records>) -> Result<(), E>,
+        emit: impl FnMut(Hit<'a, R>) -> Result<(), E>,
     ) -> Result<QuerySummary, ExecuteError<E>> {
         let plan = self.plan(query)?;
         self.execute_plan(query, &plan, None, emit)
@@ -35,7 +35,7 @@ impl<'records> Collection<'records> {
     pub fn execute_with_diagnostics<E>(
         &self,
         query: &Query,
-        mut emit: impl FnMut(Hit<'records>) -> Result<(), E>,
+        mut emit: impl FnMut(Hit<'a, R>) -> Result<(), E>,
     ) -> Result<QueryDiagnostics, ExecuteError<E>> {
         let started = Instant::now();
         let plan = self.plan(query)?;
@@ -56,7 +56,7 @@ impl<'records> Collection<'records> {
         query: &Query,
         plan: &Plan<'_>,
         trace: Option<&mut Trace>,
-        emit: impl FnMut(Hit<'records>) -> Result<(), E>,
+        emit: impl FnMut(Hit<'a, R>) -> Result<(), E>,
     ) -> Result<QuerySummary, ExecuteError<E>> {
         let matches = self.select(&plan.terms, trace)?;
         let total: u64 = matches.iter().map(|hits| hits.slots.len()).sum();
@@ -170,14 +170,14 @@ impl<'records> Collection<'records> {
     fn verify(
         &self,
         term: &BoundTerm<'_>,
-        segment: Segment,
+        segment: SegmentRange,
         slots: &Slots,
         folded: &mut String,
     ) -> Result<Slots, Error> {
         let mut matched = Slots::default();
         for slot in slots.iter() {
             let ordinal = segment.ordinal(slot);
-            if term.matches(&self.records[ordinal], folded)? {
+            if term.matches(&self.records.view(ordinal), folded)? {
                 matched.insert(slot);
             }
         }
@@ -189,7 +189,7 @@ impl<'records> Collection<'records> {
         page: Range<u64>,
         total: u64,
         ordinals: impl Iterator<Item = Result<usize, Error>>,
-        mut emit: impl FnMut(Hit<'records>) -> Result<(), E>,
+        mut emit: impl FnMut(Hit<'a, R>) -> Result<(), E>,
     ) -> Result<QuerySummary, ExecuteError<E>> {
         if page.is_empty() {
             return Ok(QuerySummary { total, emitted: 0 });
@@ -200,10 +200,10 @@ impl<'records> Collection<'records> {
             if (index as u64) < page.start {
                 continue;
             }
-            debug_assert!(ordinal < self.records.len());
+            debug_assert!(ordinal < self.records.rows.len());
             emit(Hit {
                 ordinal: ordinal as u64,
-                record: &self.records[ordinal],
+                record: &self.records.rows[ordinal],
             })
             .map_err(ExecuteError::Callback)?;
             emitted += 1;

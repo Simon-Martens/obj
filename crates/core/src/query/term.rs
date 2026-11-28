@@ -1,10 +1,10 @@
 use std::cmp::Ordering;
 
-use serde_json::Value;
+use crate::{Event, Literal, Record};
 
 use crate::{
     Path,
-    model::{NumberKey, ScalarKey, tree},
+    model::{NumberKey, ScalarKey},
 };
 
 use super::{Comparison, Error, Term, text::Needle};
@@ -14,7 +14,7 @@ pub(crate) enum BoundTerm<'query> {
     Compare {
         path: &'query Path,
         comparison: Comparison,
-        literal: &'query Value,
+        literal: &'query Literal<'query>,
         key: ScalarKey,
     },
     Fts(Needle<'query>),
@@ -36,7 +36,7 @@ impl<'query> BoundTerm<'query> {
                     }
                 }
                 if matches!(key, ScalarKey::NonEmptyArray | ScalarKey::NonEmptyObject) {
-                    validate_numbers(literal)?;
+                    literal.validate(0)?;
                 }
                 Self::Compare {
                     path,
@@ -49,7 +49,7 @@ impl<'query> BoundTerm<'query> {
         })
     }
 
-    pub(crate) fn matches(&self, record: &Value, folded: &mut String) -> Result<bool, Error> {
+    pub(crate) fn matches(&self, record: &dyn Record, folded: &mut String) -> Result<bool, Error> {
         match self {
             Self::Compare {
                 path,
@@ -57,14 +57,16 @@ impl<'query> BoundTerm<'query> {
                 literal,
                 key,
             } => {
-                for selected in path.select(record) {
-                    if selected_matches(selected, *comparison, literal, key)? {
-                        return Ok(true);
+                let mut found = false;
+                path.visit(record, |value| {
+                    if !found {
+                        found = selected_matches(value, *comparison, literal, key)?;
                     }
-                }
-                Ok(false)
+                    Ok(())
+                })?;
+                Ok(found)
             }
-            Self::Fts(needle) => Ok(needle.matches(record, folded)),
+            Self::Fts(needle) => needle.matches(record, folded),
         }
     }
 }
@@ -87,25 +89,31 @@ impl Comparison {
 }
 
 fn selected_matches(
-    selected: &Value,
+    selected: &dyn Record,
     comparison: Comparison,
-    literal: &Value,
+    literal: &Literal,
     key: &ScalarKey,
 ) -> Result<bool, Error> {
-    let order = match (selected, key) {
-        (Value::Number(left), ScalarKey::Number(right)) => NumberKey::from_number(left)?.cmp(right),
-        (Value::String(left), ScalarKey::String(right)) => left.as_str().cmp(right),
-        _ if comparison.is_range() => return Ok(false),
-        _ => return Ok(tree::equal(selected, literal)? == (comparison == Comparison::Eq)),
-    };
-    Ok(comparison.matches_order(order))
-}
-
-fn validate_numbers(literal: &Value) -> Result<(), Error> {
-    for value in tree::Values::new(literal) {
-        if let Value::Number(number) = value {
-            NumberKey::from_number(number)?;
-        }
+    if matches!(
+        key,
+        ScalarKey::NonEmptyObject
+            | ScalarKey::NonEmptyArray
+            | ScalarKey::EmptyArray
+            | ScalarKey::EmptyObject
+    ) {
+        return Ok(literal.equals(selected)? == (comparison == Comparison::Eq));
     }
-    Ok(())
+    let mut result = comparison == Comparison::Ne;
+    selected.read(&mut |event| {
+        let order = match (event, key) {
+            (Event::Number(n), ScalarKey::Number(right)) => NumberKey::parse(n)?.cmp(right),
+            (Event::Text(s), ScalarKey::String(right)) => s.cmp(right),
+            (Event::Null, ScalarKey::Null) => Ordering::Equal,
+            (Event::Bool(left), ScalarKey::Bool(right)) => left.cmp(right),
+            _ => return Ok(()),
+        };
+        result = comparison.matches_order(order);
+        Ok(())
+    })?;
+    Ok(result)
 }

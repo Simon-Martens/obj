@@ -23,7 +23,7 @@ const PROGRAM: &str = include_str!("smoke.jq");
 pub(crate) fn run(
     root: &Path,
     fixture: &Fixture,
-    indexed: &[Collection<'_>],
+    indexed: &[Collection<'_, serde_json::Value>],
     cases: &[Case],
 ) -> Result<(), Box<dyn Error>> {
     assert_eq!(fixture.collections.len(), indexed.len());
@@ -124,7 +124,7 @@ fn write_input(
 
 fn compare(
     input: &Input,
-    indexed: &Collection<'_>,
+    indexed: &Collection<'_, serde_json::Value>,
     case: &Case,
     expected: &mut Value,
 ) -> Result<(), Box<dyn Error>> {

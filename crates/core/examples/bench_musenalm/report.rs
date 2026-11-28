@@ -151,7 +151,7 @@ pub(crate) fn request(query: &Query) -> Value {
             } => json!({
                 "field": path(field),
                 "comparison": comparison_name(*comparison),
-                "literal": literal,
+                "literal": literal_json(literal),
             }),
             Term::Fts { needle, case } => json!({
                 "fts": needle,
@@ -218,4 +218,20 @@ fn work(work: TermWork) -> Value {
         "records_scanned": work.records_scanned,
         "output_slots": work.output_slots,
     })
+}
+
+fn literal_json(literal: &obj_core::Literal) -> Value {
+    use obj_core::Literal;
+    match literal {
+        Literal::Null => Value::Null,
+        Literal::Bool(b) => Value::Bool(*b),
+        Literal::Number(n) => Value::Number(n.parse().expect("validated numeric literal")),
+        Literal::String(s) => Value::String(s.to_string()),
+        Literal::Array(a) => Value::Array(a.iter().map(literal_json).collect()),
+        Literal::Object(o) => Value::Object(
+            o.iter()
+                .map(|(k, v)| (k.clone(), literal_json(v)))
+                .collect(),
+        ),
+    }
 }

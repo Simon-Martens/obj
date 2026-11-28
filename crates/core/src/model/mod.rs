@@ -1,13 +1,18 @@
-//! JSON field selection and keys shared by comparisons and indexes.
+//! Field selection and keys shared by comparisons and indexes.
 
+mod literal;
 mod number;
 mod path;
-pub(crate) mod tree;
+mod source;
+pub use source::Records;
+pub(crate) mod record;
+pub use literal::Literal;
+pub use record::{Event, Record, Visitor};
 
-use serde_json::Value;
+use crate::Error;
 
 pub use number::{NumberError, NumberKey};
-pub use path::{Path, PathStep, Selection};
+pub use path::{Path, PathStep};
 
 /// A posting key for a scalar value or the shape of a container.
 ///
@@ -26,18 +31,22 @@ pub enum ScalarKey {
 }
 
 impl ScalarKey {
-    /// Construct the key of a selected value. Missing selections have no key.
-    pub fn from_value(value: &Value) -> Result<Self, NumberError> {
-        Ok(match value {
-            Value::Null => Self::Null,
-            Value::Bool(value) => Self::Bool(*value),
-            Value::Number(value) => Self::Number(NumberKey::from_number(value)?),
-            Value::String(value) => Self::String(value.clone()),
-            Value::Array(values) if values.is_empty() => Self::EmptyArray,
-            Value::Array(_) => Self::NonEmptyArray,
-            Value::Object(fields) if fields.is_empty() => Self::EmptyObject,
-            Value::Object(_) => Self::NonEmptyObject,
-        })
+    pub(crate) fn from_value(value: &dyn Record) -> Result<Self, Error> {
+        let mut key = None;
+        value.read(&mut |event| {
+            key = Some(match event {
+                Event::Null => Self::Null,
+                Event::Bool(v) => Self::Bool(v),
+                Event::Text(s) => Self::String(s.to_owned()),
+                Event::Number(n) => Self::Number(NumberKey::parse(n)?),
+                Event::Array => Self::EmptyArray,
+                Event::Object => Self::EmptyObject,
+                Event::Element(_) => Self::NonEmptyArray,
+                Event::Field(_, _) => Self::NonEmptyObject,
+            });
+            Ok(())
+        })?;
+        key.ok_or_else(|| Error::Reader("record emitted no value".into()))
     }
 }
 

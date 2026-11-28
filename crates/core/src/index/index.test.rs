@@ -20,7 +20,9 @@ fn segments_share_slots_and_cover_records_even_with_missing_fields() {
         fields: vec![tags(), Path::default()],
     };
     for backend in [Backend::Memory, Backend::Sorted] {
-        let empty = Collection::build_segmented(&[], settings.clone(), 2, backend).unwrap();
+        let empty =
+            Collection::<crate::Literal>::build_segmented(&[], settings.clone(), 2, backend)
+                .unwrap();
         assert!(empty.segments.is_empty());
         assert!(empty.indexes().all(|index| index.covered_segments == 0));
 
@@ -53,7 +55,7 @@ fn build_rejects_duplicate_fields_and_out_of_range_numeric_keys() {
         auto_fts: false,
         fields: vec![tags(), tags()],
     };
-    let duplicate = Collection::build(&[], settings);
+    let duplicate = Collection::<crate::Literal>::build(&[], settings);
     assert!(matches!(duplicate, Err(Error::DuplicateField(path)) if path == tags()));
 
     let number = "1e9223372036854775808".parse::<Number>().unwrap();
@@ -97,7 +99,7 @@ fn an_uncovered_segment_scans_and_prevents_index_order() {
         terms: vec![Term::Compare {
             path: path.clone(),
             comparison: Comparison::Eq,
-            literal: json!(1),
+            literal: 1.into(),
         }],
         sort: Some(Sort {
             path,
@@ -167,7 +169,7 @@ fn a_covered_storage_read_error_is_propagated() {
         terms: vec![Term::Compare {
             path: root,
             comparison: Comparison::Eq,
-            literal: json!(1),
+            literal: 1.into(),
         }],
         ..Query::default()
     };

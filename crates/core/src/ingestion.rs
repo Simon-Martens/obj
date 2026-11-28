@@ -1,12 +1,12 @@
 //! Dispatch borrowed segment ranges. Only claiming a job uses the dispatcher lock.
 
-use crate::{Error, segmentation::Segment};
+use crate::{Error, segmentation::SegmentRange};
 use std::{sync::Mutex, thread};
 
 pub(crate) fn dispatch<T: Send>(
-    segments: &[Segment],
+    segments: &[SegmentRange],
     workers: usize,
-    build: impl Fn(Segment) -> Result<T, Error> + Sync,
+    build: impl Fn(SegmentRange) -> Result<T, Error> + Sync,
 ) -> Result<(Vec<T>, usize), Error> {
     if workers <= 1 {
         return Ok((
