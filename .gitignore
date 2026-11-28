@@ -1,0 +1,68 @@
+/target/
+/crates/old-core-compare/target/
+/bench/deprecated-core-compare/target/
+/bench/results/musenalm/jq-oracle-*/*.json.gz
+/crates/bench/fff-compare/target/
+/.data/
+/import/
+.DS_Store
+/docs/ai/current/*
+!/docs/ai/current/.gitkeep
+__pycache__/
+*.pyc
+**/.objekte/.cache/
+**/.objekte/search-core-*.snapshot
+
+# Generated files left by the active frontend checkout.
+/crates/server/assets/node_modules/
+/crates/server/assets/dist/
+/crates/server/assets/src/generated/
+
+# Generated files from the archived implementation.
+/deprecated/target/
+/deprecated/frontend/
+/deprecated/crates/server/assets/node_modules/
+/deprecated/crates/server/assets/dist/
+/deprecated/crates/server/assets/src/generated/
+
+.cargo/
+.codex/
+.agents/
+.aws/
+.cache/
+
+examples/en_wikidata_5M_entities/
+
+# Downloadable million-record benchmark examples.
+/examples/amazon-reviews-2023/
+/examples/nyc311/
+
+# Generated library-extension benchmark executables and index snapshots.
+# Keep their checksums, manifests, raw measurements, and reports in Git.
+/crates/bench/results/library-extension-baseline/*/reference-bin/
+/crates/bench/results/library-extension-baseline/*/reference-bin-allocation/
+/crates/bench/results/library-extension-baseline/*/reference-bin-index/
+/crates/bench/results/library-extension-baseline/*/snapshots/
+/crates/bench/results/library-extension-candidate/*/candidate-bin/
+/crates/bench/results/library-extension-candidate/*/reference-bin/
+/crates/bench/results/library-extension-candidate/*/snapshots/
+
+# Generated output retained with the archived implementation.
+/deprecated/target/
+/deprecated/.data/
+/deprecated/crates/server/assets/node_modules/
+/deprecated/crates/server/assets/dist/
+/deprecated/crates/server/assets/src/generated/
+/deprecated/crates/bench/results/library-extension-baseline/*/reference-bin/
+/deprecated/crates/bench/results/library-extension-baseline/*/reference-bin-allocation/
+/deprecated/crates/bench/results/library-extension-baseline/*/reference-bin-index/
+/deprecated/crates/bench/results/library-extension-baseline/*/snapshots/
+/deprecated/crates/bench/results/library-extension-candidate/*/candidate-bin/
+/deprecated/crates/bench/results/library-extension-candidate/*/reference-bin/
+/deprecated/crates/bench/results/library-extension-candidate/*/snapshots/
+
+# Local snapshot profiling campaign artifacts; selected small samples are force-added.
+/bench/results/index-creation-loading-profiling/
+
+# Local snapshot/admission profiling campaign artifacts; small samples are force-added.
+/bench/results/snapshot-loading-admission-profiling/
