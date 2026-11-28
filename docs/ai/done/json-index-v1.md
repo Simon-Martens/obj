@@ -537,3 +537,36 @@ All 34 tests passed. The skip-1 candidate regression reproduced on the
 adjacent-only build and passed on both backends after the change. All three
 stages matched scan order and pages in both profiles and passed the seven full
 count anchors. The final jq check matched all 106 collection queries.
+
+### Prototype Unicode bigram construction
+
+Commit `caf9646395` ports the Unicode bigram builder from Objekte `1f0d7ab36c`
+into `crates/core/src/index/bigram.rs` on `integration/json-index-v1`. It accumulates
+separate adjacent and skip-1 bit masks over 64 record slots, groups the blocks by
+pair and slot, and builds ordered Roaring postings in two hash dictionaries. The
+single-threaded collector converts the blocks directly within each V1 segment.
+Query preparation uses the same pair encoding and probes the shortest postings first.
+Field ingestion continues to use the dynamic store restored in `2390e7c099`.
+
+The Musenalm release benchmark ran on an Apple M5 with Rust 1.100.0. Each
+ordinary build sample starts after all seven collections have been read and decoded.
+The quick and full profiles use the same settings as the preceding revision.
+
+| Profile | Records | Previous median | Port samples | Port median |
+| --- | ---: | ---: | --- | ---: |
+| Quick | 2,778 | 147.43 ms | 34.18, 34.00, 33.96 ms | 34.00 ms |
+| Full | 148,486 | 4,600.54 ms | 1,114.00, 1,118.13, 1,109.39 ms | 1,114.00 ms |
+
+A separate temporary release harness compared the port with the prototype's
+single-worker Unicode FTS builder on the same decoded records, span traversal,
+and 4,096-record segmentation. It compared every key and sorted slot list in each
+segment and matched all 58,900,337 memberships. Three alternating FTS-only builds
+per implementation gave medians of 1,077.42 ms for the port and 2,016.95 ms for
+the prototype. These measurements include posting finalization.
+
+Workspace formatting, Clippy with warnings denied, and all 35 tests passed.
+The new posting-level test checks exact and partial 64-slot blocks, empty spans,
+both backends, and Unicode folding expansions. The release quick and full
+benchmarks preserved the previous inventories and per-term work counts, matched
+ordered scan results and pagination, and passed the seven full count anchors.
+The jq smoke test matched all 106 collection queries.
