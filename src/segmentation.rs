@@ -16,6 +16,11 @@ impl Segment {
         self.count
     }
 
+    pub(crate) fn ordinal(self, slot: u32) -> usize {
+        debug_assert!(slot < self.count);
+        self.base + slot as usize
+    }
+
     pub(crate) fn ordinals(self) -> Range<usize> {
         self.base..self.base + self.count as usize
     }

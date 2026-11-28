@@ -9,7 +9,7 @@ use super::{
     SortDirection, Term,
 };
 
-fn scan(records: &[Value]) -> Collection<'_> {
+pub(super) fn scan(records: &[Value]) -> Collection<'_> {
     Collection::build(
         records,
         Settings {
@@ -20,11 +20,11 @@ fn scan(records: &[Value]) -> Collection<'_> {
     .unwrap()
 }
 
-fn path(key: &str) -> Path {
+pub(super) fn path(key: &str) -> Path {
     Path(vec![PathStep::Key(key.into())])
 }
 
-fn compare(path: Path, comparison: Comparison, literal: Value) -> Term {
+pub(super) fn compare(path: Path, comparison: Comparison, literal: Value) -> Term {
     Term::Compare {
         path,
         comparison,
@@ -39,7 +39,7 @@ fn fts(needle: &str, case: CaseSensitivity) -> Term {
     }
 }
 
-fn run(collection: &Collection<'_>, query: &Query) -> (QuerySummary, Vec<u64>) {
+pub(super) fn run(collection: &Collection<'_>, query: &Query) -> (QuerySummary, Vec<u64>) {
     let mut hits = Vec::new();
     let summary = collection
         .execute(query, |hit| {
@@ -61,7 +61,7 @@ fn matching(collection: &Collection<'_>, terms: Vec<Term>) -> Vec<u64> {
     .1
 }
 
-fn worked_records() -> [Value; 5] {
+pub(super) fn worked_records() -> [Value; 5] {
     [
         json!({"year":1808,"tag":["ger","ger"],"a":"ab","b":"bc"}),
         json!({"year":1808,"tag":[],"title":"abc"}),

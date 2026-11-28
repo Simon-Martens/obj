@@ -2,8 +2,9 @@
 
 mod error;
 mod execute;
+mod merge;
 mod sort;
-mod term;
+pub(crate) mod term;
 mod text;
 
 use serde_json::Value;
@@ -88,3 +89,7 @@ pub struct QuerySummary {
 #[cfg(test)]
 #[path = "query.test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "postings.test.rs"]
+mod postings_tests;

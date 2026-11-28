@@ -8,12 +8,43 @@ use roaring::RoaringBitmap;
 #[derive(Clone, Default)]
 pub(crate) struct Slots(RoaringBitmap);
 
+pub(crate) type SlotIter = roaring::bitmap::IntoIter;
+
 impl Slots {
+    pub(crate) fn all(count: u32) -> Self {
+        let mut slots = RoaringBitmap::new();
+        slots.insert_range(0..count);
+        Self(slots)
+    }
+
+    pub(crate) fn len(&self) -> u64 {
+        self.0.len()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(crate) fn intersect(&mut self, other: &Self) {
+        self.0 &= &other.0;
+    }
+
+    pub(crate) fn union(&mut self, other: &Self) {
+        self.0 |= &other.0;
+    }
+
+    pub(crate) fn subtract(&mut self, other: &Self) {
+        self.0 -= &other.0;
+    }
+
+    pub(crate) fn into_iter(self) -> SlotIter {
+        self.0.into_iter()
+    }
+
     pub(crate) fn insert(&mut self, slot: u32) {
         self.0.insert(slot);
     }
 
-    #[cfg(test)]
     pub(crate) fn iter(&self) -> impl Iterator<Item = u32> + '_ {
         self.0.iter()
     }
@@ -24,7 +55,6 @@ pub(crate) type Cursor<'store, Key> =
     Box<dyn DoubleEndedIterator<Item = io::Result<Posting<'store, Key>>> + 'store>;
 
 /// One ordered key and its posting. The backend can borrow or decode an entry.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct Posting<'store, Key: Clone> {
     pub(crate) key: Cow<'store, Key>,
     pub(crate) slots: Cow<'store, Slots>,
@@ -33,10 +63,7 @@ pub(crate) struct Posting<'store, Key: Clone> {
 pub(crate) trait Store<Key: Clone> {
     fn insert(&mut self, key: Key, slot: u32) -> io::Result<()>;
 
-    // Both reads are wired into query execution after this build checkpoint.
-    #[allow(dead_code)]
     fn get(&self, key: &Key) -> io::Result<Option<Cow<'_, Slots>>>;
-    #[allow(dead_code)]
     fn range(&self, bounds: KeyBounds<'_, Key>) -> io::Result<Cursor<'_, Key>>;
 }
 

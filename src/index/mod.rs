@@ -1,6 +1,10 @@
 //! Logical index instances and their segment dictionaries.
 
+mod lookup;
+
 use serde_json::Value;
+
+pub(crate) use lookup::Proof;
 
 use crate::{
     Error, Path, PathStep,
@@ -36,6 +40,16 @@ pub(crate) struct Index {
 }
 
 impl Index {
+    pub(crate) fn can_order(&self, path: &Path, segment_count: usize) -> bool {
+        if !self.info.scalar_order {
+            return false;
+        }
+        if self.info.covered_segments as usize != segment_count {
+            return false;
+        }
+        matches!(&self.info.target, IndexTarget::Field(indexed) if indexed == path)
+    }
+
     pub(crate) fn field(path: Path, segment_capacity: usize) -> Self {
         let scalar_order = !path.0.contains(&PathStep::Each);
         Self {
