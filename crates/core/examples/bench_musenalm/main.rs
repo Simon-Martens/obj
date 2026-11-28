@@ -38,7 +38,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         };
         settings.len()
     ])?;
-    let cases = workload::cases();
+    let cases = match profile {
+        Profile::Quick => workload::quick_cases(),
+        Profile::Full => workload::cases(),
+    };
     let (checked, build_diagnostics) = validate(&fixture, &settings, &scans, &cases, profile)?;
     let (indexed, build_samples_ns) = measure_builds(&fixture, &settings)?;
     let queries = measure::queries(&fixture, &indexed, &scans, &cases, &checked)?;

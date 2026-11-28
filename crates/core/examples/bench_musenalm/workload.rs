@@ -1,3 +1,5 @@
+mod quick;
+
 use obj_core::{CaseSensitivity, Comparison, Path, PathStep, Query, Sort, SortDirection, Term};
 use serde_json::{Value, json};
 
@@ -45,6 +47,13 @@ pub(crate) fn fields(collection: &str) -> Vec<Path> {
 pub(crate) fn cases() -> Vec<Case> {
     let mut cases = anchors();
     cases.extend(route_cases());
+    cases
+}
+
+pub(crate) fn quick_cases() -> Vec<Case> {
+    let mut cases = cases();
+    cases.extend(quick::cases());
+    assert_eq!(cases.len(), 100);
     cases
 }
 
@@ -192,3 +201,7 @@ fn fts(needle: &str, case: CaseSensitivity) -> Term {
         case,
     }
 }
+
+#[cfg(test)]
+#[path = "workload/workload.test.rs"]
+mod tests;
