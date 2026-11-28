@@ -139,6 +139,10 @@ fn a_covered_storage_read_error_is_propagated() {
     struct ReadFailure;
 
     impl Store<ScalarKey> for ReadFailure {
+        fn insert(&mut self, _: ScalarKey, _: u32) -> io::Result<()> {
+            unreachable!("test store simulates an error from a sealed reader")
+        }
+
         fn get(&self, _: &ScalarKey) -> io::Result<Option<Cow<'_, Slots>>> {
             Err(io::Error::other("failed point read"))
         }

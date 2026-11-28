@@ -6,9 +6,8 @@ use crate::{
     Error, Path,
     diagnostics::BuildDiagnostics,
     index::{Index, IndexInfo},
-    model::ScalarKey,
     segmentation::{self, RECORDS_PER_SEGMENT, Segment},
-    storage::{Memory, Writer},
+    storage::Backend,
 };
 
 /// The fields to index and whether to build a whole-record text index.
@@ -37,7 +36,7 @@ pub struct Collection<'records> {
 impl<'records> Collection<'records> {
     /// Build a collection over the caller's decoded JSON values.
     pub fn build(records: &'records [Value], settings: Settings) -> Result<Self, Error> {
-        Self::construct::<Memory<_>, Memory<_>>(records, settings, RECORDS_PER_SEGMENT, None)
+        Self::build_segmented(records, settings, RECORDS_PER_SEGMENT, Backend::Memory)
     }
 
     /// Build with phase timings and a logical payload inventory.
@@ -47,10 +46,11 @@ impl<'records> Collection<'records> {
     ) -> Result<(Self, BuildDiagnostics), Error> {
         let started = Instant::now();
         let mut report = BuildDiagnostics::default();
-        let collection = Self::construct::<Memory<_>, Memory<_>>(
+        let collection = Self::construct(
             records,
             settings,
             RECORDS_PER_SEGMENT,
+            Backend::Memory,
             Some(&mut report),
         )?;
         report.total_ns = started.elapsed().as_nanos();
@@ -64,29 +64,20 @@ impl<'records> Collection<'records> {
         Ok((collection, report))
     }
 
-    #[cfg(test)]
     pub(crate) fn build_segmented(
         records: &'records [Value],
         settings: Settings,
         segment_size: u32,
-        backend: crate::storage::Backend,
+        backend: Backend,
     ) -> Result<Self, Error> {
-        use crate::storage::{Backend, Sorted};
-
-        match backend {
-            Backend::Memory => {
-                Self::construct::<Memory<_>, Memory<_>>(records, settings, segment_size, None)
-            }
-            Backend::Sorted => {
-                Self::construct::<Sorted<_>, Sorted<_>>(records, settings, segment_size, None)
-            }
-        }
+        Self::construct(records, settings, segment_size, backend, None)
     }
 
-    fn construct<Field: Writer<ScalarKey>, Text: Writer<u64>>(
+    fn construct(
         records: &'records [Value],
         settings: Settings,
         segment_size: u32,
+        backend: Backend,
         mut report: Option<&mut BuildDiagnostics>,
     ) -> Result<Self, Error> {
         validate_fields(&settings.fields)?;
@@ -102,9 +93,10 @@ impl<'records> Collection<'records> {
         }
         if !indexes.is_empty() {
             for segment in &segments {
-                build_segment::<Field, Text>(
+                build_segment(
                     &mut indexes,
                     &records[segment.ordinals()],
+                    backend,
                     report.as_deref_mut(),
                 )?;
             }
@@ -131,20 +123,20 @@ fn validate_fields(fields: &[Path]) -> Result<(), Error> {
     Ok(())
 }
 
-fn build_segment<Field: Writer<ScalarKey>, Text: Writer<u64>>(
+fn build_segment(
     indexes: &mut [Index],
     records: &[Value],
+    backend: Backend,
     mut report: Option<&mut BuildDiagnostics>,
 ) -> Result<(), Error> {
-    let mut writers: Vec<_> = indexes
-        .iter()
-        .map(Index::start_segment::<Field, Text>)
-        .collect();
+    for index in &mut *indexes {
+        index.start_segment(backend);
+    }
     for (slot, record) in records.iter().enumerate() {
         // A segment count fits u32, so every local slot does too.
-        for (index, writer) in indexes.iter_mut().zip(&mut writers) {
+        for index in &mut *indexes {
             let started = report.is_some().then(Instant::now);
-            index.insert(writer, record, slot as u32)?;
+            index.insert(record, slot as u32)?;
             if let (Some(started), Some(report)) = (started, report.as_deref_mut()) {
                 let elapsed = started.elapsed().as_nanos();
                 if index.info.literal_text {
@@ -156,8 +148,8 @@ fn build_segment<Field: Writer<ScalarKey>, Text: Writer<u64>>(
         }
     }
     let started = report.is_some().then(Instant::now);
-    for (index, writer) in indexes.iter_mut().zip(writers) {
-        index.seal_segment(writer, records.len() as u32);
+    for index in indexes {
+        index.seal_segment(records.len() as u32);
     }
     if let (Some(started), Some(report)) = (started, report) {
         report.finalization_ns += started.elapsed().as_nanos();
