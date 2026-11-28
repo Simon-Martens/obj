@@ -414,3 +414,26 @@ comparable measurements on later revisions.
 A single agent implemented and verified all checkpoints. The retained integration worktree
 uses sparse checkout with the source, documentation, benchmark harness and full Musenalm
 fixture. The local active task copy is removed after verification of the report push.
+
+### Workspace layout correction
+
+On 2026-11-28, commit `88bb723198` moved the library and its tests to `crates/core`.
+Cargo resolves the package as `obj-core` and the Rust crate as `obj_core`. The repository
+root is a Cargo workspace. The Musenalm example in `crates/core/examples/bench_musenalm`
+reads and decodes the checked-in fixture before handing records to the library. This
+layout leaves room in the workspace for separate loader crates.
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+cargo test --workspace --all-targets --locked --offline
+cargo run --release --locked --offline -p obj-core --example bench_musenalm -- quick
+cargo run --release --locked --offline -p obj-core --example bench_musenalm -- full
+```
+
+Formatting, Clippy, and all 29 tests passed. The quick profile ran from both the workspace
+root and `crates/core`. Both profiles matched the earlier baseline for corpus identity,
+ordered results, pagination, and diagnostic counters across 16 workloads. The full run
+passed all seven count anchors. Median build time was 76.8 ms on the repeated quick run and
+2.44 s on the full run, compared with 78.3 ms and 2.30 s in the archived baseline. The
+first quick rerun measured 109.5 ms. The archived samples identify the original revision.
