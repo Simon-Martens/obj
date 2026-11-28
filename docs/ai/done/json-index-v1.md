@@ -328,3 +328,89 @@ Treat an identity, count, order, or diagnostic invariant mismatch as a failing r
 Timing differences on this first baseline are measurements, with no invented pass threshold.
 
 Completion requires `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all-targets`, and successful quick and full release benchmarks. Compare complete ordered identities against the resident scan oracle before accepting timings. Deliver the implementation, benchmark results, and completion report on `integration/json-index-v1` under the repository workflow.
+
+## Implementation report
+
+Completed 2026-11-28 on `integration/json-index-v1` from base `bc7028e8c0`.
+The measured implementation revision is `2a184e9ecdb93d1773c5f6885200b66a90f82afb`.
+The base commit records the task and human guidance that the user asked to push before
+implementation. Work took place in the sibling `../obj-integration-json-index-v1` worktree.
+
+### Delivered
+
+- The `obj` library borrows decoded JSON and evaluates typed conjunctions in caller order.
+  Exact decimal and structural comparisons share their rules with the resident scan.
+  Queries return exact totals and deliver borrowed records in ordinal or scalar sort order.
+- One logical index owns each field or whole-record text target across 4,096-record segments.
+  The storage interface supports point reads and bidirectional ordered cursors. The tests
+  run queries with both the production B-tree and the alternate sorted-vector backend.
+- Unicode adjacent bigrams restrict literal FTS to candidates for resident verification.
+  Unsupported comparisons, uncovered segments, disabled FTS and short needles use resident
+  scans. Explanations and optional diagnostics report the route, coverage and observed work.
+- The Musenalm harness loads the records before measuring index construction. It checks
+  complete ordered identities, pages and diagnostic counters before measuring search and
+  JSON delivery in indexed and scan modes.
+
+### Implementation commits
+
+| Commit | Checkpoint |
+| --- | --- |
+| `ab9ca5da91` | JSON paths and exact scalar keys |
+| `598351808a` | Typed resident queries and borrowed delivery |
+| `f8f321cb65` | Quick scan benchmark |
+| `a19b082881` | Segmented dictionaries and storage contract |
+| `0748202647` | Field lookup and ordered segment merge |
+| `ff1525271e` | Unicode whole-record candidates |
+| `c6d2b371f8` | Build and query diagnostics |
+| `2a184e9ecd` | Full-corpus benchmark and parity gates |
+
+### Validation and baseline
+
+`cargo fmt --check`, `cargo clippy --all-targets --locked --offline -- -D warnings` and
+`cargo test --all-targets --locked --offline` passed at each implementation checkpoint.
+The final suite passed 29 tests. Both release profiles also passed from the pushed revision.
+
+```sh
+cargo run --release --locked --offline --example bench_musenalm -- quick
+cargo run --release --locked --offline --example bench_musenalm -- full
+/usr/bin/time -l target/release/examples/bench_musenalm quick
+/usr/bin/time -l target/release/examples/bench_musenalm full
+```
+
+Apple M5, aarch64 macOS with Darwin 27.2.0, Rust and Cargo 1.100.0. Both profiles passed
+all 16 workloads for ordered identities and pages. The full run passed all seven count
+anchors. Each build median uses three builds over the same resident records. Each search
+or delivery median uses five timed samples after a warm-up. The baseline includes a
+resident scan in the same executable because the base revision had no Rust implementation.
+Raw observations, settings, corpus hashes and timing samples are in the benchmark reports.
+[Quick benchmark](../generated/json-index-v1/quick.json) ·
+[Full benchmark](../generated/json-index-v1/full.json)
+
+| Profile | Resident records | Source JSON bytes | Load and decode | Median build | Process peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Quick | 2,778 | 6,147,386 | 155 ms | 78.3 ms | 75,038,720 bytes |
+| Full | 148,486 | 193,297,230 | 2.91 s | 2.30 s | 1,059,733,504 bytes |
+
+| Full profile case | Indexed median | Scan median |
+| --- | ---: | ---: |
+| Year equality, search | 1.33 µs | 382 µs |
+| Whole-record Goethe, search | 17.5 ms | 311 ms |
+| Numbering sort and 50-row page, search | 11.3 µs | 34.3 ms |
+| All contents, JSON delivery | 79.8 ms | 79.9 ms |
+
+The full FTS diagnostics counted 2,582 Goethe candidates, 2,041 rejected at verification
+and 541 matches. The full index inventory counted 62,104,099 bytes of logical keys and
+portable serialized Roaring postings. The process peak also includes resident decoded JSON,
+allocator overhead, and benchmark scratch.
+
+### Implementation choices and worktree
+
+The build uses the three direct dependencies in the task and Rust-owned allocations for
+immutable indexes and per-query scratch. Traversal stacks grow with encountered JSON depth.
+Queries compute the full match count before delivery because every page includes an exact
+total. The baseline covers the local macOS environment. Timing thresholds can be set after
+comparable measurements on later revisions.
+
+A single agent implemented and verified all checkpoints. The retained integration worktree
+uses sparse checkout with the source, documentation, benchmark harness and full Musenalm
+fixture. The local active task copy is removed after verification of the report push.
