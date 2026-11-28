@@ -343,3 +343,26 @@ fn pages_keep_exact_totals_and_propagate_callback_failure() {
     assert_eq!(result, Err(ExecuteError::Callback("closed")));
     assert_eq!(delivered, [0, 1]);
 }
+
+#[test]
+fn out_of_range_resident_number_can_be_compared_to_other_types() {
+    let records = [serde_json::from_str("1e999999999999999999999").unwrap()];
+    let collection = scan(&records);
+    for literal in [json!(null), json!(false), json!("1"), json!([]), json!({})] {
+        let eq = compare(Path::default(), Comparison::Eq, literal.clone());
+        let ne = compare(Path::default(), Comparison::Ne, literal);
+        assert!(matching(&collection, vec![eq]).is_empty());
+        assert_eq!(matching(&collection, vec![ne]), [0]);
+    }
+
+    let numeric_query = Query {
+        terms: vec![compare(Path::default(), Comparison::Eq, json!(1))],
+        ..Query::default()
+    };
+    assert_eq!(
+        collection.execute(&numeric_query, |_| Ok::<_, Infallible>(())),
+        Err(ExecuteError::Query(Error::Number(
+            crate::NumberError::ExponentOutOfRange
+        )))
+    );
+}

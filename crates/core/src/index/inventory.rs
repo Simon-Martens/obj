@@ -1,4 +1,4 @@
-use std::ops::Bound::Unbounded;
+use std::{collections::BTreeSet, ops::Bound::Unbounded};
 
 use crate::{Error, diagnostics::IndexInventory, model::ScalarKey, storage::Store};
 
@@ -20,19 +20,21 @@ impl Index {
     }
 }
 
-fn tally<Key: Clone>(
+fn tally<Key: Clone + Ord>(
     inventory: &mut IndexInventory,
     stores: &[Box<dyn Store<Key>>],
     key_bytes: impl Fn(&Key) -> u64,
 ) -> Result<(), Error> {
+    let mut distinct_keys = BTreeSet::new();
     for store in stores {
         for entry in store.range((Unbounded, Unbounded))? {
             let entry = entry?;
-            inventory.distinct_keys += 1;
             inventory.posting_memberships += entry.slots.len();
             inventory.payload_bytes += key_bytes(&entry.key) + entry.slots.serialized_bytes();
+            distinct_keys.insert(entry.key);
         }
     }
+    inventory.distinct_keys = distinct_keys.len() as u64;
     Ok(())
 }
 

@@ -96,16 +96,7 @@ fn selected_matches(
         (Value::Number(left), ScalarKey::Number(right)) => NumberKey::from_number(left)?.cmp(right),
         (Value::String(left), ScalarKey::String(right)) => left.as_str().cmp(right),
         _ if comparison.is_range() => return Ok(false),
-        _ => {
-            let selected_key = ScalarKey::from_value(selected)?;
-            if &selected_key != key {
-                return Ok(comparison == Comparison::Ne);
-            }
-            if matches!(key, ScalarKey::NonEmptyArray | ScalarKey::NonEmptyObject) {
-                return Ok(tree::equal(selected, literal)? == (comparison == Comparison::Eq));
-            }
-            Ordering::Equal
-        }
+        _ => return Ok(tree::equal(selected, literal)? == (comparison == Comparison::Eq)),
     };
     Ok(comparison.matches_order(order))
 }

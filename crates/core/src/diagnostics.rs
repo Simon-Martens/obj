@@ -14,9 +14,10 @@ pub struct BuildDiagnostics {
     pub indexes: Vec<IndexInventory>,
 }
 
-/// Per-index counts summed across its segment dictionaries.
+/// Distinct keys count unique field keys or bigrams across the entire index.
 ///
-/// Payload bytes count logical key bytes and portable serialized Roaring bytes.
+/// Memberships and payload bytes are summed across segment dictionaries. Each
+/// stored entry contributes its logical key bytes and portable serialized Roaring bytes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct IndexInventory {
     pub info: IndexInfo,

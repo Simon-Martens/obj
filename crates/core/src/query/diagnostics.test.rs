@@ -208,3 +208,30 @@ fn build_inventory_reports_keys_and_posting_memberships() {
         assert!(inventory.payload_bytes > 16);
     }
 }
+
+#[test]
+fn inventory_counts_shared_field_keys_and_grams_once_across_segments() {
+    let records = [json!("ab"), json!("bc"), json!("ab"), json!("cd")];
+    let settings = Settings {
+        fields: vec![crate::Path::default()],
+        auto_fts: true,
+    };
+    let collection =
+        Collection::build_segmented(&records, settings.clone(), 2, Backend::Memory).unwrap();
+    let (_, first) = Collection::build_with_diagnostics(&records[..2], settings.clone()).unwrap();
+    let (_, second) = Collection::build_with_diagnostics(&records[2..], settings).unwrap();
+    for ((index, first), second) in collection
+        .indexes
+        .iter()
+        .zip(first.indexes)
+        .zip(second.indexes)
+    {
+        let inventory = index.inventory().unwrap();
+        assert_eq!(inventory.distinct_keys, 3);
+        assert_eq!(inventory.posting_memberships, 4);
+        assert_eq!(
+            inventory.payload_bytes,
+            first.payload_bytes + second.payload_bytes
+        );
+    }
+}
