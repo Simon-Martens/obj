@@ -37,8 +37,8 @@ Suppose the caller has 5,000 entries in a Rust slice, indexes the `year` field, 
 | File | What it does |
 | --- | --- |
 | [helpers/mod.rs](../../../crates/core/src/helpers/mod.rs) | Exposes the loader helpers and shows when decoded text can borrow its input. A loader keeps any owned text produced by decoding available for as long as its records need it. |
-| [helpers/serde.rs](../../../crates/core/src/helpers/serde.rs) | Implements the record reader for Serde `Serialize` types. It turns struct fields, sequences, map entries and enum variants into shallow visits. This lets an ordinary Rust struct go directly into a collection. It also handles the case where Serde supplies a map key separately from its value. |
-| [helpers/decode.rs](../../../crates/core/src/helpers/decode.rs) | Decodes a whole JSON document into a caller-chosen type, or decodes a quoted JSON string, unquoted escaped JSON text, XML references, or HTML references. The XML helper uses quick-xml to resolve named and numeric references and enforces XML 1.0 character validity. The HTML helpers use htmlize’s separate decoders for text and attribute values. The string helpers return borrowed text when the bytes can be reused. |
+| [helpers/serde.rs](../../../crates/core/src/helpers/serde.rs) | Implements the record reader for Serde `Serialize` types. It turns struct fields, sequences, map entries and enum variants into shallow visits. This lets an ordinary Rust struct go directly into a collection. Its private `AdapterError` turns a Serde failure into a reader error and passes a visitor’s original error back to the caller. |
+| [helpers/decode.rs](../../../crates/core/src/helpers/decode.rs) | Uses `serde_json` to decode a document or unescape a string. For escaped JSON string contents supplied without quotes, it builds a temporary quoted token. The XML helper uses quick-xml to resolve named and numeric references and enforces XML 1.0 character validity. The HTML helpers use htmlize’s separate decoders for text and attribute values. The string helpers return borrowed text when the bytes can be reused. |
 
 ## Indexes and storage
 
@@ -82,12 +82,28 @@ The example owns the disk I/O and the decoded JSON. This is why the benchmark ca
 | [report.rs](../../../crates/core/examples/bench_musenalm/report.rs) | Turns build inventories, query requests, access routes, work counters and machine information into benchmark JSON. It converts durations to milliseconds. Look here to interpret a report field and in the measurement code to see what work its timer includes. |
 | [smoke.rs](../../../crates/core/examples/bench_musenalm/smoke.rs) | Runs the external `jq` program against the quick fixture and compares its results with Rust execution. It prepares records and query requests for the accompanying `smoke.jq` file and checks match counts and ordered page identities. |
 
+### Release timings on Musenalm
+
+Measured at `89c5a7ef6a` on an Apple M5 with Rust 1.100.0. Quick covers 100 cases over 2,778 records. Full covers 16 cases over 148,486 records. The example loads JSON, so these timings cover the Serde record reader and leave XML and HTML decoding unmeasured.
+
+| Operation | Quick (ms) | Full (ms) |
+| --- | ---: | ---: |
+| Read and decode JSON files | 280.15 | 11,224.31 |
+| Build indexes, automatic workers | 34.82 | 420.35 |
+| Build indexes, one worker | 34.96 | 1,194.26 |
+| Indexed search | 5.21 | 34.10 |
+| In-memory scan | 15.69 | 289.05 |
+| Indexed search with JSON delivery | 15.70 | 140.24 |
+| In-memory scan with JSON delivery | 26.23 | 390.71 |
+
+Loading is a single wall-clock measurement. Each build figure is the median of three builds over resident records. Each query figure sums the per-case medians across the workload. Delivery includes the search and serialization of the emitted rows.
+
 ## What each test file protects
 
 | File | Behaviour exercised |
 | --- | --- |
 | [model/model.test.rs](../../../crates/core/src/model/model.test.rs) | Literal field names and array selection, empty versus populated keys, and exact decimal equality, ordering and limits. |
-| [model/record.test.rs](../../../crates/core/src/model/record.test.rs) | Borrowed text and original row identity through Serde, custom readers and external buffers. Also covers nested values, depth limits, thread-local rows and long sort keys. |
+| [model/record.test.rs](../../../crates/core/src/model/record.test.rs) | Borrowed text and original row identity through Serde, custom readers and external buffers. Also covers nested values, depth limits, thread-local rows, long sort keys and propagation of serializer and visitor errors. |
 | [helpers/decode.test.rs](../../../crates/core/src/helpers/decode.test.rs) | Borrowing unchanged input, owning expanded escapes, and the differences between XML references, HTML text and HTML attributes. |
 | [ingestion.test.rs](../../../crates/core/src/ingestion.test.rs) | Forces workers to finish out of order and to fail in different segments. Checks that outputs keep their positions and the earliest failing segment is reported. |
 | [index/index.test.rs](../../../crates/core/src/index/index.test.rs) | Checks shared slot coordinates, coverage, worker counts, invalid builds and scan fallback. A second text backend proves that two indexes for the same target can accept different terms and supply different record checks. |
