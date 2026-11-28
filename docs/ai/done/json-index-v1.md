@@ -488,3 +488,52 @@ formatting, Clippy with warnings denied, and all 32 tests passed. The release qu
 benchmark passed 100 cases, jq matched all 106 collection queries, and the full
 benchmark passed 16 cases and all seven count anchors over 148,486 records. Median
 build times were 77.4 ms for quick and 2,318 ms for full.
+
+### Static ingestion and Unicode skip-1 bigrams
+
+On 2026-11-28 the approved follow-up extended the adjacent-only FTS specification
+to include skip-1 postings. On `integration/json-index-v1`, commit `dea27988fc`
+replaced dynamic insertion with concrete segment writers for both field and text
+indexes. Each segment moves its completed dictionaries into boxed readers. Commit
+`c48e9d7a4a` added skip-1 keys using bit 42 of the existing Unicode pair encoding.
+Ingestion and query preparation share the same span-local rolling window. Each
+query prepares its distinct tagged keys once and verifies surviving records.
+
+Release measurements used the checked-in Musenalm corpus on an Apple M5 with
+Rust 1.100.0. The quick profile covers 2,778 records and 100 cases. The full profile
+covers 148,486 records and 16 cases. Build time is the median of three ordinary
+builds. Field and FTS times sum the instrumented phases from a separate build.
+Search time sums the per-case indexed search medians. Payload counts logical
+key bytes and serialized Roaring bytes across all indexes.
+
+| Profile | Implementation | Build ms | Field ms | FTS ms | Payload bytes | Candidates checked | Search ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Quick | Baseline `5d0fd88270` | 75.71 | 0.89 | 76.32 | 1,501,729 | 2,566 | 7.49 |
+| Quick | Static writers | 73.33 | 0.86 | 74.84 | 1,501,729 | 2,566 | 7.49 |
+| Quick | Static writers and skip-1 | 138.72 | 1.06 | 139.26 | 3,136,985 | 1,960 | 5.93 |
+| Full | Baseline `5d0fd88270` | 2,296.25 | 107.97 | 2,259.91 | 62,104,099 | 14,012 | 54.78 |
+| Full | Static writers | 2,378.06 | 90.89 | 2,245.22 | 62,104,099 | 14,012 | 53.46 |
+| Full | Static writers and skip-1 | 5,038.20 | 100.22 | 4,992.32 | 125,384,547 | 4,525 | 39.52 |
+
+Static ingestion alone produced mixed build timings across the two profiles.
+Adding skip-1 increased full-corpus FTS posting memberships from 28,623,769 to
+58,900,337. The added insertion work shows up in the FTS build phase. Full build
+samples with skip-1 were 5.02, 5.04 and 10.01 seconds. For the all-collections
+Goethe query, candidates dropped from 2,582 to 1,262 and indexed search time
+went from 17.48 ms to 10.70 ms.
+
+Validation in the integration worktree used the following commands.
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+cargo test --workspace --all-targets --locked --offline
+cargo run --release --locked --offline --example bench_musenalm -- quick
+cargo run --release --locked --offline --example bench_musenalm -- full
+cargo run --release --locked --offline --example bench_musenalm -- jq-smoke
+```
+
+All 34 tests passed. The skip-1 candidate regression reproduced on the
+adjacent-only build and passed on both backends after the change. All three
+stages matched scan order and pages in both profiles and passed the seven full
+count anchors. The final jq check matched all 106 collection queries.
