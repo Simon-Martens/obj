@@ -1,0 +1,5 @@
+- Comment all structs
+- Comment all gotchas and difficult places
+- Divide each crate into it#s main parts as modules (such as query/ index/ helpers/ ingestion/ segmentation/ storage/ etc.)
+- All tests in seperate .test.rs files
+- make emopty vertical lines a point
