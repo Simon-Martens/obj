@@ -1,4 +1,4 @@
-use obj::{CaseSensitivity, Comparison, Path, PathStep, Query, Sort, SortDirection, Term};
+use obj_core::{CaseSensitivity, Comparison, Path, PathStep, Query, Sort, SortDirection, Term};
 use serde_json::{Value, json};
 
 /// A named typed query against one collection or each collection in order.

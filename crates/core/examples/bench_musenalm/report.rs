@@ -1,6 +1,6 @@
 use std::{env, process::Command};
 
-use obj::{
+use obj_core::{
     CaseSensitivity, Comparison, IndexTarget, Path, PathStep, Query, Settings, SortDirection, Term,
     diagnostics::{
         AccessRoute, BuildDiagnostics, QueryDiagnostics, ScanReason, SortRoute, TermWork,

@@ -8,7 +8,7 @@ mod workload;
 
 use std::{env, error::Error, io, path::Path, time::Instant};
 
-use obj::{Collection, Settings};
+use obj_core::{Collection, Settings};
 use serde_json::{Value, json};
 
 use fixture::Fixture;
@@ -17,7 +17,7 @@ const BUILD_REPETITIONS: usize = 3;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let profile = Profile::parse()?;
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/musenalm/data");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/musenalm/data");
     let started = Instant::now();
     let fixture = Fixture::load(&root, profile.records_max())?;
     let load_ns = started.elapsed().as_nanos();
@@ -93,7 +93,7 @@ fn validate(
 fn measure_builds<'fixture>(
     fixture: &'fixture Fixture,
     settings: &[Settings],
-) -> Result<(Vec<Collection<'fixture>>, [u128; BUILD_REPETITIONS]), obj::Error> {
+) -> Result<(Vec<Collection<'fixture>>, [u128; BUILD_REPETITIONS]), obj_core::Error> {
     let mut samples = [0; BUILD_REPETITIONS];
     let mut built = Vec::new();
     for elapsed_ns in &mut samples {

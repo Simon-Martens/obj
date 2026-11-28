@@ -1,0 +1,10 @@
+[package]
+name = "obj-core"
+version = "0.1.0"
+edition = "2024"
+license = "Unlicense"
+
+[dependencies]
+serde_json = { version = "=1.0.154", features = ["arbitrary_precision"] }
+unicode-casefold = "=0.2.0"
+roaring = "=0.11.5"

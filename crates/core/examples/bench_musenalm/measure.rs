@@ -1,6 +1,6 @@
 use std::{error::Error, io, time::Instant};
 
-use obj::{Collection, QuerySummary};
+use obj_core::{Collection, QuerySummary};
 use serde_json::{Value, json};
 
 use crate::{

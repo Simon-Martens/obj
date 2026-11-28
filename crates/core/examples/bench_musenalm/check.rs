@@ -1,6 +1,6 @@
 use std::{convert::Infallible, error::Error, io};
 
-use obj::{
+use obj_core::{
     Collection, Query, QuerySummary,
     diagnostics::{AccessRoute, QueryDiagnostics, TermWork},
 };
@@ -139,7 +139,7 @@ fn shard(
 fn collect(
     collection: &Collection<'_>,
     query: &Query,
-) -> Result<(QuerySummary, Vec<u64>), obj::ExecuteError<Infallible>> {
+) -> Result<(QuerySummary, Vec<u64>), obj_core::ExecuteError<Infallible>> {
     let mut ordinals = Vec::new();
     let summary = collection.execute(query, |hit| {
         ordinals.push(hit.ordinal);
