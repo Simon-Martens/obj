@@ -29,6 +29,41 @@ fn loaders_borrow_unchanged_input_and_retain_decoded_output_when_needed() {
 }
 
 #[test]
+fn json_helpers_require_one_exact_string_and_agree_on_its_contents() {
+    for text in [
+        "",
+        "é",
+        "a\0b",
+        "a\rb",
+        "\\",
+        "\"quote\"",
+        "before 📚 after",
+    ] {
+        let token = serde_json::to_vec(text).unwrap();
+        assert_eq!(json_string(&token).unwrap(), text);
+        assert_eq!(json_unescape(&token[1..token.len() - 1]).unwrap(), text);
+    }
+    for bad in [
+        &br#""x" "y""#[..],
+        br#" "x""#,
+        br#""x" "#,
+        br#"""#,
+        br#""\uD800""#,
+    ] {
+        assert_eq!(
+            json_string(bad).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+    }
+    for bad in [&br#"a" "b"#[..], br#"trailing\"#, br#"\uDC00"#, b"\x1f"] {
+        assert_eq!(
+            json_unescape(bad).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+    }
+}
+
+#[test]
 fn xml_and_html_follow_their_respective_character_reference_rules() {
     assert_eq!(
         xml_text("&lt;&amp;&quot;&apos;&gt;&#x1f642;&#65;").unwrap(),

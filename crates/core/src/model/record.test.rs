@@ -29,6 +29,25 @@ fn query_label(label: &str) -> Query<'_> {
 }
 
 #[test]
+fn serde_adapter_preserves_serializer_and_visitor_errors() {
+    struct FailingRow;
+    impl Serialize for FailingRow {
+        fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+            Err(serde::ser::Error::custom("missing row data"))
+        }
+    }
+
+    assert_eq!(
+        FailingRow.read(&mut |_| Ok(())),
+        Err(Error::Reader("missing row data".into()))
+    );
+    assert_eq!(
+        42.read(&mut |_| Err(Error::DepthLimit)),
+        Err(Error::DepthLimit)
+    );
+}
+
+#[test]
 fn serde_struct_lends_its_original_text_and_returns_the_original_record() {
     let name = String::from("Goethe");
     let rows = [Entry {

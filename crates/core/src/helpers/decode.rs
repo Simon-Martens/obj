@@ -12,81 +12,29 @@ pub fn json_from_slice<'a, T: serde::Deserialize<'a>>(input: &'a [u8]) -> serde_
 
 /// Decode a complete quoted JSON string token.
 pub fn json_string(input: &[u8]) -> io::Result<Cow<'_, str>> {
-    let body = input
-        .strip_prefix(b"\"")
-        .and_then(|v| v.strip_suffix(b"\""))
-        .ok_or_else(|| invalid("expected quoted JSON string"))?;
-    json_unescape(body)
+    if !matches!(input, [b'"', .., b'"']) {
+        return Err(invalid("expected quoted JSON string"));
+    }
+    let decoded = if input.contains(&b'\\') {
+        json_from_slice::<String>(input).map(Cow::Owned)
+    } else {
+        json_from_slice::<&str>(input).map(Cow::Borrowed)
+    };
+    decoded.map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
 /// Decode the UTF-8 contents of a JSON string, without surrounding quotes.
 pub fn json_unescape(input: &[u8]) -> io::Result<Cow<'_, str>> {
-    let text = std::str::from_utf8(input).map_err(|_| invalid("invalid UTF-8"))?;
-    let mut out = String::new();
-    let mut start = 0;
-    let mut i = 0;
-    while i < input.len() {
-        match input[i] {
-            0..=31 | b'"' => return Err(invalid("unescaped JSON string character")),
-            b'\\' => {
-                out.push_str(&text[start..i]);
-                i += 1;
-                let escape = *input
-                    .get(i)
-                    .ok_or_else(|| invalid("unfinished JSON escape"))?;
-                i += 1;
-                out.push(match escape {
-                    b'"' => '"',
-                    b'\\' => '\\',
-                    b'/' => '/',
-                    b'b' => '\x08',
-                    b'f' => '\x0c',
-                    b'n' => '\n',
-                    b'r' => '\r',
-                    b't' => '\t',
-                    b'u' => {
-                        let high = hex4(input, &mut i)?;
-                        let scalar = if (0xd800..=0xdbff).contains(&high) {
-                            if !input[i..].starts_with(b"\\u") {
-                                return Err(invalid("expected low surrogate"));
-                            }
-                            i += 2;
-                            let low = hex4(input, &mut i)?;
-                            if !(0xdc00..=0xdfff).contains(&low) {
-                                return Err(invalid("invalid low surrogate"));
-                            }
-                            0x10000 + ((high - 0xd800) << 10) + (low - 0xdc00)
-                        } else {
-                            high
-                        };
-                        char::from_u32(scalar).ok_or_else(|| invalid("invalid Unicode scalar"))?
-                    }
-                    _ => return Err(invalid("invalid JSON escape")),
-                });
-                start = i;
-            }
-            _ => i += 1,
-        }
+    if !input.iter().any(|&b| matches!(b, 0..=31 | b'"' | b'\\')) {
+        return std::str::from_utf8(input)
+            .map(Cow::Borrowed)
+            .map_err(|_| invalid("invalid UTF-8"));
     }
-    if start == 0 {
-        return Ok(Cow::Borrowed(text));
-    }
-    out.push_str(&text[start..]);
-    Ok(Cow::Owned(out))
-}
-
-fn hex4(input: &[u8], i: &mut usize) -> io::Result<u32> {
-    let digits = input
-        .get(*i..*i + 4)
-        .ok_or_else(|| invalid("short Unicode escape"))?;
-    if !digits.iter().all(u8::is_ascii_hexdigit) {
-        return Err(invalid("invalid hexadecimal digit"));
-    }
-    *i += 4;
-    Ok(
-        u32::from_str_radix(std::str::from_utf8(digits).expect("ASCII"), 16)
-            .expect("four hex digits"),
-    )
+    // serde_json accepts a complete token. Supply the delimiters around the original bytes.
+    let quoted = [b"\"".as_slice(), input, b"\""].concat();
+    json_from_slice::<String>(&quoted)
+        .map(Cow::Owned)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
 enum Replacement {

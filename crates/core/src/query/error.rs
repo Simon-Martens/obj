@@ -90,9 +90,3 @@ impl<E: error::Error + 'static> error::Error for ExecuteError<E> {
         }
     }
 }
-
-impl serde::ser::Error for Error {
-    fn custom<T: fmt::Display>(msg: T) -> Self {
-        Self::Reader(msg.to_string())
-    }
-}
