@@ -1,6 +1,6 @@
 # A reader’s guide to the Rust code in obj-core
 
-This guide follows the code at `a6a068d535`. Start with the worked query for the ownership model, or jump to [storage](#indexes-and-storage), [query execution](#query-execution), [the benchmark](#the-musenalm-benchmark), or [the tests](#what-each-test-file-protects). Each file name opens the source.
+Start with the worked query for the ownership model, or jump to [storage](#indexes-and-storage), [query execution](#query-execution), [the benchmark](#the-musenalm-benchmark), or [the tests](#what-each-test-file-protects). Each file name opens the source.
 
 ## Follow one query
 
@@ -38,8 +38,7 @@ Suppose the caller has 5,000 entries in a Rust slice, indexes the `year` field, 
 | --- | --- |
 | [helpers/mod.rs](../../../crates/core/src/helpers/mod.rs) | Exposes the loader helpers and shows when decoded text can borrow its input. A loader keeps any owned text produced by decoding available for as long as its records need it. |
 | [helpers/serde.rs](../../../crates/core/src/helpers/serde.rs) | Implements the record reader for Serde `Serialize` types. It turns struct fields, sequences, map entries and enum variants into shallow visits. This lets an ordinary Rust struct go directly into a collection. It also handles the case where Serde supplies a map key separately from its value. |
-| [helpers/decode.rs](../../../crates/core/src/helpers/decode.rs) | Decodes a whole JSON document into a caller-chosen type, or decodes a quoted JSON string, unquoted escaped JSON text, XML references, or HTML references. Text and attribute contexts have different HTML rules. The string helpers return borrowed text when the bytes can be reused. |
-| [helpers/html_names.rs](../../../crates/core/src/helpers/html_names.rs) | Supplies the HTML decoder’s lookup data. It lists named references and their Unicode replacements, legacy spellings with omitted semicolons, and the replacement table for certain numeric references. The decoding decisions live in the preceding file. |
+| [helpers/decode.rs](../../../crates/core/src/helpers/decode.rs) | Decodes a whole JSON document into a caller-chosen type, or decodes a quoted JSON string, unquoted escaped JSON text, XML references, or HTML references. The HTML helpers use htmlize’s separate decoders for text and attribute values. The string helpers return borrowed text when the bytes can be reused. |
 
 ## Indexes and storage
 

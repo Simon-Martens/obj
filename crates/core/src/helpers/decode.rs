@@ -37,142 +37,63 @@ pub fn json_unescape(input: &[u8]) -> io::Result<Cow<'_, str>> {
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-enum Replacement {
-    Named(&'static str),
-    Character(char),
-}
-
-fn entities<'a>(
-    text: &'a str,
-    mut decode: impl FnMut(&str) -> io::Result<Option<(usize, Replacement)>>,
-) -> io::Result<Cow<'a, str>> {
-    let mut out = String::new();
-    let mut start = 0;
-    let mut cursor = 0;
-    while let Some(index) = text[cursor..].find('&') {
-        let amp = cursor + index;
-        cursor = amp + 1;
-        if let Some((len, replacement)) = decode(&text[cursor..])? {
-            out.push_str(&text[start..amp]);
-            match replacement {
-                Replacement::Named(s) => out.push_str(s),
-                Replacement::Character(c) => out.push(c),
-            }
-            cursor += len;
-            start = cursor;
-        }
-    }
-    if start == 0 {
+/// Decode the five predefined XML entities and XML 1.0 numeric references.
+pub fn xml_text(text: &str) -> io::Result<Cow<'_, str>> {
+    let Some((prefix, tail)) = text.split_once('&') else {
         return Ok(Cow::Borrowed(text));
+    };
+    let mut out = String::from(prefix);
+    for part in tail.split('&') {
+        let (name, plain) = part
+            .split_once(';')
+            .ok_or_else(|| invalid("unterminated XML reference"))?;
+        out.push(xml_reference(name)?);
+        out.push_str(plain);
     }
-    out.push_str(&text[start..]);
     Ok(Cow::Owned(out))
 }
 
-/// Decode the five predefined XML entities and XML 1.0 numeric references.
-pub fn xml_text(text: &str) -> io::Result<Cow<'_, str>> {
-    entities(text, |tail| {
-        let (name, _) = tail
-            .split_once(';')
-            .ok_or_else(|| invalid("unterminated XML reference"))?;
-        let replacement = match name {
-            "amp" => Replacement::Character('&'),
-            "lt" => Replacement::Character('<'),
-            "gt" => Replacement::Character('>'),
-            "apos" => Replacement::Character('\''),
-            "quot" => Replacement::Character('"'),
-            _ => {
-                let (digits, radix) = if let Some(s) = name.strip_prefix("#x") {
-                    (s, 16)
-                } else if let Some(s) = name.strip_prefix('#') {
-                    (s, 10)
+fn xml_reference(name: &str) -> io::Result<char> {
+    Ok(match name {
+        "amp" => '&',
+        "lt" => '<',
+        "gt" => '>',
+        "apos" => '\'',
+        "quot" => '"',
+        _ => {
+            let (digits, radix) = if let Some(s) = name.strip_prefix("#x") {
+                (s, 16)
+            } else if let Some(s) = name.strip_prefix('#') {
+                (s, 10)
+            } else {
+                return Err(invalid("unknown XML entity"));
+            };
+            if !digits.bytes().all(|b| {
+                if radix == 16 {
+                    b.is_ascii_hexdigit()
                 } else {
-                    return Err(invalid("unknown XML entity"));
-                };
-                if !digits.bytes().all(|b| {
-                    if radix == 16 {
-                        b.is_ascii_hexdigit()
-                    } else {
-                        b.is_ascii_digit()
-                    }
-                }) {
-                    return Err(invalid("invalid XML number"));
+                    b.is_ascii_digit()
                 }
-                let n = u32::from_str_radix(digits, radix)
-                    .map_err(|_| invalid("invalid XML number"))?;
-                if !matches!(n,9|10|13|0x20..=0xd7ff|0xe000..=0xfffd|0x10000..=0x10ffff) {
-                    return Err(invalid("invalid XML character reference"));
-                }
-                Replacement::Character(char::from_u32(n).unwrap())
+            }) {
+                return Err(invalid("invalid XML number"));
             }
-        };
-        Ok(Some((name.len() + 1, replacement)))
+            let n =
+                u32::from_str_radix(digits, radix).map_err(|_| invalid("invalid XML number"))?;
+            if !matches!(n,9|10|13|0x20..=0xd7ff|0xe000..=0xfffd|0x10000..=0x10ffff) {
+                return Err(invalid("invalid XML character reference"));
+            }
+            char::from_u32(n).unwrap()
+        }
     })
 }
 
-/// Decode HTML character references in text context (including legacy semicolonless names).
+/// Decode HTML character references in text context.
 pub fn html_text(text: &str) -> Cow<'_, str> {
-    html_entities(text, false)
+    htmlize::unescape(text)
 }
 
 /// Decode references in HTML attribute context. A legacy name followed by an
 /// ASCII letter, digit, or equals sign requires a semicolon.
 pub fn html_attribute(text: &str) -> Cow<'_, str> {
-    html_entities(text, true)
+    htmlize::unescape_attribute(text)
 }
-
-fn html_entities(text: &str, attribute: bool) -> Cow<'_, str> {
-    entities(text, |tail| {
-        if let Some(number) = tail.strip_prefix('#') {
-            let (digits, radix) = match number.strip_prefix(['x', 'X']) {
-                Some(s) => (s, 16),
-                None => (number, 10),
-            };
-            let len = digits
-                .bytes()
-                .take_while(|b| {
-                    if radix == 16 {
-                        b.is_ascii_hexdigit()
-                    } else {
-                        b.is_ascii_digit()
-                    }
-                })
-                .count();
-            if len == 0 {
-                return Ok(None);
-            }
-            let used =
-                tail.len() - digits.len() + len + usize::from(digits[len..].starts_with(';'));
-            let n = u32::from_str_radix(&digits[..len], radix).unwrap_or(u32::MAX);
-            let c = match n {
-                0 => '\u{fffd}',
-                0x80..=0x9f => C1[(n - 0x80) as usize],
-                _ => char::from_u32(n).unwrap_or('\u{fffd}'),
-            };
-            return Ok(Some((used, Replacement::Character(c))));
-        }
-        let len = tail
-            .bytes()
-            .take(MAX_NAME)
-            .take_while(|b| b.is_ascii_alphanumeric() || *b == b';')
-            .count();
-        for end in (1..=len).rev() {
-            if let Ok(i) = NAMES.binary_search_by_key(&&tail[..end], |entry| entry.0) {
-                if attribute
-                    && !tail[..end].ends_with(';')
-                    && tail
-                        .as_bytes()
-                        .get(end)
-                        .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'=')
-                {
-                    return Ok(None);
-                }
-                return Ok(Some((end, Replacement::Named(NAMES[i].1))));
-            }
-        }
-        Ok(None)
-    })
-    .expect("HTML character reference decoding is infallible")
-}
-
-include!("html_names.rs");
