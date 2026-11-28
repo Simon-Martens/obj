@@ -570,3 +570,39 @@ both backends, and Unicode folding expansions. The release quick and full
 benchmarks preserved the previous inventories and per-term work counts, matched
 ordered scan results and pagination, and passed the seven full count anchors.
 The jq smoke test matched all 106 collection queries.
+
+### Parallel whole-segment construction
+
+Commit `87fdfb68be` on `integration/json-index-v1` adds scoped build workers to
+the blocking collection API. Workers claim 4,096-record ranges from the resident
+input, build field and FTS postings locally, and transfer sealed dictionaries in
+segment order. A failed job closes dispatch. Already claimed jobs finish, and the
+caller receives the earliest input-order error. `BuildOptions::max_workers` caps
+concurrency per collection. A cap of one and single-segment builds run inline.
+Diagnostics expose the worker count and elapsed build time separately from summed
+worker phase durations.
+
+Release measurements on the 10-core Apple M5 with Rust 1.100.0 timed complete
+field-plus-FTS construction after loading and decoding the seven Musenalm
+collections. Each timed build includes worker startup, sealing and ordered
+assembly. The one-worker and automatically sized builds used the same resident
+records in the same process.
+
+| Profile | Records | One worker, three samples (ms) | Automatic, three samples (ms) | Median speedup |
+| --- | ---: | --- | --- | ---: |
+| Quick | 2,778 | 33.26, 32.88, 32.83 | 33.50, 33.16, 33.31 | 0.99× |
+| Full | 148,486 | 1,118.97, 1,120.80, 1,113.74 | 374.22, 376.58, 375.17 | 2.98× |
+
+Each quick collection fit in a single segment. The full corpus had 41 segments.
+The 33-segment contents collection used 10 workers, entries and items used two
+each, and the other four collections ran inline. The prototype's 439 ms
+whole-segment reference timed FTS alone and dispatched segments from all seven
+collections together. This benchmark builds each collection in turn.
+
+Workspace formatting, Clippy with warnings denied, and all 40 tests passed.
+The quick and full release benchmarks matched scan order and pages, the previous
+inventories and per-segment query work, and all seven full count anchors.
+The jq smoke run matched all 106 collection queries. The dispatcher tests forced
+out-of-order completion and concurrent failures. Posting-level tests compared
+serial and capped builds on both backends, including sort capabilities and a
+partial final segment.
