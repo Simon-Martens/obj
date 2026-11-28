@@ -22,7 +22,7 @@ impl Segment {
     }
 
     pub(crate) fn ordinal(self, slot: u32) -> usize {
-        debug_assert!(slot < self.count);
+        assert!(slot < self.count, "slot outside its segment");
         self.base + slot as usize
     }
 

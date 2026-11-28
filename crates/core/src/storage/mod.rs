@@ -105,11 +105,21 @@ impl<Key: Clone + Ord + Send> Store<Key> for Memory<Key> {
 
 /// Point reads and inventory traversal over finalized bigram postings.
 pub(crate) trait GramDictionary: Send {
+    fn merge(&mut self, key: u64, slots: Slots);
     fn posting(&self, key: u64) -> Option<&Slots>;
     fn visit(&self, emit: &mut dyn FnMut(u64, &Slots));
 }
 
 impl GramDictionary for HashMap<u64, Slots> {
+    fn merge(&mut self, key: u64, slots: Slots) {
+        match self.entry(key) {
+            std::collections::hash_map::Entry::Occupied(mut entry) => entry.get_mut().union(&slots),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(slots);
+            }
+        }
+    }
+
     fn posting(&self, key: u64) -> Option<&Slots> {
         self.get(&key)
     }
@@ -130,7 +140,7 @@ pub(crate) enum Backend {
 }
 
 impl Backend {
-    /// The builder supplies one complete posting per key, in ascending key order.
+    /// Build the dictionary directly from the first ordered batch.
     pub(crate) fn gram_dictionary(
         self,
         entries: impl Iterator<Item = (u64, Slots)>,

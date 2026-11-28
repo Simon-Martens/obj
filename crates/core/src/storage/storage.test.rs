@@ -6,6 +6,13 @@ use super::{Backend, Cursor, GramDictionary, KeyBounds, Posting, Slots, Store};
 pub(super) struct Sorted<Key>(pub(super) Vec<(Key, Slots)>);
 
 impl GramDictionary for Sorted<u64> {
+    fn merge(&mut self, key: u64, slots: Slots) {
+        match self.0.binary_search_by_key(&key, |(key, _)| *key) {
+            Ok(index) => self.0[index].1.union(&slots),
+            Err(index) => self.0.insert(index, (key, slots)),
+        }
+    }
+
     fn posting(&self, key: u64) -> Option<&Slots> {
         let index = self.0.binary_search_by_key(&key, |(key, _)| *key).ok()?;
         Some(&self.0[index].1)

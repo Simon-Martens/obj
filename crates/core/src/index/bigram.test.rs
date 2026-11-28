@@ -9,7 +9,7 @@ use crate::storage::Backend;
 fn bulk_postings_match_scalar_windows_across_word_boundaries() {
     for backend in [Backend::Memory, Backend::Sorted] {
         for count in [0, 1, 63, 64, 65, 127, 128, 129] {
-            let mut builder = BigramBuilder::default();
+            let mut builder = BigramBuilder::new(backend);
             let mut expected = BTreeMap::<u64, BTreeSet<u32>>::new();
             for slot in 0..count {
                 let spans: &[&str] = match slot % 5 {
@@ -34,11 +34,80 @@ fn bulk_postings_match_scalar_windows_across_word_boundaries() {
                     }
                 }
             }
-            let index = builder.finish(count, backend);
+            let index = builder.finish(count);
             index.visit(|key, slots| {
                 assert!(slots.iter().eq(expected.remove(&key).unwrap()));
             });
             assert!(expected.is_empty());
+        }
+    }
+}
+
+thread_local! {
+    pub(super) static PREPARATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn only_indexed_execution_prepares_a_text_probe_once_per_term() {
+    use crate::{CaseSensitivity, Collection, Query, Settings, Term};
+    let records = vec![serde_json::json!("abc"); 5];
+    let query = Query {
+        terms: vec![Term::Fts {
+            needle: "abc".into(),
+            case: CaseSensitivity::Sensitive,
+        }],
+        ..Query::default()
+    };
+    for auto_fts in [false, true] {
+        let collection = Collection::build_segmented(
+            &records,
+            Settings {
+                auto_fts,
+                fields: vec![],
+            },
+            2,
+            Backend::Memory,
+        )
+        .unwrap();
+        PREPARATIONS.set(0);
+        collection.explain(&query).unwrap();
+        assert_eq!(PREPARATIONS.get(), 0);
+        let summary = collection.execute(&query, |_| Ok::<_, ()>(())).unwrap();
+        assert_eq!(summary.total, 5);
+        assert_eq!(PREPARATIONS.get(), usize::from(auto_fts));
+    }
+}
+
+#[test]
+fn bounded_batches_merge_overlapping_slots_and_later_words() {
+    use super::{BLOCKS_MAX, Channel, WORDS_MAX};
+    for backend in [Backend::Memory, Backend::Sorted] {
+        let mut channel = Channel::new(backend);
+        for pair in 0..WORDS_MAX as u64 {
+            channel.add(pair, 1, 0);
+        }
+        channel.add(0, 3, 0);
+        channel.flush(0);
+        let pairs = WORDS_MAX / 2;
+        let words = BLOCKS_MAX / pairs + 1;
+        for word in 1..=words {
+            for pair in 0..pairs as u64 {
+                channel.add(pair, 1, word as u32 * 64);
+            }
+            channel.flush(word as u32 * 64);
+            assert!(channel.blocks.len() <= BLOCKS_MAX);
+        }
+        let postings = channel.finish();
+        for pair in 0..WORDS_MAX as u64 {
+            let slots = postings.posting(pair).unwrap();
+            let mut expected = vec![0];
+            if pair == 0 {
+                expected.push(1);
+            }
+            if pair < pairs as u64 {
+                expected.extend((1..=words as u32).map(|word| 64 * word));
+            }
+            assert!(slots.iter().eq(expected));
         }
     }
 }

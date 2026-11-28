@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::{ops::Range, time::Instant};
 
 use crate::{
     Collection, ExecuteError,
@@ -59,10 +59,13 @@ impl<'records> Collection<'records> {
         emit: impl FnMut(Hit<'records>) -> Result<(), E>,
     ) -> Result<QuerySummary, ExecuteError<E>> {
         let matches = self.select(&plan.terms, trace)?;
-        let total = matches.iter().map(|hits| hits.slots.len()).sum();
+        let total: u64 = matches.iter().map(|hits| hits.slots.len()).sum();
+        let start = query.offset.min(total);
+        let count = query.limit.unwrap_or(total).min(total - start);
+        let page = start..start + count;
         match plan.sort {
             SortRoute::InputOrder => {
-                self.emit_page(query, total, input_order(&matches).map(Ok), emit)
+                self.emit_page(page, total, input_order(&matches).map(Ok), emit)
             }
             SortRoute::Indexed { index } => {
                 let direction = query
@@ -71,12 +74,18 @@ impl<'records> Collection<'records> {
                     .expect("planned order requires sort")
                     .direction;
                 let ordinals = merge::indexed_order(&self.indexes[index], matches, direction)?;
-                self.emit_page(query, total, ordinals, emit)
+                self.emit_page(page, total, ordinals, emit)
             }
             SortRoute::Computed => {
                 let sort = query.sort.as_ref().expect("planned order requires sort");
-                let ordinals = sort::computed_order(self.records, input_order(&matches), sort)?;
-                self.emit_page(query, total, ordinals.map(Ok), emit)
+                let end = if page.is_empty() { 0 } else { page.end };
+                let ordinals = sort::computed_order(
+                    self.records,
+                    || input_order(&matches),
+                    sort,
+                    end as usize,
+                )?;
+                self.emit_page(page, total, ordinals, emit)
             }
         }
     }
@@ -132,7 +141,7 @@ impl<'records> Collection<'records> {
     ) -> Result<(), Error> {
         if let Some(index) = route.index() {
             let slots = self.indexes[index]
-                .lookup(hits.segment.index() as usize, &plan.predicate)?
+                .lookup(hits.segment.index() as usize, &plan.predicate, &plan.probe)?
                 .ok_or_else(|| Error::Storage("missing dictionary in covered segment".into()))?;
             if let Some(work) = work.as_deref_mut() {
                 work.index_hits = slots.len();
@@ -177,21 +186,18 @@ impl<'records> Collection<'records> {
 
     fn emit_page<E>(
         &self,
-        query: &Query,
+        page: Range<u64>,
         total: u64,
         ordinals: impl Iterator<Item = Result<usize, Error>>,
         mut emit: impl FnMut(Hit<'records>) -> Result<(), E>,
     ) -> Result<QuerySummary, ExecuteError<E>> {
-        let offset = query.offset.min(total);
-        let remaining = total - offset;
-        let count = query.limit.unwrap_or(remaining).min(remaining);
-        if count == 0 {
+        if page.is_empty() {
             return Ok(QuerySummary { total, emitted: 0 });
         }
         let mut emitted = 0;
-        for (index, ordinal) in ordinals.take((offset + count) as usize).enumerate() {
+        for (index, ordinal) in ordinals.take(page.end as usize).enumerate() {
             let ordinal = ordinal?;
-            if (index as u64) < offset {
+            if (index as u64) < page.start {
                 continue;
             }
             debug_assert!(ordinal < self.records.len());
@@ -202,7 +208,7 @@ impl<'records> Collection<'records> {
             .map_err(ExecuteError::Callback)?;
             emitted += 1;
         }
-        debug_assert_eq!(emitted, count);
+        assert_eq!(emitted, page.end - page.start);
         Ok(QuerySummary { total, emitted })
     }
 }

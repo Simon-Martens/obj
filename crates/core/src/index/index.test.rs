@@ -349,3 +349,10 @@ fn diagnostics_count_workers_only_for_indexed_segments() {
             .min(2)
     );
 }
+
+#[test]
+#[should_panic(expected = "slot outside its segment")]
+fn invalid_local_slot_cannot_address_the_next_segment() {
+    let segments = crate::segmentation::layout(3, 2).unwrap();
+    segments[0].ordinal(2);
+}

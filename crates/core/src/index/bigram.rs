@@ -26,7 +26,9 @@ fn pair_walker(mut emit: impl FnMut(bool, u64)) -> impl FnMut(char) {
     }
 }
 
-pub(crate) fn query_keys(folded: &str) -> Vec<u64> {
+pub(super) fn query_keys(folded: &str) -> Vec<u64> {
+    #[cfg(test)]
+    tests::PREPARATIONS.set(tests::PREPARATIONS.get() + 1);
     let mut keys = Vec::new();
     folded.chars().for_each(pair_walker(|skip, pair| {
         keys.push(if skip { SKIP_ONE | pair } else { pair });
@@ -44,27 +46,61 @@ struct GramBlock {
 }
 
 /// One channel accumulates record bits before publishing ordered postings.
-#[derive(Default)]
 struct Channel {
     words: HashMap<u64, u64>,
     blocks: Vec<GramBlock>,
+    backend: Backend,
+    postings: Option<Box<dyn GramDictionary>>,
 }
 
+// Limits apply to each of the two channels of an active segment worker.
+const WORDS_MAX: usize = 16_384;
+const BLOCKS_MAX: usize = 131_072;
+
 impl Channel {
+    fn new(backend: Backend) -> Self {
+        Self {
+            words: HashMap::new(),
+            blocks: Vec::new(),
+            backend,
+            postings: None,
+        }
+    }
+
+    #[inline]
+    fn add(&mut self, pair: u64, bit: u64, first_slot: u32) {
+        if self.words.len() == WORDS_MAX {
+            // Publish before resuming this word. Later occurrences of this pair
+            // may overlap the published slots and are combined by set union.
+            self.spill_word(first_slot);
+        }
+        *self.words.entry(pair).or_default() |= bit;
+    }
+
+    #[cold]
+    fn spill_word(&mut self, first_slot: u32) {
+        self.flush(first_slot);
+        self.publish();
+    }
+
     fn flush(&mut self, first_slot: u32) {
+        if self.blocks.len() + self.words.len() > BLOCKS_MAX {
+            self.publish();
+        }
         self.blocks
             .extend(self.words.drain().map(|(pair, bits)| GramBlock {
                 pair,
                 first_slot,
                 bits,
             }));
-        // Bound retained scratch after an exceptionally diverse block of text.
-        if self.words.capacity() > 16_384 {
-            self.words.shrink_to(4_096);
-        }
     }
 
-    fn finish(mut self, backend: Backend) -> Box<dyn GramDictionary> {
+    fn finish(mut self) -> Box<dyn GramDictionary> {
+        self.publish();
+        self.postings.expect("publishing creates the dictionary")
+    }
+
+    fn publish(&mut self) {
         self.blocks
             .sort_unstable_by_key(|block| (block.pair, block.first_slot));
         let entries = self.blocks.chunk_by(|a, b| a.pair == b.pair).map(|blocks| {
@@ -82,12 +118,18 @@ impl Channel {
             });
             (blocks[0].pair, Slots::from_sorted(members))
         });
-        backend.gram_dictionary(entries)
+        if let Some(postings) = &mut self.postings {
+            for (pair, slots) in entries {
+                postings.merge(pair, slots);
+            }
+        } else {
+            self.postings = Some(self.backend.gram_dictionary(entries));
+        }
+        self.blocks.clear();
     }
 }
 
 /// Construction state for a single segment, discarded when its dictionaries are sealed.
-#[derive(Default)]
 pub(super) struct BigramBuilder {
     adjacent: Channel,
     skip_one: Channel,
@@ -95,6 +137,14 @@ pub(super) struct BigramBuilder {
 }
 
 impl BigramBuilder {
+    pub(super) fn new(backend: Backend) -> Self {
+        Self {
+            adjacent: Channel::new(backend),
+            skip_one: Channel::new(backend),
+            count: 0,
+        }
+    }
+
     pub(super) fn add_record<'a>(&mut self, slot: u32, spans: impl Iterator<Item = &'a str>) {
         assert_eq!(slot, self.count);
         let bit = 1 << (slot % WORD_BITS);
@@ -107,7 +157,7 @@ impl BigramBuilder {
                     } else {
                         &mut self.adjacent
                     };
-                    *channel.words.entry(pair).or_default() |= bit;
+                    channel.add(pair, bit, slot - slot % WORD_BITS);
                 }),
             );
         }
@@ -123,14 +173,14 @@ impl BigramBuilder {
         self.skip_one.flush(first_slot);
     }
 
-    pub(super) fn finish(mut self, count: u32, backend: Backend) -> BigramIndex {
+    pub(super) fn finish(mut self, count: u32) -> BigramIndex {
         assert_eq!(self.count, count);
         if !count.is_multiple_of(WORD_BITS) {
             self.flush(count - 1);
         }
         BigramIndex {
-            adjacent: self.adjacent.finish(backend),
-            skip_one: self.skip_one.finish(backend),
+            adjacent: self.adjacent.finish(),
+            skip_one: self.skip_one.finish(),
         }
     }
 }

@@ -1,6 +1,6 @@
 //! Logical index instances and their segment dictionaries.
 
-pub(crate) mod bigram;
+mod bigram;
 mod build;
 mod inventory;
 mod lookup;
@@ -8,7 +8,7 @@ mod lookup;
 use bigram::BigramIndex;
 pub(crate) use build::SegmentIndexes;
 
-pub(crate) use lookup::Proof;
+pub(crate) use lookup::{Probe, Proof};
 
 use crate::{Path, PathStep, model::ScalarKey, storage::Store};
 

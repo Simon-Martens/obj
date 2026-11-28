@@ -16,6 +16,12 @@ pub(crate) enum Proof {
     Candidates,
 }
 
+/// Per-term lookup preparation shared across segments and populated on first use.
+#[derive(Default)]
+pub(crate) struct Probe {
+    grams: std::cell::OnceCell<Vec<u64>>,
+}
+
 impl Index {
     pub(crate) fn proof(&self, term: &BoundTerm<'_>) -> Option<Proof> {
         match (&self.info.target, term) {
@@ -28,7 +34,9 @@ impl Index {
                     ..
                 },
             ) if indexed == *path => field_proof(*comparison, key),
-            (IndexTarget::WholeRecord, BoundTerm::Fts(needle)) if !needle.grams().is_empty() => {
+            (IndexTarget::WholeRecord, BoundTerm::Fts(needle))
+                if needle.folded().chars().nth(1).is_some() =>
+            {
                 Some(Proof::Candidates)
             }
             _ => None,
@@ -40,6 +48,7 @@ impl Index {
         &self,
         segment_index: usize,
         term: &BoundTerm<'_>,
+        probe: &Probe,
     ) -> Result<Option<Cow<'_, Slots>>, Error> {
         debug_assert!(self.proof(term).is_some());
         match (&self.data, term) {
@@ -54,9 +63,15 @@ impl Index {
                 };
                 Ok(Some(field_probe(store.as_ref(), *comparison, key)?))
             }
-            (Dictionaries::Text(segments), BoundTerm::Fts(needle)) => Ok(segments
-                .get(segment_index)
-                .map(|index| index.candidates(needle.grams()))),
+            (Dictionaries::Text(segments), BoundTerm::Fts(needle)) => {
+                Ok(segments.get(segment_index).map(|index| {
+                    index.candidates(
+                        probe
+                            .grams
+                            .get_or_init(|| super::bigram::query_keys(needle.folded())),
+                    )
+                }))
+            }
             _ => unreachable!("planning must select a compatible index"),
         }
     }

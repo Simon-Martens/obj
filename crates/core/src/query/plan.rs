@@ -1,7 +1,7 @@
 use crate::{
     Collection, IndexTarget,
     diagnostics::{AccessRoute, ExplainedTerm, Explanation, ScanReason, SortRoute},
-    index::Proof,
+    index::{Probe, Proof},
 };
 
 use super::{Error, Query, sort, term::BoundTerm};
@@ -16,6 +16,7 @@ pub(super) struct Plan<'query> {
 pub(super) struct PlannedTerm<'query> {
     pub(super) predicate: BoundTerm<'query>,
     pub(super) route: AccessRoute,
+    pub(super) probe: Probe,
 }
 
 impl Collection<'_> {
@@ -32,7 +33,11 @@ impl Collection<'_> {
             .map(|term| {
                 let predicate = BoundTerm::bind(term)?;
                 let route = self.choose_access(&predicate);
-                Ok::<_, Error>(PlannedTerm { predicate, route })
+                Ok::<_, Error>(PlannedTerm {
+                    predicate,
+                    route,
+                    probe: Probe::default(),
+                })
             })
             .collect::<Result<Vec<_>, _>>()?;
         sort::validate(query.sort.as_ref())?;

@@ -47,7 +47,7 @@ impl SegmentIndexes {
                 scalar_order: true,
             })
             .collect();
-        let mut text = settings.auto_fts.then(BigramBuilder::default);
+        let mut text = settings.auto_fts.then(|| BigramBuilder::new(backend));
         let (mut field_ns, mut fts_ns) = (0, 0);
         for (slot, record) in records.iter().enumerate() {
             let slot = slot as u32;
@@ -75,7 +75,7 @@ impl SegmentIndexes {
         }
         let count = records.len() as u32;
         let started = measure.then(Instant::now);
-        let text = text.map(|builder| builder.finish(count, backend));
+        let text = text.map(|builder| builder.finish(count));
         let finalization_ns = started.map_or(0, |start| start.elapsed().as_nanos());
         Ok(Self {
             fields,

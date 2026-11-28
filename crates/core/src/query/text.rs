@@ -1,7 +1,7 @@
 use serde_json::Value;
 use unicode_casefold::{Locale, UnicodeCaseFold, Variant};
 
-use crate::{index::bigram, model::tree};
+use crate::model::tree;
 
 use super::{CaseSensitivity, Error};
 
@@ -10,7 +10,6 @@ pub(crate) struct Needle<'query> {
     literal: &'query str,
     folded: String,
     case: CaseSensitivity,
-    grams: Vec<u64>,
 }
 
 impl<'query> Needle<'query> {
@@ -20,17 +19,15 @@ impl<'query> Needle<'query> {
         }
         let mut folded = String::new();
         fold_into(literal, &mut folded);
-        let grams = bigram::query_keys(&folded);
         Ok(Self {
             literal,
             folded,
             case,
-            grams,
         })
     }
 
-    pub(crate) fn grams(&self) -> &[u64] {
-        &self.grams
+    pub(crate) fn folded(&self) -> &str {
+        &self.folded
     }
 
     pub(crate) fn matches(&self, record: &Value, folded: &mut String) -> bool {

@@ -366,3 +366,81 @@ fn out_of_range_resident_number_can_be_compared_to_other_types() {
         )))
     );
 }
+
+#[test]
+fn computed_pages_cross_sort_windows_with_stable_ties_and_missing_keys() {
+    let count = 9301;
+    let records: Vec<_> = (0..count)
+        .map(|i| {
+            if i % 7 == 0 {
+                json!({})
+            } else {
+                json!({"v": (i * 31) % 107})
+            }
+        })
+        .collect();
+    let collection = scan(&records);
+    for direction in [SortDirection::Ascending, SortDirection::Descending] {
+        let mut expected: Vec<u64> = (0..count).collect();
+        expected.sort_by_key(|i| {
+            (
+                i % 7 == 0,
+                if i % 7 == 0 {
+                    0
+                } else if direction == SortDirection::Ascending {
+                    (i * 31) % 107
+                } else {
+                    107 - (i * 31) % 107
+                },
+            )
+        });
+        for (offset, limit) in [
+            (0, None),
+            (4090, Some(17)),
+            (0, Some(2)),
+            (9200, Some(u64::MAX)),
+            (u64::MAX, Some(1)),
+        ] {
+            let query = Query {
+                sort: Some(Sort {
+                    path: path("v"),
+                    direction,
+                }),
+                offset,
+                limit,
+                ..Query::default()
+            };
+            let (summary, hits) = run(&collection, &query);
+            assert_eq!(summary.total, count);
+            assert_eq!(
+                hits,
+                expected[offset.min(count) as usize
+                    ..offset.saturating_add(limit.unwrap_or(u64::MAX)).min(count) as usize]
+            );
+        }
+    }
+}
+
+#[test]
+fn limited_sort_validates_late_keys_before_delivering_any_hit() {
+    let records = [json!({"v": 1}), json!({"v": []})];
+    let collection = scan(&records);
+    for (offset, limit) in [(0, 0), (0, 1), (100, 1)] {
+        let query = Query {
+            offset,
+            limit: Some(limit),
+            sort: Some(Sort {
+                path: path("v"),
+                direction: SortDirection::Ascending,
+            }),
+            ..Query::default()
+        };
+        let error = collection
+            .execute::<()>(&query, |_| panic!("unexpected hit"))
+            .unwrap_err();
+        assert_eq!(
+            error,
+            ExecuteError::Query(Error::ContainerSortKey { ordinal: 1 })
+        );
+    }
+}
