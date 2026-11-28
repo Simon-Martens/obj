@@ -27,16 +27,20 @@ Follow this workflow for repository tasks. Explicit user instructions may author
 - Start a task from `tasks/` only when the user explicitly instructs you to take it up. Authorization may name one task or an explicit set of tasks.
 - Do not select tasks because they appear urgent, unfinished, or next in a directory listing.
 - Never select work from `issues/`. The user may comment on an issue, move it to `tasks/`, and explicitly instruct you to implement it. Moving it alone is not authorization.
-- Assign each task a stable, descriptive identifier, such as `query-cache-invalidation`. Use it consistently in branches, worktree names, notes, issue references, and reports.
-- Each independently assigned task document gets its own integration branch and integration worktree. Supporting attachments referenced by that document belong to the same task.
+- Assign each task a stable, descriptive identifier, such as `query-cache-invalidation`. Use it consistently in notes, issue references, and reports.
+- Associate each task document and its supporting attachments with the integration branch for its implementation. Several task documents can belong to the same implementation.
 - Read the complete assigned specification, relevant repository instructions, and existing task notes before implementation or resumption. On start, copy the task Markdown from `tasks/` to `current/` in the original checkout as described in section 4.
 
 ## 2. Branches, worktrees, and supervision
 
-Every task uses:
+**An `integration/` branch covers one implementation: a feature, bug fix, performance improvement, or refactor.** Reuse that branch for authorized continuation, corrections, repairs, and follow-up work on the same implementation, including work described in a new task document. Create a new integration branch for a distinct implementation.
 
-- Integration branch: `integration/<task-id>`.
-- Integration worktree: `../<repository-name>-integration-<task-id>`.
+Reuse the branch's integration worktree when present. If it has already been removed, recreate the worktree on the existing branch. When continuing an implementation after it was merged, bring its integration branch up to date with the default branch before making new changes.
+
+Use these names for branches and worktrees.
+
+- Integration branch: `integration/<implementation-id>`.
+- Integration worktree: `../<repository-name>-integration-<implementation-id>`.
 - Optional subtask branches: `task/<task-id>/<subtask-id>`.
 - Optional subtask worktrees: `../<repository-name>-task-<task-id>-<subtask-id>`.
 
