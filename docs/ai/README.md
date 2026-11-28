@@ -178,7 +178,7 @@ The supervisor completes the task in this order:
 4. Always stage and commit the completed task document, including its implementation report and any tracked source-path deletion, on the integration branch. This includes previously uncommitted documents. Push immediately.
 5. Confirm the integration branch and all task commits have been pushed.
 6. Remove the completed task's active copy from `current/` after verifying that its relevant findings are preserved in the completion report or issue documents.
-7. Remove completed subordinate worktrees after the checks below. Keep the integration branch and integration worktree.
+7. Remove completed subordinate worktrees after the checks below. Keep the integration worktree while the user's merge decision is pending.
 8. Report the integration branch, worktree, relevant commits, document path, validation results, and unresolved issues to the user.
 
 Do not label a task complete while required decisions, in-scope failures, required validation, or a failed push remain unresolved, or while its completed task document and implementation report have not been committed and pushed to the integration branch.
@@ -199,13 +199,17 @@ Record implementation commit identifiers before the report commit; do not attemp
 
 ### Worktree cleanup
 
-Remove subordinate worktrees only after their work is merged into the integration branch and pushed, and their validation results and important findings are retained.
+**Remove every local task worktree for a branch once its work has been merged into the repository's default branch (`main` or `master`), or the user explicitly confirms the branch will never be merged.** This applies to integration worktrees and any remaining subordinate worktrees. Keep the original repository checkout.
 
-Before removal, verify that each worktree belongs to this task and contains no unmerged work or unpreserved files. Preserve task documents, issue reports, user files, and any other necessary untracked files before removal.
+When a branch's merge status changes or you next work in the repository, check `git worktree list` for eligible task worktrees. Verify the merge against the current default branch. For a squash or rebase merge, verify the merged pull request covered the branch's final work. A closed pull request by itself does not establish permanent rejection.
+
+During integration, remove completed subordinate worktrees once their work has been merged into the integration branch and pushed, and their validation results and important findings are retained.
+
+Before removal, verify the worktree's branch and check for staged, modified, untracked, and ignored files. Preserve any local work and user files that still matter. For a permanently rejected branch, keep the branch ref so its commits remain recoverable.
 
 Use normal Git worktree removal. Do not force removal, run broad cleanup commands, or delete unrelated directories to make cleanup succeed.
 
-Keep the task's integration worktree and branch for the user. Branch deletion, including remote branch deletion, is not required and is not implicitly authorized by worktree cleanup.
+Worktree cleanup leaves local and remote branch refs in place.
 
 If cleanup cannot be completed safely, retain the affected worktree and report its path and reason. Implementation completion and a cleanup exception must be reported separately.
 
