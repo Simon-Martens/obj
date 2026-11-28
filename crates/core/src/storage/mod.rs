@@ -73,7 +73,7 @@ pub(crate) struct Posting<'store, Key: Clone> {
     pub(crate) slots: Cow<'store, Slots>,
 }
 
-pub(crate) trait Store<Key: Clone> {
+pub(crate) trait Store<Key: Clone>: Send {
     fn insert(&mut self, key: Key, slot: u32) -> io::Result<()>;
 
     fn get(&self, key: &Key) -> io::Result<Option<Cow<'_, Slots>>>;
@@ -83,7 +83,7 @@ pub(crate) trait Store<Key: Clone> {
 /// A per-segment ordered dictionary and its compressed postings.
 struct Memory<Key>(BTreeMap<Key, Slots>);
 
-impl<Key: Clone + Ord> Store<Key> for Memory<Key> {
+impl<Key: Clone + Ord + Send> Store<Key> for Memory<Key> {
     fn insert(&mut self, key: Key, slot: u32) -> io::Result<()> {
         self.0.entry(key).or_default().insert(slot);
         Ok(())
@@ -104,7 +104,7 @@ impl<Key: Clone + Ord> Store<Key> for Memory<Key> {
 }
 
 /// Point reads and inventory traversal over finalized bigram postings.
-pub(crate) trait GramDictionary {
+pub(crate) trait GramDictionary: Send {
     fn posting(&self, key: u64) -> Option<&Slots>;
     fn visit(&self, emit: &mut dyn FnMut(u64, &Slots));
 }
@@ -142,7 +142,7 @@ impl Backend {
         }
     }
 
-    pub(crate) fn create<Key: Clone + Ord + 'static>(self) -> Box<dyn Store<Key>> {
+    pub(crate) fn create<Key: Clone + Ord + Send + 'static>(self) -> Box<dyn Store<Key>> {
         match self {
             Self::Memory => Box::new(Memory(BTreeMap::new())),
             #[cfg(test)]

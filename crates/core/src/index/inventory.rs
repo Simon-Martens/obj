@@ -14,7 +14,7 @@ impl Index {
         };
         match &self.data {
             Dictionaries::Field(stores) => tally(&mut inventory, stores, field_key_bytes)?,
-            Dictionaries::Text { segments, .. } => {
+            Dictionaries::Text(segments) => {
                 let mut keys = BTreeSet::new();
                 for segment in segments {
                     segment.visit(|key, slots| {

@@ -2,11 +2,15 @@
 
 use crate::{IndexInfo, QuerySummary};
 
-/// Construction time excluding inventory collection. Phases are measured in nanoseconds.
+/// Construction time excludes inventory collection. All durations are in nanoseconds.
+/// `total_ns` measures wall time. Field, FTS and finalization times sum work across
+/// workers and may overlap in wall time.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct BuildDiagnostics {
     pub records: u64,
     pub segments: u32,
+    /// Build workers, including the calling thread. Zero for a build with no index work.
+    pub workers: usize,
     pub total_ns: u128,
     pub field_ns: u128,
     pub fts_ns: u128,

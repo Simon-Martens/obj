@@ -18,7 +18,7 @@ impl GramDictionary for Sorted<u64> {
     }
 }
 
-impl<Key: Clone + Ord> Store<Key> for Sorted<Key> {
+impl<Key: Clone + Ord + Send> Store<Key> for Sorted<Key> {
     fn insert(&mut self, key: Key, slot: u32) -> io::Result<()> {
         let index = match self
             .0

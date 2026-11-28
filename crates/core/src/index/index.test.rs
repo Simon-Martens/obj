@@ -181,3 +181,171 @@ fn a_covered_storage_read_error_is_propagated() {
         )))
     );
 }
+
+#[test]
+fn worker_caps_preserve_exact_dictionaries_and_coverage() {
+    use crate::{BuildOptions, diagnostics::BuildDiagnostics};
+    use std::num::NonZeroUsize;
+
+    let records = (0..131)
+        .map(|i| {
+            let mut value = json!({"rank": i, "bucket": i % 5, "tag": ["Straße", "ABC", "Straße"]});
+            if i == 72 {
+                value["rank"] = json!([]);
+            }
+            value
+        })
+        .collect::<Vec<_>>();
+    let bucket = Path(vec![PathStep::Key("bucket".into())]);
+    let settings = Settings {
+        fields: vec![
+            Path(vec![PathStep::Key("rank".into())]),
+            tags(),
+            bucket.clone(),
+        ],
+        auto_fts: true,
+    };
+    for backend in [Backend::Memory, Backend::Sorted] {
+        let build = |cap| {
+            let mut report = BuildDiagnostics::default();
+            let built = Collection::construct(
+                &records,
+                settings.clone(),
+                64,
+                backend,
+                BuildOptions {
+                    max_workers: NonZeroUsize::new(cap),
+                },
+                Some(&mut report),
+            )
+            .unwrap();
+            (built, report.workers)
+        };
+        let (one, serial_workers) = build(1);
+        let (many, parallel_workers) = build(2);
+        assert_eq!(serial_workers, 1);
+        assert_eq!(
+            parallel_workers,
+            std::thread::available_parallelism()
+                .map_or(1, NonZeroUsize::get)
+                .min(2)
+        );
+        for (serial, parallel) in one.indexes.iter().zip(&many.indexes) {
+            assert_eq!(serial.inventory().unwrap(), parallel.inventory().unwrap());
+            assert_eq!(parallel.info.covered_slots, 131);
+            assert_eq!(parallel.info.covered_segments, 3);
+            assert_eq!(
+                parallel.info.scalar_order,
+                parallel.info.target == crate::IndexTarget::Field(bucket.clone())
+            );
+            assert_same_postings(&serial.data, &parallel.data);
+        }
+        for collection in [&one, &many] {
+            let mut hits = Vec::new();
+            let query = crate::Query {
+                sort: Some(crate::Sort {
+                    path: bucket.clone(),
+                    direction: crate::SortDirection::Ascending,
+                }),
+                offset: 1,
+                limit: Some(3),
+                ..Default::default()
+            };
+            let result = collection
+                .execute(&query, |hit| {
+                    hits.push(hit.ordinal);
+                    Ok::<_, std::convert::Infallible>(())
+                })
+                .unwrap();
+            assert_eq!(result.total, 131);
+            assert_eq!(hits, [5, 10, 15]);
+        }
+    }
+}
+
+fn assert_same_postings(serial: &super::Dictionaries, parallel: &super::Dictionaries) {
+    use super::Dictionaries::{Field, Text};
+    use std::{collections::BTreeMap, ops::Bound::Unbounded};
+    match (serial, parallel) {
+        (Field(a), Field(b)) => {
+            let entries = |store: &dyn crate::storage::Store<ScalarKey>| {
+                store
+                    .range((Unbounded, Unbounded))
+                    .unwrap()
+                    .map(|entry| {
+                        let entry = entry.unwrap();
+                        (
+                            entry.key.into_owned(),
+                            entry.slots.iter().collect::<Vec<_>>(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(a.len(), b.len());
+            for (left, right) in a.iter().zip(b) {
+                assert_eq!(entries(&**left), entries(&**right));
+            }
+        }
+        (Text(a), Text(b)) => {
+            let entries = |index: &super::BigramIndex| {
+                let mut entries = BTreeMap::new();
+                index.visit(|key, slots| {
+                    entries.insert(key, slots.iter().collect::<Vec<_>>());
+                });
+                entries
+            };
+            assert_eq!(a.len(), b.len());
+            for (left, right) in a.iter().zip(b) {
+                assert_eq!(entries(left), entries(right));
+            }
+        }
+        _ => panic!("mismatched index kind"),
+    }
+}
+
+#[test]
+fn parallel_build_reports_the_first_invalid_input_number() {
+    let too_large = "1e9223372036854775808".parse::<Number>().unwrap();
+    let too_long = "9".repeat(4097).parse::<Number>().unwrap();
+    let records = [json!(0), json!(too_large), json!(too_long), json!(0)];
+    let settings = Settings {
+        fields: vec![Path::default()],
+        auto_fts: true,
+    };
+    for backend in [Backend::Memory, Backend::Sorted] {
+        let result = Collection::build_segmented(&records, settings.clone(), 2, backend);
+        assert!(matches!(
+            result,
+            Err(Error::Number(NumberError::ExponentOutOfRange))
+        ));
+    }
+}
+
+#[test]
+fn diagnostics_count_workers_only_for_indexed_segments() {
+    use crate::BuildOptions;
+    let rows = vec![json!("abc"); 4100];
+    let build = |rows: &[serde_json::Value], auto_fts, max_workers| {
+        Collection::build_with_diagnostics_and_options(
+            rows,
+            Settings {
+                fields: vec![],
+                auto_fts,
+            },
+            BuildOptions { max_workers },
+        )
+        .unwrap()
+        .1
+        .workers
+    };
+    assert_eq!(build(&[], true, None), 0);
+    assert_eq!(build(&rows, false, None), 0);
+    assert_eq!(build(&rows[..1], true, None), 1);
+    assert_eq!(build(&rows, true, Some(std::num::NonZeroUsize::MIN)), 1);
+    assert_eq!(
+        build(&rows, true, None),
+        std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .min(2)
+    );
+}

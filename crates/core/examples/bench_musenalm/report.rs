@@ -85,6 +85,7 @@ pub(crate) fn build(name: &str, diagnostics: BuildDiagnostics) -> Value {
         "collection": name,
         "records": diagnostics.records,
         "segments": diagnostics.segments,
+        "workers": diagnostics.workers,
         "total_ms": milliseconds(diagnostics.total_ns),
         "field_ms": milliseconds(diagnostics.field_ns),
         "fts_ms": milliseconds(diagnostics.fts_ns),

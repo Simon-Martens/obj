@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use obj_core::{Collection, Settings};
+use obj_core::{BuildOptions, Collection, Settings};
 use serde_json::{Value, json};
 
 const NAMES: [&str; 7] = [
@@ -58,12 +58,15 @@ impl Fixture {
     pub(crate) fn build(
         &self,
         settings: Vec<Settings>,
+        options: BuildOptions,
     ) -> Result<Vec<Collection<'_>>, obj_core::Error> {
         assert_eq!(self.collections.len(), settings.len());
         self.collections
             .iter()
             .zip(settings)
-            .map(|(input, settings)| Collection::build(&input.records, settings))
+            .map(|(input, settings)| {
+                Collection::build_with_options(&input.records, settings, options)
+            })
             .collect()
     }
 

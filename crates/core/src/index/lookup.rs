@@ -54,7 +54,7 @@ impl Index {
                 };
                 Ok(Some(field_probe(store.as_ref(), *comparison, key)?))
             }
-            (Dictionaries::Text { segments, .. }, BoundTerm::Fts(needle)) => Ok(segments
+            (Dictionaries::Text(segments), BoundTerm::Fts(needle)) => Ok(segments
                 .get(segment_index)
                 .map(|index| index.candidates(needle.grams()))),
             _ => unreachable!("planning must select a compatible index"),

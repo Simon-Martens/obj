@@ -9,7 +9,7 @@ mod workload;
 
 use std::{env, error::Error, io, path::Path, time::Instant};
 
-use obj_core::{Collection, Settings};
+use obj_core::{BuildOptions, Collection, Settings};
 use serde_json::{Value, json};
 
 use fixture::Fixture;
@@ -37,7 +37,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         Profile::Full => workload::cases(),
     };
     if profile == Profile::JqSmoke {
-        let indexed = fixture.build(settings)?;
+        let indexed = fixture.build(settings, BuildOptions::default())?;
         return smoke::run(&root, &fixture, &indexed, &cases);
     }
     benchmark(&fixture, &settings, &cases, profile, load_ns)
@@ -50,15 +50,22 @@ fn benchmark(
     profile: Profile,
     load_ns: u128,
 ) -> Result<(), Box<dyn Error>> {
-    let scans = fixture.build(vec![
-        Settings {
-            auto_fts: false,
-            fields: vec![]
-        };
-        settings.len()
-    ])?;
+    let scans = fixture.build(
+        vec![
+            Settings {
+                auto_fts: false,
+                fields: vec![]
+            };
+            settings.len()
+        ],
+        BuildOptions::default(),
+    )?;
     let (checked, build_diagnostics) = validate(fixture, settings, &scans, cases, profile)?;
-    let (indexed, build_samples_ns) = measure_builds(fixture, settings)?;
+    let one_worker = BuildOptions {
+        max_workers: Some(std::num::NonZeroUsize::MIN),
+    };
+    let (_, serial_samples_ns) = measure_builds(fixture, settings, one_worker)?;
+    let (indexed, build_samples_ns) = measure_builds(fixture, settings, BuildOptions::default())?;
     let queries = measure::queries(fixture, &indexed, &scans, cases, &checked)?;
 
     let report = json!({
@@ -73,6 +80,8 @@ fn benchmark(
             "workload_cases": cases.len(),
             "full_count_anchors_checked": if profile == Profile::Full { 7 } else { 0 },
         },
+        "one_worker_build_samples_ms": serial_samples_ns.map(report::milliseconds),
+        "one_worker_build_median_ms": report::milliseconds(measure::median(serial_samples_ns)),
         "build_samples_ms": build_samples_ns.map(report::milliseconds),
         "build_median_ms": report::milliseconds(measure::median(build_samples_ns)),
         "build_diagnostics": build_diagnostics,
@@ -111,6 +120,7 @@ fn validate(
 fn measure_builds<'fixture>(
     fixture: &'fixture Fixture,
     settings: &[Settings],
+    options: BuildOptions,
 ) -> Result<(Vec<Collection<'fixture>>, [u128; BUILD_REPETITIONS]), obj_core::Error> {
     let mut samples = [0; BUILD_REPETITIONS];
     let mut built = Vec::new();
@@ -118,7 +128,7 @@ fn measure_builds<'fixture>(
         drop(built);
         let settings = settings.to_vec();
         let started = Instant::now();
-        built = fixture.build(settings)?;
+        built = fixture.build(settings, options)?;
         *elapsed_ns = started.elapsed().as_nanos();
     }
     Ok((built, samples))

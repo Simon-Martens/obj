@@ -1,11 +1,12 @@
-use std::time::Instant;
+use std::{num::NonZeroUsize, thread, time::Instant};
 
 use serde_json::Value;
 
 use crate::{
     Error, Path,
     diagnostics::BuildDiagnostics,
-    index::{Index, IndexInfo},
+    index::{Index, IndexInfo, SegmentIndexes},
+    ingestion,
     segmentation::{self, RECORDS_PER_SEGMENT, Segment},
     storage::Backend,
 };
@@ -26,6 +27,23 @@ impl Default for Settings {
     }
 }
 
+/// Limits parallel construction for a single collection.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct BuildOptions {
+    /// Defaults to available CPUs. One selects inline construction.
+    pub max_workers: Option<NonZeroUsize>,
+}
+
+impl BuildOptions {
+    fn workers(self, segments: usize) -> usize {
+        let limit = segments.min(self.max_workers.map_or(usize::MAX, NonZeroUsize::get));
+        if limit <= 1 {
+            return limit;
+        }
+        limit.min(thread::available_parallelism().map_or(1, NonZeroUsize::get))
+    }
+}
+
 /// An immutable collection borrowing decoded records in input order.
 pub struct Collection<'records> {
     pub(crate) records: &'records [Value],
@@ -36,13 +54,38 @@ pub struct Collection<'records> {
 impl<'records> Collection<'records> {
     /// Build a collection over the caller's decoded JSON values.
     pub fn build(records: &'records [Value], settings: Settings) -> Result<Self, Error> {
-        Self::build_segmented(records, settings, RECORDS_PER_SEGMENT, Backend::Memory)
+        Self::build_with_options(records, settings, BuildOptions::default())
+    }
+
+    /// Build on scoped workers, respecting a per-build worker cap.
+    pub fn build_with_options(
+        records: &'records [Value],
+        settings: Settings,
+        options: BuildOptions,
+    ) -> Result<Self, Error> {
+        Self::construct(
+            records,
+            settings,
+            RECORDS_PER_SEGMENT,
+            Backend::Memory,
+            options,
+            None,
+        )
     }
 
     /// Build with phase timings and a logical payload inventory.
     pub fn build_with_diagnostics(
         records: &'records [Value],
         settings: Settings,
+    ) -> Result<(Self, BuildDiagnostics), Error> {
+        Self::build_with_diagnostics_and_options(records, settings, BuildOptions::default())
+    }
+
+    /// Measure wall time and summed worker phase times for a capped build.
+    pub fn build_with_diagnostics_and_options(
+        records: &'records [Value],
+        settings: Settings,
+        options: BuildOptions,
     ) -> Result<(Self, BuildDiagnostics), Error> {
         let started = Instant::now();
         let mut report = BuildDiagnostics::default();
@@ -51,6 +94,7 @@ impl<'records> Collection<'records> {
             settings,
             RECORDS_PER_SEGMENT,
             Backend::Memory,
+            options,
             Some(&mut report),
         )?;
         report.total_ns = started.elapsed().as_nanos();
@@ -64,24 +108,45 @@ impl<'records> Collection<'records> {
         Ok((collection, report))
     }
 
+    #[cfg(test)]
     pub(crate) fn build_segmented(
         records: &'records [Value],
         settings: Settings,
         segment_size: u32,
         backend: Backend,
     ) -> Result<Self, Error> {
-        Self::construct(records, settings, segment_size, backend, None)
+        Self::construct(
+            records,
+            settings,
+            segment_size,
+            backend,
+            BuildOptions::default(),
+            None,
+        )
     }
 
-    fn construct(
+    pub(crate) fn construct(
         records: &'records [Value],
         settings: Settings,
         segment_size: u32,
         backend: Backend,
+        options: BuildOptions,
         mut report: Option<&mut BuildDiagnostics>,
     ) -> Result<Self, Error> {
         validate_fields(&settings.fields)?;
         let segments = segmentation::layout(records.len(), segment_size)?;
+        let has_indexes = settings.auto_fts || !settings.fields.is_empty();
+        let measure = report.is_some();
+        let (built, workers) = if has_indexes {
+            ingestion::dispatch(&segments, options.workers(segments.len()), |segment| {
+                SegmentIndexes::build(&records[segment.ordinals()], &settings, backend, measure)
+            })?
+        } else {
+            (Vec::new(), 0)
+        };
+        if let Some(report) = report.as_deref_mut() {
+            report.workers = workers;
+        }
         let mut indexes: Vec<_> = settings
             .fields
             .into_iter()
@@ -91,15 +156,8 @@ impl<'records> Collection<'records> {
         if settings.auto_fts {
             indexes.push(Index::text(segments.len()));
         }
-        if !indexes.is_empty() {
-            for segment in &segments {
-                build_segment(
-                    &mut indexes,
-                    &records[segment.ordinals()],
-                    backend,
-                    report.as_deref_mut(),
-                )?;
-            }
+        for segment in built {
+            segment.append_to(&mut indexes, report.as_deref_mut());
         }
         Ok(Self {
             records,
@@ -119,40 +177,6 @@ fn validate_fields(fields: &[Path]) -> Result<(), Error> {
         if fields[..index].contains(path) {
             return Err(Error::DuplicateField(path.clone()));
         }
-    }
-    Ok(())
-}
-
-fn build_segment(
-    indexes: &mut [Index],
-    records: &[Value],
-    backend: Backend,
-    mut report: Option<&mut BuildDiagnostics>,
-) -> Result<(), Error> {
-    for index in &mut *indexes {
-        index.start_segment(backend);
-    }
-    for (slot, record) in records.iter().enumerate() {
-        // A segment count fits u32, so every local slot does too.
-        for index in &mut *indexes {
-            let started = report.is_some().then(Instant::now);
-            index.insert(record, slot as u32)?;
-            if let (Some(started), Some(report)) = (started, report.as_deref_mut()) {
-                let elapsed = started.elapsed().as_nanos();
-                if index.info.literal_text {
-                    report.fts_ns += elapsed;
-                } else {
-                    report.field_ns += elapsed;
-                }
-            }
-        }
-    }
-    let started = report.is_some().then(Instant::now);
-    for index in indexes {
-        index.seal_segment(records.len() as u32, backend);
-    }
-    if let (Some(started), Some(report)) = (started, report) {
-        report.finalization_ns += started.elapsed().as_nanos();
     }
     Ok(())
 }
