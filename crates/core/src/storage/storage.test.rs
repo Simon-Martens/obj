@@ -1,9 +1,22 @@
 use std::{borrow::Cow, io, ops::Bound};
 
-use super::{Backend, Cursor, KeyBounds, Posting, Slots, Store};
+use super::{Backend, Cursor, GramDictionary, KeyBounds, Posting, Slots, Store};
 
 /// A sorted vector backend that returns owned read results.
 pub(super) struct Sorted<Key>(pub(super) Vec<(Key, Slots)>);
+
+impl GramDictionary for Sorted<u64> {
+    fn posting(&self, key: u64) -> Option<&Slots> {
+        let index = self.0.binary_search_by_key(&key, |(key, _)| *key).ok()?;
+        Some(&self.0[index].1)
+    }
+
+    fn visit(&self, emit: &mut dyn FnMut(u64, &Slots)) {
+        for (key, slots) in &self.0 {
+            emit(*key, slots);
+        }
+    }
+}
 
 impl<Key: Clone + Ord> Store<Key> for Sorted<Key> {
     fn insert(&mut self, key: Key, slot: u32) -> io::Result<()> {

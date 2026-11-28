@@ -14,7 +14,17 @@ impl Index {
         };
         match &self.data {
             Dictionaries::Field(stores) => tally(&mut inventory, stores, field_key_bytes)?,
-            Dictionaries::Text(stores) => tally(&mut inventory, stores, |_| 8)?,
+            Dictionaries::Text { segments, .. } => {
+                let mut keys = BTreeSet::new();
+                for segment in segments {
+                    segment.visit(|key, slots| {
+                        keys.insert(key);
+                        inventory.posting_memberships += slots.len();
+                        inventory.payload_bytes += 8 + slots.serialized_bytes();
+                    });
+                }
+                inventory.distinct_keys = keys.len() as u64;
+            }
         }
         Ok(inventory)
     }

@@ -7,7 +7,7 @@ use crate::{
     storage::{Cursor, KeyBounds, Slots, Store},
 };
 
-use super::{Dictionaries, Index, IndexTarget, fts};
+use super::{Dictionaries, Index, IndexTarget};
 
 /// Whether a lookup returns final matches or candidates needing verification.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -54,12 +54,9 @@ impl Index {
                 };
                 Ok(Some(field_probe(store.as_ref(), *comparison, key)?))
             }
-            (Dictionaries::Text(stores), BoundTerm::Fts(needle)) => {
-                let Some(store) = stores.get(segment_index) else {
-                    return Ok(None);
-                };
-                Ok(Some(fts::probe(store.as_ref(), needle)?))
-            }
+            (Dictionaries::Text { segments, .. }, BoundTerm::Fts(needle)) => Ok(segments
+                .get(segment_index)
+                .map(|index| index.candidates(needle.grams()))),
             _ => unreachable!("planning must select a compatible index"),
         }
     }

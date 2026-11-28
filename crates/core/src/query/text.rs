@@ -20,9 +20,7 @@ impl<'query> Needle<'query> {
         }
         let mut folded = String::new();
         fold_into(literal, &mut folded);
-        let mut grams: Vec<_> = bigram::keys(folded.chars()).collect();
-        grams.sort_unstable();
-        grams.dedup();
+        let grams = bigram::query_keys(&folded);
         Ok(Self {
             literal,
             folded,
@@ -61,11 +59,22 @@ fn fold_into(text: &str, output: &mut String) {
         output.push_str(text);
         output.make_ascii_lowercase();
     } else {
-        output.extend(folded_chars(text));
+        for_each_folded(text, |scalar| output.push(scalar));
     }
 }
 
-/// Full non-Turkic Unicode folding shared by construction and verification.
-pub(crate) fn folded_chars(text: &str) -> impl Iterator<Item = char> + '_ {
-    text.case_fold_with(Variant::Full, Locale::NonTurkic)
+/// Fold ASCII bytes directly, even in mixed text. Non-ASCII scalars can expand.
+pub(crate) fn for_each_folded(mut text: &str, mut emit: impl FnMut(char)) {
+    while let Some(&byte) = text.as_bytes().first() {
+        if byte.is_ascii() {
+            emit(char::from(byte.to_ascii_lowercase()));
+            text = &text[1..];
+        } else {
+            let scalar = text.chars().next().expect("nonempty UTF-8 span");
+            scalar
+                .case_fold_with(Variant::Full, Locale::NonTurkic)
+                .for_each(&mut emit);
+            text = &text[scalar.len_utf8()..];
+        }
+    }
 }

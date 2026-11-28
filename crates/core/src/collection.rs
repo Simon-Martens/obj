@@ -149,7 +149,7 @@ fn build_segment(
     }
     let started = report.is_some().then(Instant::now);
     for index in indexes {
-        index.seal_segment(records.len() as u32);
+        index.seal_segment(records.len() as u32, backend);
     }
     if let (Some(started), Some(report)) = (started, report) {
         report.finalization_ns += started.elapsed().as_nanos();

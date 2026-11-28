@@ -1,10 +1,10 @@
 //! Logical index instances and their segment dictionaries.
 
 pub(crate) mod bigram;
-mod fts;
 mod inventory;
 mod lookup;
 
+use bigram::{BigramBuilder, BigramIndex};
 use serde_json::Value;
 
 pub(crate) use lookup::Proof;
@@ -45,7 +45,10 @@ pub(crate) struct Index {
 
 enum Dictionaries {
     Field(Vec<Box<dyn Store<ScalarKey>>>),
-    Text(Vec<Box<dyn Store<u64>>>),
+    Text {
+        segments: Vec<BigramIndex>,
+        builder: Option<Box<BigramBuilder>>,
+    },
 }
 
 impl Index {
@@ -86,7 +89,10 @@ impl Index {
                 covered_segments: 0,
                 covered_slots: 0,
             },
-            data: Dictionaries::Text(Vec::with_capacity(segment_capacity)),
+            data: Dictionaries::Text {
+                segments: Vec::with_capacity(segment_capacity),
+                builder: None,
+            },
         }
     }
 
@@ -94,7 +100,7 @@ impl Index {
         assert_eq!(self.segment_count(), self.info.covered_segments as usize);
         match &mut self.data {
             Dictionaries::Field(stores) => stores.push(backend.create()),
-            Dictionaries::Text(stores) => stores.push(backend.create()),
+            Dictionaries::Text { builder, .. } => *builder = Some(Box::default()),
         }
     }
 
@@ -109,15 +115,25 @@ impl Index {
                     store.insert(ScalarKey::from_value(value)?, slot)?;
                 }
             }
-            (IndexTarget::WholeRecord, Dictionaries::Text(stores)) => {
-                fts::insert(last_store_mut(stores), record, slot)?;
+            (
+                IndexTarget::WholeRecord,
+                Dictionaries::Text {
+                    builder: Some(builder),
+                    ..
+                },
+            ) => {
+                builder.add_record(slot, crate::query::text::spans(record));
             }
             _ => unreachable!("dictionary family must match its descriptor"),
         }
         Ok(())
     }
 
-    pub(crate) fn seal_segment(&mut self, count: u32) {
+    pub(crate) fn seal_segment(&mut self, count: u32, backend: Backend) {
+        if let Dictionaries::Text { segments, builder } = &mut self.data {
+            let builder = builder.take().expect("start a segment before sealing");
+            segments.push(builder.finish(count, backend));
+        }
         assert_eq!(
             self.segment_count(),
             self.info.covered_segments as usize + 1
@@ -129,7 +145,7 @@ impl Index {
     fn segment_count(&self) -> usize {
         match &self.data {
             Dictionaries::Field(stores) => stores.len(),
-            Dictionaries::Text(stores) => stores.len(),
+            Dictionaries::Text { segments, .. } => segments.len(),
         }
     }
 }

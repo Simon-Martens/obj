@@ -1,6 +1,11 @@
 //! Segment dictionary operations. The resident backend stores Roaring postings.
 
-use std::{borrow::Cow, collections::BTreeMap, io, ops::Bound};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, HashMap},
+    io,
+    ops::Bound,
+};
 
 use roaring::RoaringBitmap;
 
@@ -11,6 +16,10 @@ pub(crate) struct Slots(RoaringBitmap);
 pub(crate) type SlotIter = roaring::bitmap::IntoIter;
 
 impl Slots {
+    pub(crate) fn from_sorted(slots: impl Iterator<Item = u32>) -> Self {
+        Self(RoaringBitmap::from_sorted_iter(slots).expect("bigram slots must increase"))
+    }
+
     pub(crate) fn all(count: u32) -> Self {
         let mut slots = RoaringBitmap::new();
         slots.insert_range(0..count);
@@ -94,6 +103,24 @@ impl<Key: Clone + Ord> Store<Key> for Memory<Key> {
     }
 }
 
+/// Point reads and inventory traversal over finalized bigram postings.
+pub(crate) trait GramDictionary {
+    fn posting(&self, key: u64) -> Option<&Slots>;
+    fn visit(&self, emit: &mut dyn FnMut(u64, &Slots));
+}
+
+impl GramDictionary for HashMap<u64, Slots> {
+    fn posting(&self, key: u64) -> Option<&Slots> {
+        self.get(&key)
+    }
+
+    fn visit(&self, emit: &mut dyn FnMut(u64, &Slots)) {
+        for (&key, slots) in self {
+            emit(key, slots);
+        }
+    }
+}
+
 /// Select the physical read and write implementation at construction.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Backend {
@@ -103,6 +130,18 @@ pub(crate) enum Backend {
 }
 
 impl Backend {
+    /// The builder supplies one complete posting per key, in ascending key order.
+    pub(crate) fn gram_dictionary(
+        self,
+        entries: impl Iterator<Item = (u64, Slots)>,
+    ) -> Box<dyn GramDictionary> {
+        match self {
+            Self::Memory => Box::new(entries.collect::<HashMap<_, _>>()),
+            #[cfg(test)]
+            Self::Sorted => Box::new(tests::Sorted(entries.collect())),
+        }
+    }
+
     pub(crate) fn create<Key: Clone + Ord + 'static>(self) -> Box<dyn Store<Key>> {
         match self {
             Self::Memory => Box::new(Memory(BTreeMap::new())),
