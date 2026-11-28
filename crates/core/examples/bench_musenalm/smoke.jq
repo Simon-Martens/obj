@@ -29,12 +29,16 @@ def rows($case_folds):
        folded: [$spans[] | fold($case_folds)]});
 
 def matches($row; $term):
-  if $term | has("fts") then
+  if $term | has("and") then all($term.and[]; matches($row; .))
+  elif $term | has("or") then any($term.or[]; matches($row; .))
+  elif $term | has("not") then matches($row; $term.not) | not
+  elif $term | has("fts") then
     (if $term.case == "insensitive" then $row.folded else $row.spans end) |
     any(.[]; contains($term.fts))
   else
     ($row.record | values_at($term.field)) |
-    any(.[]; compare($term))
+    if $term.quantifier == "all" then length > 0 and all(.[]; compare($term))
+    else any(.[]; compare($term)) end
   end;
 
 def rank($field):

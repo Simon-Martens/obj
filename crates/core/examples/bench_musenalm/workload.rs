@@ -57,50 +57,37 @@ pub(crate) fn quick_cases() -> Vec<Case> {
     cases
 }
 
-fn anchors() -> Vec<Case> {
-    use Comparison::{Eq, Ge, Gt, Lt};
+pub(crate) fn smoke_cases() -> Vec<Case> {
+    let mut cases = quick_cases();
+    cases.extend([
+        parsed("quoted_union", "entries", r#""Goethe" || "Almanach""#),
+        parsed(
+            "quoted_intersection",
+            "entries",
+            r#""Goethe" && "Almanach""#,
+        ),
+        parsed("quoted_negation", "entries", r#"!("Goethe" || "Almanach")"#),
+        parsed(
+            "mixed_precedence",
+            "entries",
+            r#"year = 1808 || "Almanach" && !("Goethe")"#,
+        ),
+    ]);
+    cases
+}
 
+fn anchors() -> Vec<Case> {
     vec![
-        filter(
-            "fictional_false",
-            "places",
-            vec![compare("fictional", Eq, json!(false))],
-        ),
-        filter(
-            "year_1808",
-            "entries",
-            vec![compare("year", Eq, json!(1808))],
-        ),
-        filter(
-            "year_range",
-            "entries",
-            vec![
-                compare("year", Ge, json!(1800)),
-                compare("year", Lt, json!(1850)),
-            ],
-        ),
-        filter(
-            "german_entries",
-            "entries",
-            vec![Term::Compare {
-                path: Path(vec![PathStep::Key("language".into()), PathStep::Each]),
-                comparison: Eq,
-                literal: "ger".into(),
-            }],
-        ),
-        filter(
+        parsed("fictional_false", "places", "fictional = false"),
+        parsed("year_1808", "entries", "year = 1808"),
+        parsed("year_range", "entries", "year >= 1800 && year < 1850"),
+        parsed("german_entries", "entries", r#"language[*] ?= "ger""#),
+        parsed(
             "numbering_fraction",
             "contents",
-            vec![
-                compare("numbering", Gt, json!(1)),
-                compare("numbering", Lt, json!(2)),
-            ],
+            "numbering > 1 && numbering < 2",
         ),
-        filter(
-            "public_items",
-            "items",
-            vec![compare("public", Eq, json!(true))],
-        ),
+        parsed("public_items", "items", "public = true"),
         Case {
             name: "goethe_all",
             collection: None,
@@ -113,7 +100,7 @@ fn anchors() -> Vec<Case> {
 }
 
 fn route_cases() -> Vec<Case> {
-    use CaseSensitivity::{Insensitive, Sensitive};
+    use CaseSensitivity::Insensitive;
     use Comparison::Eq;
 
     let year = compare("year", Eq, json!(1808));
@@ -131,7 +118,7 @@ fn route_cases() -> Vec<Case> {
         ),
         filter("fts_then_year", "entries", vec![goethe, year]),
         filter("unicode_short", "agents", vec![fts("ü", Insensitive)]),
-        filter("numeric_text", "contents", vec![fts("1808", Sensitive)]),
+        parsed("numeric_text", "contents", r#""1808""#),
         ordered(
             "numbering_page",
             "contents",
@@ -149,6 +136,14 @@ fn route_cases() -> Vec<Case> {
         },
         filter("input_all", "contents", vec![]),
     ]
+}
+
+fn parsed(name: &'static str, collection: &'static str, input: &str) -> Case {
+    Case {
+        name,
+        collection: Some(collection),
+        query: Query::parse(input).expect("valid benchmark filter"),
+    }
 }
 
 fn filter(name: &'static str, collection: &'static str, terms: Vec<Term<'static>>) -> Case {

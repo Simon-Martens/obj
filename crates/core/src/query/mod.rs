@@ -3,10 +3,16 @@
 mod error;
 mod execute;
 mod merge;
+mod parser;
 mod plan;
+mod predicate;
+mod size_literal;
+pub use parser::{parse_filter, parse_filter_with};
 mod sort;
 pub(crate) mod term;
 pub(crate) mod text;
+
+pub(super) const FILTER_DEPTH_MAX: usize = 64;
 
 use crate::Literal;
 
@@ -15,7 +21,7 @@ use crate::Path;
 pub use error::{Error, ExecuteError};
 
 /// A comparison applied to the values selected by a path.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Comparison {
     Eq,
     Ne,
@@ -23,19 +29,46 @@ pub enum Comparison {
     Le,
     Gt,
     Ge,
+    Contains,
+    NotContains,
 }
 
 /// Case handling for whole-record literal text search.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(serde::Deserialize, Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum CaseSensitivity {
     #[default]
     Sensitive,
     Insensitive,
 }
 
-/// One predicate in a conjunction. A comparison matches any selected occurrence.
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// How an operator combines the values selected from an array.
+#[derive(serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Quantifier {
+    All,
+    Any,
+}
+
+/// Right-hand side of a filter comparison.
+#[derive(serde::Deserialize, Clone, Debug, Eq, PartialEq)]
+pub enum Operand<'a> {
+    Literal(Literal<'a>),
+    Field(Path),
+}
+
+/// Public syntax tree. Compare retains the original explicit-path, any-occurrence
+/// semantics. Predicate implements the prototype's quantified filter operators.
+#[derive(serde::Deserialize, Clone, Debug, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub enum Term<'a> {
+    And(Vec<Self>),
+    Or(Vec<Self>),
+    Not(Box<Self>),
+    Predicate {
+        path: Path,
+        comparison: Comparison,
+        quantifier: Quantifier,
+        operand: Operand<'a>,
+    },
     Compare {
         path: Path,
         comparison: Comparison,
@@ -48,7 +81,7 @@ pub enum Term<'a> {
 }
 
 /// Direction of present values. Missing values follow all present values.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(serde::Deserialize, Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SortDirection {
     #[default]
     Ascending,
@@ -56,7 +89,8 @@ pub enum SortDirection {
 }
 
 /// Ordering by a single scalar path. Input ordinal breaks ties.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(serde::Deserialize, Clone, Debug, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Sort {
     pub path: Path,
     pub direction: SortDirection,
@@ -65,12 +99,23 @@ pub struct Sort {
 /// A conjunction evaluated in caller order, with optional ordering and a page.
 ///
 /// An empty conjunction matches every record. A zero limit still counts all matches.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(serde::Deserialize, Clone, Debug, Default, Eq, PartialEq)]
+#[serde(default, deny_unknown_fields)]
 pub struct Query<'a> {
     pub terms: Vec<Term<'a>>,
     pub sort: Option<Sort>,
     pub offset: u64,
     pub limit: Option<u64>,
+}
+
+impl Query<'static> {
+    /// Parse the membership filter. Sort, offset and limit can be set separately.
+    pub fn parse(input: &str) -> Result<Self, Error> {
+        Ok(Self {
+            terms: vec![parse_filter(input)?],
+            ..Self::default()
+        })
+    }
 }
 
 /// A result borrowing the original record for its input lifetime.
@@ -102,3 +147,7 @@ mod fts_tests;
 #[cfg(test)]
 #[path = "diagnostics.test.rs"]
 mod diagnostics_tests;
+
+#[cfg(test)]
+#[path = "filter.test.rs"]
+mod filter_tests;

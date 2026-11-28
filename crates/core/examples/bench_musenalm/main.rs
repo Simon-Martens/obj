@@ -33,7 +33,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         })
         .collect();
     let cases = match profile {
-        Profile::Quick | Profile::JqSmoke => workload::quick_cases(),
+        Profile::Quick => workload::quick_cases(),
+        Profile::JqSmoke => workload::smoke_cases(),
         Profile::Full => workload::cases(),
     };
     if profile == Profile::JqSmoke {

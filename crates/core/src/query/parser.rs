@@ -1,0 +1,319 @@
+//! Filter membership grammar. Parsing owns query constants, never record data.
+use crate::{CaseSensitivity, Error, Literal, Path, PathStep, Term, model::NumberKey};
+
+use super::{Comparison, Operand, Quantifier, size_literal::parse_size_literal};
+
+/// Parse a filter into the same tree accepted by Query. A quoted leaf searches
+/// all text and numeric spans, with case sensitivity. Precedence is !(), &&, ||.
+pub fn parse_filter(input: &str) -> Result<Term<'static>, Error> {
+    parse_filter_with(input, |_| None)
+}
+
+/// Resolve $name operands to values without interpolating them into filter text.
+pub fn parse_filter_with<'a>(
+    input: &str,
+    parameter: impl Fn(&str) -> Option<Literal<'a>>,
+) -> Result<Term<'a>, Error> {
+    let mut parser = Parser {
+        input,
+        pos: 0,
+        parameter: &parameter,
+    };
+    let tree = parser.or(0)?;
+    parser.space();
+    if !parser.rest().is_empty() {
+        return Err(parser.error("unexpected text after filter"));
+    }
+    Ok(tree)
+}
+
+/// Byte cursor at a UTF-8 boundary. Nesting is bounded for parsed and typed requests.
+struct Parser<'s, 'a> {
+    input: &'s str,
+    pos: usize,
+    parameter: &'s dyn Fn(&str) -> Option<Literal<'a>>,
+}
+impl<'a> Parser<'_, 'a> {
+    fn rest(&self) -> &str {
+        &self.input[self.pos..]
+    }
+    fn error(&self, message: impl Into<String>) -> Error {
+        Error::FilterSyntax {
+            offset: self.pos,
+            message: message.into(),
+        }
+    }
+    fn space(&mut self) {
+        loop {
+            self.pos += self.rest().len() - self.rest().trim_start().len();
+            if !self.rest().starts_with("//") {
+                break;
+            }
+            self.pos += self.rest().find('\n').unwrap_or(self.rest().len());
+        }
+    }
+    fn eat(&mut self, token: &str) -> bool {
+        if self.rest().starts_with(token) {
+            self.pos += token.len();
+            true
+        } else {
+            false
+        }
+    }
+    fn require(&mut self, token: &str) -> Result<(), Error> {
+        self.eat(token)
+            .then_some(())
+            .ok_or_else(|| self.error(format!("expected {token}")))
+    }
+    fn or(&mut self, depth: usize) -> Result<Term<'a>, Error> {
+        let first = self.and(depth)?;
+        if !self.eat("||") {
+            return Ok(first);
+        }
+        let mut terms = vec![first];
+        loop {
+            terms.push(self.and(depth)?);
+            if !self.eat("||") {
+                return Ok(Term::Or(terms));
+            }
+        }
+    }
+    fn and(&mut self, depth: usize) -> Result<Term<'a>, Error> {
+        let first = self.atom(depth)?;
+        self.space();
+        if !self.eat("&&") {
+            return Ok(first);
+        }
+        let mut terms = vec![first];
+        loop {
+            terms.push(self.atom(depth)?);
+            self.space();
+            if !self.eat("&&") {
+                return Ok(Term::And(terms));
+            }
+        }
+    }
+    fn atom(&mut self, depth: usize) -> Result<Term<'a>, Error> {
+        if depth >= super::FILTER_DEPTH_MAX {
+            return Err(self.error("filter nested too deeply"));
+        }
+        self.space();
+        let negate = self.eat("!");
+        self.space();
+        if self.eat("(") {
+            let inner = self.or(depth + 1)?;
+            self.require(")")?;
+            return Ok(if negate {
+                Term::Not(Box::new(inner))
+            } else {
+                inner
+            });
+        }
+        if negate {
+            return Err(self.error("expected ( after !"));
+        }
+        if self.rest().starts_with(['"', '\'']) {
+            let needle = self.string()?;
+            if needle.is_empty() {
+                return Err(Error::EmptyNeedle);
+            }
+            return Ok(Term::Fts {
+                needle,
+                case: CaseSensitivity::Sensitive,
+            });
+        }
+        let path = self.path()?;
+        self.space();
+        let quantifier = if self.eat("?") {
+            Quantifier::Any
+        } else {
+            Quantifier::All
+        };
+        use Comparison::*;
+        let comparison = [
+            ("!=", Ne),
+            ("!~", NotContains),
+            ("<=", Le),
+            (">=", Ge),
+            ("=", Eq),
+            ("<", Lt),
+            (">", Gt),
+            ("~", Contains),
+        ]
+        .into_iter()
+        .find_map(|(token, op)| self.eat(token).then_some(op))
+        .ok_or_else(|| self.error("expected comparison operator"))?;
+        self.space();
+        Ok(Term::Predicate {
+            path,
+            comparison,
+            quantifier,
+            operand: self.operand()?,
+        })
+    }
+    fn word(&self) -> &str {
+        let rest = self.rest();
+        let end = rest
+            .find(|c: char| c.is_whitespace() || ":(),!<>=~?&|[]'\"{}".contains(c))
+            .unwrap_or(rest.len());
+        let word = &rest[..end];
+        word.split_once("//").map_or(word, |(prefix, _)| prefix)
+    }
+    fn operand(&mut self) -> Result<Operand<'a>, Error> {
+        if self.rest().starts_with(['"', '\'']) {
+            return Ok(Operand::Literal(self.string()?.into()));
+        }
+        let word = self.word();
+        if self.rest()[word.len()..].starts_with('[') {
+            return self.path().map(Operand::Field);
+        }
+        let literal = match word {
+            "true" => Literal::Bool(true),
+            "false" => Literal::Bool(false),
+            "null" => Literal::Null,
+            _ if word.starts_with('$') => {
+                let name = &word[1..];
+                if !name.starts_with(|c: char| c == '_' || c.is_alphabetic())
+                    || !name.chars().all(|c| c == '_' || c.is_alphanumeric())
+                {
+                    return Err(self.error("invalid parameter name"));
+                }
+                (self.parameter)(name)
+                    .ok_or_else(|| self.error(format!("unbound parameter ${name}")))?
+            }
+            _ if word.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '-' | '+')) => {
+                if let Some(bytes) = parse_size_literal(word).map_err(|e| self.error(e))? {
+                    bytes.into()
+                } else {
+                    NumberKey::parse(word).map_err(|e| self.error(e.to_string()))?;
+                    Literal::Number(word.to_owned().into())
+                }
+            }
+            _ => return self.path().map(Operand::Field),
+        };
+        self.pos += word.len();
+        Ok(Operand::Literal(literal))
+    }
+    fn string(&mut self) -> Result<String, Error> {
+        let quote = self.rest().as_bytes()[0] as char;
+        self.pos += 1;
+        let mut text = String::new();
+        while let Some(ch) = self.rest().chars().next() {
+            self.pos += ch.len_utf8();
+            if ch == quote {
+                return Ok(text);
+            }
+            if ch != '\\' {
+                text.push(ch);
+                continue;
+            }
+            let escaped = self
+                .rest()
+                .chars()
+                .next()
+                .ok_or_else(|| self.error("unfinished escape"))?;
+            self.pos += escaped.len_utf8();
+            let decoded = match escaped {
+                '\\' | '"' | '\'' => escaped,
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                '%' => {
+                    text.push('\\');
+                    '%'
+                }
+                _ => return Err(self.error("unknown string escape")),
+            };
+            text.push(decoded);
+        }
+        Err(self.error("unterminated string"))
+    }
+    // Double-quoted bracket keys use the JSON string grammar, including surrogate
+    // pairs. Single-quoted bracket keys only escape a quote or a backslash.
+    fn quoted_key(&mut self) -> Result<String, Error> {
+        let start = self.pos;
+        let quote = self.rest().as_bytes()[0] as char;
+        self.pos += 1;
+        let mut escaped = false;
+        for ch in self.input[self.pos..].chars() {
+            self.pos += ch.len_utf8();
+            if escaped {
+                if quote == '\'' && !matches!(ch, '\'' | '\\') {
+                    return Err(self.error("invalid quoted key escape"));
+                }
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == quote {
+                let token = &self.input[start..self.pos];
+                if quote == '"' {
+                    return crate::helpers::json_string(token.as_bytes())
+                        .map(|v| v.into_owned())
+                        .map_err(|e| self.error(e.to_string()));
+                }
+                let mut chars = token[1..token.len() - 1].chars();
+                let mut key = String::new();
+                while let Some(ch) = chars.next() {
+                    key.push(if ch == '\\' {
+                        chars.next().expect("validated escape")
+                    } else {
+                        ch
+                    });
+                }
+                return Ok(key);
+            }
+        }
+        Err(self.error("unterminated quoted key"))
+    }
+
+    fn path(&mut self) -> Result<Path, Error> {
+        let mut steps = Vec::new();
+        if self.rest().starts_with('@') {
+            if !self.eat("@root") {
+                return Err(self.error("expected JSON record path"));
+            }
+        } else if !self.rest().starts_with('[') {
+            steps.push(self.key()?);
+        } else if !self.rest().starts_with("[\"") && !self.rest().starts_with("['") {
+            return Err(self.error("root array selector requires @root"));
+        }
+        loop {
+            if self.eat(".") && !self.rest().starts_with("[\"") && !self.rest().starts_with("['") {
+                steps.push(self.key()?);
+            } else if self.eat("[") {
+                let step = if self.rest().starts_with(['"', '\'']) {
+                    PathStep::Key(self.quoted_key()?)
+                } else if self.eat("*") {
+                    PathStep::Each
+                } else {
+                    let end = self
+                        .rest()
+                        .find(|c: char| !c.is_ascii_digit())
+                        .unwrap_or(self.rest().len());
+                    let index = self.rest()[..end]
+                        .parse()
+                        .map_err(|_| self.error("invalid array index"))?;
+                    self.pos += end;
+                    PathStep::Index(index)
+                };
+                self.require("]")?;
+                steps.push(step);
+            } else {
+                break;
+            }
+            if steps.len() > crate::model::record::DEPTH_MAX {
+                return Err(Error::DepthLimit);
+            }
+        }
+        Ok(Path(steps))
+    }
+    fn key(&mut self) -> Result<PathStep, Error> {
+        let key = self.word().split('.').next().unwrap_or("");
+        if key.is_empty() || key.starts_with(['$', '@']) {
+            return Err(self.error("expected field name"));
+        }
+        let step = PathStep::Key(key.into());
+        self.pos += key.len();
+        Ok(step)
+    }
+}

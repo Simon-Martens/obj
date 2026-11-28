@@ -39,6 +39,7 @@ pub(crate) const DEPTH_MAX: usize = 128;
 pub(crate) fn select(
     record: &dyn Record,
     path: &[PathStep],
+    implicit_array: &mut bool,
     emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
 ) -> Result<(), Error> {
     if path.len() > DEPTH_MAX {
@@ -47,9 +48,24 @@ pub(crate) fn select(
     let Some((step, rest)) = path.split_first() else {
         return emit(record);
     };
+    let mut position = 0u64;
     record.read(&mut |event| match (step, event) {
-        (PathStep::Key(key), Event::Field(name, child)) if key == name => select(child, rest, emit),
-        (PathStep::Each, Event::Element(child)) => select(child, rest, emit),
+        (PathStep::Key(key), Event::Field(name, child)) if key == name => {
+            select(child, rest, implicit_array, emit)
+        }
+        (PathStep::Key(_), Event::Array) => {
+            *implicit_array = true;
+            Ok(())
+        }
+        (PathStep::Index(index), Event::Element(child)) => {
+            position += 1;
+            if position == u64::from(*index) + 1 {
+                select(child, rest, implicit_array, emit)
+            } else {
+                Ok(())
+            }
+        }
+        (PathStep::Each, Event::Element(child)) => select(child, rest, implicit_array, emit),
         _ => Ok(()),
     })
 }

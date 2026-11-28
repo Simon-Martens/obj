@@ -9,7 +9,7 @@ use crate::{
 
 use super::{
     Error, Hit, Query, QuerySummary, merge,
-    plan::{Plan, PlannedTerm, bind},
+    plan::{Instruction, Plan, PlannedTerm, bind},
     sort,
 };
 
@@ -59,7 +59,7 @@ impl<'a, R> Collection<'a, R> {
         trace: Option<&mut Trace>,
         emit: impl FnMut(Hit<'a, R>) -> Result<(), E>,
     ) -> Result<QuerySummary, ExecuteError<E>> {
-        let matches = self.select(&plan.terms, trace)?;
+        let matches = self.select(plan, trace)?;
         let total: u64 = matches.iter().map(|hits| hits.slots.len()).sum();
         let start = query.offset.min(total);
         let count = query.limit.unwrap_or(total).min(total - start);
@@ -93,17 +93,32 @@ impl<'a, R> Collection<'a, R> {
 
     fn select(
         &self,
-        terms: &[PlannedTerm<'_>],
+        plan: &Plan<'_>,
         mut trace: Option<&mut Trace>,
     ) -> Result<Vec<SegmentHits>, Error> {
         let mut folded = String::new();
         let mut matches = Vec::with_capacity(self.segments.len());
+        let mut saved = Vec::new();
         for &segment in &self.segments {
             let mut hits = SegmentHits {
                 segment,
                 slots: Slots::all(segment.count()),
             };
-            for (term_index, plan) in terms.iter().enumerate() {
+            for instruction in plan.program {
+                let term_index = match *instruction {
+                    Instruction::Save => {
+                        saved.push(hits.slots.clone());
+                        continue;
+                    }
+                    Instruction::Complement => {
+                        let mut input = saved.pop().expect("balanced compiled filter");
+                        input.subtract(&hits.slots);
+                        hits.slots = input;
+                        continue;
+                    }
+                    Instruction::Leaf(i) => i,
+                };
+                let plan = &plan.terms[term_index];
                 let route = self.segment_route(plan.route(), segment.index());
                 let skipped = hits.slots.is_empty();
                 if let Some(trace) = trace.as_deref_mut() {
@@ -122,11 +137,12 @@ impl<'a, R> Collection<'a, R> {
                     });
                 } else {
                     if skipped {
-                        break;
+                        continue;
                     }
                     self.apply(plan, route, &mut hits, &mut folded, None)?;
                 }
             }
+            debug_assert!(saved.is_empty());
             matches.push(hits);
         }
         Ok(matches)

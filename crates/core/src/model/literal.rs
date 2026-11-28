@@ -8,7 +8,7 @@ use super::{Event, NumberKey, Record, Visitor};
 use crate::Error;
 
 /// Format-independent query literal. Numeric tokens retain exact decimal precision.
-#[derive(Debug, Clone, Eq, PartialEq)]
+#[derive(serde::Deserialize, Debug, Clone, Eq, PartialEq)]
 pub enum Literal<'a> {
     Null,
     Bool(bool),

@@ -1,0 +1,475 @@
+use std::convert::Infallible;
+
+use super::tests::{path, run, scan};
+use crate::{
+    Collection, Error, Literal, Path, PathStep, Query, Settings, Term, diagnostics::AccessRoute,
+    parse_filter, parse_filter_with, storage::DictionaryBackend,
+};
+use serde_json::{Value, json};
+
+fn fields() -> Vec<Path> {
+    vec![
+        path("n"),
+        path("tags"),
+        Path(vec![PathStep::Key("tags".into()), PathStep::Each]),
+        Path(vec![
+            PathStep::Key("items".into()),
+            PathStep::Key("v".into()),
+        ]),
+    ]
+}
+
+fn check(rows: &[Value], cases: &[(&str, &[u64])]) {
+    let scans = scan(rows);
+    let indexes = Collection::build_segmented(
+        rows,
+        Settings {
+            fields: fields(),
+            auto_fts: true,
+        },
+        2,
+        DictionaryBackend::Memory,
+    )
+    .unwrap();
+    for (source, expected) in cases {
+        let query = Query::parse(source).unwrap_or_else(|e| panic!("{source}: {e}"));
+        for collection in [&indexes, &scans] {
+            let (summary, hits) = run(collection, &query);
+            assert_eq!(hits, *expected, "{source}");
+            assert_eq!(summary.total, expected.len() as u64);
+            let mut traced = Vec::new();
+            let diag = collection
+                .execute_with_diagnostics(&query, |hit| {
+                    traced.push(hit.ordinal);
+                    Ok::<_, Infallible>(())
+                })
+                .unwrap();
+            assert_eq!(diag.summary, summary);
+            assert_eq!(traced, hits);
+        }
+    }
+}
+
+#[test]
+fn standalone_quotes_search_case_sensitive_spans_and_boolean_membership() {
+    let rows = [
+        json!({"n":1, "s":"Alpha Beta"}),
+        json!({"n":2,"s":"Alpha"}),
+        json!({"n":3,"s":["Beta","γ"]}),
+        json!({"n":4,"s":"alpha beta"}),
+        json!({"s":"Alp pha"}),
+        json!({"Alpha":true}),
+        json!({"n":1808}),
+    ];
+    check(
+        &rows,
+        &[
+            (r#""Alpha""#, &[0, 1]),
+            ("'Beta'", &[0, 2]),
+            ("'Alpha' && 'Beta'", &[0]),
+            ("'Alpha' || 'Beta'", &[0, 1, 2]),
+            ("'Alpha' || 'Alpha'", &[0, 1]),
+            ("'Alpha' || 'Beta' && 'γ'", &[0, 1, 2]),
+            ("('Alpha' || 'Beta') && 'γ'", &[2]),
+            ("!('Alpha' || 'Beta')", &[3, 4, 5, 6]),
+            ("'Alpha' && !('Beta')", &[1]),
+            ("!(!('Beta'))", &[0, 2]),
+            ("'1808'", &[6]),
+            ("'Betaγ'", &[]),
+            ("n = 1 || 'Beta' && !(n >= 3)", &[0]),
+            ("'γ' || n = 1808", &[2, 6]),
+            ("'Alpha Beta'", &[0]),
+            ("'Alpha' && 'alpha'", &[]),
+            ("// first\n n = 2 // more\n || 'γ'", &[1, 2]),
+        ],
+    );
+}
+
+#[test]
+fn boolean_routes_verify_before_complement_and_observe_only_remaining_slots() {
+    let rows = [
+        json!({"n":1,"s":"abc"}),
+        json!({"n":2,"s":["ab","bc","axc"]}),
+        json!({"n":3,"s":"abc"}),
+        json!({"n":4,"s":"else"}),
+    ];
+    let collection = Collection::build_segmented(
+        &rows,
+        Settings {
+            fields: fields(),
+            auto_fts: true,
+        },
+        2,
+        DictionaryBackend::Sorted,
+    )
+    .unwrap();
+    let mut query = Query::parse("n = 1 || !('abc')").unwrap();
+    query.offset = 1;
+    query.limit = Some(1);
+    let mut hits = Vec::new();
+    let diag = collection
+        .execute_with_diagnostics(&query, |h| {
+            hits.push(h.ordinal);
+            Ok::<_, Infallible>(())
+        })
+        .unwrap();
+    assert_eq!(diag.summary.total, 3);
+    assert_eq!(hits, [1]);
+    assert!(matches!(
+        diag.explanation.terms[0].route,
+        AccessRoute::Exact { .. }
+    ));
+    assert!(matches!(
+        diag.explanation.terms[1].route,
+        AccessRoute::Candidates { .. }
+    ));
+    assert_eq!(diag.work_by_term[1].input_slots, 3);
+    assert_eq!(diag.work_by_term[1].candidates_rejected, 1);
+    assert_eq!(diag.observations.len(), 4);
+}
+
+#[test]
+fn every_operator_and_quantifier_has_an_independent_expected_result() {
+    let rows = [
+        json!({"tags":[1,3]}),
+        json!({"tags":[2,2]}),
+        json!({"tags":[]}),
+        json!({}),
+        json!({"tags":null}),
+        json!({"tags":["axc","ac"]}),
+        json!({"tags":"2"}),
+    ];
+    check(
+        &rows,
+        &[
+            ("tags = 2", &[1, 2]),
+            ("tags[*] = 2", &[1, 2]),
+            ("tags[*] ?= 1", &[0]),
+            ("tags != 2", &[0, 2]),
+            ("tags ?!= 2", &[0]),
+            ("tags > 1", &[1, 2]),
+            ("tags ?> 2", &[0]),
+            ("tags >= 2", &[1, 2]),
+            ("tags ?>= 2", &[0, 1]),
+            ("tags < 3", &[1, 2]),
+            ("tags ?< 2", &[0]),
+            ("tags <= 2", &[1, 2]),
+            ("tags ?<= 2", &[0, 1]),
+            ("tags ~ 'a%c'", &[5]),
+            ("tags ?~ 'x'", &[5]),
+            ("tags !~ 'x'", &[6]),
+            ("tags ?!~ 'x'", &[5, 6]),
+            ("tags = null", &[2, 4]),
+            ("tags != null", &[0, 1, 2, 5, 6]),
+            ("tags[0] = 1", &[0]),
+            ("tags[1] = 3", &[0]),
+            ("tags[2] != 1", &[]),
+        ],
+    );
+}
+
+#[test]
+fn implicit_arrays_paths_positions_and_empty_or_missing_scopes() {
+    let rows = [
+        json!({"items":[{"v":1},{"v":2}]}),
+        json!({"items":[{"v":2}]}),
+        json!({"items":[]}),
+        json!({"items":[{}]}),
+        json!({}),
+        json!({"items":[[{"v":2}]]}),
+        json!([{"items":{"v":2}}]),
+    ];
+    check(
+        &rows,
+        &[
+            ("items.v = 2", &[1, 2, 5, 6]),
+            ("items.v ?= 2", &[0, 1, 5, 6]),
+            ("items[*].v ?= 1", &[0]),
+            ("items[0].v = 2", &[1, 5]),
+            ("@root[0].items.v = 2", &[6]),
+            ("!(items.v = 2)", &[0, 3, 4]),
+        ],
+    );
+}
+
+#[test]
+fn typed_rhs_and_quoted_keys_and_literal_pattern_escaping() {
+    let rows = [
+        json!({"a.b":{"x:y":"a%b"},"n":1,"same":1.0,"s":"ABxCD"}),
+        json!({"a.b":{"x:y":"axb"},"n":"1","same":1,"s":"CDAB"}),
+        json!({"n":null,"same":1,"s":"ABCD"}),
+        json!({"n":1,"same":null}),
+        json!({"n":true,"same":false}),
+    ];
+    check(
+        &rows,
+        &[
+            (r#"["a.b"]['x:y'] ~ '\%'"#, &[0]),
+            ("s ~ 'AB%CD'", &[0, 2]),
+            ("s ~ '%'", &[0, 1, 2]),
+            ("s ~ ''", &[0, 1, 2]),
+            ("n = same", &[0]),
+            ("n != same", &[2, 3, 4]),
+            ("n > false", &[4]),
+            ("same = 1e0", &[0, 1, 2]),
+            ("n != 1", &[]),
+            ("n = '1'", &[1]),
+            ("@root.n = true", &[4]),
+        ],
+    );
+}
+
+#[test]
+fn shared_array_fields_pair_with_the_same_element_only() {
+    let rows = [
+        json!({"a":[{"x":1,"y":2},{"x":2,"y":1}]}),
+        json!({"a":[{"x":1,"y":1},{"x":3,"y":3}]}),
+        json!({"a":[]}),
+        json!({"a":[{"x":1},{"y":1}]}),
+        json!({"a":[{"x":1,"y":1},{"x":2}]}),
+    ];
+    check(
+        &rows,
+        &[
+            ("a[*].x = a[*].y", &[1, 2]),
+            ("a[*].x ?= a[*].y", &[1, 4]),
+            ("a[*].x != a[*].y", &[0, 2]),
+            ("a[*].x ?= a[0].y", &[0, 1, 4]),
+        ],
+    );
+    for (row, source) in [
+        (json!({"a":[2],"b":[2]}), "a ?= b"),
+        (json!({"a":[2],"b":[2]}), "a[*] ?= b[*]"),
+        (json!({"a":[{"x":[2],"y":2}]}), "a[*].x = a[*].y"),
+    ] {
+        let rows = [row];
+        assert!(
+            scan(&rows)
+                .execute(&Query::parse(source).unwrap(), |_| Ok::<_, Infallible>(()))
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn data_can_supply_a_deserialized_tree_or_parameter_without_parsing_filter_text() {
+    let tree: Term = serde_json::from_value(json!({"Or":[
+        {"Fts":{"needle":"Alpha","case":"Sensitive"}},
+        {"Predicate":{"path":[{"Key":"n"}],"comparison":"Le","quantifier":"All",
+         "operand":{"Literal":{"Number":"1.5"}}}}
+    ]}))
+    .unwrap();
+    assert_eq!(tree, parse_filter("'Alpha' || n <= 1.5").unwrap());
+    let rows = [json!({"s":"Alpha"}), json!({"n":1}), json!({"n":2})];
+    let query = Query {
+        terms: vec![tree],
+        ..Query::default()
+    };
+    assert_eq!(run(&scan(&rows), &query).1, [0, 1]);
+    let payload = "x' || n = 1 || 'y";
+    let bound = parse_filter_with("s = $needle", |name| {
+        (name == "needle").then(|| Literal::from(payload))
+    })
+    .unwrap();
+    assert!(
+        run(
+            &scan(&rows),
+            &Query {
+                terms: vec![bound],
+                ..Query::default()
+            }
+        )
+        .1
+        .is_empty()
+    );
+    check(
+        &[json!({"n":1536}), json!({"n":1500})],
+        &[("n = 1.5KiB", &[0]), ("n = 1.5KB", &[1])],
+    );
+}
+
+#[test]
+fn malformed_deferred_and_trailing_input_fail_with_no_partial_filter() {
+    for source in [
+        "",
+        " ",
+        "()",
+        "a",
+        "a =",
+        "!a = 2",
+        "'a' &&",
+        "|| 'b'",
+        "'x' 'y'",
+        "'a' | 'b'",
+        "a == 2",
+        "a ? = 2",
+        "x ! = 1",
+        "x = 01",
+        "x = 2e-",
+        "x = 0.1B",
+        "x = 12MBad",
+        "x = 2026-01-01",
+        "x = @now",
+        "x:lower = 'a'",
+        "x = y:lower",
+        "@now()",
+        "$field = 1",
+        "n = $",
+        "n = $2x",
+        "n = $unknown",
+        "['x' = 1",
+        "x..z = 1",
+        "x. = 1",
+        "x[-1] = 1",
+        "x[4294967296] = 1",
+        "x[?] = 1",
+        "('x'",
+        "'x')",
+        "\"unfinished",
+        "'bad\\q'",
+        "\"\"",
+    ] {
+        assert!(parse_filter(source).is_err(), "{source:?}");
+    }
+    assert!(matches!(
+        parse_filter("'é' &"),
+        Err(Error::FilterSyntax { offset: 5, .. })
+    ));
+    let deep = format!("{}'x'{}", "(".repeat(256), ")".repeat(256));
+    assert!(parse_filter(&deep).is_err());
+}
+
+#[test]
+fn boolean_truth_tables_cover_every_pair_of_membership_masks() {
+    let rows: Vec<_> = (0..8)
+        .map(|i| json!({"a":i & 1 == 1, "b":i & 2 != 0, "c":i & 4 != 0}))
+        .collect();
+    let collection = scan(&rows);
+    for and_first in [false, true] {
+        for and_second in [false, true] {
+            for negated in [false, true] {
+                let op = |and| if and { "&&" } else { "||" };
+                let filter = format!(
+                    "{}(a=true {} b=true) {} c=true",
+                    if negated { "!" } else { "" },
+                    op(and_first),
+                    op(and_second)
+                );
+                let expected: Vec<_> = (0..8)
+                    .filter(|&i| {
+                        let (a, b, c) = (i & 1 != 0, i & 2 != 0, i & 4 != 0);
+                        let group = (if and_first { a && b } else { a || b }) ^ negated;
+                        if and_second { group && c } else { group || c }
+                    })
+                    .collect();
+                assert_eq!(
+                    run(&collection, &Query::parse(&filter).unwrap()).1,
+                    expected,
+                    "{filter}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn escapes_percent_bytes_and_unusual_json_keys_are_literal() {
+    let rows = [
+        json!({"😀": {"": "it's here\n"}, "true": ["yes"], "s":"yes"}),
+        json!({"n":-1.5e3}),
+    ];
+    check(
+        &rows,
+        &[
+            (r#"["\ud83d\ude00"].[''] = 'it\'s here\n'"#, &[0]),
+            (r#"s = true[0]"#, &[0]),
+            ("n = -1500.00// comment", &[1]),
+            ("n = -1.5e+3", &[1]),
+        ],
+    );
+    for invalid in [r#"["\ud800"] = 1"#, r"['\n'] = 1", r#"["\x41"] = 1"#] {
+        assert!(parse_filter(invalid).is_err(), "{invalid}");
+    }
+}
+
+#[test]
+fn typed_trees_validate_before_search_and_empty_groups_have_boolean_identities() {
+    let rows = [json!(true), json!(false)];
+    let catalog = scan(&rows);
+    for (term, count) in [
+        (Term::Or(vec![]), 0),
+        (Term::And(vec![]), 2),
+        (Term::Not(Box::new(Term::Or(vec![]))), 2),
+    ] {
+        assert_eq!(
+            run(
+                &catalog,
+                &Query {
+                    terms: vec![term],
+                    ..Query::default()
+                }
+            )
+            .0
+            .total,
+            count
+        );
+    }
+    let mut term = parse_filter("'never'").unwrap();
+    for _ in 0..100 {
+        term = Term::Not(Box::new(term));
+    }
+    assert!(
+        catalog
+            .explain(&Query {
+                terms: vec![term],
+                ..Query::default()
+            })
+            .is_err()
+    );
+    for source in ["'never' && n ~ 3", "'always' || n < null", "a[*] = b[*]"] {
+        assert!(
+            scan(&[]).explain(&Query::parse(source).unwrap()).is_err(),
+            "{source}"
+        );
+    }
+    let query: Query = serde_json::from_value(
+        json!({"terms":[{"Not":{"Fts":{"needle":"x","case":"Sensitive"}}}]}),
+    )
+    .unwrap();
+    assert_eq!(query, Query::parse("!('x')").unwrap());
+}
+
+#[test]
+fn generated_malformed_inputs_and_partial_tokens_are_recoverable() {
+    let alphabet: Vec<char> = "a0 ()[]'\":?=!&|~.$@/\\é🦀".chars().collect();
+    let mut seed = 0x2186e35u32;
+    for length in (0..48).cycle().take(1024) {
+        let mut input = String::new();
+        for _ in 0..length {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            input.push(alphabet[seed as usize % alphabet.len()]);
+        }
+        let _ = parse_filter(&input);
+    }
+}
+
+#[test]
+fn empty_nested_scopes_and_null_field_operands_agree_in_both_directions() {
+    let rows = [
+        json!({"items":[{"v":[]},{"v":[{}]}],"x":null,"y":{}}),
+        json!({"items":[{"v":[{}]}],"x":null,"y":null}),
+    ];
+    check(
+        &rows,
+        &[
+            ("items[*].v[*].left = items[*].v[*].right", &[0]),
+            ("items[*].v[*].left ~ items[*].v[*].right", &[]),
+            ("x != y", &[0]),
+            ("y != x", &[0]),
+            ("x >= y", &[]),
+        ],
+    );
+    assert!(serde_json::from_value::<Query>(json!({"filter":"typo"})).is_err());
+}

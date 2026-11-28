@@ -6,6 +6,8 @@ use crate::{NumberError, Path};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Error {
     Reader(String),
+    FilterSyntax { offset: usize, message: String },
+    InvalidPredicate(&'static str),
     DepthLimit,
     DuplicateField(Path),
     TooManySegments,
@@ -32,6 +34,10 @@ impl From<io::Error> for Error {
 impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::FilterSyntax { offset, message } => {
+                write!(formatter, "{message} at byte {offset}")
+            }
+            Self::InvalidPredicate(message) => formatter.write_str(message),
             Self::Reader(message) => formatter.write_str(message),
             Self::DepthLimit => formatter.write_str("record nesting exceeds the supported depth"),
             Self::DuplicateField(path) => write!(formatter, "duplicate field path {path:?}"),

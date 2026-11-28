@@ -4,7 +4,7 @@
 //! the input and supplies decoded text. A hit borrows the original record.
 //!
 //! ```
-//! use obj_core::{Collection, Comparison, Path, PathStep, Query, Settings, Term};
+//! use obj_core::{Collection, Path, PathStep, Query, Settings};
 //! use serde::Serialize;
 //!
 //! #[derive(Serialize)]
@@ -13,16 +13,34 @@
 //! let rows = [Entry { title: "Faust", year: 1808 }];
 //! let year = Path(vec![PathStep::Key("year".into())]);
 //! let catalog = Collection::build(&rows, Settings {
-//!     fields: vec![year.clone()], auto_fts: true,
+//!     fields: vec![year], auto_fts: true,
 //! })?;
-//! let query = Query {
-//!     terms: vec![Term::Compare { path: year, comparison: Comparison::Eq, literal: 1808.into() }],
-//!     ..Query::default()
-//! };
+//! let query = Query::parse(r#"year = 1808 && ("Faust" || "Goethe")"#)?;
 //! catalog.execute(&query, |hit| {
 //!     assert!(std::ptr::eq(hit.record, &rows[0]));
 //!     Ok::<_, std::convert::Infallible>(())
 //! })?;
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! [parse_filter] returns a [Term] tree. Callers can also build the tree in Rust
+//! or deserialize it with Serde. All three forms use the same execution path.
+//!
+//! A standalone quoted string is a case-sensitive substring search over each
+//! string or number in the record. A comparison such as `title ~ "Fa%st"`
+//! searches one field. `%` spans any number of characters and `\%` is literal.
+//! `!()` binds before `&&`, which binds before `||`. Paths support dotted keys,
+//! bracket-quoted property names, fixed array indexes, `[*]`, and `@root`.
+//! Ordinary comparisons require all selected elements to match. Prefix the
+//! operator with `?` for any element. Missing paths have no match. An empty
+//! selection satisfies an all-comparison except for substring operators.
+//! Use [parse_filter_with] for value parameters such as `year >= $minimum`.
+//! Supply ordering and pagination through [Query] fields.
+//!
+//! ```
+//! use obj_core::{parse_filter, Term};
+//! let tree: Term = serde_json::from_str(r#"{"Fts":{"needle":"Faust","case":"Sensitive"}}"#)?;
+//! assert_eq!(tree, parse_filter(r#""Faust""#)?);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
@@ -41,6 +59,6 @@ pub use index::{IndexInfo, IndexTarget};
 pub use collection::{BuildOptions, Collection, Settings};
 pub use model::{Event, Literal, NumberError, Path, PathStep, Record, Records, Visitor};
 pub use query::{
-    CaseSensitivity, Comparison, Error, ExecuteError, Hit, Query, QuerySummary, Sort,
-    SortDirection, Term,
+    CaseSensitivity, Comparison, Error, ExecuteError, Hit, Operand, Quantifier, Query,
+    QuerySummary, Sort, SortDirection, Term, parse_filter, parse_filter_with,
 };

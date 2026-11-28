@@ -140,28 +140,7 @@ pub(crate) fn query(name: &str, diagnostics: QueryDiagnostics) -> Value {
 }
 
 pub(crate) fn request(query: &Query) -> Value {
-    let terms: Vec<_> = query
-        .terms
-        .iter()
-        .map(|term| match term {
-            Term::Compare {
-                path: field,
-                comparison,
-                literal,
-            } => json!({
-                "field": path(field),
-                "comparison": comparison_name(*comparison),
-                "literal": literal_json(literal),
-            }),
-            Term::Fts { needle, case } => json!({
-                "fts": needle,
-                "case": match case {
-                    CaseSensitivity::Sensitive => "sensitive",
-                    CaseSensitivity::Insensitive => "insensitive",
-                },
-            }),
-        })
-        .collect();
+    let terms: Vec<_> = query.terms.iter().map(describe_term).collect();
     let sort = query.sort.as_ref().map(|sort| {
         json!({
             "field": path(&sort.path),
@@ -174,12 +153,53 @@ pub(crate) fn request(query: &Query) -> Value {
     json!({"terms": terms, "sort": sort, "offset": query.offset, "limit": query.limit})
 }
 
+fn describe_term(term: &Term) -> Value {
+    match term {
+        Term::And(children) => {
+            json!({"and":children.iter().map(describe_term).collect::<Vec<_>>()})
+        }
+        Term::Or(children) => json!({"or":children.iter().map(describe_term).collect::<Vec<_>>()}),
+        Term::Not(child) => json!({"not":describe_term(child)}),
+        Term::Predicate {
+            path: field,
+            comparison,
+            quantifier,
+            operand,
+        } => {
+            let mut leaf = json!({"field":path(field), "comparison":comparison_name(*comparison),
+                "quantifier":match quantifier { obj_core::Quantifier::All => "all", obj_core::Quantifier::Any => "any" }});
+            match operand {
+                obj_core::Operand::Literal(l) => leaf["literal"] = literal_json(l),
+                obj_core::Operand::Field(p) => leaf["rhs_field"] = path(p).into(),
+            }
+            leaf
+        }
+        Term::Compare {
+            path: field,
+            comparison,
+            literal,
+        } => json!({
+            "field": path(field),
+            "comparison": comparison_name(*comparison),
+            "literal": literal_json(literal),
+        }),
+        Term::Fts { needle, case } => json!({
+            "fts": needle,
+            "case": match case {
+                CaseSensitivity::Sensitive => "sensitive",
+                CaseSensitivity::Insensitive => "insensitive",
+            },
+        }),
+    }
+}
+
 fn path(path: &Path) -> Vec<Value> {
     path.0
         .iter()
         .map(|step| match step {
             PathStep::Key(key) => json!({"key":key}),
             PathStep::Each => json!("each"),
+            PathStep::Index(i) => json!({"index":i}),
         })
         .collect()
 }
@@ -192,6 +212,8 @@ fn comparison_name(comparison: Comparison) -> &'static str {
         Comparison::Le => "le",
         Comparison::Gt => "gt",
         Comparison::Ge => "ge",
+        Comparison::Contains => "contains",
+        Comparison::NotContains => "not_contains",
     }
 }
 

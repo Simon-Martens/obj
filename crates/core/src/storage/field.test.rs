@@ -37,6 +37,7 @@ fn a_covered_storage_read_error_is_propagated() {
     backend.push(super::FieldSegment {
         store: Box::new(ReadFailure),
         scalar_order: true,
+        explicit_values_complete: true,
     });
     collection.indexes[0] = backend.seal(root.clone(), 1);
     let query = Query {

@@ -16,12 +16,15 @@ use std::{
 pub(super) struct FieldSegment {
     pub(super) store: Box<dyn Store<ScalarKey>>,
     pub(super) scalar_order: bool,
+    // True when explicit traversal covers every value the filter walker would expand.
+    explicit_values_complete: bool,
 }
 impl FieldSegment {
     pub(super) fn new(backend: super::DictionaryBackend) -> Self {
         Self {
             store: backend.create(),
             scalar_order: true,
+            explicit_values_complete: true,
         }
     }
     pub(super) fn add(
@@ -30,8 +33,11 @@ impl FieldSegment {
         slot: u32,
         row: &dyn crate::Record,
     ) -> Result<(), Error> {
-        path.visit(row, |value| {
+        let mut implicit_array = false;
+        crate::model::record::select(row, &path.0, &mut implicit_array, &mut |value| {
             let key = ScalarKey::from_value(value)?;
+            self.explicit_values_complete &=
+                !matches!(key, ScalarKey::NonEmptyArray | ScalarKey::EmptyArray);
             if matches!(
                 key,
                 ScalarKey::NonEmptyArray
@@ -43,13 +49,17 @@ impl FieldSegment {
             }
             self.store.insert(key, slot)?;
             Ok(())
-        })
+        })?;
+        self.explicit_values_complete &= !implicit_array;
+        Ok(())
     }
 }
 /// Ordered field postings, one dictionary per covered segment.
 pub(super) struct FieldIndex {
     stores: Vec<Box<dyn Store<ScalarKey>>>,
     scalar_order: bool,
+    // True when explicit traversal covers every value the filter walker would expand.
+    explicit_values_complete: bool,
 }
 
 impl FieldIndex {
@@ -57,11 +67,13 @@ impl FieldIndex {
         Self {
             stores: Vec::with_capacity(segment_count),
             scalar_order: true,
+            explicit_values_complete: true,
         }
     }
     pub(super) fn push(&mut self, segment: FieldSegment) {
         self.stores.push(segment.store);
         self.scalar_order &= segment.scalar_order;
+        self.explicit_values_complete &= segment.explicit_values_complete;
     }
     pub(super) fn seal(self, path: Path, covered_slots: u64) -> Index {
         let info = IndexInfo {
@@ -79,13 +91,24 @@ impl FieldIndex {
 
 impl IndexBackend for FieldIndex {
     fn prepare<'a>(&'a self, term: &'a BoundTerm<'_>) -> Result<Prepared<'a>, ScanReason> {
-        let BoundTerm::Compare {
-            comparison, value, ..
-        } = term
-        else {
-            return Err(ScanReason::UnsupportedComparison);
+        let (comparison, value) = match term {
+            BoundTerm::Compare {
+                comparison, value, ..
+            } => (comparison, value),
+            BoundTerm::Predicate(p) if self.explicit_values_complete => {
+                let value = p.literal().ok_or(ScanReason::UnsupportedComparison)?;
+                // Postings only prove existence. An empty wildcard selection can
+                // satisfy All even when this dictionary has no posting for the row.
+                if (p.quantifier == crate::Quantifier::All && p.path.0.contains(&PathStep::Each))
+                    || (p.comparison.is_range() && matches!(value, BoundValue::Bool(_)))
+                {
+                    return Err(ScanReason::UnsupportedComparison);
+                }
+                (&p.comparison, value)
+            }
+            _ => return Err(ScanReason::UnsupportedComparison),
         };
-        if *comparison == Comparison::Ne {
+        if *comparison != Comparison::Eq && !comparison.is_range() {
             return Err(ScanReason::UnsupportedComparison);
         }
         let verify = match value {
@@ -160,7 +183,9 @@ fn posting_key(value: &BoundValue<'_>) -> ScalarKey {
                 ScalarKey::NonEmptyObject
             }
         }
-        BoundValue::Container(_) => unreachable!("bound container must be an array or object"),
+        BoundValue::Pattern(_) | BoundValue::Container(_) => {
+            unreachable!("bound container must be an array or object")
+        }
     }
 }
 
@@ -197,7 +222,7 @@ fn range_bounds(key: &ScalarKey, comparison: Comparison) -> KeyBounds<'_, Scalar
         Comparison::Le => (first, Included(key)),
         Comparison::Gt => (Excluded(key), last),
         Comparison::Ge => (Included(key), last),
-        Comparison::Eq | Comparison::Ne => unreachable!("range access requires a range comparison"),
+        _ => unreachable!("range access requires a range comparison"),
     }
 }
 fn field_key_bytes(key: &ScalarKey) -> u64 {
