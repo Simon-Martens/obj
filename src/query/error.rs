@@ -1,0 +1,78 @@
+use std::{error, fmt};
+
+use crate::NumberError;
+
+/// A build or query request that cannot be evaluated.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Error {
+    IndexesUnavailable,
+    EmptyNeedle,
+    InvalidRangeLiteral,
+    WildcardSort,
+    ContainerSortKey { ordinal: u64 },
+    Number(NumberError),
+}
+
+impl From<NumberError> for Error {
+    fn from(error: NumberError) -> Self {
+        Self::Number(error)
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::IndexesUnavailable => formatter.write_str("this checkpoint supports scans only"),
+            Self::EmptyNeedle => formatter.write_str("text search requires a nonempty needle"),
+            Self::InvalidRangeLiteral => formatter.write_str("ranges compare numbers or strings"),
+            Self::WildcardSort => formatter.write_str("sort paths require a single selected value"),
+            Self::ContainerSortKey { ordinal } => {
+                write!(
+                    formatter,
+                    "record {ordinal} has a container-valued sort key"
+                )
+            }
+            Self::Number(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl error::Error for Error {
+    fn source(&self) -> Option<&(dyn error::Error + 'static)> {
+        match self {
+            Self::Number(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+/// An execution error from the library or from the hit callback.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ExecuteError<E> {
+    Query(Error),
+    Callback(E),
+}
+
+impl<E> From<Error> for ExecuteError<E> {
+    fn from(error: Error) -> Self {
+        Self::Query(error)
+    }
+}
+
+impl<E: fmt::Display> fmt::Display for ExecuteError<E> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Query(error) => error.fmt(formatter),
+            Self::Callback(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl<E: error::Error + 'static> error::Error for ExecuteError<E> {
+    fn source(&self) -> Option<&(dyn error::Error + 'static)> {
+        match self {
+            Self::Query(error) => Some(error),
+            Self::Callback(error) => Some(error),
+        }
+    }
+}

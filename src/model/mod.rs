@@ -2,6 +2,7 @@
 
 mod number;
 mod path;
+pub(crate) mod tree;
 
 use serde_json::Value;
 

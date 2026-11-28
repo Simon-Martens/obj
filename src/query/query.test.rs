@@ -1,0 +1,345 @@
+use std::convert::Infallible;
+
+use serde_json::{Value, json};
+
+use crate::{Collection, Path, PathStep, Settings};
+
+use super::{
+    CaseSensitivity, Comparison, Error, ExecuteError, Hit, Query, QuerySummary, Sort,
+    SortDirection, Term,
+};
+
+fn scan(records: &[Value]) -> Collection<'_> {
+    Collection::build(
+        records,
+        Settings {
+            fields: vec![],
+            auto_fts: false,
+        },
+    )
+    .unwrap()
+}
+
+fn path(key: &str) -> Path {
+    Path(vec![PathStep::Key(key.into())])
+}
+
+fn compare(path: Path, comparison: Comparison, literal: Value) -> Term {
+    Term::Compare {
+        path,
+        comparison,
+        literal,
+    }
+}
+
+fn fts(needle: &str, case: CaseSensitivity) -> Term {
+    Term::Fts {
+        needle: needle.into(),
+        case,
+    }
+}
+
+fn run(collection: &Collection<'_>, query: &Query) -> (QuerySummary, Vec<u64>) {
+    let mut hits = Vec::new();
+    let summary = collection
+        .execute(query, |hit| {
+            hits.push(hit.ordinal);
+            Ok::<_, Infallible>(())
+        })
+        .unwrap();
+    (summary, hits)
+}
+
+fn matching(collection: &Collection<'_>, terms: Vec<Term>) -> Vec<u64> {
+    run(
+        collection,
+        &Query {
+            terms,
+            ..Query::default()
+        },
+    )
+    .1
+}
+
+fn worked_records() -> [Value; 5] {
+    [
+        json!({"year":1808,"tag":["ger","ger"],"a":"ab","b":"bc"}),
+        json!({"year":1808,"tag":[],"title":"abc"}),
+        json!({"year":1810,"tag":null,"title":"abc"}),
+        json!({"tag":"","title":"else"}),
+        json!({"title":"else"}),
+    ]
+}
+
+#[test]
+fn comparisons_distinguish_missing_empty_and_present_values() {
+    let values = [
+        json!(null),
+        json!(""),
+        json!(" "),
+        json!([]),
+        json!({}),
+        json!([null]),
+        json!({"key": null}),
+        json!(0),
+        json!(false),
+    ];
+    let mut records = vec![json!({})];
+    records.extend(values.iter().map(|value| json!({"a": value})));
+    let collection = scan(&records);
+
+    for (index, value) in values.into_iter().enumerate() {
+        let ordinal = index as u64 + 1;
+        assert_eq!(
+            matching(
+                &collection,
+                vec![compare(path("a"), Comparison::Eq, value.clone())]
+            ),
+            vec![ordinal],
+        );
+        assert_eq!(
+            matching(&collection, vec![compare(path("a"), Comparison::Ne, value)]),
+            (1..records.len() as u64)
+                .filter(|index| *index != ordinal)
+                .collect::<Vec<_>>(),
+        );
+    }
+    let each = Path(vec![PathStep::Key("a".into()), PathStep::Each]);
+    assert_eq!(
+        matching(
+            &collection,
+            vec![compare(each, Comparison::Eq, json!(null))]
+        ),
+        [6]
+    );
+}
+
+#[test]
+fn field_names_and_date_like_values_are_literal() {
+    let records = [
+        json!({"name:lower": "ABC", "a.length": 9, "year:date": "2026-11-28", "a": "9"}),
+        json!({"name:lower": "abc", "a": {"length": 9}, "year:date": "2026-11-29"}),
+    ];
+    let collection = scan(&records);
+    for (key, value, expected) in [
+        ("name:lower", json!("abc"), vec![1]),
+        ("a.length", json!(9), vec![0]),
+        ("year:date", json!("2026-11-28"), vec![0]),
+        ("a", json!(9), vec![]),
+    ] {
+        assert_eq!(
+            matching(&collection, vec![compare(path(key), Comparison::Eq, value)]),
+            expected
+        );
+    }
+    assert_eq!(
+        matching(
+            &collection,
+            vec![compare(
+                path("year:date"),
+                Comparison::Lt,
+                json!("2026-11-29")
+            )]
+        ),
+        [0],
+    );
+}
+
+#[test]
+fn nested_json_equality_uses_exact_numbers_and_preserves_array_order() {
+    let records = [
+        serde_json::from_str(r#"{"n":[1, 2], "a": false}"#).unwrap(),
+        json!({"n": [2, 1], "a": false}),
+        json!({"n": [1, 2], "b": false}),
+        json!({"n": [1, 2]}),
+    ];
+    let literal = serde_json::from_str(r#"{"a":false,"n":[1.00,2e0]}"#).unwrap();
+    let collection = scan(&records);
+    assert_eq!(
+        matching(
+            &collection,
+            vec![compare(Path::default(), Comparison::Eq, literal)]
+        ),
+        [0],
+    );
+}
+
+#[test]
+fn fts_is_literal_and_keeps_string_and_number_spans_separate() {
+    let records = [
+        json!({"a": "ab", "b": "bc", "only_in_key": null}),
+        json!({"text": ["Straße", "abc"]}),
+        json!({"text": ["STRASSE", false, 1808]}),
+        json!("Straße"),
+        json!(1808),
+    ];
+    let collection = scan(&records);
+    for (needle, case, expected) in [
+        ("abc", CaseSensitivity::Sensitive, vec![1]),
+        ("STRASSE", CaseSensitivity::Sensitive, vec![2]),
+        ("STRASSE", CaseSensitivity::Insensitive, vec![1, 2, 3]),
+        ("1808", CaseSensitivity::Sensitive, vec![2, 4]),
+        ("only_in_key", CaseSensitivity::Sensitive, vec![]),
+        ("false", CaseSensitivity::Sensitive, vec![]),
+    ] {
+        assert_eq!(matching(&collection, vec![fts(needle, case)]), expected);
+    }
+}
+
+#[test]
+fn scan_oracle_matches_the_worked_fixture() {
+    let records = worked_records();
+    let collection = scan(&records);
+    for (tag, ordinal) in [(json!([]), 1), (json!(null), 2), (json!(""), 3)] {
+        assert_eq!(
+            matching(&collection, vec![compare(path("tag"), Comparison::Eq, tag)]),
+            [ordinal]
+        );
+    }
+    let each = Path(vec![PathStep::Key("tag".into()), PathStep::Each]);
+    assert_eq!(
+        matching(
+            &collection,
+            vec![compare(each, Comparison::Eq, json!("ger"))]
+        ),
+        [0]
+    );
+
+    let mut terms = vec![
+        compare(path("year"), Comparison::Eq, json!(1808)),
+        fts("abc", CaseSensitivity::Sensitive),
+    ];
+    assert_eq!(matching(&collection, terms.clone()), [1]);
+    terms.reverse();
+    assert_eq!(matching(&collection, terms), [1]);
+
+    let mut query = Query {
+        sort: Some(Sort {
+            path: path("year"),
+            direction: SortDirection::Descending,
+        }),
+        ..Query::default()
+    };
+    assert_eq!(run(&collection, &query).1, [2, 0, 1, 3, 4]);
+    query.offset = 1;
+    query.limit = Some(2);
+    assert_eq!(
+        run(&collection, &query),
+        (
+            QuerySummary {
+                total: 5,
+                emitted: 2
+            },
+            vec![0, 1]
+        )
+    );
+}
+
+#[test]
+fn computed_order_is_total_for_scalars_and_keeps_missing_values_last() {
+    let records = [
+        json!({"a": "9"}),
+        json!({"a": 9}),
+        json!({"a": null}),
+        json!({}),
+        json!({"a": false}),
+        json!({"a": 9}),
+        json!({"a": true}),
+        json!({"a": -4}),
+    ];
+    let collection = scan(&records);
+    for (direction, expected) in [
+        (SortDirection::Ascending, [2, 4, 6, 7, 1, 5, 0, 3]),
+        (SortDirection::Descending, [0, 1, 5, 7, 6, 4, 2, 3]),
+    ] {
+        let query = Query {
+            sort: Some(Sort {
+                path: path("a"),
+                direction,
+            }),
+            ..Query::default()
+        };
+        assert_eq!(run(&collection, &query).1, expected);
+    }
+}
+
+#[test]
+fn validates_every_term_and_sort_before_delivering_a_page() {
+    let records = [json!({"a": 2}), json!({"a": []})];
+    let collection = scan(&records);
+    let mut query = Query {
+        sort: Some(Sort {
+            path: path("a"),
+            direction: SortDirection::Ascending,
+        }),
+        limit: Some(1),
+        ..Query::default()
+    };
+    let reject_emission = |_: Hit<'_>| -> Result<(), Infallible> { panic!("unexpected emission") };
+    assert_eq!(
+        collection.execute(&query, reject_emission),
+        Err(ExecuteError::Query(Error::ContainerSortKey { ordinal: 1 })),
+    );
+    query.terms = vec![compare(path("a"), Comparison::Eq, json!(2))];
+    assert_eq!(run(&collection, &query).1, [0]);
+    query.terms = vec![
+        compare(path("a"), Comparison::Gt, json!(3)),
+        compare(path("a"), Comparison::Ge, json!(true)),
+    ];
+    assert_eq!(
+        collection.execute(&query, reject_emission),
+        Err(ExecuteError::Query(Error::InvalidRangeLiteral)),
+    );
+    query.terms = vec![fts("", CaseSensitivity::Sensitive)];
+    assert_eq!(
+        scan(&[]).execute(&query, reject_emission),
+        Err(ExecuteError::Query(Error::EmptyNeedle)),
+    );
+    query.terms.clear();
+    query.sort.as_mut().unwrap().path.0.push(PathStep::Each);
+    assert_eq!(
+        collection.execute(&query, reject_emission),
+        Err(ExecuteError::Query(Error::WildcardSort)),
+    );
+}
+
+#[test]
+fn pages_keep_exact_totals_and_propagate_callback_failure() {
+    let records = worked_records();
+    let collection = scan(&records);
+    for query in [
+        Query {
+            limit: Some(0),
+            ..Query::default()
+        },
+        Query {
+            offset: u64::MAX,
+            limit: Some(u64::MAX),
+            ..Query::default()
+        },
+    ] {
+        assert_eq!(
+            run(&collection, &query),
+            (
+                QuerySummary {
+                    total: 5,
+                    emitted: 0
+                },
+                vec![]
+            )
+        );
+    }
+
+    let mut delivered = Vec::new();
+    let result = collection.execute(&Query::default(), |hit| {
+        assert!(std::ptr::eq(hit.record, &records[hit.ordinal as usize]));
+        delivered.push(hit.ordinal);
+        if hit.ordinal == 1 {
+            Err("closed")
+        } else {
+            Ok(())
+        }
+    });
+    assert_eq!(result, Err(ExecuteError::Callback("closed")));
+    assert_eq!(delivered, [0, 1]);
+}

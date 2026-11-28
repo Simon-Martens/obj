@@ -6,3 +6,4 @@ license = "Unlicense"
 
 [dependencies]
 serde_json = { version = "=1.0.154", features = ["arbitrary_precision"] }
+unicode-casefold = "=0.2.0"
