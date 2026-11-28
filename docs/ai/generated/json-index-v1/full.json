@@ -2,9 +2,9 @@
   "build_diagnostics": [
     {
       "collection": "agents",
-      "field_ns": 689382,
-      "finalization_ns": 42,
-      "fts_ns": 363035482,
+      "field_ms": 0.689382,
+      "finalization_ms": 4.2e-05,
+      "fts_ms": 363.035482,
       "indexes": [
         {
           "covered_segments": 1,
@@ -40,13 +40,13 @@
       "payload_bytes_definition": "logical key bytes plus portable serialized Roaring bytes",
       "records": 4010,
       "segments": 1,
-      "total_ns": 363879542
+      "total_ms": 363.879542
     },
     {
       "collection": "contents",
-      "field_ns": 66668246,
-      "finalization_ns": 334,
-      "fts_ns": 1708366736,
+      "field_ms": 66.668246,
+      "finalization_ms": 0.000334,
+      "fts_ms": 1708.366736,
       "indexes": [
         {
           "covered_segments": 33,
@@ -100,13 +100,13 @@
       "payload_bytes_definition": "logical key bytes plus portable serialized Roaring bytes",
       "records": 133948,
       "segments": 33,
-      "total_ns": 1782483416
+      "total_ms": 1782.483416
     },
     {
       "collection": "entries",
-      "field_ns": 3145320,
-      "finalization_ns": 0,
-      "fts_ns": 134225357,
+      "field_ms": 3.14532,
+      "finalization_ms": 0.0,
+      "fts_ms": 134.225357,
       "indexes": [
         {
           "covered_segments": 2,
@@ -161,13 +161,13 @@
       "payload_bytes_definition": "logical key bytes plus portable serialized Roaring bytes",
       "records": 4928,
       "segments": 2,
-      "total_ns": 137642167
+      "total_ms": 137.642167
     },
     {
       "collection": "items",
-      "field_ns": 1012421,
-      "finalization_ns": 82,
-      "fts_ns": 23388550,
+      "field_ms": 1.012421,
+      "finalization_ms": 8.2e-05,
+      "fts_ms": 23.38855,
       "indexes": [
         {
           "covered_segments": 2,
@@ -203,13 +203,13 @@
       "payload_bytes_definition": "logical key bytes plus portable serialized Roaring bytes",
       "records": 4180,
       "segments": 2,
-      "total_ns": 24556583
+      "total_ms": 24.556583
     },
     {
       "collection": "pages",
-      "field_ns": 0,
-      "finalization_ns": 0,
-      "fts_ns": 65917,
+      "field_ms": 0.0,
+      "finalization_ms": 0.0,
+      "fts_ms": 0.065917,
       "indexes": [
         {
           "covered_segments": 1,
@@ -227,13 +227,13 @@
       "payload_bytes_definition": "logical key bytes plus portable serialized Roaring bytes",
       "records": 8,
       "segments": 1,
-      "total_ns": 66541
+      "total_ms": 0.066541
     },
     {
       "collection": "places",
-      "field_ns": 8247,
-      "finalization_ns": 42,
-      "fts_ns": 367301,
+      "field_ms": 0.008247,
+      "finalization_ms": 4.2e-05,
+      "fts_ms": 0.367301,
       "indexes": [
         {
           "covered_segments": 1,
@@ -269,13 +269,13 @@
       "payload_bytes_definition": "logical key bytes plus portable serialized Roaring bytes",
       "records": 210,
       "segments": 1,
-      "total_ns": 382792
+      "total_ms": 0.382792
     },
     {
       "collection": "series",
-      "field_ns": 223199,
-      "finalization_ns": 42,
-      "fts_ns": 13388409,
+      "field_ms": 0.223199,
+      "finalization_ms": 4.2e-05,
+      "fts_ms": 13.388409,
       "indexes": [
         {
           "covered_segments": 1,
@@ -311,14 +311,14 @@
       "payload_bytes_definition": "logical key bytes plus portable serialized Roaring bytes",
       "records": 1202,
       "segments": 1,
-      "total_ns": 13655833
+      "total_ms": 13.655833
     }
   ],
-  "build_median_ns": 2304844875,
-  "build_samples_ns": [
-    2309505125,
-    2304844875,
-    2301655500
+  "build_median_ms": 2304.844875,
+  "build_samples_ms": [
+    2309.505125,
+    2304.844875,
+    2301.6555
   ],
   "corpus": {
     "collections": {
@@ -345,7 +345,7 @@
     "revision": "2a184e9ecdb93d1773c5f6885200b66a90f82afb",
     "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)\nbinary: rustc\ncommit-hash: 0ef1bc386059596dada8fb65b50425aab2ea637a\ncommit-date: 2026-11-09\nhost: aarch64-apple-darwin\nrelease: 1.100.0\nLLVM version: 23.1.5"
   },
-  "load_ns": 2911862125,
+  "load_ms": 2911.862125,
   "profile": "full",
   "queries": [
     {
@@ -354,7 +354,7 @@
         {
           "collection": "places",
           "emitted": 203,
-          "first_hit_ns": 708,
+          "first_hit_ms": 0.000708,
           "observations": [
             {
               "route": {
@@ -396,7 +396,7 @@
             }
           ],
           "total": 203,
-          "total_ns": 1875
+          "total_ms": 0.001875
         }
       ],
       "expected_full_count": 203,
@@ -405,49 +405,49 @@
           "mode": "indexed",
           "sink": "search",
           "timings": {
-            "median_ns": 3583,
+            "median_ms": 0.003583,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 3750,
+                "elapsed_ms": 0.00375,
                 "emitted": 203,
-                "first_hit_ns": 375,
+                "first_hit_ms": 0.000375,
                 "ordinal_checksum": "a035478127e313c7",
                 "repetition": 1,
                 "total": 203
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 3625,
+                "elapsed_ms": 0.003625,
                 "emitted": 203,
-                "first_hit_ns": 291,
+                "first_hit_ms": 0.000291,
                 "ordinal_checksum": "a035478127e313c7",
                 "repetition": 2,
                 "total": 203
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 3542,
+                "elapsed_ms": 0.003542,
                 "emitted": 203,
-                "first_hit_ns": 208,
+                "first_hit_ms": 0.000208,
                 "ordinal_checksum": "a035478127e313c7",
                 "repetition": 3,
                 "total": 203
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 3542,
+                "elapsed_ms": 0.003542,
                 "emitted": 203,
-                "first_hit_ns": 209,
+                "first_hit_ms": 0.000209,
                 "ordinal_checksum": "a035478127e313c7",
                 "repetition": 4,
                 "total": 203
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 3583,
+                "elapsed_ms": 0.003583,
                 "emitted": 203,
-                "first_hit_ns": 208,
+                "first_hit_ms": 0.000208,
                 "ordinal_checksum": "a035478127e313c7",
                 "repetition": 5,
                 "total": 203
@@ -455,9 +455,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 9375,
+              "elapsed_ms": 0.009375,
               "emitted": 203,
-              "first_hit_ns": 5834,
+              "first_hit_ms": 0.005834,
               "ordinal_checksum": "a035478127e313c7",
               "repetition": 0,
               "total": 203
@@ -468,49 +468,49 @@
           "mode": "indexed",
           "sink": "delivery",
           "timings": {
-            "median_ns": 31625,
+            "median_ms": 0.031625,
             "samples": [
               {
                 "bytes": 44948,
-                "elapsed_ns": 31750,
+                "elapsed_ms": 0.03175,
                 "emitted": 203,
-                "first_hit_ns": 208,
+                "first_hit_ms": 0.000208,
                 "ordinal_checksum": "a035478127e313c7",
                 "repetition": 1,
                 "total": 203
               },
               {
                 "bytes": 44948,
-                "elapsed_ns": 31750,
+                "elapsed_ms": 0.03175,
                 "emitted": 203,
-                "first_hit_ns": 209,
+                "first_hit_ms": 0.000209,
                 "ordinal_checksum": "a035478127e313c7",
                 "repetition": 2,
                 "total": 203
               },
               {
                 "bytes": 44948,
-                "elapsed_ns": 31417,
+                "elapsed_ms": 0.031417,
                 "emitted": 203,
-                "first_hit_ns": 209,
+                "first_hit_ms": 0.000209,
                 "ordinal_checksum": "a035478127e313c7",
                 "repetition": 3,
                 "total": 203
               },
               {
                 "bytes": 44948,
-                "elapsed_ns": 31625,
+                "elapsed_ms": 0.031625,
                 "emitted": 203,
-                "first_hit_ns": 209,
+                "first_hit_ms": 0.000209,
                 "ordinal_checksum": "a035478127e313c7",
                 "repetition": 4,
                 "total": 203
               },
               {
                 "bytes": 44948,
-                "elapsed_ns": 31500,
+                "elapsed_ms": 0.0315,
                 "emitted": 203,
-                "first_hit_ns": 250,
+                "first_hit_ms": 0.00025,
                 "ordinal_checksum": "a035478127e313c7",
                 "repetition": 5,
                 "total": 203
@@ -518,9 +518,9 @@
             ],
             "warmup": {
               "bytes": 44948,
-              "elapsed_ns": 34000,
+              "elapsed_ms": 0.034,
               "emitted": 203,
-              "first_hit_ns": 209,
+              "first_hit_ms": 0.000209,
               "ordinal_checksum": "a035478127e313c7",
               "repetition": 0,
               "total": 203
@@ -531,49 +531,49 @@
           "mode": "scan",
           "sink": "search",
           "timings": {
-            "median_ns": 7667,
+            "median_ms": 0.007667,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 7750,
+                "elapsed_ms": 0.00775,
                 "emitted": 203,
-                "first_hit_ns": 4417,
+                "first_hit_ms": 0.004417,
                 "ordinal_checksum": "a035478127e313c7",
                 "repetition": 1,
                 "total": 203
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 7750,
+                "elapsed_ms": 0.00775,
                 "emitted": 203,
-                "first_hit_ns": 4458,
+                "first_hit_ms": 0.004458,
                 "ordinal_checksum": "a035478127e313c7",
                 "repetition": 2,
                 "total": 203
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 7542,
+                "elapsed_ms": 0.007542,
                 "emitted": 203,
-                "first_hit_ns": 4250,
+                "first_hit_ms": 0.00425,
                 "ordinal_checksum": "a035478127e313c7",
                 "repetition": 3,
                 "total": 203
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 7542,
+                "elapsed_ms": 0.007542,
                 "emitted": 203,
-                "first_hit_ns": 4209,
+                "first_hit_ms": 0.004209,
                 "ordinal_checksum": "a035478127e313c7",
                 "repetition": 4,
                 "total": 203
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 7667,
+                "elapsed_ms": 0.007667,
                 "emitted": 203,
-                "first_hit_ns": 4334,
+                "first_hit_ms": 0.004334,
                 "ordinal_checksum": "a035478127e313c7",
                 "repetition": 5,
                 "total": 203
@@ -581,9 +581,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 8375,
+              "elapsed_ms": 0.008375,
               "emitted": 203,
-              "first_hit_ns": 5042,
+              "first_hit_ms": 0.005042,
               "ordinal_checksum": "a035478127e313c7",
               "repetition": 0,
               "total": 203
@@ -594,49 +594,49 @@
           "mode": "scan",
           "sink": "delivery",
           "timings": {
-            "median_ns": 35709,
+            "median_ms": 0.035709,
             "samples": [
               {
                 "bytes": 44948,
-                "elapsed_ns": 35875,
+                "elapsed_ms": 0.035875,
                 "emitted": 203,
-                "first_hit_ns": 4542,
+                "first_hit_ms": 0.004542,
                 "ordinal_checksum": "a035478127e313c7",
                 "repetition": 1,
                 "total": 203
               },
               {
                 "bytes": 44948,
-                "elapsed_ns": 35709,
+                "elapsed_ms": 0.035709,
                 "emitted": 203,
-                "first_hit_ns": 4417,
+                "first_hit_ms": 0.004417,
                 "ordinal_checksum": "a035478127e313c7",
                 "repetition": 2,
                 "total": 203
               },
               {
                 "bytes": 44948,
-                "elapsed_ns": 35792,
+                "elapsed_ms": 0.035792,
                 "emitted": 203,
-                "first_hit_ns": 4500,
+                "first_hit_ms": 0.0045,
                 "ordinal_checksum": "a035478127e313c7",
                 "repetition": 3,
                 "total": 203
               },
               {
                 "bytes": 44948,
-                "elapsed_ns": 35625,
+                "elapsed_ms": 0.035625,
                 "emitted": 203,
-                "first_hit_ns": 4375,
+                "first_hit_ms": 0.004375,
                 "ordinal_checksum": "a035478127e313c7",
                 "repetition": 4,
                 "total": 203
               },
               {
                 "bytes": 44948,
-                "elapsed_ns": 35500,
+                "elapsed_ms": 0.0355,
                 "emitted": 203,
-                "first_hit_ns": 4250,
+                "first_hit_ms": 0.00425,
                 "ordinal_checksum": "a035478127e313c7",
                 "repetition": 5,
                 "total": 203
@@ -644,9 +644,9 @@
             ],
             "warmup": {
               "bytes": 44948,
-              "elapsed_ns": 36125,
+              "elapsed_ms": 0.036125,
               "emitted": 203,
-              "first_hit_ns": 4458,
+              "first_hit_ms": 0.004458,
               "ordinal_checksum": "a035478127e313c7",
               "repetition": 0,
               "total": 203
@@ -677,7 +677,7 @@
         {
           "collection": "entries",
           "emitted": 60,
-          "first_hit_ns": 708,
+          "first_hit_ms": 0.000708,
           "observations": [
             {
               "route": {
@@ -736,7 +736,7 @@
             }
           ],
           "total": 60,
-          "total_ns": 1208
+          "total_ms": 0.001208
         }
       ],
       "expected_full_count": 60,
@@ -745,49 +745,49 @@
           "mode": "indexed",
           "sink": "search",
           "timings": {
-            "median_ns": 1333,
+            "median_ms": 0.001333,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 1500,
+                "elapsed_ms": 0.0015,
                 "emitted": 60,
-                "first_hit_ns": 458,
+                "first_hit_ms": 0.000458,
                 "ordinal_checksum": "ac4eb3d9b60b607d",
                 "repetition": 1,
                 "total": 60
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 1375,
+                "elapsed_ms": 0.001375,
                 "emitted": 60,
-                "first_hit_ns": 375,
+                "first_hit_ms": 0.000375,
                 "ordinal_checksum": "ac4eb3d9b60b607d",
                 "repetition": 2,
                 "total": 60
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 1333,
+                "elapsed_ms": 0.001333,
                 "emitted": 60,
-                "first_hit_ns": 291,
+                "first_hit_ms": 0.000291,
                 "ordinal_checksum": "ac4eb3d9b60b607d",
                 "repetition": 3,
                 "total": 60
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 1292,
+                "elapsed_ms": 0.001292,
                 "emitted": 60,
-                "first_hit_ns": 292,
+                "first_hit_ms": 0.000292,
                 "ordinal_checksum": "ac4eb3d9b60b607d",
                 "repetition": 4,
                 "total": 60
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 1292,
+                "elapsed_ms": 0.001292,
                 "emitted": 60,
-                "first_hit_ns": 292,
+                "first_hit_ms": 0.000292,
                 "ordinal_checksum": "ac4eb3d9b60b607d",
                 "repetition": 5,
                 "total": 60
@@ -795,9 +795,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 5791,
+              "elapsed_ms": 0.005791,
               "emitted": 60,
-              "first_hit_ns": 4666,
+              "first_hit_ms": 0.004666,
               "ordinal_checksum": "ac4eb3d9b60b607d",
               "repetition": 0,
               "total": 60
@@ -808,49 +808,49 @@
           "mode": "indexed",
           "sink": "delivery",
           "timings": {
-            "median_ns": 65292,
+            "median_ms": 0.065292,
             "samples": [
               {
                 "bytes": 111107,
-                "elapsed_ns": 69166,
+                "elapsed_ms": 0.069166,
                 "emitted": 60,
-                "first_hit_ns": 1083,
+                "first_hit_ms": 0.001083,
                 "ordinal_checksum": "ac4eb3d9b60b607d",
                 "repetition": 1,
                 "total": 60
               },
               {
                 "bytes": 111107,
-                "elapsed_ns": 65583,
+                "elapsed_ms": 0.065583,
                 "emitted": 60,
-                "first_hit_ns": 416,
+                "first_hit_ms": 0.000416,
                 "ordinal_checksum": "ac4eb3d9b60b607d",
                 "repetition": 2,
                 "total": 60
               },
               {
                 "bytes": 111107,
-                "elapsed_ns": 65292,
+                "elapsed_ms": 0.065292,
                 "emitted": 60,
-                "first_hit_ns": 375,
+                "first_hit_ms": 0.000375,
                 "ordinal_checksum": "ac4eb3d9b60b607d",
                 "repetition": 3,
                 "total": 60
               },
               {
                 "bytes": 111107,
-                "elapsed_ns": 65167,
+                "elapsed_ms": 0.065167,
                 "emitted": 60,
-                "first_hit_ns": 375,
+                "first_hit_ms": 0.000375,
                 "ordinal_checksum": "ac4eb3d9b60b607d",
                 "repetition": 4,
                 "total": 60
               },
               {
                 "bytes": 111107,
-                "elapsed_ns": 65041,
+                "elapsed_ms": 0.065041,
                 "emitted": 60,
-                "first_hit_ns": 416,
+                "first_hit_ms": 0.000416,
                 "ordinal_checksum": "ac4eb3d9b60b607d",
                 "repetition": 5,
                 "total": 60
@@ -858,9 +858,9 @@
             ],
             "warmup": {
               "bytes": 111107,
-              "elapsed_ns": 153125,
+              "elapsed_ms": 0.153125,
               "emitted": 60,
-              "first_hit_ns": 334,
+              "first_hit_ms": 0.000334,
               "ordinal_checksum": "ac4eb3d9b60b607d",
               "repetition": 0,
               "total": 60
@@ -871,49 +871,49 @@
           "mode": "scan",
           "sink": "search",
           "timings": {
-            "median_ns": 382417,
+            "median_ms": 0.382417,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 483084,
+                "elapsed_ms": 0.483084,
                 "emitted": 60,
-                "first_hit_ns": 482084,
+                "first_hit_ms": 0.482084,
                 "ordinal_checksum": "ac4eb3d9b60b607d",
                 "repetition": 1,
                 "total": 60
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 382417,
+                "elapsed_ms": 0.382417,
                 "emitted": 60,
-                "first_hit_ns": 381458,
+                "first_hit_ms": 0.381458,
                 "ordinal_checksum": "ac4eb3d9b60b607d",
                 "repetition": 2,
                 "total": 60
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 379792,
+                "elapsed_ms": 0.379792,
                 "emitted": 60,
-                "first_hit_ns": 378833,
+                "first_hit_ms": 0.378833,
                 "ordinal_checksum": "ac4eb3d9b60b607d",
                 "repetition": 3,
                 "total": 60
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 391791,
+                "elapsed_ms": 0.391791,
                 "emitted": 60,
-                "first_hit_ns": 390541,
+                "first_hit_ms": 0.390541,
                 "ordinal_checksum": "ac4eb3d9b60b607d",
                 "repetition": 4,
                 "total": 60
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 352292,
+                "elapsed_ms": 0.352292,
                 "emitted": 60,
-                "first_hit_ns": 351292,
+                "first_hit_ms": 0.351292,
                 "ordinal_checksum": "ac4eb3d9b60b607d",
                 "repetition": 5,
                 "total": 60
@@ -921,9 +921,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 1137375,
+              "elapsed_ms": 1.137375,
               "emitted": 60,
-              "first_hit_ns": 1136333,
+              "first_hit_ms": 1.136333,
               "ordinal_checksum": "ac4eb3d9b60b607d",
               "repetition": 0,
               "total": 60
@@ -934,49 +934,49 @@
           "mode": "scan",
           "sink": "delivery",
           "timings": {
-            "median_ns": 421917,
+            "median_ms": 0.421917,
             "samples": [
               {
                 "bytes": 111107,
-                "elapsed_ns": 416292,
+                "elapsed_ms": 0.416292,
                 "emitted": 60,
-                "first_hit_ns": 342584,
+                "first_hit_ms": 0.342584,
                 "ordinal_checksum": "ac4eb3d9b60b607d",
                 "repetition": 1,
                 "total": 60
               },
               {
                 "bytes": 111107,
-                "elapsed_ns": 423459,
+                "elapsed_ms": 0.423459,
                 "emitted": 60,
-                "first_hit_ns": 352917,
+                "first_hit_ms": 0.352917,
                 "ordinal_checksum": "ac4eb3d9b60b607d",
                 "repetition": 2,
                 "total": 60
               },
               {
                 "bytes": 111107,
-                "elapsed_ns": 421917,
+                "elapsed_ms": 0.421917,
                 "emitted": 60,
-                "first_hit_ns": 351833,
+                "first_hit_ms": 0.351833,
                 "ordinal_checksum": "ac4eb3d9b60b607d",
                 "repetition": 3,
                 "total": 60
               },
               {
                 "bytes": 111107,
-                "elapsed_ns": 421833,
+                "elapsed_ms": 0.421833,
                 "emitted": 60,
-                "first_hit_ns": 351750,
+                "first_hit_ms": 0.35175,
                 "ordinal_checksum": "ac4eb3d9b60b607d",
                 "repetition": 4,
                 "total": 60
               },
               {
                 "bytes": 111107,
-                "elapsed_ns": 424041,
+                "elapsed_ms": 0.424041,
                 "emitted": 60,
-                "first_hit_ns": 354333,
+                "first_hit_ms": 0.354333,
                 "ordinal_checksum": "ac4eb3d9b60b607d",
                 "repetition": 5,
                 "total": 60
@@ -984,9 +984,9 @@
             ],
             "warmup": {
               "bytes": 111107,
-              "elapsed_ns": 443000,
+              "elapsed_ms": 0.443,
               "emitted": 60,
-              "first_hit_ns": 351084,
+              "first_hit_ms": 0.351084,
               "ordinal_checksum": "ac4eb3d9b60b607d",
               "repetition": 0,
               "total": 60
@@ -1017,7 +1017,7 @@
         {
           "collection": "entries",
           "emitted": 3308,
-          "first_hit_ns": 337041,
+          "first_hit_ms": 0.337041,
           "observations": [
             {
               "route": {
@@ -1126,7 +1126,7 @@
             }
           ],
           "total": 3308,
-          "total_ns": 349875
+          "total_ms": 0.349875
         }
       ],
       "expected_full_count": 3308,
@@ -1135,49 +1135,49 @@
           "mode": "indexed",
           "sink": "search",
           "timings": {
-            "median_ns": 319292,
+            "median_ms": 0.319292,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 332375,
+                "elapsed_ms": 0.332375,
                 "emitted": 3308,
-                "first_hit_ns": 278708,
+                "first_hit_ms": 0.278708,
                 "ordinal_checksum": "7138bcc882d17d07",
                 "repetition": 1,
                 "total": 3308
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 323042,
+                "elapsed_ms": 0.323042,
                 "emitted": 3308,
-                "first_hit_ns": 269333,
+                "first_hit_ms": 0.269333,
                 "ordinal_checksum": "7138bcc882d17d07",
                 "repetition": 2,
                 "total": 3308
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 315625,
+                "elapsed_ms": 0.315625,
                 "emitted": 3308,
-                "first_hit_ns": 262000,
+                "first_hit_ms": 0.262,
                 "ordinal_checksum": "7138bcc882d17d07",
                 "repetition": 3,
                 "total": 3308
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 317292,
+                "elapsed_ms": 0.317292,
                 "emitted": 3308,
-                "first_hit_ns": 263667,
+                "first_hit_ms": 0.263667,
                 "ordinal_checksum": "7138bcc882d17d07",
                 "repetition": 4,
                 "total": 3308
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 319292,
+                "elapsed_ms": 0.319292,
                 "emitted": 3308,
-                "first_hit_ns": 265625,
+                "first_hit_ms": 0.265625,
                 "ordinal_checksum": "7138bcc882d17d07",
                 "repetition": 5,
                 "total": 3308
@@ -1185,9 +1185,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 377167,
+              "elapsed_ms": 0.377167,
               "emitted": 3308,
-              "first_hit_ns": 323375,
+              "first_hit_ms": 0.323375,
               "ordinal_checksum": "7138bcc882d17d07",
               "repetition": 0,
               "total": 3308
@@ -1198,49 +1198,49 @@
           "mode": "indexed",
           "sink": "delivery",
           "timings": {
-            "median_ns": 4253416,
+            "median_ms": 4.253416,
             "samples": [
               {
                 "bytes": 6080653,
-                "elapsed_ns": 4386292,
+                "elapsed_ms": 4.386292,
                 "emitted": 3308,
-                "first_hit_ns": 271542,
+                "first_hit_ms": 0.271542,
                 "ordinal_checksum": "7138bcc882d17d07",
                 "repetition": 1,
                 "total": 3308
               },
               {
                 "bytes": 6080653,
-                "elapsed_ns": 4253416,
+                "elapsed_ms": 4.253416,
                 "emitted": 3308,
-                "first_hit_ns": 267250,
+                "first_hit_ms": 0.26725,
                 "ordinal_checksum": "7138bcc882d17d07",
                 "repetition": 2,
                 "total": 3308
               },
               {
                 "bytes": 6080653,
-                "elapsed_ns": 4269333,
+                "elapsed_ms": 4.269333,
                 "emitted": 3308,
-                "first_hit_ns": 268916,
+                "first_hit_ms": 0.268916,
                 "ordinal_checksum": "7138bcc882d17d07",
                 "repetition": 3,
                 "total": 3308
               },
               {
                 "bytes": 6080653,
-                "elapsed_ns": 4172208,
+                "elapsed_ms": 4.172208,
                 "emitted": 3308,
-                "first_hit_ns": 286291,
+                "first_hit_ms": 0.286291,
                 "ordinal_checksum": "7138bcc882d17d07",
                 "repetition": 4,
                 "total": 3308
               },
               {
                 "bytes": 6080653,
-                "elapsed_ns": 4160792,
+                "elapsed_ms": 4.160792,
                 "emitted": 3308,
-                "first_hit_ns": 280959,
+                "first_hit_ms": 0.280959,
                 "ordinal_checksum": "7138bcc882d17d07",
                 "repetition": 5,
                 "total": 3308
@@ -1248,9 +1248,9 @@
             ],
             "warmup": {
               "bytes": 6080653,
-              "elapsed_ns": 5515542,
+              "elapsed_ms": 5.515542,
               "emitted": 3308,
-              "first_hit_ns": 267208,
+              "first_hit_ms": 0.267208,
               "ordinal_checksum": "7138bcc882d17d07",
               "repetition": 0,
               "total": 3308
@@ -1261,49 +1261,49 @@
           "mode": "scan",
           "sink": "search",
           "timings": {
-            "median_ns": 734542,
+            "median_ms": 0.734542,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 786000,
+                "elapsed_ms": 0.786,
                 "emitted": 3308,
-                "first_hit_ns": 732292,
+                "first_hit_ms": 0.732292,
                 "ordinal_checksum": "7138bcc882d17d07",
                 "repetition": 1,
                 "total": 3308
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 734542,
+                "elapsed_ms": 0.734542,
                 "emitted": 3308,
-                "first_hit_ns": 680875,
+                "first_hit_ms": 0.680875,
                 "ordinal_checksum": "7138bcc882d17d07",
                 "repetition": 2,
                 "total": 3308
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 743167,
+                "elapsed_ms": 0.743167,
                 "emitted": 3308,
-                "first_hit_ns": 689583,
+                "first_hit_ms": 0.689583,
                 "ordinal_checksum": "7138bcc882d17d07",
                 "repetition": 3,
                 "total": 3308
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 719292,
+                "elapsed_ms": 0.719292,
                 "emitted": 3308,
-                "first_hit_ns": 665667,
+                "first_hit_ms": 0.665667,
                 "ordinal_checksum": "7138bcc882d17d07",
                 "repetition": 4,
                 "total": 3308
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 714375,
+                "elapsed_ms": 0.714375,
                 "emitted": 3308,
-                "first_hit_ns": 660750,
+                "first_hit_ms": 0.66075,
                 "ordinal_checksum": "7138bcc882d17d07",
                 "repetition": 5,
                 "total": 3308
@@ -1311,9 +1311,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 1295875,
+              "elapsed_ms": 1.295875,
               "emitted": 3308,
-              "first_hit_ns": 1242083,
+              "first_hit_ms": 1.242083,
               "ordinal_checksum": "7138bcc882d17d07",
               "repetition": 0,
               "total": 3308
@@ -1324,49 +1324,49 @@
           "mode": "scan",
           "sink": "delivery",
           "timings": {
-            "median_ns": 4760333,
+            "median_ms": 4.760333,
             "samples": [
               {
                 "bytes": 6080653,
-                "elapsed_ns": 5047541,
+                "elapsed_ms": 5.047541,
                 "emitted": 3308,
-                "first_hit_ns": 865500,
+                "first_hit_ms": 0.8655,
                 "ordinal_checksum": "7138bcc882d17d07",
                 "repetition": 1,
                 "total": 3308
               },
               {
                 "bytes": 6080653,
-                "elapsed_ns": 4842000,
+                "elapsed_ms": 4.842,
                 "emitted": 3308,
-                "first_hit_ns": 809250,
+                "first_hit_ms": 0.80925,
                 "ordinal_checksum": "7138bcc882d17d07",
                 "repetition": 2,
                 "total": 3308
               },
               {
                 "bytes": 6080653,
-                "elapsed_ns": 4760333,
+                "elapsed_ms": 4.760333,
                 "emitted": 3308,
-                "first_hit_ns": 769625,
+                "first_hit_ms": 0.769625,
                 "ordinal_checksum": "7138bcc882d17d07",
                 "repetition": 3,
                 "total": 3308
               },
               {
                 "bytes": 6080653,
-                "elapsed_ns": 4750792,
+                "elapsed_ms": 4.750792,
                 "emitted": 3308,
-                "first_hit_ns": 758375,
+                "first_hit_ms": 0.758375,
                 "ordinal_checksum": "7138bcc882d17d07",
                 "repetition": 4,
                 "total": 3308
               },
               {
                 "bytes": 6080653,
-                "elapsed_ns": 4609291,
+                "elapsed_ms": 4.609291,
                 "emitted": 3308,
-                "first_hit_ns": 729708,
+                "first_hit_ms": 0.729708,
                 "ordinal_checksum": "7138bcc882d17d07",
                 "repetition": 5,
                 "total": 3308
@@ -1374,9 +1374,9 @@
             ],
             "warmup": {
               "bytes": 6080653,
-              "elapsed_ns": 5139334,
+              "elapsed_ms": 5.139334,
               "emitted": 3308,
-              "first_hit_ns": 653084,
+              "first_hit_ms": 0.653084,
               "ordinal_checksum": "7138bcc882d17d07",
               "repetition": 0,
               "total": 3308
@@ -1416,7 +1416,7 @@
         {
           "collection": "entries",
           "emitted": 4922,
-          "first_hit_ns": 1916,
+          "first_hit_ms": 0.001916,
           "observations": [
             {
               "route": {
@@ -1475,7 +1475,7 @@
             }
           ],
           "total": 4922,
-          "total_ns": 20375
+          "total_ms": 0.020375
         }
       ],
       "expected_full_count": 4922,
@@ -1484,49 +1484,49 @@
           "mode": "indexed",
           "sink": "search",
           "timings": {
-            "median_ns": 81500,
+            "median_ms": 0.0815,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 81625,
+                "elapsed_ms": 0.081625,
                 "emitted": 4922,
-                "first_hit_ns": 1833,
+                "first_hit_ms": 0.001833,
                 "ordinal_checksum": "8a561a736c9ef9d1",
                 "repetition": 1,
                 "total": 4922
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 81500,
+                "elapsed_ms": 0.0815,
                 "emitted": 4922,
-                "first_hit_ns": 1667,
+                "first_hit_ms": 0.001667,
                 "ordinal_checksum": "8a561a736c9ef9d1",
                 "repetition": 2,
                 "total": 4922
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 84125,
+                "elapsed_ms": 0.084125,
                 "emitted": 4922,
-                "first_hit_ns": 1625,
+                "first_hit_ms": 0.001625,
                 "ordinal_checksum": "8a561a736c9ef9d1",
                 "repetition": 3,
                 "total": 4922
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 81375,
+                "elapsed_ms": 0.081375,
                 "emitted": 4922,
-                "first_hit_ns": 1583,
+                "first_hit_ms": 0.001583,
                 "ordinal_checksum": "8a561a736c9ef9d1",
                 "repetition": 4,
                 "total": 4922
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 81375,
+                "elapsed_ms": 0.081375,
                 "emitted": 4922,
-                "first_hit_ns": 1584,
+                "first_hit_ms": 0.001584,
                 "ordinal_checksum": "8a561a736c9ef9d1",
                 "repetition": 5,
                 "total": 4922
@@ -1534,9 +1534,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 84333,
+              "elapsed_ms": 0.084333,
               "emitted": 4922,
-              "first_hit_ns": 4166,
+              "first_hit_ms": 0.004166,
               "ordinal_checksum": "8a561a736c9ef9d1",
               "repetition": 0,
               "total": 4922
@@ -1547,49 +1547,49 @@
           "mode": "indexed",
           "sink": "delivery",
           "timings": {
-            "median_ns": 5698375,
+            "median_ms": 5.698375,
             "samples": [
               {
                 "bytes": 8956316,
-                "elapsed_ns": 5756708,
+                "elapsed_ms": 5.756708,
                 "emitted": 4922,
-                "first_hit_ns": 4500,
+                "first_hit_ms": 0.0045,
                 "ordinal_checksum": "8a561a736c9ef9d1",
                 "repetition": 1,
                 "total": 4922
               },
               {
                 "bytes": 8956316,
-                "elapsed_ns": 5703458,
+                "elapsed_ms": 5.703458,
                 "emitted": 4922,
-                "first_hit_ns": 2625,
+                "first_hit_ms": 0.002625,
                 "ordinal_checksum": "8a561a736c9ef9d1",
                 "repetition": 2,
                 "total": 4922
               },
               {
                 "bytes": 8956316,
-                "elapsed_ns": 5698375,
+                "elapsed_ms": 5.698375,
                 "emitted": 4922,
-                "first_hit_ns": 2458,
+                "first_hit_ms": 0.002458,
                 "ordinal_checksum": "8a561a736c9ef9d1",
                 "repetition": 3,
                 "total": 4922
               },
               {
                 "bytes": 8956316,
-                "elapsed_ns": 5554167,
+                "elapsed_ms": 5.554167,
                 "emitted": 4922,
-                "first_hit_ns": 3292,
+                "first_hit_ms": 0.003292,
                 "ordinal_checksum": "8a561a736c9ef9d1",
                 "repetition": 4,
                 "total": 4922
               },
               {
                 "bytes": 8956316,
-                "elapsed_ns": 5554208,
+                "elapsed_ms": 5.554208,
                 "emitted": 4922,
-                "first_hit_ns": 2500,
+                "first_hit_ms": 0.0025,
                 "ordinal_checksum": "8a561a736c9ef9d1",
                 "repetition": 5,
                 "total": 4922
@@ -1597,9 +1597,9 @@
             ],
             "warmup": {
               "bytes": 8956316,
-              "elapsed_ns": 6570917,
+              "elapsed_ms": 6.570917,
               "emitted": 4922,
-              "first_hit_ns": 1625,
+              "first_hit_ms": 0.001625,
               "ordinal_checksum": "8a561a736c9ef9d1",
               "repetition": 0,
               "total": 4922
@@ -1610,49 +1610,49 @@
           "mode": "scan",
           "sink": "search",
           "timings": {
-            "median_ns": 296500,
+            "median_ms": 0.2965,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 372292,
+                "elapsed_ms": 0.372292,
                 "emitted": 4922,
-                "first_hit_ns": 294834,
+                "first_hit_ms": 0.294834,
                 "ordinal_checksum": "8a561a736c9ef9d1",
                 "repetition": 1,
                 "total": 4922
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 314625,
+                "elapsed_ms": 0.314625,
                 "emitted": 4922,
-                "first_hit_ns": 234750,
+                "first_hit_ms": 0.23475,
                 "ordinal_checksum": "8a561a736c9ef9d1",
                 "repetition": 2,
                 "total": 4922
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 292167,
+                "elapsed_ms": 0.292167,
                 "emitted": 4922,
-                "first_hit_ns": 214583,
+                "first_hit_ms": 0.214583,
                 "ordinal_checksum": "8a561a736c9ef9d1",
                 "repetition": 3,
                 "total": 4922
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 296500,
+                "elapsed_ms": 0.2965,
                 "emitted": 4922,
-                "first_hit_ns": 216708,
+                "first_hit_ms": 0.216708,
                 "ordinal_checksum": "8a561a736c9ef9d1",
                 "repetition": 4,
                 "total": 4922
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 281833,
+                "elapsed_ms": 0.281833,
                 "emitted": 4922,
-                "first_hit_ns": 199291,
+                "first_hit_ms": 0.199291,
                 "ordinal_checksum": "8a561a736c9ef9d1",
                 "repetition": 5,
                 "total": 4922
@@ -1660,9 +1660,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 666209,
+              "elapsed_ms": 0.666209,
               "emitted": 4922,
-              "first_hit_ns": 588667,
+              "first_hit_ms": 0.588667,
               "ordinal_checksum": "8a561a736c9ef9d1",
               "repetition": 0,
               "total": 4922
@@ -1673,49 +1673,49 @@
           "mode": "scan",
           "sink": "delivery",
           "timings": {
-            "median_ns": 5991167,
+            "median_ms": 5.991167,
             "samples": [
               {
                 "bytes": 8956316,
-                "elapsed_ns": 5927417,
+                "elapsed_ms": 5.927417,
                 "emitted": 4922,
-                "first_hit_ns": 312417,
+                "first_hit_ms": 0.312417,
                 "ordinal_checksum": "8a561a736c9ef9d1",
                 "repetition": 1,
                 "total": 4922
               },
               {
                 "bytes": 8956316,
-                "elapsed_ns": 5952167,
+                "elapsed_ms": 5.952167,
                 "emitted": 4922,
-                "first_hit_ns": 276792,
+                "first_hit_ms": 0.276792,
                 "ordinal_checksum": "8a561a736c9ef9d1",
                 "repetition": 2,
                 "total": 4922
               },
               {
                 "bytes": 8956316,
-                "elapsed_ns": 5994417,
+                "elapsed_ms": 5.994417,
                 "emitted": 4922,
-                "first_hit_ns": 277917,
+                "first_hit_ms": 0.277917,
                 "ordinal_checksum": "8a561a736c9ef9d1",
                 "repetition": 3,
                 "total": 4922
               },
               {
                 "bytes": 8956316,
-                "elapsed_ns": 5991167,
+                "elapsed_ms": 5.991167,
                 "emitted": 4922,
-                "first_hit_ns": 262917,
+                "first_hit_ms": 0.262917,
                 "ordinal_checksum": "8a561a736c9ef9d1",
                 "repetition": 4,
                 "total": 4922
               },
               {
                 "bytes": 8956316,
-                "elapsed_ns": 6001208,
+                "elapsed_ms": 6.001208,
                 "emitted": 4922,
-                "first_hit_ns": 269125,
+                "first_hit_ms": 0.269125,
                 "ordinal_checksum": "8a561a736c9ef9d1",
                 "repetition": 5,
                 "total": 4922
@@ -1723,9 +1723,9 @@
             ],
             "warmup": {
               "bytes": 8956316,
-              "elapsed_ns": 6505375,
+              "elapsed_ms": 6.505375,
               "emitted": 4922,
-              "first_hit_ns": 193083,
+              "first_hit_ms": 0.193083,
               "ordinal_checksum": "8a561a736c9ef9d1",
               "repetition": 0,
               "total": 4922
@@ -1757,7 +1757,7 @@
         {
           "collection": "contents",
           "emitted": 66,
-          "first_hit_ns": 13381208,
+          "first_hit_ms": 13.381208,
           "observations": [
             {
               "route": {
@@ -2920,7 +2920,7 @@
             }
           ],
           "total": 66,
-          "total_ns": 13382750
+          "total_ms": 13.38275
         }
       ],
       "expected_full_count": 66,
@@ -2929,49 +2929,49 @@
           "mode": "indexed",
           "sink": "search",
           "timings": {
-            "median_ns": 13371959,
+            "median_ms": 13.371959,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 13518459,
+                "elapsed_ms": 13.518459,
                 "emitted": 66,
-                "first_hit_ns": 13516792,
+                "first_hit_ms": 13.516792,
                 "ordinal_checksum": "951b46954fd47fe1",
                 "repetition": 1,
                 "total": 66
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 13376209,
+                "elapsed_ms": 13.376209,
                 "emitted": 66,
-                "first_hit_ns": 13374584,
+                "first_hit_ms": 13.374584,
                 "ordinal_checksum": "951b46954fd47fe1",
                 "repetition": 2,
                 "total": 66
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 13331583,
+                "elapsed_ms": 13.331583,
                 "emitted": 66,
-                "first_hit_ns": 13329833,
+                "first_hit_ms": 13.329833,
                 "ordinal_checksum": "951b46954fd47fe1",
                 "repetition": 3,
                 "total": 66
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 13336459,
+                "elapsed_ms": 13.336459,
                 "emitted": 66,
-                "first_hit_ns": 13334875,
+                "first_hit_ms": 13.334875,
                 "ordinal_checksum": "951b46954fd47fe1",
                 "repetition": 4,
                 "total": 66
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 13371959,
+                "elapsed_ms": 13.371959,
                 "emitted": 66,
-                "first_hit_ns": 13370209,
+                "first_hit_ms": 13.370209,
                 "ordinal_checksum": "951b46954fd47fe1",
                 "repetition": 5,
                 "total": 66
@@ -2979,9 +2979,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 14030958,
+              "elapsed_ms": 14.030958,
               "emitted": 66,
-              "first_hit_ns": 14029000,
+              "first_hit_ms": 14.029,
               "ordinal_checksum": "951b46954fd47fe1",
               "repetition": 0,
               "total": 66
@@ -2992,49 +2992,49 @@
           "mode": "indexed",
           "sink": "delivery",
           "timings": {
-            "median_ns": 13364583,
+            "median_ms": 13.364583,
             "samples": [
               {
                 "bytes": 62558,
-                "elapsed_ns": 13270458,
+                "elapsed_ms": 13.270458,
                 "emitted": 66,
-                "first_hit_ns": 13225583,
+                "first_hit_ms": 13.225583,
                 "ordinal_checksum": "951b46954fd47fe1",
                 "repetition": 1,
                 "total": 66
               },
               {
                 "bytes": 62558,
-                "elapsed_ns": 13364583,
+                "elapsed_ms": 13.364583,
                 "emitted": 66,
-                "first_hit_ns": 13317792,
+                "first_hit_ms": 13.317792,
                 "ordinal_checksum": "951b46954fd47fe1",
                 "repetition": 2,
                 "total": 66
               },
               {
                 "bytes": 62558,
-                "elapsed_ns": 13385583,
+                "elapsed_ms": 13.385583,
                 "emitted": 66,
-                "first_hit_ns": 13336750,
+                "first_hit_ms": 13.33675,
                 "ordinal_checksum": "951b46954fd47fe1",
                 "repetition": 3,
                 "total": 66
               },
               {
                 "bytes": 62558,
-                "elapsed_ns": 13423000,
+                "elapsed_ms": 13.423,
                 "emitted": 66,
-                "first_hit_ns": 13377292,
+                "first_hit_ms": 13.377292,
                 "ordinal_checksum": "951b46954fd47fe1",
                 "repetition": 4,
                 "total": 66
               },
               {
                 "bytes": 62558,
-                "elapsed_ns": 13346625,
+                "elapsed_ms": 13.346625,
                 "emitted": 66,
-                "first_hit_ns": 13298917,
+                "first_hit_ms": 13.298917,
                 "ordinal_checksum": "951b46954fd47fe1",
                 "repetition": 5,
                 "total": 66
@@ -3042,9 +3042,9 @@
             ],
             "warmup": {
               "bytes": 62558,
-              "elapsed_ns": 13414625,
+              "elapsed_ms": 13.414625,
               "emitted": 66,
-              "first_hit_ns": 13312750,
+              "first_hit_ms": 13.31275,
               "ordinal_checksum": "951b46954fd47fe1",
               "repetition": 0,
               "total": 66
@@ -3055,49 +3055,49 @@
           "mode": "scan",
           "sink": "search",
           "timings": {
-            "median_ns": 30724041,
+            "median_ms": 30.724041,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 30838667,
+                "elapsed_ms": 30.838667,
                 "emitted": 66,
-                "first_hit_ns": 30836500,
+                "first_hit_ms": 30.8365,
                 "ordinal_checksum": "951b46954fd47fe1",
                 "repetition": 1,
                 "total": 66
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 30485667,
+                "elapsed_ms": 30.485667,
                 "emitted": 66,
-                "first_hit_ns": 30483667,
+                "first_hit_ms": 30.483667,
                 "ordinal_checksum": "951b46954fd47fe1",
                 "repetition": 2,
                 "total": 66
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 30724041,
+                "elapsed_ms": 30.724041,
                 "emitted": 66,
-                "first_hit_ns": 30722125,
+                "first_hit_ms": 30.722125,
                 "ordinal_checksum": "951b46954fd47fe1",
                 "repetition": 3,
                 "total": 66
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 31157083,
+                "elapsed_ms": 31.157083,
                 "emitted": 66,
-                "first_hit_ns": 31155208,
+                "first_hit_ms": 31.155208,
                 "ordinal_checksum": "951b46954fd47fe1",
                 "repetition": 4,
                 "total": 66
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 30323292,
+                "elapsed_ms": 30.323292,
                 "emitted": 66,
-                "first_hit_ns": 30321292,
+                "first_hit_ms": 30.321292,
                 "ordinal_checksum": "951b46954fd47fe1",
                 "repetition": 5,
                 "total": 66
@@ -3105,9 +3105,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 30462666,
+              "elapsed_ms": 30.462666,
               "emitted": 66,
-              "first_hit_ns": 30460583,
+              "first_hit_ms": 30.460583,
               "ordinal_checksum": "951b46954fd47fe1",
               "repetition": 0,
               "total": 66
@@ -3118,49 +3118,49 @@
           "mode": "scan",
           "sink": "delivery",
           "timings": {
-            "median_ns": 30579875,
+            "median_ms": 30.579875,
             "samples": [
               {
                 "bytes": 62558,
-                "elapsed_ns": 30859583,
+                "elapsed_ms": 30.859583,
                 "emitted": 66,
-                "first_hit_ns": 30765125,
+                "first_hit_ms": 30.765125,
                 "ordinal_checksum": "951b46954fd47fe1",
                 "repetition": 1,
                 "total": 66
               },
               {
                 "bytes": 62558,
-                "elapsed_ns": 30151375,
+                "elapsed_ms": 30.151375,
                 "emitted": 66,
-                "first_hit_ns": 30056167,
+                "first_hit_ms": 30.056167,
                 "ordinal_checksum": "951b46954fd47fe1",
                 "repetition": 2,
                 "total": 66
               },
               {
                 "bytes": 62558,
-                "elapsed_ns": 31124333,
+                "elapsed_ms": 31.124333,
                 "emitted": 66,
-                "first_hit_ns": 31019666,
+                "first_hit_ms": 31.019666,
                 "ordinal_checksum": "951b46954fd47fe1",
                 "repetition": 3,
                 "total": 66
               },
               {
                 "bytes": 62558,
-                "elapsed_ns": 30485833,
+                "elapsed_ms": 30.485833,
                 "emitted": 66,
-                "first_hit_ns": 30388041,
+                "first_hit_ms": 30.388041,
                 "ordinal_checksum": "951b46954fd47fe1",
                 "repetition": 4,
                 "total": 66
               },
               {
                 "bytes": 62558,
-                "elapsed_ns": 30579875,
+                "elapsed_ms": 30.579875,
                 "emitted": 66,
-                "first_hit_ns": 30486500,
+                "first_hit_ms": 30.4865,
                 "ordinal_checksum": "951b46954fd47fe1",
                 "repetition": 5,
                 "total": 66
@@ -3168,9 +3168,9 @@
             ],
             "warmup": {
               "bytes": 62558,
-              "elapsed_ns": 31050291,
+              "elapsed_ms": 31.050291,
               "emitted": 66,
-              "first_hit_ns": 30952250,
+              "first_hit_ms": 30.95225,
               "ordinal_checksum": "951b46954fd47fe1",
               "repetition": 0,
               "total": 66
@@ -3210,7 +3210,7 @@
         {
           "collection": "items",
           "emitted": 0,
-          "first_hit_ns": null,
+          "first_hit_ms": null,
           "observations": [
             {
               "route": {
@@ -3269,7 +3269,7 @@
             }
           ],
           "total": 0,
-          "total_ns": 667
+          "total_ms": 0.000667
         }
       ],
       "expected_full_count": 0,
@@ -3278,49 +3278,49 @@
           "mode": "indexed",
           "sink": "search",
           "timings": {
-            "median_ns": 167,
+            "median_ms": 0.000167,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 334,
+                "elapsed_ms": 0.000334,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 1,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 166,
+                "elapsed_ms": 0.000166,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 2,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 167,
+                "elapsed_ms": 0.000167,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 3,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 167,
+                "elapsed_ms": 0.000167,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 4,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 125,
+                "elapsed_ms": 0.000125,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 5,
                 "total": 0
@@ -3328,9 +3328,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 2000,
+              "elapsed_ms": 0.002,
               "emitted": 0,
-              "first_hit_ns": null,
+              "first_hit_ms": null,
               "ordinal_checksum": "cbf29ce484222325",
               "repetition": 0,
               "total": 0
@@ -3341,49 +3341,49 @@
           "mode": "indexed",
           "sink": "delivery",
           "timings": {
-            "median_ns": 167,
+            "median_ms": 0.000167,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 167,
+                "elapsed_ms": 0.000167,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 1,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 167,
+                "elapsed_ms": 0.000167,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 2,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 125,
+                "elapsed_ms": 0.000125,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 3,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 167,
+                "elapsed_ms": 0.000167,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 4,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 125,
+                "elapsed_ms": 0.000125,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 5,
                 "total": 0
@@ -3391,9 +3391,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 167,
+              "elapsed_ms": 0.000167,
               "emitted": 0,
-              "first_hit_ns": null,
+              "first_hit_ms": null,
               "ordinal_checksum": "cbf29ce484222325",
               "repetition": 0,
               "total": 0
@@ -3404,49 +3404,49 @@
           "mode": "scan",
           "sink": "search",
           "timings": {
-            "median_ns": 75000,
+            "median_ms": 0.075,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 119084,
+                "elapsed_ms": 0.119084,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 1,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 76209,
+                "elapsed_ms": 0.076209,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 2,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 75000,
+                "elapsed_ms": 0.075,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 3,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 72459,
+                "elapsed_ms": 0.072459,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 4,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 72875,
+                "elapsed_ms": 0.072875,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 5,
                 "total": 0
@@ -3454,9 +3454,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 288541,
+              "elapsed_ms": 0.288541,
               "emitted": 0,
-              "first_hit_ns": null,
+              "first_hit_ms": null,
               "ordinal_checksum": "cbf29ce484222325",
               "repetition": 0,
               "total": 0
@@ -3467,49 +3467,49 @@
           "mode": "scan",
           "sink": "delivery",
           "timings": {
-            "median_ns": 70000,
+            "median_ms": 0.07,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 70417,
+                "elapsed_ms": 0.070417,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 1,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 70000,
+                "elapsed_ms": 0.07,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 2,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 70209,
+                "elapsed_ms": 0.070209,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 3,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 69083,
+                "elapsed_ms": 0.069083,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 4,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 68000,
+                "elapsed_ms": 0.068,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 5,
                 "total": 0
@@ -3517,9 +3517,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 69292,
+              "elapsed_ms": 0.069292,
               "emitted": 0,
-              "first_hit_ns": null,
+              "first_hit_ms": null,
               "ordinal_checksum": "cbf29ce484222325",
               "repetition": 0,
               "total": 0
@@ -3550,7 +3550,7 @@
         {
           "collection": "agents",
           "emitted": 65,
-          "first_hit_ns": 10277792,
+          "first_hit_ms": 10.277792,
           "observations": [
             {
               "route": {
@@ -3592,12 +3592,12 @@
             }
           ],
           "total": 65,
-          "total_ns": 10278667
+          "total_ms": 10.278667
         },
         {
           "collection": "contents",
           "emitted": 446,
-          "first_hit_ns": 1362792,
+          "first_hit_ms": 1.362792,
           "observations": [
             {
               "route": {
@@ -4183,12 +4183,12 @@
             }
           ],
           "total": 446,
-          "total_ns": 1366042
+          "total_ms": 1.366042
         },
         {
           "collection": "entries",
           "emitted": 21,
-          "first_hit_ns": 5363417,
+          "first_hit_ms": 5.363417,
           "observations": [
             {
               "route": {
@@ -4247,12 +4247,12 @@
             }
           ],
           "total": 21,
-          "total_ns": 5363917
+          "total_ms": 5.363917
         },
         {
           "collection": "items",
           "emitted": 5,
-          "first_hit_ns": 186792,
+          "first_hit_ms": 0.186792,
           "observations": [
             {
               "route": {
@@ -4311,12 +4311,12 @@
             }
           ],
           "total": 5,
-          "total_ns": 187042
+          "total_ms": 0.187042
         },
         {
           "collection": "pages",
           "emitted": 0,
-          "first_hit_ns": null,
+          "first_hit_ms": null,
           "observations": [
             {
               "route": {
@@ -4358,12 +4358,12 @@
             }
           ],
           "total": 0,
-          "total_ns": 250
+          "total_ms": 0.00025
         },
         {
           "collection": "places",
           "emitted": 0,
-          "first_hit_ns": null,
+          "first_hit_ms": null,
           "observations": [
             {
               "route": {
@@ -4405,12 +4405,12 @@
             }
           ],
           "total": 0,
-          "total_ns": 250
+          "total_ms": 0.00025
         },
         {
           "collection": "series",
           "emitted": 4,
-          "first_hit_ns": 136208,
+          "first_hit_ms": 0.136208,
           "observations": [
             {
               "route": {
@@ -4452,7 +4452,7 @@
             }
           ],
           "total": 4,
-          "total_ns": 136291
+          "total_ms": 0.136291
         }
       ],
       "expected_full_count": 541,
@@ -4461,49 +4461,49 @@
           "mode": "indexed",
           "sink": "search",
           "timings": {
-            "median_ns": 17524000,
+            "median_ms": 17.524,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 18257500,
+                "elapsed_ms": 18.2575,
                 "emitted": 541,
-                "first_hit_ns": 10553875,
+                "first_hit_ms": 10.553875,
                 "ordinal_checksum": "e868b540c14056c6",
                 "repetition": 1,
                 "total": 541
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 17524000,
+                "elapsed_ms": 17.524,
                 "emitted": 541,
-                "first_hit_ns": 10030125,
+                "first_hit_ms": 10.030125,
                 "ordinal_checksum": "e868b540c14056c6",
                 "repetition": 2,
                 "total": 541
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 17773708,
+                "elapsed_ms": 17.773708,
                 "emitted": 541,
-                "first_hit_ns": 10326000,
+                "first_hit_ms": 10.326,
                 "ordinal_checksum": "e868b540c14056c6",
                 "repetition": 3,
                 "total": 541
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 17437625,
+                "elapsed_ms": 17.437625,
                 "emitted": 541,
-                "first_hit_ns": 10088625,
+                "first_hit_ms": 10.088625,
                 "ordinal_checksum": "e868b540c14056c6",
                 "repetition": 4,
                 "total": 541
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 17464500,
+                "elapsed_ms": 17.4645,
                 "emitted": 541,
-                "first_hit_ns": 10092459,
+                "first_hit_ms": 10.092459,
                 "ordinal_checksum": "e868b540c14056c6",
                 "repetition": 5,
                 "total": 541
@@ -4511,9 +4511,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 19377916,
+              "elapsed_ms": 19.377916,
               "emitted": 541,
-              "first_hit_ns": 11148750,
+              "first_hit_ms": 11.14875,
               "ordinal_checksum": "e868b540c14056c6",
               "repetition": 0,
               "total": 541
@@ -4524,49 +4524,49 @@
           "mode": "indexed",
           "sink": "delivery",
           "timings": {
-            "median_ns": 18318542,
+            "median_ms": 18.318542,
             "samples": [
               {
                 "bytes": 1215228,
-                "elapsed_ns": 18248125,
+                "elapsed_ms": 18.248125,
                 "emitted": 541,
-                "first_hit_ns": 10018709,
+                "first_hit_ms": 10.018709,
                 "ordinal_checksum": "e868b540c14056c6",
                 "repetition": 1,
                 "total": 541
               },
               {
                 "bytes": 1215228,
-                "elapsed_ns": 18593333,
+                "elapsed_ms": 18.593333,
                 "emitted": 541,
-                "first_hit_ns": 10285416,
+                "first_hit_ms": 10.285416,
                 "ordinal_checksum": "e868b540c14056c6",
                 "repetition": 2,
                 "total": 541
               },
               {
                 "bytes": 1215228,
-                "elapsed_ns": 18905834,
+                "elapsed_ms": 18.905834,
                 "emitted": 541,
-                "first_hit_ns": 10614500,
+                "first_hit_ms": 10.6145,
                 "ordinal_checksum": "e868b540c14056c6",
                 "repetition": 3,
                 "total": 541
               },
               {
                 "bytes": 1215228,
-                "elapsed_ns": 18318542,
+                "elapsed_ms": 18.318542,
                 "emitted": 541,
-                "first_hit_ns": 10200834,
+                "first_hit_ms": 10.200834,
                 "ordinal_checksum": "e868b540c14056c6",
                 "repetition": 4,
                 "total": 541
               },
               {
                 "bytes": 1215228,
-                "elapsed_ns": 18124084,
+                "elapsed_ms": 18.124084,
                 "emitted": 541,
-                "first_hit_ns": 9881334,
+                "first_hit_ms": 9.881334,
                 "ordinal_checksum": "e868b540c14056c6",
                 "repetition": 5,
                 "total": 541
@@ -4574,9 +4574,9 @@
             ],
             "warmup": {
               "bytes": 1215228,
-              "elapsed_ns": 18560417,
+              "elapsed_ms": 18.560417,
               "emitted": 541,
-              "first_hit_ns": 10142333,
+              "first_hit_ms": 10.142333,
               "ordinal_checksum": "e868b540c14056c6",
               "repetition": 0,
               "total": 541
@@ -4587,49 +4587,49 @@
           "mode": "scan",
           "sink": "search",
           "timings": {
-            "median_ns": 310916083,
+            "median_ms": 310.916083,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 310704541,
+                "elapsed_ms": 310.704541,
                 "emitted": 541,
-                "first_hit_ns": 24243583,
+                "first_hit_ms": 24.243583,
                 "ordinal_checksum": "e868b540c14056c6",
                 "repetition": 1,
                 "total": 541
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 312911792,
+                "elapsed_ms": 312.911792,
                 "emitted": 541,
-                "first_hit_ns": 24415292,
+                "first_hit_ms": 24.415292,
                 "ordinal_checksum": "e868b540c14056c6",
                 "repetition": 2,
                 "total": 541
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 311043542,
+                "elapsed_ms": 311.043542,
                 "emitted": 541,
-                "first_hit_ns": 24325375,
+                "first_hit_ms": 24.325375,
                 "ordinal_checksum": "e868b540c14056c6",
                 "repetition": 3,
                 "total": 541
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 310916083,
+                "elapsed_ms": 310.916083,
                 "emitted": 541,
-                "first_hit_ns": 24281083,
+                "first_hit_ms": 24.281083,
                 "ordinal_checksum": "e868b540c14056c6",
                 "repetition": 4,
                 "total": 541
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 310428083,
+                "elapsed_ms": 310.428083,
                 "emitted": 541,
-                "first_hit_ns": 24202000,
+                "first_hit_ms": 24.202,
                 "ordinal_checksum": "e868b540c14056c6",
                 "repetition": 5,
                 "total": 541
@@ -4637,9 +4637,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 310560125,
+              "elapsed_ms": 310.560125,
               "emitted": 541,
-              "first_hit_ns": 23571584,
+              "first_hit_ms": 23.571584,
               "ordinal_checksum": "e868b540c14056c6",
               "repetition": 0,
               "total": 541
@@ -4650,49 +4650,49 @@
           "mode": "scan",
           "sink": "delivery",
           "timings": {
-            "median_ns": 315941875,
+            "median_ms": 315.941875,
             "samples": [
               {
                 "bytes": 1215228,
-                "elapsed_ns": 311756458,
+                "elapsed_ms": 311.756458,
                 "emitted": 541,
-                "first_hit_ns": 24093083,
+                "first_hit_ms": 24.093083,
                 "ordinal_checksum": "e868b540c14056c6",
                 "repetition": 1,
                 "total": 541
               },
               {
                 "bytes": 1215228,
-                "elapsed_ns": 315941875,
+                "elapsed_ms": 315.941875,
                 "emitted": 541,
-                "first_hit_ns": 24025250,
+                "first_hit_ms": 24.02525,
                 "ordinal_checksum": "e868b540c14056c6",
                 "repetition": 2,
                 "total": 541
               },
               {
                 "bytes": 1215228,
-                "elapsed_ns": 317890291,
+                "elapsed_ms": 317.890291,
                 "emitted": 541,
-                "first_hit_ns": 25348666,
+                "first_hit_ms": 25.348666,
                 "ordinal_checksum": "e868b540c14056c6",
                 "repetition": 3,
                 "total": 541
               },
               {
                 "bytes": 1215228,
-                "elapsed_ns": 318305125,
+                "elapsed_ms": 318.305125,
                 "emitted": 541,
-                "first_hit_ns": 26397084,
+                "first_hit_ms": 26.397084,
                 "ordinal_checksum": "e868b540c14056c6",
                 "repetition": 4,
                 "total": 541
               },
               {
                 "bytes": 1215228,
-                "elapsed_ns": 315356041,
+                "elapsed_ms": 315.356041,
                 "emitted": 541,
-                "first_hit_ns": 24204416,
+                "first_hit_ms": 24.204416,
                 "ordinal_checksum": "e868b540c14056c6",
                 "repetition": 5,
                 "total": 541
@@ -4700,9 +4700,9 @@
             ],
             "warmup": {
               "bytes": 1215228,
-              "elapsed_ns": 313392208,
+              "elapsed_ms": 313.392208,
               "emitted": 541,
-              "first_hit_ns": 24394708,
+              "first_hit_ms": 24.394708,
               "ordinal_checksum": "e868b540c14056c6",
               "repetition": 0,
               "total": 541
@@ -4728,7 +4728,7 @@
         {
           "collection": "places",
           "emitted": 1,
-          "first_hit_ns": 5292,
+          "first_hit_ms": 0.005292,
           "observations": [
             {
               "route": {
@@ -4770,7 +4770,7 @@
             }
           ],
           "total": 1,
-          "total_ns": 5333
+          "total_ms": 0.005333
         }
       ],
       "expected_full_count": null,
@@ -4779,49 +4779,49 @@
           "mode": "indexed",
           "sink": "search",
           "timings": {
-            "median_ns": 5291,
+            "median_ms": 0.005291,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 5375,
+                "elapsed_ms": 0.005375,
                 "emitted": 1,
-                "first_hit_ns": 5334,
+                "first_hit_ms": 0.005334,
                 "ordinal_checksum": "bf3424beebb756de",
                 "repetition": 1,
                 "total": 1
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 5333,
+                "elapsed_ms": 0.005333,
                 "emitted": 1,
-                "first_hit_ns": 5291,
+                "first_hit_ms": 0.005291,
                 "ordinal_checksum": "bf3424beebb756de",
                 "repetition": 2,
                 "total": 1
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 5291,
+                "elapsed_ms": 0.005291,
                 "emitted": 1,
-                "first_hit_ns": 5250,
+                "first_hit_ms": 0.00525,
                 "ordinal_checksum": "bf3424beebb756de",
                 "repetition": 3,
                 "total": 1
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 5291,
+                "elapsed_ms": 0.005291,
                 "emitted": 1,
-                "first_hit_ns": 5250,
+                "first_hit_ms": 0.00525,
                 "ordinal_checksum": "bf3424beebb756de",
                 "repetition": 4,
                 "total": 1
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 5291,
+                "elapsed_ms": 0.005291,
                 "emitted": 1,
-                "first_hit_ns": 5250,
+                "first_hit_ms": 0.00525,
                 "ordinal_checksum": "bf3424beebb756de",
                 "repetition": 5,
                 "total": 1
@@ -4829,9 +4829,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 7459,
+              "elapsed_ms": 0.007459,
               "emitted": 1,
-              "first_hit_ns": 7334,
+              "first_hit_ms": 0.007334,
               "ordinal_checksum": "bf3424beebb756de",
               "repetition": 0,
               "total": 1
@@ -4842,49 +4842,49 @@
           "mode": "indexed",
           "sink": "delivery",
           "timings": {
-            "median_ns": 5458,
+            "median_ms": 0.005458,
             "samples": [
               {
                 "bytes": 222,
-                "elapsed_ns": 5500,
+                "elapsed_ms": 0.0055,
                 "emitted": 1,
-                "first_hit_ns": 5250,
+                "first_hit_ms": 0.00525,
                 "ordinal_checksum": "bf3424beebb756de",
                 "repetition": 1,
                 "total": 1
               },
               {
                 "bytes": 222,
-                "elapsed_ns": 5459,
+                "elapsed_ms": 0.005459,
                 "emitted": 1,
-                "first_hit_ns": 5250,
+                "first_hit_ms": 0.00525,
                 "ordinal_checksum": "bf3424beebb756de",
                 "repetition": 2,
                 "total": 1
               },
               {
                 "bytes": 222,
-                "elapsed_ns": 5458,
+                "elapsed_ms": 0.005458,
                 "emitted": 1,
-                "first_hit_ns": 5250,
+                "first_hit_ms": 0.00525,
                 "ordinal_checksum": "bf3424beebb756de",
                 "repetition": 3,
                 "total": 1
               },
               {
                 "bytes": 222,
-                "elapsed_ns": 5458,
+                "elapsed_ms": 0.005458,
                 "emitted": 1,
-                "first_hit_ns": 5250,
+                "first_hit_ms": 0.00525,
                 "ordinal_checksum": "bf3424beebb756de",
                 "repetition": 4,
                 "total": 1
               },
               {
                 "bytes": 222,
-                "elapsed_ns": 5375,
+                "elapsed_ms": 0.005375,
                 "emitted": 1,
-                "first_hit_ns": 5208,
+                "first_hit_ms": 0.005208,
                 "ordinal_checksum": "bf3424beebb756de",
                 "repetition": 5,
                 "total": 1
@@ -4892,9 +4892,9 @@
             ],
             "warmup": {
               "bytes": 222,
-              "elapsed_ns": 5584,
+              "elapsed_ms": 0.005584,
               "emitted": 1,
-              "first_hit_ns": 5250,
+              "first_hit_ms": 0.00525,
               "ordinal_checksum": "bf3424beebb756de",
               "repetition": 0,
               "total": 1
@@ -4905,49 +4905,49 @@
           "mode": "scan",
           "sink": "search",
           "timings": {
-            "median_ns": 5084,
+            "median_ms": 0.005084,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 5083,
+                "elapsed_ms": 0.005083,
                 "emitted": 1,
-                "first_hit_ns": 5041,
+                "first_hit_ms": 0.005041,
                 "ordinal_checksum": "bf3424beebb756de",
                 "repetition": 1,
                 "total": 1
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 5125,
+                "elapsed_ms": 0.005125,
                 "emitted": 1,
-                "first_hit_ns": 5084,
+                "first_hit_ms": 0.005084,
                 "ordinal_checksum": "bf3424beebb756de",
                 "repetition": 2,
                 "total": 1
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 5083,
+                "elapsed_ms": 0.005083,
                 "emitted": 1,
-                "first_hit_ns": 5041,
+                "first_hit_ms": 0.005041,
                 "ordinal_checksum": "bf3424beebb756de",
                 "repetition": 3,
                 "total": 1
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 5125,
+                "elapsed_ms": 0.005125,
                 "emitted": 1,
-                "first_hit_ns": 5083,
+                "first_hit_ms": 0.005083,
                 "ordinal_checksum": "bf3424beebb756de",
                 "repetition": 4,
                 "total": 1
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 5084,
+                "elapsed_ms": 0.005084,
                 "emitted": 1,
-                "first_hit_ns": 5042,
+                "first_hit_ms": 0.005042,
                 "ordinal_checksum": "bf3424beebb756de",
                 "repetition": 5,
                 "total": 1
@@ -4955,9 +4955,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 5209,
+              "elapsed_ms": 0.005209,
               "emitted": 1,
-              "first_hit_ns": 5167,
+              "first_hit_ms": 0.005167,
               "ordinal_checksum": "bf3424beebb756de",
               "repetition": 0,
               "total": 1
@@ -4968,49 +4968,49 @@
           "mode": "scan",
           "sink": "delivery",
           "timings": {
-            "median_ns": 5250,
+            "median_ms": 0.00525,
             "samples": [
               {
                 "bytes": 222,
-                "elapsed_ns": 5333,
+                "elapsed_ms": 0.005333,
                 "emitted": 1,
-                "first_hit_ns": 5125,
+                "first_hit_ms": 0.005125,
                 "ordinal_checksum": "bf3424beebb756de",
                 "repetition": 1,
                 "total": 1
               },
               {
                 "bytes": 222,
-                "elapsed_ns": 5292,
+                "elapsed_ms": 0.005292,
                 "emitted": 1,
-                "first_hit_ns": 5125,
+                "first_hit_ms": 0.005125,
                 "ordinal_checksum": "bf3424beebb756de",
                 "repetition": 2,
                 "total": 1
               },
               {
                 "bytes": 222,
-                "elapsed_ns": 5250,
+                "elapsed_ms": 0.00525,
                 "emitted": 1,
-                "first_hit_ns": 5084,
+                "first_hit_ms": 0.005084,
                 "ordinal_checksum": "bf3424beebb756de",
                 "repetition": 3,
                 "total": 1
               },
               {
                 "bytes": 222,
-                "elapsed_ns": 5208,
+                "elapsed_ms": 0.005208,
                 "emitted": 1,
-                "first_hit_ns": 5041,
+                "first_hit_ms": 0.005041,
                 "ordinal_checksum": "bf3424beebb756de",
                 "repetition": 4,
                 "total": 1
               },
               {
                 "bytes": 222,
-                "elapsed_ns": 5250,
+                "elapsed_ms": 0.00525,
                 "emitted": 1,
-                "first_hit_ns": 5084,
+                "first_hit_ms": 0.005084,
                 "ordinal_checksum": "bf3424beebb756de",
                 "repetition": 5,
                 "total": 1
@@ -5018,9 +5018,9 @@
             ],
             "warmup": {
               "bytes": 222,
-              "elapsed_ns": 5292,
+              "elapsed_ms": 0.005292,
               "emitted": 1,
-              "first_hit_ns": 5083,
+              "first_hit_ms": 0.005083,
               "ordinal_checksum": "bf3424beebb756de",
               "repetition": 0,
               "total": 1
@@ -5051,7 +5051,7 @@
         {
           "collection": "entries",
           "emitted": 0,
-          "first_hit_ns": null,
+          "first_hit_ms": null,
           "observations": [
             {
               "route": {
@@ -5160,7 +5160,7 @@
             }
           ],
           "total": 0,
-          "total_ns": 88083
+          "total_ms": 0.088083
         }
       ],
       "expected_full_count": null,
@@ -5169,49 +5169,49 @@
           "mode": "indexed",
           "sink": "search",
           "timings": {
-            "median_ns": 90625,
+            "median_ms": 0.090625,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 103125,
+                "elapsed_ms": 0.103125,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 1,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 94667,
+                "elapsed_ms": 0.094667,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 2,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 90625,
+                "elapsed_ms": 0.090625,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 3,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 85667,
+                "elapsed_ms": 0.085667,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 4,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 87042,
+                "elapsed_ms": 0.087042,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 5,
                 "total": 0
@@ -5219,9 +5219,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 143583,
+              "elapsed_ms": 0.143583,
               "emitted": 0,
-              "first_hit_ns": null,
+              "first_hit_ms": null,
               "ordinal_checksum": "cbf29ce484222325",
               "repetition": 0,
               "total": 0
@@ -5232,49 +5232,49 @@
           "mode": "indexed",
           "sink": "delivery",
           "timings": {
-            "median_ns": 86625,
+            "median_ms": 0.086625,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 87750,
+                "elapsed_ms": 0.08775,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 1,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 87750,
+                "elapsed_ms": 0.08775,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 2,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 86041,
+                "elapsed_ms": 0.086041,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 3,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 85958,
+                "elapsed_ms": 0.085958,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 4,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 86625,
+                "elapsed_ms": 0.086625,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 5,
                 "total": 0
@@ -5282,9 +5282,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 87541,
+              "elapsed_ms": 0.087541,
               "emitted": 0,
-              "first_hit_ns": null,
+              "first_hit_ms": null,
               "ordinal_checksum": "cbf29ce484222325",
               "repetition": 0,
               "total": 0
@@ -5295,49 +5295,49 @@
           "mode": "scan",
           "sink": "search",
           "timings": {
-            "median_ns": 661834,
+            "median_ms": 0.661834,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 822708,
+                "elapsed_ms": 0.822708,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 1,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 665834,
+                "elapsed_ms": 0.665834,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 2,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 661834,
+                "elapsed_ms": 0.661834,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 3,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 644917,
+                "elapsed_ms": 0.644917,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 4,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 627791,
+                "elapsed_ms": 0.627791,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 5,
                 "total": 0
@@ -5345,9 +5345,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 1343167,
+              "elapsed_ms": 1.343167,
               "emitted": 0,
-              "first_hit_ns": null,
+              "first_hit_ms": null,
               "ordinal_checksum": "cbf29ce484222325",
               "repetition": 0,
               "total": 0
@@ -5358,49 +5358,49 @@
           "mode": "scan",
           "sink": "delivery",
           "timings": {
-            "median_ns": 627791,
+            "median_ms": 0.627791,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 629500,
+                "elapsed_ms": 0.6295,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 1,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 627791,
+                "elapsed_ms": 0.627791,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 2,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 660208,
+                "elapsed_ms": 0.660208,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 3,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 612416,
+                "elapsed_ms": 0.612416,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 4,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 598083,
+                "elapsed_ms": 0.598083,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 5,
                 "total": 0
@@ -5408,9 +5408,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 634292,
+              "elapsed_ms": 0.634292,
               "emitted": 0,
-              "first_hit_ns": null,
+              "first_hit_ms": null,
               "ordinal_checksum": "cbf29ce484222325",
               "repetition": 0,
               "total": 0
@@ -5445,7 +5445,7 @@
         {
           "collection": "entries",
           "emitted": 0,
-          "first_hit_ns": null,
+          "first_hit_ms": null,
           "observations": [
             {
               "route": {
@@ -5554,7 +5554,7 @@
             }
           ],
           "total": 0,
-          "total_ns": 5368500
+          "total_ms": 5.3685
         }
       ],
       "expected_full_count": null,
@@ -5563,49 +5563,49 @@
           "mode": "indexed",
           "sink": "search",
           "timings": {
-            "median_ns": 5420334,
+            "median_ms": 5.420334,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 5581875,
+                "elapsed_ms": 5.581875,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 1,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 5450208,
+                "elapsed_ms": 5.450208,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 2,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 5372166,
+                "elapsed_ms": 5.372166,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 3,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 5335166,
+                "elapsed_ms": 5.335166,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 4,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 5420334,
+                "elapsed_ms": 5.420334,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 5,
                 "total": 0
@@ -5613,9 +5613,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 6264208,
+              "elapsed_ms": 6.264208,
               "emitted": 0,
-              "first_hit_ns": null,
+              "first_hit_ms": null,
               "ordinal_checksum": "cbf29ce484222325",
               "repetition": 0,
               "total": 0
@@ -5626,49 +5626,49 @@
           "mode": "indexed",
           "sink": "delivery",
           "timings": {
-            "median_ns": 5314667,
+            "median_ms": 5.314667,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 5314667,
+                "elapsed_ms": 5.314667,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 1,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 5344667,
+                "elapsed_ms": 5.344667,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 2,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 5311666,
+                "elapsed_ms": 5.311666,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 3,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 5320292,
+                "elapsed_ms": 5.320292,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 4,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 5310708,
+                "elapsed_ms": 5.310708,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 5,
                 "total": 0
@@ -5676,9 +5676,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 5381042,
+              "elapsed_ms": 5.381042,
               "emitted": 0,
-              "first_hit_ns": null,
+              "first_hit_ms": null,
               "ordinal_checksum": "cbf29ce484222325",
               "repetition": 0,
               "total": 0
@@ -5689,49 +5689,49 @@
           "mode": "scan",
           "sink": "search",
           "timings": {
-            "median_ns": 19765167,
+            "median_ms": 19.765167,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 20013792,
+                "elapsed_ms": 20.013792,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 1,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 19908334,
+                "elapsed_ms": 19.908334,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 2,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 19708000,
+                "elapsed_ms": 19.708,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 3,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 19744333,
+                "elapsed_ms": 19.744333,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 4,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 19765167,
+                "elapsed_ms": 19.765167,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 5,
                 "total": 0
@@ -5739,9 +5739,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 21425875,
+              "elapsed_ms": 21.425875,
               "emitted": 0,
-              "first_hit_ns": null,
+              "first_hit_ms": null,
               "ordinal_checksum": "cbf29ce484222325",
               "repetition": 0,
               "total": 0
@@ -5752,49 +5752,49 @@
           "mode": "scan",
           "sink": "delivery",
           "timings": {
-            "median_ns": 19800166,
+            "median_ms": 19.800166,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 19786625,
+                "elapsed_ms": 19.786625,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 1,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 19786125,
+                "elapsed_ms": 19.786125,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 2,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 19871000,
+                "elapsed_ms": 19.871,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 3,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 19897916,
+                "elapsed_ms": 19.897916,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 4,
                 "total": 0
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 19800166,
+                "elapsed_ms": 19.800166,
                 "emitted": 0,
-                "first_hit_ns": null,
+                "first_hit_ms": null,
                 "ordinal_checksum": "cbf29ce484222325",
                 "repetition": 5,
                 "total": 0
@@ -5802,9 +5802,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 19770375,
+              "elapsed_ms": 19.770375,
               "emitted": 0,
-              "first_hit_ns": null,
+              "first_hit_ms": null,
               "ordinal_checksum": "cbf29ce484222325",
               "repetition": 0,
               "total": 0
@@ -5839,7 +5839,7 @@
         {
           "collection": "agents",
           "emitted": 2174,
-          "first_hit_ns": 9205417,
+          "first_hit_ms": 9.205417,
           "observations": [
             {
               "route": {
@@ -5881,7 +5881,7 @@
             }
           ],
           "total": 2174,
-          "total_ns": 9215584
+          "total_ms": 9.215584
         }
       ],
       "expected_full_count": null,
@@ -5890,49 +5890,49 @@
           "mode": "indexed",
           "sink": "search",
           "timings": {
-            "median_ns": 9878000,
+            "median_ms": 9.878,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 9878000,
+                "elapsed_ms": 9.878,
                 "emitted": 2174,
-                "first_hit_ns": 9843000,
+                "first_hit_ms": 9.843,
                 "ordinal_checksum": "d0b24b11bee557a1",
                 "repetition": 1,
                 "total": 2174
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 9416458,
+                "elapsed_ms": 9.416458,
                 "emitted": 2174,
-                "first_hit_ns": 9381083,
+                "first_hit_ms": 9.381083,
                 "ordinal_checksum": "d0b24b11bee557a1",
                 "repetition": 2,
                 "total": 2174
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 10283042,
+                "elapsed_ms": 10.283042,
                 "emitted": 2174,
-                "first_hit_ns": 10247459,
+                "first_hit_ms": 10.247459,
                 "ordinal_checksum": "d0b24b11bee557a1",
                 "repetition": 3,
                 "total": 2174
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 9886666,
+                "elapsed_ms": 9.886666,
                 "emitted": 2174,
-                "first_hit_ns": 9851041,
+                "first_hit_ms": 9.851041,
                 "ordinal_checksum": "d0b24b11bee557a1",
                 "repetition": 4,
                 "total": 2174
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 9651541,
+                "elapsed_ms": 9.651541,
                 "emitted": 2174,
-                "first_hit_ns": 9613250,
+                "first_hit_ms": 9.61325,
                 "ordinal_checksum": "d0b24b11bee557a1",
                 "repetition": 5,
                 "total": 2174
@@ -5940,9 +5940,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 10399000,
+              "elapsed_ms": 10.399,
               "emitted": 2174,
-              "first_hit_ns": 10360334,
+              "first_hit_ms": 10.360334,
               "ordinal_checksum": "d0b24b11bee557a1",
               "repetition": 0,
               "total": 2174
@@ -5953,49 +5953,49 @@
           "mode": "indexed",
           "sink": "delivery",
           "timings": {
-            "median_ns": 19481250,
+            "median_ms": 19.48125,
             "samples": [
               {
                 "bytes": 16247229,
-                "elapsed_ns": 19481250,
+                "elapsed_ms": 19.48125,
                 "emitted": 2174,
-                "first_hit_ns": 9444625,
+                "first_hit_ms": 9.444625,
                 "ordinal_checksum": "d0b24b11bee557a1",
                 "repetition": 1,
                 "total": 2174
               },
               {
                 "bytes": 16247229,
-                "elapsed_ns": 19483125,
+                "elapsed_ms": 19.483125,
                 "emitted": 2174,
-                "first_hit_ns": 9473584,
+                "first_hit_ms": 9.473584,
                 "ordinal_checksum": "d0b24b11bee557a1",
                 "repetition": 2,
                 "total": 2174
               },
               {
                 "bytes": 16247229,
-                "elapsed_ns": 19269875,
+                "elapsed_ms": 19.269875,
                 "emitted": 2174,
-                "first_hit_ns": 9262250,
+                "first_hit_ms": 9.26225,
                 "ordinal_checksum": "d0b24b11bee557a1",
                 "repetition": 3,
                 "total": 2174
               },
               {
                 "bytes": 16247229,
-                "elapsed_ns": 19029416,
+                "elapsed_ms": 19.029416,
                 "emitted": 2174,
-                "first_hit_ns": 9337708,
+                "first_hit_ms": 9.337708,
                 "ordinal_checksum": "d0b24b11bee557a1",
                 "repetition": 4,
                 "total": 2174
               },
               {
                 "bytes": 16247229,
-                "elapsed_ns": 19507208,
+                "elapsed_ms": 19.507208,
                 "emitted": 2174,
-                "first_hit_ns": 9551041,
+                "first_hit_ms": 9.551041,
                 "ordinal_checksum": "d0b24b11bee557a1",
                 "repetition": 5,
                 "total": 2174
@@ -6003,9 +6003,9 @@
             ],
             "warmup": {
               "bytes": 16247229,
-              "elapsed_ns": 19545500,
+              "elapsed_ms": 19.5455,
               "emitted": 2174,
-              "first_hit_ns": 9362333,
+              "first_hit_ms": 9.362333,
               "ordinal_checksum": "d0b24b11bee557a1",
               "repetition": 0,
               "total": 2174
@@ -6016,49 +6016,49 @@
           "mode": "scan",
           "sink": "search",
           "timings": {
-            "median_ns": 9145958,
+            "median_ms": 9.145958,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 9245208,
+                "elapsed_ms": 9.245208,
                 "emitted": 2174,
-                "first_hit_ns": 9209542,
+                "first_hit_ms": 9.209542,
                 "ordinal_checksum": "d0b24b11bee557a1",
                 "repetition": 1,
                 "total": 2174
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 9215833,
+                "elapsed_ms": 9.215833,
                 "emitted": 2174,
-                "first_hit_ns": 9180000,
+                "first_hit_ms": 9.18,
                 "ordinal_checksum": "d0b24b11bee557a1",
                 "repetition": 2,
                 "total": 2174
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 9130125,
+                "elapsed_ms": 9.130125,
                 "emitted": 2174,
-                "first_hit_ns": 9094417,
+                "first_hit_ms": 9.094417,
                 "ordinal_checksum": "d0b24b11bee557a1",
                 "repetition": 3,
                 "total": 2174
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 9145958,
+                "elapsed_ms": 9.145958,
                 "emitted": 2174,
-                "first_hit_ns": 9110167,
+                "first_hit_ms": 9.110167,
                 "ordinal_checksum": "d0b24b11bee557a1",
                 "repetition": 4,
                 "total": 2174
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 9007375,
+                "elapsed_ms": 9.007375,
                 "emitted": 2174,
-                "first_hit_ns": 8971916,
+                "first_hit_ms": 8.971916,
                 "ordinal_checksum": "d0b24b11bee557a1",
                 "repetition": 5,
                 "total": 2174
@@ -6066,9 +6066,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 9462000,
+              "elapsed_ms": 9.462,
               "emitted": 2174,
-              "first_hit_ns": 9423750,
+              "first_hit_ms": 9.42375,
               "ordinal_checksum": "d0b24b11bee557a1",
               "repetition": 0,
               "total": 2174
@@ -6079,49 +6079,49 @@
           "mode": "scan",
           "sink": "delivery",
           "timings": {
-            "median_ns": 19004166,
+            "median_ms": 19.004166,
             "samples": [
               {
                 "bytes": 16247229,
-                "elapsed_ns": 18994708,
+                "elapsed_ms": 18.994708,
                 "emitted": 2174,
-                "first_hit_ns": 9144625,
+                "first_hit_ms": 9.144625,
                 "ordinal_checksum": "d0b24b11bee557a1",
                 "repetition": 1,
                 "total": 2174
               },
               {
                 "bytes": 16247229,
-                "elapsed_ns": 19163208,
+                "elapsed_ms": 19.163208,
                 "emitted": 2174,
-                "first_hit_ns": 9194292,
+                "first_hit_ms": 9.194292,
                 "ordinal_checksum": "d0b24b11bee557a1",
                 "repetition": 2,
                 "total": 2174
               },
               {
                 "bytes": 16247229,
-                "elapsed_ns": 19205250,
+                "elapsed_ms": 19.20525,
                 "emitted": 2174,
-                "first_hit_ns": 9391583,
+                "first_hit_ms": 9.391583,
                 "ordinal_checksum": "d0b24b11bee557a1",
                 "repetition": 3,
                 "total": 2174
               },
               {
                 "bytes": 16247229,
-                "elapsed_ns": 18916333,
+                "elapsed_ms": 18.916333,
                 "emitted": 2174,
-                "first_hit_ns": 9257542,
+                "first_hit_ms": 9.257542,
                 "ordinal_checksum": "d0b24b11bee557a1",
                 "repetition": 4,
                 "total": 2174
               },
               {
                 "bytes": 16247229,
-                "elapsed_ns": 19004166,
+                "elapsed_ms": 19.004166,
                 "emitted": 2174,
-                "first_hit_ns": 9171625,
+                "first_hit_ms": 9.171625,
                 "ordinal_checksum": "d0b24b11bee557a1",
                 "repetition": 5,
                 "total": 2174
@@ -6129,9 +6129,9 @@
             ],
             "warmup": {
               "bytes": 16247229,
-              "elapsed_ns": 19123208,
+              "elapsed_ms": 19.123208,
               "emitted": 2174,
-              "first_hit_ns": 9063833,
+              "first_hit_ms": 9.063833,
               "ordinal_checksum": "d0b24b11bee557a1",
               "repetition": 0,
               "total": 2174
@@ -6157,7 +6157,7 @@
         {
           "collection": "contents",
           "emitted": 2114,
-          "first_hit_ns": 6419584,
+          "first_hit_ms": 6.419584,
           "observations": [
             {
               "route": {
@@ -6743,7 +6743,7 @@
             }
           ],
           "total": 2114,
-          "total_ns": 6431834
+          "total_ms": 6.431834
         }
       ],
       "expected_full_count": null,
@@ -6752,49 +6752,49 @@
           "mode": "indexed",
           "sink": "search",
           "timings": {
-            "median_ns": 6539625,
+            "median_ms": 6.539625,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 6714209,
+                "elapsed_ms": 6.714209,
                 "emitted": 2114,
-                "first_hit_ns": 6678917,
+                "first_hit_ms": 6.678917,
                 "ordinal_checksum": "c9c400d7979d7bfa",
                 "repetition": 1,
                 "total": 2114
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 6479209,
+                "elapsed_ms": 6.479209,
                 "emitted": 2114,
-                "first_hit_ns": 6444084,
+                "first_hit_ms": 6.444084,
                 "ordinal_checksum": "c9c400d7979d7bfa",
                 "repetition": 2,
                 "total": 2114
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 6539625,
+                "elapsed_ms": 6.539625,
                 "emitted": 2114,
-                "first_hit_ns": 6504667,
+                "first_hit_ms": 6.504667,
                 "ordinal_checksum": "c9c400d7979d7bfa",
                 "repetition": 3,
                 "total": 2114
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 6361708,
+                "elapsed_ms": 6.361708,
                 "emitted": 2114,
-                "first_hit_ns": 6326250,
+                "first_hit_ms": 6.32625,
                 "ordinal_checksum": "c9c400d7979d7bfa",
                 "repetition": 4,
                 "total": 2114
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 7367500,
+                "elapsed_ms": 7.3675,
                 "emitted": 2114,
-                "first_hit_ns": 7333250,
+                "first_hit_ms": 7.33325,
                 "ordinal_checksum": "c9c400d7979d7bfa",
                 "repetition": 5,
                 "total": 2114
@@ -6802,9 +6802,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 8319167,
+              "elapsed_ms": 8.319167,
               "emitted": 2114,
-              "first_hit_ns": 8278000,
+              "first_hit_ms": 8.278,
               "ordinal_checksum": "c9c400d7979d7bfa",
               "repetition": 0,
               "total": 2114
@@ -6815,49 +6815,49 @@
           "mode": "indexed",
           "sink": "delivery",
           "timings": {
-            "median_ns": 7481500,
+            "median_ms": 7.4815,
             "samples": [
               {
                 "bytes": 1947295,
-                "elapsed_ns": 9102334,
+                "elapsed_ms": 9.102334,
                 "emitted": 2114,
-                "first_hit_ns": 7337375,
+                "first_hit_ms": 7.337375,
                 "ordinal_checksum": "c9c400d7979d7bfa",
                 "repetition": 1,
                 "total": 2114
               },
               {
                 "bytes": 1947295,
-                "elapsed_ns": 7755000,
+                "elapsed_ms": 7.755,
                 "emitted": 2114,
-                "first_hit_ns": 6068875,
+                "first_hit_ms": 6.068875,
                 "ordinal_checksum": "c9c400d7979d7bfa",
                 "repetition": 2,
                 "total": 2114
               },
               {
                 "bytes": 1947295,
-                "elapsed_ns": 7481500,
+                "elapsed_ms": 7.4815,
                 "emitted": 2114,
-                "first_hit_ns": 5880042,
+                "first_hit_ms": 5.880042,
                 "ordinal_checksum": "c9c400d7979d7bfa",
                 "repetition": 3,
                 "total": 2114
               },
               {
                 "bytes": 1947295,
-                "elapsed_ns": 7278209,
+                "elapsed_ms": 7.278209,
                 "emitted": 2114,
-                "first_hit_ns": 5743500,
+                "first_hit_ms": 5.7435,
                 "ordinal_checksum": "c9c400d7979d7bfa",
                 "repetition": 4,
                 "total": 2114
               },
               {
                 "bytes": 1947295,
-                "elapsed_ns": 7423333,
+                "elapsed_ms": 7.423333,
                 "emitted": 2114,
-                "first_hit_ns": 5825250,
+                "first_hit_ms": 5.82525,
                 "ordinal_checksum": "c9c400d7979d7bfa",
                 "repetition": 5,
                 "total": 2114
@@ -6865,9 +6865,9 @@
             ],
             "warmup": {
               "bytes": 1947295,
-              "elapsed_ns": 8970834,
+              "elapsed_ms": 8.970834,
               "emitted": 2114,
-              "first_hit_ns": 6836750,
+              "first_hit_ms": 6.83675,
               "ordinal_checksum": "c9c400d7979d7bfa",
               "repetition": 0,
               "total": 2114
@@ -6878,49 +6878,49 @@
           "mode": "scan",
           "sink": "search",
           "timings": {
-            "median_ns": 49018458,
+            "median_ms": 49.018458,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 49111583,
+                "elapsed_ms": 49.111583,
                 "emitted": 2114,
-                "first_hit_ns": 49076500,
+                "first_hit_ms": 49.0765,
                 "ordinal_checksum": "c9c400d7979d7bfa",
                 "repetition": 1,
                 "total": 2114
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 48838416,
+                "elapsed_ms": 48.838416,
                 "emitted": 2114,
-                "first_hit_ns": 48803375,
+                "first_hit_ms": 48.803375,
                 "ordinal_checksum": "c9c400d7979d7bfa",
                 "repetition": 2,
                 "total": 2114
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 49025584,
+                "elapsed_ms": 49.025584,
                 "emitted": 2114,
-                "first_hit_ns": 48991334,
+                "first_hit_ms": 48.991334,
                 "ordinal_checksum": "c9c400d7979d7bfa",
                 "repetition": 3,
                 "total": 2114
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 49018458,
+                "elapsed_ms": 49.018458,
                 "emitted": 2114,
-                "first_hit_ns": 48983417,
+                "first_hit_ms": 48.983417,
                 "ordinal_checksum": "c9c400d7979d7bfa",
                 "repetition": 4,
                 "total": 2114
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 48664542,
+                "elapsed_ms": 48.664542,
                 "emitted": 2114,
-                "first_hit_ns": 48629583,
+                "first_hit_ms": 48.629583,
                 "ordinal_checksum": "c9c400d7979d7bfa",
                 "repetition": 5,
                 "total": 2114
@@ -6928,9 +6928,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 49520250,
+              "elapsed_ms": 49.52025,
               "emitted": 2114,
-              "first_hit_ns": 49484875,
+              "first_hit_ms": 49.484875,
               "ordinal_checksum": "c9c400d7979d7bfa",
               "repetition": 0,
               "total": 2114
@@ -6941,49 +6941,49 @@
           "mode": "scan",
           "sink": "delivery",
           "timings": {
-            "median_ns": 51219750,
+            "median_ms": 51.21975,
             "samples": [
               {
                 "bytes": 1947295,
-                "elapsed_ns": 50935084,
+                "elapsed_ms": 50.935084,
                 "emitted": 2114,
-                "first_hit_ns": 48827375,
+                "first_hit_ms": 48.827375,
                 "ordinal_checksum": "c9c400d7979d7bfa",
                 "repetition": 1,
                 "total": 2114
               },
               {
                 "bytes": 1947295,
-                "elapsed_ns": 51257958,
+                "elapsed_ms": 51.257958,
                 "emitted": 2114,
-                "first_hit_ns": 49050917,
+                "first_hit_ms": 49.050917,
                 "ordinal_checksum": "c9c400d7979d7bfa",
                 "repetition": 2,
                 "total": 2114
               },
               {
                 "bytes": 1947295,
-                "elapsed_ns": 51219750,
+                "elapsed_ms": 51.21975,
                 "emitted": 2114,
-                "first_hit_ns": 49040250,
+                "first_hit_ms": 49.04025,
                 "ordinal_checksum": "c9c400d7979d7bfa",
                 "repetition": 3,
                 "total": 2114
               },
               {
                 "bytes": 1947295,
-                "elapsed_ns": 51734042,
+                "elapsed_ms": 51.734042,
                 "emitted": 2114,
-                "first_hit_ns": 49544417,
+                "first_hit_ms": 49.544417,
                 "ordinal_checksum": "c9c400d7979d7bfa",
                 "repetition": 4,
                 "total": 2114
               },
               {
                 "bytes": 1947295,
-                "elapsed_ns": 51141208,
+                "elapsed_ms": 51.141208,
                 "emitted": 2114,
-                "first_hit_ns": 48993625,
+                "first_hit_ms": 48.993625,
                 "ordinal_checksum": "c9c400d7979d7bfa",
                 "repetition": 5,
                 "total": 2114
@@ -6991,9 +6991,9 @@
             ],
             "warmup": {
               "bytes": 1947295,
-              "elapsed_ns": 50968292,
+              "elapsed_ms": 50.968292,
               "emitted": 2114,
-              "first_hit_ns": 48681042,
+              "first_hit_ms": 48.681042,
               "ordinal_checksum": "c9c400d7979d7bfa",
               "repetition": 0,
               "total": 2114
@@ -7019,7 +7019,7 @@
         {
           "collection": "contents",
           "emitted": 50,
-          "first_hit_ns": 5334,
+          "first_hit_ms": 0.005334,
           "observations": [],
           "sort": {
             "index": 0,
@@ -7027,7 +7027,7 @@
           },
           "terms_in_caller_order": [],
           "total": 133948,
-          "total_ns": 13500
+          "total_ms": 0.0135
         }
       ],
       "expected_full_count": null,
@@ -7036,49 +7036,49 @@
           "mode": "indexed",
           "sink": "search",
           "timings": {
-            "median_ns": 11334,
+            "median_ms": 0.011334,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 13459,
+                "elapsed_ms": 0.013459,
                 "emitted": 50,
-                "first_hit_ns": 5417,
+                "first_hit_ms": 0.005417,
                 "ordinal_checksum": "a44a48b2364b75bb",
                 "repetition": 1,
                 "total": 133948
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 11833,
+                "elapsed_ms": 0.011833,
                 "emitted": 50,
-                "first_hit_ns": 4542,
+                "first_hit_ms": 0.004542,
                 "ordinal_checksum": "a44a48b2364b75bb",
                 "repetition": 2,
                 "total": 133948
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 11334,
+                "elapsed_ms": 0.011334,
                 "emitted": 50,
-                "first_hit_ns": 4375,
+                "first_hit_ms": 0.004375,
                 "ordinal_checksum": "a44a48b2364b75bb",
                 "repetition": 3,
                 "total": 133948
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 10958,
+                "elapsed_ms": 0.010958,
                 "emitted": 50,
-                "first_hit_ns": 4208,
+                "first_hit_ms": 0.004208,
                 "ordinal_checksum": "a44a48b2364b75bb",
                 "repetition": 4,
                 "total": 133948
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 10875,
+                "elapsed_ms": 0.010875,
                 "emitted": 50,
-                "first_hit_ns": 4333,
+                "first_hit_ms": 0.004333,
                 "ordinal_checksum": "a44a48b2364b75bb",
                 "repetition": 5,
                 "total": 133948
@@ -7086,9 +7086,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 58917,
+              "elapsed_ms": 0.058917,
               "emitted": 50,
-              "first_hit_ns": 41167,
+              "first_hit_ms": 0.041167,
               "ordinal_checksum": "a44a48b2364b75bb",
               "repetition": 0,
               "total": 133948
@@ -7099,49 +7099,49 @@
           "mode": "indexed",
           "sink": "delivery",
           "timings": {
-            "median_ns": 46584,
+            "median_ms": 0.046584,
             "samples": [
               {
                 "bytes": 59426,
-                "elapsed_ns": 47042,
+                "elapsed_ms": 0.047042,
                 "emitted": 50,
-                "first_hit_ns": 4667,
+                "first_hit_ms": 0.004667,
                 "ordinal_checksum": "a44a48b2364b75bb",
                 "repetition": 1,
                 "total": 133948
               },
               {
                 "bytes": 59426,
-                "elapsed_ns": 46708,
+                "elapsed_ms": 0.046708,
                 "emitted": 50,
-                "first_hit_ns": 4750,
+                "first_hit_ms": 0.00475,
                 "ordinal_checksum": "a44a48b2364b75bb",
                 "repetition": 2,
                 "total": 133948
               },
               {
                 "bytes": 59426,
-                "elapsed_ns": 46584,
+                "elapsed_ms": 0.046584,
                 "emitted": 50,
-                "first_hit_ns": 4625,
+                "first_hit_ms": 0.004625,
                 "ordinal_checksum": "a44a48b2364b75bb",
                 "repetition": 3,
                 "total": 133948
               },
               {
                 "bytes": 59426,
-                "elapsed_ns": 46541,
+                "elapsed_ms": 0.046541,
                 "emitted": 50,
-                "first_hit_ns": 4666,
+                "first_hit_ms": 0.004666,
                 "ordinal_checksum": "a44a48b2364b75bb",
                 "repetition": 4,
                 "total": 133948
               },
               {
                 "bytes": 59426,
-                "elapsed_ns": 46541,
+                "elapsed_ms": 0.046541,
                 "emitted": 50,
-                "first_hit_ns": 4875,
+                "first_hit_ms": 0.004875,
                 "ordinal_checksum": "a44a48b2364b75bb",
                 "repetition": 5,
                 "total": 133948
@@ -7149,9 +7149,9 @@
             ],
             "warmup": {
               "bytes": 59426,
-              "elapsed_ns": 83583,
+              "elapsed_ms": 0.083583,
               "emitted": 50,
-              "first_hit_ns": 4208,
+              "first_hit_ms": 0.004208,
               "ordinal_checksum": "a44a48b2364b75bb",
               "repetition": 0,
               "total": 133948
@@ -7162,49 +7162,49 @@
           "mode": "scan",
           "sink": "search",
           "timings": {
-            "median_ns": 34278792,
+            "median_ms": 34.278792,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 35167750,
+                "elapsed_ms": 35.16775,
                 "emitted": 50,
-                "first_hit_ns": 34530500,
+                "first_hit_ms": 34.5305,
                 "ordinal_checksum": "a44a48b2364b75bb",
                 "repetition": 1,
                 "total": 133948
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 34195375,
+                "elapsed_ms": 34.195375,
                 "emitted": 50,
-                "first_hit_ns": 33562666,
+                "first_hit_ms": 33.562666,
                 "ordinal_checksum": "a44a48b2364b75bb",
                 "repetition": 2,
                 "total": 133948
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 34960791,
+                "elapsed_ms": 34.960791,
                 "emitted": 50,
-                "first_hit_ns": 34322583,
+                "first_hit_ms": 34.322583,
                 "ordinal_checksum": "a44a48b2364b75bb",
                 "repetition": 3,
                 "total": 133948
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 34278792,
+                "elapsed_ms": 34.278792,
                 "emitted": 50,
-                "first_hit_ns": 33614375,
+                "first_hit_ms": 33.614375,
                 "ordinal_checksum": "a44a48b2364b75bb",
                 "repetition": 4,
                 "total": 133948
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 34203625,
+                "elapsed_ms": 34.203625,
                 "emitted": 50,
-                "first_hit_ns": 33567125,
+                "first_hit_ms": 33.567125,
                 "ordinal_checksum": "a44a48b2364b75bb",
                 "repetition": 5,
                 "total": 133948
@@ -7212,9 +7212,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 35395625,
+              "elapsed_ms": 35.395625,
               "emitted": 50,
-              "first_hit_ns": 34747709,
+              "first_hit_ms": 34.747709,
               "ordinal_checksum": "a44a48b2364b75bb",
               "repetition": 0,
               "total": 133948
@@ -7225,49 +7225,49 @@
           "mode": "scan",
           "sink": "delivery",
           "timings": {
-            "median_ns": 34625500,
+            "median_ms": 34.6255,
             "samples": [
               {
                 "bytes": 59426,
-                "elapsed_ns": 34432708,
+                "elapsed_ms": 34.432708,
                 "emitted": 50,
-                "first_hit_ns": 33724041,
+                "first_hit_ms": 33.724041,
                 "ordinal_checksum": "a44a48b2364b75bb",
                 "repetition": 1,
                 "total": 133948
               },
               {
                 "bytes": 59426,
-                "elapsed_ns": 34743500,
+                "elapsed_ms": 34.7435,
                 "emitted": 50,
-                "first_hit_ns": 33990750,
+                "first_hit_ms": 33.99075,
                 "ordinal_checksum": "a44a48b2364b75bb",
                 "repetition": 2,
                 "total": 133948
               },
               {
                 "bytes": 59426,
-                "elapsed_ns": 34625500,
+                "elapsed_ms": 34.6255,
                 "emitted": 50,
-                "first_hit_ns": 33915000,
+                "first_hit_ms": 33.915,
                 "ordinal_checksum": "a44a48b2364b75bb",
                 "repetition": 3,
                 "total": 133948
               },
               {
                 "bytes": 59426,
-                "elapsed_ns": 33984250,
+                "elapsed_ms": 33.98425,
                 "emitted": 50,
-                "first_hit_ns": 33262250,
+                "first_hit_ms": 33.26225,
                 "ordinal_checksum": "a44a48b2364b75bb",
                 "repetition": 4,
                 "total": 133948
               },
               {
                 "bytes": 59426,
-                "elapsed_ns": 34839917,
+                "elapsed_ms": 34.839917,
                 "emitted": 50,
-                "first_hit_ns": 34131458,
+                "first_hit_ms": 34.131458,
                 "ordinal_checksum": "a44a48b2364b75bb",
                 "repetition": 5,
                 "total": 133948
@@ -7275,9 +7275,9 @@
             ],
             "warmup": {
               "bytes": 59426,
-              "elapsed_ns": 34369875,
+              "elapsed_ms": 34.369875,
               "emitted": 50,
-              "first_hit_ns": 33592458,
+              "first_hit_ms": 33.592458,
               "ordinal_checksum": "a44a48b2364b75bb",
               "repetition": 0,
               "total": 133948
@@ -7305,14 +7305,14 @@
         {
           "collection": "places",
           "emitted": 50,
-          "first_hit_ns": 13125,
+          "first_hit_ms": 0.013125,
           "observations": [],
           "sort": {
             "kind": "computed"
           },
           "terms_in_caller_order": [],
           "total": 210,
-          "total_ns": 14167
+          "total_ms": 0.014167
         }
       ],
       "expected_full_count": null,
@@ -7321,49 +7321,49 @@
           "mode": "indexed",
           "sink": "search",
           "timings": {
-            "median_ns": 14667,
+            "median_ms": 0.014667,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 17167,
+                "elapsed_ms": 0.017167,
                 "emitted": 50,
-                "first_hit_ns": 15750,
+                "first_hit_ms": 0.01575,
                 "ordinal_checksum": "fb767d8ae06190e3",
                 "repetition": 1,
                 "total": 210
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 15375,
+                "elapsed_ms": 0.015375,
                 "emitted": 50,
-                "first_hit_ns": 14042,
+                "first_hit_ms": 0.014042,
                 "ordinal_checksum": "fb767d8ae06190e3",
                 "repetition": 2,
                 "total": 210
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 14667,
+                "elapsed_ms": 0.014667,
                 "emitted": 50,
-                "first_hit_ns": 13375,
+                "first_hit_ms": 0.013375,
                 "ordinal_checksum": "fb767d8ae06190e3",
                 "repetition": 3,
                 "total": 210
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 14375,
+                "elapsed_ms": 0.014375,
                 "emitted": 50,
-                "first_hit_ns": 13042,
+                "first_hit_ms": 0.013042,
                 "ordinal_checksum": "fb767d8ae06190e3",
                 "repetition": 4,
                 "total": 210
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 14250,
+                "elapsed_ms": 0.01425,
                 "emitted": 50,
-                "first_hit_ns": 12958,
+                "first_hit_ms": 0.012958,
                 "ordinal_checksum": "fb767d8ae06190e3",
                 "repetition": 5,
                 "total": 210
@@ -7371,9 +7371,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 26500,
+              "elapsed_ms": 0.0265,
               "emitted": 50,
-              "first_hit_ns": 25000,
+              "first_hit_ms": 0.025,
               "ordinal_checksum": "fb767d8ae06190e3",
               "repetition": 0,
               "total": 210
@@ -7384,49 +7384,49 @@
           "mode": "indexed",
           "sink": "delivery",
           "timings": {
-            "median_ns": 21542,
+            "median_ms": 0.021542,
             "samples": [
               {
                 "bytes": 11033,
-                "elapsed_ns": 21625,
+                "elapsed_ms": 0.021625,
                 "emitted": 50,
-                "first_hit_ns": 13042,
+                "first_hit_ms": 0.013042,
                 "ordinal_checksum": "fb767d8ae06190e3",
                 "repetition": 1,
                 "total": 210
               },
               {
                 "bytes": 11033,
-                "elapsed_ns": 21542,
+                "elapsed_ms": 0.021542,
                 "emitted": 50,
-                "first_hit_ns": 13042,
+                "first_hit_ms": 0.013042,
                 "ordinal_checksum": "fb767d8ae06190e3",
                 "repetition": 2,
                 "total": 210
               },
               {
                 "bytes": 11033,
-                "elapsed_ns": 21542,
+                "elapsed_ms": 0.021542,
                 "emitted": 50,
-                "first_hit_ns": 13042,
+                "first_hit_ms": 0.013042,
                 "ordinal_checksum": "fb767d8ae06190e3",
                 "repetition": 3,
                 "total": 210
               },
               {
                 "bytes": 11033,
-                "elapsed_ns": 21333,
+                "elapsed_ms": 0.021333,
                 "emitted": 50,
-                "first_hit_ns": 13000,
+                "first_hit_ms": 0.013,
                 "ordinal_checksum": "fb767d8ae06190e3",
                 "repetition": 4,
                 "total": 210
               },
               {
                 "bytes": 11033,
-                "elapsed_ns": 21500,
+                "elapsed_ms": 0.0215,
                 "emitted": 50,
-                "first_hit_ns": 13042,
+                "first_hit_ms": 0.013042,
                 "ordinal_checksum": "fb767d8ae06190e3",
                 "repetition": 5,
                 "total": 210
@@ -7434,9 +7434,9 @@
             ],
             "warmup": {
               "bytes": 11033,
-              "elapsed_ns": 21875,
+              "elapsed_ms": 0.021875,
               "emitted": 50,
-              "first_hit_ns": 13041,
+              "first_hit_ms": 0.013041,
               "ordinal_checksum": "fb767d8ae06190e3",
               "repetition": 0,
               "total": 210
@@ -7447,49 +7447,49 @@
           "mode": "scan",
           "sink": "search",
           "timings": {
-            "median_ns": 14208,
+            "median_ms": 0.014208,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 14208,
+                "elapsed_ms": 0.014208,
                 "emitted": 50,
-                "first_hit_ns": 12958,
+                "first_hit_ms": 0.012958,
                 "ordinal_checksum": "fb767d8ae06190e3",
                 "repetition": 1,
                 "total": 210
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 14208,
+                "elapsed_ms": 0.014208,
                 "emitted": 50,
-                "first_hit_ns": 12958,
+                "first_hit_ms": 0.012958,
                 "ordinal_checksum": "fb767d8ae06190e3",
                 "repetition": 2,
                 "total": 210
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 14250,
+                "elapsed_ms": 0.01425,
                 "emitted": 50,
-                "first_hit_ns": 12917,
+                "first_hit_ms": 0.012917,
                 "ordinal_checksum": "fb767d8ae06190e3",
                 "repetition": 3,
                 "total": 210
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 14208,
+                "elapsed_ms": 0.014208,
                 "emitted": 50,
-                "first_hit_ns": 13000,
+                "first_hit_ms": 0.013,
                 "ordinal_checksum": "fb767d8ae06190e3",
                 "repetition": 4,
                 "total": 210
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 14167,
+                "elapsed_ms": 0.014167,
                 "emitted": 50,
-                "first_hit_ns": 12875,
+                "first_hit_ms": 0.012875,
                 "ordinal_checksum": "fb767d8ae06190e3",
                 "repetition": 5,
                 "total": 210
@@ -7497,9 +7497,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 14375,
+              "elapsed_ms": 0.014375,
               "emitted": 50,
-              "first_hit_ns": 13125,
+              "first_hit_ms": 0.013125,
               "ordinal_checksum": "fb767d8ae06190e3",
               "repetition": 0,
               "total": 210
@@ -7510,49 +7510,49 @@
           "mode": "scan",
           "sink": "delivery",
           "timings": {
-            "median_ns": 21459,
+            "median_ms": 0.021459,
             "samples": [
               {
                 "bytes": 11033,
-                "elapsed_ns": 21500,
+                "elapsed_ms": 0.0215,
                 "emitted": 50,
-                "first_hit_ns": 13000,
+                "first_hit_ms": 0.013,
                 "ordinal_checksum": "fb767d8ae06190e3",
                 "repetition": 1,
                 "total": 210
               },
               {
                 "bytes": 11033,
-                "elapsed_ns": 21542,
+                "elapsed_ms": 0.021542,
                 "emitted": 50,
-                "first_hit_ns": 12959,
+                "first_hit_ms": 0.012959,
                 "ordinal_checksum": "fb767d8ae06190e3",
                 "repetition": 2,
                 "total": 210
               },
               {
                 "bytes": 11033,
-                "elapsed_ns": 21459,
+                "elapsed_ms": 0.021459,
                 "emitted": 50,
-                "first_hit_ns": 12917,
+                "first_hit_ms": 0.012917,
                 "ordinal_checksum": "fb767d8ae06190e3",
                 "repetition": 3,
                 "total": 210
               },
               {
                 "bytes": 11033,
-                "elapsed_ns": 21458,
+                "elapsed_ms": 0.021458,
                 "emitted": 50,
-                "first_hit_ns": 12958,
+                "first_hit_ms": 0.012958,
                 "ordinal_checksum": "fb767d8ae06190e3",
                 "repetition": 4,
                 "total": 210
               },
               {
                 "bytes": 11033,
-                "elapsed_ns": 21375,
+                "elapsed_ms": 0.021375,
                 "emitted": 50,
-                "first_hit_ns": 13000,
+                "first_hit_ms": 0.013,
                 "ordinal_checksum": "fb767d8ae06190e3",
                 "repetition": 5,
                 "total": 210
@@ -7560,9 +7560,9 @@
             ],
             "warmup": {
               "bytes": 11033,
-              "elapsed_ns": 21583,
+              "elapsed_ms": 0.021583,
               "emitted": 50,
-              "first_hit_ns": 13000,
+              "first_hit_ms": 0.013,
               "ordinal_checksum": "fb767d8ae06190e3",
               "repetition": 0,
               "total": 210
@@ -7590,14 +7590,14 @@
         {
           "collection": "contents",
           "emitted": 50,
-          "first_hit_ns": 542,
+          "first_hit_ms": 0.000542,
           "observations": [],
           "sort": {
             "kind": "input_order"
           },
           "terms_in_caller_order": [],
           "total": 133948,
-          "total_ns": 1250
+          "total_ms": 0.00125
         }
       ],
       "expected_full_count": null,
@@ -7606,49 +7606,49 @@
           "mode": "indexed",
           "sink": "search",
           "timings": {
-            "median_ns": 1583,
+            "median_ms": 0.001583,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 1625,
+                "elapsed_ms": 0.001625,
                 "emitted": 50,
-                "first_hit_ns": 542,
+                "first_hit_ms": 0.000542,
                 "ordinal_checksum": "fc33058646049d04",
                 "repetition": 1,
                 "total": 133948
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 1625,
+                "elapsed_ms": 0.001625,
                 "emitted": 50,
-                "first_hit_ns": 541,
+                "first_hit_ms": 0.000541,
                 "ordinal_checksum": "fc33058646049d04",
                 "repetition": 2,
                 "total": 133948
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 1583,
+                "elapsed_ms": 0.001583,
                 "emitted": 50,
-                "first_hit_ns": 500,
+                "first_hit_ms": 0.0005,
                 "ordinal_checksum": "fc33058646049d04",
                 "repetition": 3,
                 "total": 133948
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 1583,
+                "elapsed_ms": 0.001583,
                 "emitted": 50,
-                "first_hit_ns": 500,
+                "first_hit_ms": 0.0005,
                 "ordinal_checksum": "fc33058646049d04",
                 "repetition": 4,
                 "total": 133948
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 1542,
+                "elapsed_ms": 0.001542,
                 "emitted": 50,
-                "first_hit_ns": 500,
+                "first_hit_ms": 0.0005,
                 "ordinal_checksum": "fc33058646049d04",
                 "repetition": 5,
                 "total": 133948
@@ -7656,9 +7656,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 2083,
+              "elapsed_ms": 0.002083,
               "emitted": 50,
-              "first_hit_ns": 958,
+              "first_hit_ms": 0.000958,
               "ordinal_checksum": "fc33058646049d04",
               "repetition": 0,
               "total": 133948
@@ -7669,49 +7669,49 @@
           "mode": "indexed",
           "sink": "delivery",
           "timings": {
-            "median_ns": 28083,
+            "median_ms": 0.028083,
             "samples": [
               {
                 "bytes": 48291,
-                "elapsed_ns": 28416,
+                "elapsed_ms": 0.028416,
                 "emitted": 50,
-                "first_hit_ns": 500,
+                "first_hit_ms": 0.0005,
                 "ordinal_checksum": "fc33058646049d04",
                 "repetition": 1,
                 "total": 133948
               },
               {
                 "bytes": 48291,
-                "elapsed_ns": 28250,
+                "elapsed_ms": 0.02825,
                 "emitted": 50,
-                "first_hit_ns": 500,
+                "first_hit_ms": 0.0005,
                 "ordinal_checksum": "fc33058646049d04",
                 "repetition": 2,
                 "total": 133948
               },
               {
                 "bytes": 48291,
-                "elapsed_ns": 28083,
+                "elapsed_ms": 0.028083,
                 "emitted": 50,
-                "first_hit_ns": 500,
+                "first_hit_ms": 0.0005,
                 "ordinal_checksum": "fc33058646049d04",
                 "repetition": 3,
                 "total": 133948
               },
               {
                 "bytes": 48291,
-                "elapsed_ns": 28042,
+                "elapsed_ms": 0.028042,
                 "emitted": 50,
-                "first_hit_ns": 500,
+                "first_hit_ms": 0.0005,
                 "ordinal_checksum": "fc33058646049d04",
                 "repetition": 4,
                 "total": 133948
               },
               {
                 "bytes": 48291,
-                "elapsed_ns": 28000,
+                "elapsed_ms": 0.028,
                 "emitted": 50,
-                "first_hit_ns": 500,
+                "first_hit_ms": 0.0005,
                 "ordinal_checksum": "fc33058646049d04",
                 "repetition": 5,
                 "total": 133948
@@ -7719,9 +7719,9 @@
             ],
             "warmup": {
               "bytes": 48291,
-              "elapsed_ns": 32792,
+              "elapsed_ms": 0.032792,
               "emitted": 50,
-              "first_hit_ns": 542,
+              "first_hit_ms": 0.000542,
               "ordinal_checksum": "fc33058646049d04",
               "repetition": 0,
               "total": 133948
@@ -7732,49 +7732,49 @@
           "mode": "scan",
           "sink": "search",
           "timings": {
-            "median_ns": 1542,
+            "median_ms": 0.001542,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 1542,
+                "elapsed_ms": 0.001542,
                 "emitted": 50,
-                "first_hit_ns": 459,
+                "first_hit_ms": 0.000459,
                 "ordinal_checksum": "fc33058646049d04",
                 "repetition": 1,
                 "total": 133948
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 1583,
+                "elapsed_ms": 0.001583,
                 "emitted": 50,
-                "first_hit_ns": 541,
+                "first_hit_ms": 0.000541,
                 "ordinal_checksum": "fc33058646049d04",
                 "repetition": 2,
                 "total": 133948
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 1584,
+                "elapsed_ms": 0.001584,
                 "emitted": 50,
-                "first_hit_ns": 542,
+                "first_hit_ms": 0.000542,
                 "ordinal_checksum": "fc33058646049d04",
                 "repetition": 3,
                 "total": 133948
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 1542,
+                "elapsed_ms": 0.001542,
                 "emitted": 50,
-                "first_hit_ns": 458,
+                "first_hit_ms": 0.000458,
                 "ordinal_checksum": "fc33058646049d04",
                 "repetition": 4,
                 "total": 133948
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 1542,
+                "elapsed_ms": 0.001542,
                 "emitted": 50,
-                "first_hit_ns": 500,
+                "first_hit_ms": 0.0005,
                 "ordinal_checksum": "fc33058646049d04",
                 "repetition": 5,
                 "total": 133948
@@ -7782,9 +7782,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 2167,
+              "elapsed_ms": 0.002167,
               "emitted": 50,
-              "first_hit_ns": 1083,
+              "first_hit_ms": 0.001083,
               "ordinal_checksum": "fc33058646049d04",
               "repetition": 0,
               "total": 133948
@@ -7795,49 +7795,49 @@
           "mode": "scan",
           "sink": "delivery",
           "timings": {
-            "median_ns": 28041,
+            "median_ms": 0.028041,
             "samples": [
               {
                 "bytes": 48291,
-                "elapsed_ns": 28084,
+                "elapsed_ms": 0.028084,
                 "emitted": 50,
-                "first_hit_ns": 500,
+                "first_hit_ms": 0.0005,
                 "ordinal_checksum": "fc33058646049d04",
                 "repetition": 1,
                 "total": 133948
               },
               {
                 "bytes": 48291,
-                "elapsed_ns": 28042,
+                "elapsed_ms": 0.028042,
                 "emitted": 50,
-                "first_hit_ns": 500,
+                "first_hit_ms": 0.0005,
                 "ordinal_checksum": "fc33058646049d04",
                 "repetition": 2,
                 "total": 133948
               },
               {
                 "bytes": 48291,
-                "elapsed_ns": 28000,
+                "elapsed_ms": 0.028,
                 "emitted": 50,
-                "first_hit_ns": 458,
+                "first_hit_ms": 0.000458,
                 "ordinal_checksum": "fc33058646049d04",
                 "repetition": 3,
                 "total": 133948
               },
               {
                 "bytes": 48291,
-                "elapsed_ns": 27875,
+                "elapsed_ms": 0.027875,
                 "emitted": 50,
-                "first_hit_ns": 500,
+                "first_hit_ms": 0.0005,
                 "ordinal_checksum": "fc33058646049d04",
                 "repetition": 4,
                 "total": 133948
               },
               {
                 "bytes": 48291,
-                "elapsed_ns": 28041,
+                "elapsed_ms": 0.028041,
                 "emitted": 50,
-                "first_hit_ns": 541,
+                "first_hit_ms": 0.000541,
                 "ordinal_checksum": "fc33058646049d04",
                 "repetition": 5,
                 "total": 133948
@@ -7845,9 +7845,9 @@
             ],
             "warmup": {
               "bytes": 48291,
-              "elapsed_ns": 28375,
+              "elapsed_ms": 0.028375,
               "emitted": 50,
-              "first_hit_ns": 542,
+              "first_hit_ms": 0.000542,
               "ordinal_checksum": "fc33058646049d04",
               "repetition": 0,
               "total": 133948
@@ -7868,14 +7868,14 @@
         {
           "collection": "contents",
           "emitted": 133948,
-          "first_hit_ns": 583,
+          "first_hit_ms": 0.000583,
           "observations": [],
           "sort": {
             "kind": "input_order"
           },
           "terms_in_caller_order": [],
           "total": 133948,
-          "total_ns": 528333
+          "total_ms": 0.528333
         }
       ],
       "expected_full_count": null,
@@ -7884,49 +7884,49 @@
           "mode": "indexed",
           "sink": "search",
           "timings": {
-            "median_ns": 2187084,
+            "median_ms": 2.187084,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 2187084,
+                "elapsed_ms": 2.187084,
                 "emitted": 133948,
-                "first_hit_ns": 584,
+                "first_hit_ms": 0.000584,
                 "ordinal_checksum": "843b4d161f1fb471",
                 "repetition": 1,
                 "total": 133948
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 2145292,
+                "elapsed_ms": 2.145292,
                 "emitted": 133948,
-                "first_hit_ns": 750,
+                "first_hit_ms": 0.00075,
                 "ordinal_checksum": "843b4d161f1fb471",
                 "repetition": 2,
                 "total": 133948
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 2191250,
+                "elapsed_ms": 2.19125,
                 "emitted": 133948,
-                "first_hit_ns": 583,
+                "first_hit_ms": 0.000583,
                 "ordinal_checksum": "843b4d161f1fb471",
                 "repetition": 3,
                 "total": 133948
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 2173125,
+                "elapsed_ms": 2.173125,
                 "emitted": 133948,
-                "first_hit_ns": 541,
+                "first_hit_ms": 0.000541,
                 "ordinal_checksum": "843b4d161f1fb471",
                 "repetition": 4,
                 "total": 133948
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 2195750,
+                "elapsed_ms": 2.19575,
                 "emitted": 133948,
-                "first_hit_ns": 541,
+                "first_hit_ms": 0.000541,
                 "ordinal_checksum": "843b4d161f1fb471",
                 "repetition": 5,
                 "total": 133948
@@ -7934,9 +7934,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 2174875,
+              "elapsed_ms": 2.174875,
               "emitted": 133948,
-              "first_hit_ns": 584,
+              "first_hit_ms": 0.000584,
               "ordinal_checksum": "843b4d161f1fb471",
               "repetition": 0,
               "total": 133948
@@ -7947,49 +7947,49 @@
           "mode": "indexed",
           "sink": "delivery",
           "timings": {
-            "median_ns": 79829833,
+            "median_ms": 79.829833,
             "samples": [
               {
                 "bytes": 125785943,
-                "elapsed_ns": 79276958,
+                "elapsed_ms": 79.276958,
                 "emitted": 133948,
-                "first_hit_ns": 1416,
+                "first_hit_ms": 0.001416,
                 "ordinal_checksum": "843b4d161f1fb471",
                 "repetition": 1,
                 "total": 133948
               },
               {
                 "bytes": 125785943,
-                "elapsed_ns": 79552750,
+                "elapsed_ms": 79.55275,
                 "emitted": 133948,
-                "first_hit_ns": 1792,
+                "first_hit_ms": 0.001792,
                 "ordinal_checksum": "843b4d161f1fb471",
                 "repetition": 2,
                 "total": 133948
               },
               {
                 "bytes": 125785943,
-                "elapsed_ns": 80175708,
+                "elapsed_ms": 80.175708,
                 "emitted": 133948,
-                "first_hit_ns": 1667,
+                "first_hit_ms": 0.001667,
                 "ordinal_checksum": "843b4d161f1fb471",
                 "repetition": 3,
                 "total": 133948
               },
               {
                 "bytes": 125785943,
-                "elapsed_ns": 79834791,
+                "elapsed_ms": 79.834791,
                 "emitted": 133948,
-                "first_hit_ns": 1625,
+                "first_hit_ms": 0.001625,
                 "ordinal_checksum": "843b4d161f1fb471",
                 "repetition": 4,
                 "total": 133948
               },
               {
                 "bytes": 125785943,
-                "elapsed_ns": 79829833,
+                "elapsed_ms": 79.829833,
                 "emitted": 133948,
-                "first_hit_ns": 1792,
+                "first_hit_ms": 0.001792,
                 "ordinal_checksum": "843b4d161f1fb471",
                 "repetition": 5,
                 "total": 133948
@@ -7997,9 +7997,9 @@
             ],
             "warmup": {
               "bytes": 125785943,
-              "elapsed_ns": 79536583,
+              "elapsed_ms": 79.536583,
               "emitted": 133948,
-              "first_hit_ns": 583,
+              "first_hit_ms": 0.000583,
               "ordinal_checksum": "843b4d161f1fb471",
               "repetition": 0,
               "total": 133948
@@ -8010,49 +8010,49 @@
           "mode": "scan",
           "sink": "search",
           "timings": {
-            "median_ns": 2180875,
+            "median_ms": 2.180875,
             "samples": [
               {
                 "bytes": 0,
-                "elapsed_ns": 2189084,
+                "elapsed_ms": 2.189084,
                 "emitted": 133948,
-                "first_hit_ns": 625,
+                "first_hit_ms": 0.000625,
                 "ordinal_checksum": "843b4d161f1fb471",
                 "repetition": 1,
                 "total": 133948
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 2176583,
+                "elapsed_ms": 2.176583,
                 "emitted": 133948,
-                "first_hit_ns": 541,
+                "first_hit_ms": 0.000541,
                 "ordinal_checksum": "843b4d161f1fb471",
                 "repetition": 2,
                 "total": 133948
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 2171791,
+                "elapsed_ms": 2.171791,
                 "emitted": 133948,
-                "first_hit_ns": 541,
+                "first_hit_ms": 0.000541,
                 "ordinal_checksum": "843b4d161f1fb471",
                 "repetition": 3,
                 "total": 133948
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 2190334,
+                "elapsed_ms": 2.190334,
                 "emitted": 133948,
-                "first_hit_ns": 542,
+                "first_hit_ms": 0.000542,
                 "ordinal_checksum": "843b4d161f1fb471",
                 "repetition": 4,
                 "total": 133948
               },
               {
                 "bytes": 0,
-                "elapsed_ns": 2180875,
+                "elapsed_ms": 2.180875,
                 "emitted": 133948,
-                "first_hit_ns": 584,
+                "first_hit_ms": 0.000584,
                 "ordinal_checksum": "843b4d161f1fb471",
                 "repetition": 5,
                 "total": 133948
@@ -8060,9 +8060,9 @@
             ],
             "warmup": {
               "bytes": 0,
-              "elapsed_ns": 2184416,
+              "elapsed_ms": 2.184416,
               "emitted": 133948,
-              "first_hit_ns": 1208,
+              "first_hit_ms": 0.001208,
               "ordinal_checksum": "843b4d161f1fb471",
               "repetition": 0,
               "total": 133948
@@ -8073,49 +8073,49 @@
           "mode": "scan",
           "sink": "delivery",
           "timings": {
-            "median_ns": 79900583,
+            "median_ms": 79.900583,
             "samples": [
               {
                 "bytes": 125785943,
-                "elapsed_ns": 79963291,
+                "elapsed_ms": 79.963291,
                 "emitted": 133948,
-                "first_hit_ns": 1625,
+                "first_hit_ms": 0.001625,
                 "ordinal_checksum": "843b4d161f1fb471",
                 "repetition": 1,
                 "total": 133948
               },
               {
                 "bytes": 125785943,
-                "elapsed_ns": 79488583,
+                "elapsed_ms": 79.488583,
                 "emitted": 133948,
-                "first_hit_ns": 1625,
+                "first_hit_ms": 0.001625,
                 "ordinal_checksum": "843b4d161f1fb471",
                 "repetition": 2,
                 "total": 133948
               },
               {
                 "bytes": 125785943,
-                "elapsed_ns": 80057167,
+                "elapsed_ms": 80.057167,
                 "emitted": 133948,
-                "first_hit_ns": 1750,
+                "first_hit_ms": 0.00175,
                 "ordinal_checksum": "843b4d161f1fb471",
                 "repetition": 3,
                 "total": 133948
               },
               {
                 "bytes": 125785943,
-                "elapsed_ns": 79828167,
+                "elapsed_ms": 79.828167,
                 "emitted": 133948,
-                "first_hit_ns": 1625,
+                "first_hit_ms": 0.001625,
                 "ordinal_checksum": "843b4d161f1fb471",
                 "repetition": 4,
                 "total": 133948
               },
               {
                 "bytes": 125785943,
-                "elapsed_ns": 79900583,
+                "elapsed_ms": 79.900583,
                 "emitted": 133948,
-                "first_hit_ns": 1708,
+                "first_hit_ms": 0.001708,
                 "ordinal_checksum": "843b4d161f1fb471",
                 "repetition": 5,
                 "total": 133948
@@ -8123,9 +8123,9 @@
             ],
             "warmup": {
               "bytes": 125785943,
-              "elapsed_ns": 79791542,
+              "elapsed_ms": 79.791542,
               "emitted": 133948,
-              "first_hit_ns": 542,
+              "first_hit_ms": 0.000542,
               "ordinal_checksum": "843b4d161f1fb471",
               "repetition": 0,
               "total": 133948

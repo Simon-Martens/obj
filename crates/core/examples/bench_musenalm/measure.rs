@@ -39,8 +39,8 @@ impl Sample {
     fn json(&self, repetition: usize) -> Value {
         json!({
             "repetition": repetition,
-            "elapsed_ns": self.elapsed_ns,
-            "first_hit_ns": self.first_hit_ns,
+            "elapsed_ms": report::milliseconds(self.elapsed_ns),
+            "first_hit_ms": self.first_hit_ns.map(report::milliseconds),
             "total": self.total,
             "emitted": self.emitted,
             "ordinal_checksum": self.digest.hex(),
@@ -148,7 +148,11 @@ fn repetitions(
         samples.push(sample.json(index + 1));
     }
     verify_sample(&warmup, case, verified)?;
-    Ok(json!({"warmup": warmup.json(0), "samples": samples, "median_ns": median(times)}))
+    Ok(json!({
+        "warmup": warmup.json(0),
+        "samples": samples,
+        "median_ms": report::milliseconds(median(times)),
+    }))
 }
 
 fn verify_sample(sample: &Sample, case: &Case, verified: &Verified) -> io::Result<()> {

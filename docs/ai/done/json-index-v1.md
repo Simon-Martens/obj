@@ -389,13 +389,13 @@ Raw observations, settings, corpus hashes and timing samples are in the benchmar
 | Profile | Resident records | Source JSON bytes | Load and decode | Median build | Process peak RSS |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Quick | 2,778 | 6,147,386 | 155 ms | 78.3 ms | 75,038,720 bytes |
-| Full | 148,486 | 193,297,230 | 2.91 s | 2.30 s | 1,059,733,504 bytes |
+| Full | 148,486 | 193,297,230 | 2,910 ms | 2,300 ms | 1,059,733,504 bytes |
 
 | Full profile case | Indexed median | Scan median |
 | --- | ---: | ---: |
-| Year equality, search | 1.33 µs | 382 µs |
+| Year equality, search | 0.00133 ms | 0.382 ms |
 | Whole-record Goethe, search | 17.5 ms | 311 ms |
-| Numbering sort and 50-row page, search | 11.3 µs | 34.3 ms |
+| Numbering sort and 50-row page, search | 0.0113 ms | 34.3 ms |
 | All contents, JSON delivery | 79.8 ms | 79.9 ms |
 
 The full FTS diagnostics counted 2,582 Goethe candidates, 2,041 rejected at verification
@@ -435,7 +435,7 @@ Formatting, Clippy, and all 29 tests passed. The quick profile ran from both the
 root and `crates/core`. Both profiles matched the earlier baseline for corpus identity,
 ordered results, pagination, and diagnostic counters across 16 workloads. The full run
 passed all seven count anchors. Median build time was 76.8 ms on the repeated quick run and
-2.44 s on the full run, compared with 78.3 ms and 2.30 s in the archived baseline. The
+2,440 ms on the full run, compared with 78.3 ms and 2,300 ms in the archived baseline. The
 first quick rerun measured 109.5 ms. The archived samples identify the original revision.
 
 ### Hundred-case quick benchmark and jq verification
@@ -462,7 +462,15 @@ cargo run --release --locked --offline -p obj-core --example bench_musenalm -- f
 All 30 tests and both benchmark profiles passed on the Apple M5 test host. jq 1.8.2
 agreed on all 106 comparisons over 2,778 records. The original 16 queries reproduced
 their earlier counts, result order, pages, and diagnostic work counters. Median index build
-time was 78.1 ms for the quick sample and 2.50 s for the full corpus. On the quick sample,
+time was 78.1 ms for the quick sample and 2,500 ms for the full corpus. On the quick sample,
 case-insensitive Goethe search checked 233 candidates and returned 12 records. Median
 search time was 1.93 ms indexed and 7.18 ms by scan. The retest measured `f8140bb801` in
 the existing `integration/json-index-v1` worktree.
+
+### Benchmark timing units
+
+Benchmark JSON and the archived baselines express durations in fractional milliseconds
+using `_ms` fields. This applies to loading, build samples, diagnostic phases, first-hit
+times, query samples, and medians. Archived durations retain their original precision.
+
+Formatting, Clippy, all 30 tests, both release profiles, and all 106 jq comparisons passed.

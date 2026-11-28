@@ -10,6 +10,10 @@ use serde_json::{Value, json};
 
 use crate::fixture::Fixture;
 
+pub(crate) fn milliseconds(nanoseconds: u128) -> f64 {
+    nanoseconds as f64 / 1_000_000.0
+}
+
 pub(crate) fn environment() -> Value {
     let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
@@ -81,10 +85,10 @@ pub(crate) fn build(name: &str, diagnostics: BuildDiagnostics) -> Value {
         "collection": name,
         "records": diagnostics.records,
         "segments": diagnostics.segments,
-        "total_ns": diagnostics.total_ns,
-        "field_ns": diagnostics.field_ns,
-        "fts_ns": diagnostics.fts_ns,
-        "finalization_ns": diagnostics.finalization_ns,
+        "total_ms": milliseconds(diagnostics.total_ns),
+        "field_ms": milliseconds(diagnostics.field_ns),
+        "fts_ms": milliseconds(diagnostics.fts_ns),
+        "finalization_ms": milliseconds(diagnostics.finalization_ns),
         "payload_bytes_definition": "logical key bytes plus portable serialized Roaring bytes",
         "indexes": indexes,
     })
@@ -129,8 +133,8 @@ pub(crate) fn query(name: &str, diagnostics: QueryDiagnostics) -> Value {
         "observations": observations,
         "total": diagnostics.summary.total,
         "emitted": diagnostics.summary.emitted,
-        "first_hit_ns": diagnostics.first_hit_ns,
-        "total_ns": diagnostics.total_ns,
+        "first_hit_ms": diagnostics.first_hit_ns.map(milliseconds),
+        "total_ms": milliseconds(diagnostics.total_ns),
     })
 }
 

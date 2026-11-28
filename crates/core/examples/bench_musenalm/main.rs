@@ -65,7 +65,7 @@ fn benchmark(
         "profile": profile.name(),
         "environment": report::environment(),
         "corpus": fixture.identity(),
-        "load_ns": load_ns,
+        "load_ms": report::milliseconds(load_ns),
         "settings": report::settings(fixture, settings),
         "validation": {
             "ordered_identity_parity": true,
@@ -73,8 +73,8 @@ fn benchmark(
             "workload_cases": cases.len(),
             "full_count_anchors_checked": if profile == Profile::Full { 7 } else { 0 },
         },
-        "build_samples_ns": build_samples_ns,
-        "build_median_ns": measure::median(build_samples_ns),
+        "build_samples_ms": build_samples_ns.map(report::milliseconds),
+        "build_median_ms": report::milliseconds(measure::median(build_samples_ns)),
         "build_diagnostics": build_diagnostics,
         "queries": queries,
     });
