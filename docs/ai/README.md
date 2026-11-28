@@ -1,8 +1,10 @@
 # AI task workflow
 
-`docs/ai/` contains specifications, active task copies, issue reports, completion records, and user-requested generated documents for AI-assisted work on `obj`.
+`docs/ai/` contains project goals, specifications, active task copies, issue reports, completion records, and user-requested generated documents for AI-assisted work on `obj`.
 
 [`docs/human/`](../human/) is the source of all human-maintained repository rules that agents must follow. Read and follow the applicable rules before starting or resuming work. Agents must never create, edit, move, or delete anything in `docs/human/`.
+
+Read all goal files in [`docs/ai/goals/`](goals/) in the original checkout when starting or resuming work. These files describe the project's current mission and broad objectives. Use them to understand how the assigned task fits into the project. Starting any additional work requires explicit user authorization.
 
 Follow this workflow for repository tasks. Explicit user instructions may authorize workflow exceptions outside `docs/human/`. A document's existence, an issue report, or an agent's own recommendation does not authorize additional work.
 
@@ -10,6 +12,7 @@ Follow this workflow for repository tasks. Explicit user instructions may author
 
 | Directory | Purpose | Agent action |
 | --- | --- | --- |
+| `goals/` | Current project mission and broad objectives | Read all goal files at startup and when resuming work |
 | `tasks/` | User-supplied task specifications and supporting documents | Start only when explicitly instructed by the user |
 | `current/` | Local working copies of started tasks | Copy each authorized task here on start and keep its notes under `# MEMORY` |
 | `issues/perf/` | Performance regressions or inefficient implementation | Record for user review |
