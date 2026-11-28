@@ -17,6 +17,10 @@ impl Slots {
         Self(slots)
     }
 
+    pub(crate) fn serialized_bytes(&self) -> u64 {
+        self.0.serialized_size() as u64
+    }
+
     pub(crate) fn len(&self) -> u64 {
         self.0.len()
     }

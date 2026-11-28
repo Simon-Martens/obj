@@ -1,0 +1,210 @@
+use std::convert::Infallible;
+
+use serde_json::json;
+
+use crate::{
+    CaseSensitivity, Collection, Comparison, Query, QuerySummary, Settings, Sort, SortDirection,
+    diagnostics::{AccessRoute, ExplainedTerm, ScanReason, SortRoute, TermWork},
+    storage::Backend,
+};
+
+use super::tests::{compare, fts, path, run, worked_records};
+
+fn worked_query() -> Query {
+    Query {
+        terms: vec![
+            compare(path("year"), Comparison::Eq, json!(1808)),
+            fts("abc", CaseSensitivity::Sensitive),
+        ],
+        ..Query::default()
+    }
+}
+
+#[test]
+fn trace_counts_exact_work_in_caller_order() {
+    let records = worked_records();
+    let settings = Settings {
+        fields: vec![path("year")],
+        auto_fts: true,
+    };
+    let indexed = Collection::build_segmented(&records, settings, 2, Backend::Memory).unwrap();
+    let query = worked_query();
+
+    let mut ordinals = vec![];
+    let observed = indexed
+        .execute_with_diagnostics(&query, |hit| {
+            ordinals.push(hit.ordinal);
+            Ok::<_, Infallible>(())
+        })
+        .unwrap();
+    assert_eq!((observed.summary, ordinals), run(&indexed, &query));
+    assert_eq!(
+        observed.summary,
+        QuerySummary {
+            total: 1,
+            emitted: 1
+        }
+    );
+    assert_eq!(observed.explanation, indexed.explain(&query).unwrap());
+    assert_eq!(
+        observed.explanation.terms,
+        [
+            ExplainedTerm {
+                term_index: 0,
+                route: AccessRoute::Exact { index: 0 },
+                covered_segments: 3
+            },
+            ExplainedTerm {
+                term_index: 1,
+                route: AccessRoute::Candidates { index: 1 },
+                covered_segments: 3
+            },
+        ]
+    );
+    assert_eq!(
+        observed.work_by_term,
+        [
+            TermWork {
+                input_slots: 5,
+                index_hits: 2,
+                output_slots: 2,
+                ..TermWork::default()
+            },
+            TermWork {
+                input_slots: 2,
+                index_hits: 2,
+                candidates_checked: 2,
+                candidates_rejected: 1,
+                output_slots: 1,
+                ..TermWork::default()
+            },
+        ]
+    );
+    assert_eq!(observed.observations.len(), 6);
+    assert!(observed.observations[3].skipped);
+    assert!(observed.observations[5].skipped);
+    assert_eq!(observed.observations[3].work, TermWork::default());
+    assert!(observed.first_hit_ns.unwrap() <= observed.total_ns);
+}
+
+#[test]
+fn reversed_work_and_empty_delivery_are_reported() {
+    let records = worked_records();
+    let settings = Settings {
+        fields: vec![path("year")],
+        auto_fts: true,
+    };
+    let indexed = Collection::build_segmented(&records, settings, 2, Backend::Memory).unwrap();
+    let mut query = worked_query();
+    query.terms.reverse();
+    query.limit = Some(0);
+    let reversed = indexed
+        .execute_with_diagnostics(&query, |_| Ok::<_, Infallible>(()))
+        .unwrap();
+    assert_eq!(
+        reversed.work_by_term,
+        [
+            TermWork {
+                input_slots: 5,
+                index_hits: 3,
+                candidates_checked: 3,
+                candidates_rejected: 1,
+                output_slots: 2,
+                ..TermWork::default()
+            },
+            TermWork {
+                input_slots: 2,
+                index_hits: 2,
+                output_slots: 1,
+                ..TermWork::default()
+            },
+        ]
+    );
+    assert_eq!(
+        reversed.summary,
+        QuerySummary {
+            total: 1,
+            emitted: 0
+        }
+    );
+    assert_eq!(reversed.first_hit_ns, None);
+}
+
+#[test]
+fn scan_reasons_and_sort_route_are_explained() {
+    let records = worked_records();
+    let settings = Settings {
+        fields: vec![path("year")],
+        auto_fts: false,
+    };
+    let collection = Collection::build(&records, settings).unwrap();
+    let mut query = Query {
+        terms: vec![compare(path("year"), Comparison::Ne, json!(1808))],
+        sort: Some(Sort {
+            path: path("year"),
+            direction: SortDirection::Descending,
+        }),
+        ..Query::default()
+    };
+    let trace = collection
+        .execute_with_diagnostics(&query, |_| Ok::<_, Infallible>(()))
+        .unwrap();
+    assert_eq!(
+        trace.explanation.terms[0].route,
+        AccessRoute::Scan(ScanReason::UnsupportedComparison)
+    );
+    assert_eq!(trace.explanation.sort, SortRoute::Indexed { index: 0 });
+    assert_eq!(trace.work_by_term[0].records_scanned, 5);
+    assert_eq!(trace.work_by_term[0].index_hits, 0);
+    assert_eq!(trace.summary.total, 1);
+
+    query.terms = vec![compare(path("tag"), Comparison::Eq, json!(null))];
+    query.sort.as_mut().unwrap().path = path("title");
+    let trace = collection
+        .execute_with_diagnostics(&query, |_| Ok::<_, Infallible>(()))
+        .unwrap();
+    assert_eq!(
+        trace.explanation.terms[0].route,
+        AccessRoute::Scan(ScanReason::UnindexedPath)
+    );
+    assert_eq!(trace.explanation.sort, SortRoute::Computed);
+    assert_eq!(trace.work_by_term[0].records_scanned, 5);
+    assert_eq!(trace.summary.total, 1);
+
+    query.terms = vec![fts("a", CaseSensitivity::Sensitive)];
+    let short = Collection::build(&records, Settings::default()).unwrap();
+    assert_eq!(
+        collection.explain(&query).unwrap().terms[0].route,
+        AccessRoute::Scan(ScanReason::TextIndexDisabled)
+    );
+    assert_eq!(
+        short.explain(&query).unwrap().terms[0].route,
+        AccessRoute::Scan(ScanReason::ShortNeedle)
+    );
+}
+
+#[test]
+fn build_inventory_reports_keys_and_posting_memberships() {
+    let records = [
+        json!({"v":"aa"}),
+        json!({"v":"aa"}),
+        json!({"v":"ab"}),
+        json!({}),
+    ];
+    let settings = Settings {
+        fields: vec![path("v")],
+        auto_fts: true,
+    };
+    let (collection, report) = Collection::build_with_diagnostics(&records, settings).unwrap();
+    assert_eq!(report.records, 4);
+    assert_eq!(report.segments, 1);
+    assert!(report.field_ns + report.fts_ns + report.finalization_ns <= report.total_ns);
+    assert_eq!(report.indexes.len(), 2);
+    for (info, inventory) in collection.indexes().zip(report.indexes) {
+        assert_eq!(inventory.info, *info);
+        assert_eq!(inventory.distinct_keys, 2);
+        assert_eq!(inventory.posting_memberships, 3);
+        assert_eq!(inventory.info.covered_slots, 4);
+        assert!(inventory.payload_bytes > 16);
+    }
+}

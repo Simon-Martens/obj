@@ -1,6 +1,7 @@
 //! In-memory querying and indexing of borrowed JSON records.
 
 mod collection;
+pub mod diagnostics;
 mod index;
 mod model;
 mod query;

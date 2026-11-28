@@ -1,7 +1,10 @@
+use std::time::Instant;
+
 use serde_json::Value;
 
 use crate::{
     Error, Path,
+    diagnostics::BuildDiagnostics,
     index::{Index, IndexInfo},
     segmentation::{self, RECORDS_PER_SEGMENT, Segment},
     storage::Backend,
@@ -36,11 +39,46 @@ impl<'records> Collection<'records> {
         Self::build_segmented(records, settings, RECORDS_PER_SEGMENT, Backend::Memory)
     }
 
+    /// Build with phase timings and a logical payload inventory.
+    pub fn build_with_diagnostics(
+        records: &'records [Value],
+        settings: Settings,
+    ) -> Result<(Self, BuildDiagnostics), Error> {
+        let started = Instant::now();
+        let mut report = BuildDiagnostics::default();
+        let collection = Self::construct(
+            records,
+            settings,
+            RECORDS_PER_SEGMENT,
+            Backend::Memory,
+            Some(&mut report),
+        )?;
+        report.total_ns = started.elapsed().as_nanos();
+        report.records = records.len() as u64;
+        report.segments = collection.segments.len() as u32;
+        report.indexes = collection
+            .indexes
+            .iter()
+            .map(Index::inventory)
+            .collect::<Result<_, _>>()?;
+        Ok((collection, report))
+    }
+
     pub(crate) fn build_segmented(
         records: &'records [Value],
         settings: Settings,
         segment_size: u32,
         backend: Backend,
+    ) -> Result<Self, Error> {
+        Self::construct(records, settings, segment_size, backend, None)
+    }
+
+    fn construct(
+        records: &'records [Value],
+        settings: Settings,
+        segment_size: u32,
+        backend: Backend,
+        mut report: Option<&mut BuildDiagnostics>,
     ) -> Result<Self, Error> {
         validate_fields(&settings.fields)?;
         let segments = segmentation::layout(records.len(), segment_size)?;
@@ -55,10 +93,14 @@ impl<'records> Collection<'records> {
         }
         if !indexes.is_empty() {
             for segment in &segments {
-                build_segment(&mut indexes, &records[segment.ordinals()], backend)?;
+                build_segment(
+                    &mut indexes,
+                    &records[segment.ordinals()],
+                    backend,
+                    report.as_deref_mut(),
+                )?;
             }
         }
-
         Ok(Self {
             records,
             segments,
@@ -81,18 +123,36 @@ fn validate_fields(fields: &[Path]) -> Result<(), Error> {
     Ok(())
 }
 
-fn build_segment(indexes: &mut [Index], records: &[Value], backend: Backend) -> Result<(), Error> {
+fn build_segment(
+    indexes: &mut [Index],
+    records: &[Value],
+    backend: Backend,
+    mut report: Option<&mut BuildDiagnostics>,
+) -> Result<(), Error> {
     for index in &mut *indexes {
         index.start_segment(backend);
     }
     for (slot, record) in records.iter().enumerate() {
         // A segment count fits u32, so every local slot does too.
         for index in &mut *indexes {
+            let started = report.is_some().then(Instant::now);
             index.insert(record, slot as u32)?;
+            if let (Some(started), Some(report)) = (started, report.as_deref_mut()) {
+                let elapsed = started.elapsed().as_nanos();
+                if index.info.literal_text {
+                    report.fts_ns += elapsed;
+                } else {
+                    report.field_ns += elapsed;
+                }
+            }
         }
     }
+    let started = report.is_some().then(Instant::now);
     for index in indexes {
         index.seal_segment(records.len() as u32);
+    }
+    if let (Some(started), Some(report)) = (started, report) {
+        report.finalization_ns += started.elapsed().as_nanos();
     }
     Ok(())
 }

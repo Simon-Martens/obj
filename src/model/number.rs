@@ -46,6 +46,10 @@ impl NumberKey {
         Self::parse(number.as_str())
     }
 
+    pub(crate) fn payload_bytes(&self) -> u64 {
+        9 + self.coefficient.len() as u64
+    }
+
     // Adapted from Objekte's exact decimal parser and comparator.
     fn parse(token: &str) -> Result<Self, NumberError> {
         let (mantissa, negative) = match token.strip_prefix('-') {

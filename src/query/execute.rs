@@ -1,17 +1,18 @@
+use std::time::Instant;
+
 use crate::{
     Collection, ExecuteError,
-    index::{Index, Proof},
+    diagnostics::{AccessRoute, QueryDiagnostics, SegmentObservation, SortRoute, TermWork, Trace},
     segmentation::Segment,
     storage::Slots,
 };
 
-use super::{Error, Hit, Query, QuerySummary, merge, sort, term::BoundTerm};
-
-/// A bound semantic predicate with the index operation chosen for it.
-struct PlannedTerm<'collection, 'query> {
-    term: BoundTerm<'query>,
-    index: Option<(&'collection Index, Proof)>,
-}
+use super::{
+    Error, Hit, Query, QuerySummary, merge,
+    plan::{Plan, PlannedTerm},
+    sort,
+    term::BoundTerm,
+};
 
 /// The exact surviving slots of one segment, in its original coordinates.
 pub(super) struct SegmentHits {
@@ -26,63 +27,135 @@ impl<'records> Collection<'records> {
         query: &Query,
         emit: impl FnMut(Hit<'records>) -> Result<(), E>,
     ) -> Result<QuerySummary, ExecuteError<E>> {
-        let terms = query
-            .terms
-            .iter()
-            .map(|term| {
-                let term = BoundTerm::bind(term)?;
-                let index = self
-                    .indexes
-                    .iter()
-                    .find_map(|index| index.proof(&term).map(|proof| (index, proof)));
-                Ok::<_, Error>(PlannedTerm { term, index })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        sort::validate(query.sort.as_ref())?;
+        let plan = self.plan(query)?;
+        self.execute_plan(query, &plan, None, emit)
+    }
 
-        let matches = self.select(&terms)?;
+    /// Execute through the same access routes and record the actual work.
+    pub fn execute_with_diagnostics<E>(
+        &self,
+        query: &Query,
+        mut emit: impl FnMut(Hit<'records>) -> Result<(), E>,
+    ) -> Result<QueryDiagnostics, ExecuteError<E>> {
+        let started = Instant::now();
+        let plan = self.plan(query)?;
+        let mut trace = Trace::new(plan.terms.len());
+        let mut first_hit_ns = None;
+        let summary = self.execute_plan(query, &plan, Some(&mut trace), |hit| {
+            if first_hit_ns.is_none() {
+                first_hit_ns = Some(started.elapsed().as_nanos());
+            }
+            emit(hit)
+        })?;
+        let elapsed_ns = started.elapsed().as_nanos();
+        Ok(trace.finish(self.describe_plan(&plan), summary, first_hit_ns, elapsed_ns))
+    }
+
+    fn execute_plan<E>(
+        &self,
+        query: &Query,
+        plan: &Plan<'_>,
+        trace: Option<&mut Trace>,
+        emit: impl FnMut(Hit<'records>) -> Result<(), E>,
+    ) -> Result<QuerySummary, ExecuteError<E>> {
+        let matches = self.select(&plan.terms, trace)?;
         let total = matches.iter().map(|hits| hits.slots.len()).sum();
-        match &query.sort {
-            Some(sort) => {
-                if let Some(index) = self.order_index(sort) {
-                    let ordinals = merge::indexed_order(index, matches, sort.direction)?;
-                    return self.emit_page(query, total, ordinals, emit);
-                }
+        match plan.sort {
+            SortRoute::InputOrder => {
+                self.emit_page(query, total, input_order(&matches).map(Ok), emit)
+            }
+            SortRoute::Indexed { index } => {
+                let direction = query
+                    .sort
+                    .as_ref()
+                    .expect("planned order requires sort")
+                    .direction;
+                let ordinals = merge::indexed_order(&self.indexes[index], matches, direction)?;
+                self.emit_page(query, total, ordinals, emit)
+            }
+            SortRoute::Computed => {
+                let sort = query.sort.as_ref().expect("planned order requires sort");
                 let ordinals = sort::computed_order(self.records, input_order(&matches), sort)?;
                 self.emit_page(query, total, ordinals.map(Ok), emit)
             }
-            None => self.emit_page(query, total, input_order(&matches).map(Ok), emit),
         }
     }
 
-    fn order_index(&self, sort: &super::Sort) -> Option<&Index> {
-        self.indexes
-            .iter()
-            .find(|index| index.can_order(&sort.path, self.segments.len()))
-    }
-
-    fn select(&self, terms: &[PlannedTerm<'_, '_>]) -> Result<Vec<SegmentHits>, Error> {
+    fn select(
+        &self,
+        terms: &[PlannedTerm<'_>],
+        mut trace: Option<&mut Trace>,
+    ) -> Result<Vec<SegmentHits>, Error> {
         let mut folded = String::new();
         let mut matches = Vec::with_capacity(self.segments.len());
-        for (segment_index, &segment) in self.segments.iter().enumerate() {
-            let mut slots = Slots::all(segment.count());
-            for plan in terms {
-                if slots.is_empty() {
-                    break;
-                }
-                if let Some((index, proof)) = plan.index
-                    && let Some(found) = index.lookup(segment_index, &plan.term)?
-                {
-                    slots.intersect(&found);
-                    if proof == Proof::Exact {
-                        continue;
+        for &segment in &self.segments {
+            let mut hits = SegmentHits {
+                segment,
+                slots: Slots::all(segment.count()),
+            };
+            for (term_index, plan) in terms.iter().enumerate() {
+                let route = self.segment_route(plan.route, segment.index());
+                let skipped = hits.slots.is_empty();
+                if let Some(trace) = trace.as_deref_mut() {
+                    let mut work = TermWork::default();
+                    if !skipped {
+                        work.input_slots = hits.slots.len();
+                        self.apply(plan, route, &mut hits, &mut folded, Some(&mut work))?;
+                        work.output_slots = hits.slots.len();
                     }
+                    trace.observe(SegmentObservation {
+                        term_index,
+                        segment_index: segment.index(),
+                        route,
+                        skipped,
+                        work,
+                    });
+                } else {
+                    if skipped {
+                        break;
+                    }
+                    self.apply(plan, route, &mut hits, &mut folded, None)?;
                 }
-                slots = self.verify(&plan.term, segment, &slots, &mut folded)?;
             }
-            matches.push(SegmentHits { segment, slots });
+            matches.push(hits);
         }
         Ok(matches)
+    }
+
+    fn apply(
+        &self,
+        plan: &PlannedTerm<'_>,
+        route: AccessRoute,
+        hits: &mut SegmentHits,
+        folded: &mut String,
+        mut work: Option<&mut TermWork>,
+    ) -> Result<(), Error> {
+        if let Some(index) = route.index() {
+            let slots = self.indexes[index]
+                .lookup(hits.segment.index() as usize, &plan.predicate)?
+                .ok_or_else(|| Error::Storage("missing dictionary in covered segment".into()))?;
+            if let Some(work) = work.as_deref_mut() {
+                work.index_hits = slots.len();
+            }
+            hits.slots.intersect(&slots);
+            if matches!(route, AccessRoute::Exact { .. }) {
+                return Ok(());
+            }
+        }
+
+        let matched = self.verify(&plan.predicate, hits.segment, &hits.slots, folded)?;
+        if let Some(work) = work {
+            match route {
+                AccessRoute::Scan(_) => work.records_scanned = hits.slots.len(),
+                AccessRoute::Candidates { .. } => {
+                    work.candidates_checked = hits.slots.len();
+                    work.candidates_rejected = work.candidates_checked - matched.len();
+                }
+                AccessRoute::Exact { .. } => unreachable!("exact lookups skip verification"),
+            }
+        }
+        hits.slots = matched;
+        Ok(())
     }
 
     fn verify(

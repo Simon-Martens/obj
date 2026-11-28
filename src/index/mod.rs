@@ -1,6 +1,7 @@
 //! Logical index instances and their segment dictionaries.
 
 mod fts;
+mod inventory;
 mod lookup;
 
 use serde_json::Value;

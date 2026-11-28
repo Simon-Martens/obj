@@ -3,6 +3,7 @@
 mod error;
 mod execute;
 mod merge;
+mod plan;
 mod sort;
 pub(crate) mod term;
 pub(crate) mod text;
@@ -97,3 +98,7 @@ mod postings_tests;
 #[cfg(test)]
 #[path = "fts.test.rs"]
 mod fts_tests;
+
+#[cfg(test)]
+#[path = "diagnostics.test.rs"]
+mod diagnostics_tests;
