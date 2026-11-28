@@ -1,0 +1,8 @@
+[package]
+name = "obj"
+version = "0.1.0"
+edition = "2024"
+license = "Unlicense"
+
+[dependencies]
+serde_json = { version = "=1.0.154", features = ["arbitrary_precision"] }
