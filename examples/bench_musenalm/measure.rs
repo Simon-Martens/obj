@@ -1,15 +1,17 @@
 use std::{error::Error, io, time::Instant};
 
-use obj::Collection;
+use obj::{Collection, QuerySummary};
 use serde_json::{Value, json};
 
 use crate::{
+    check::Verified,
     fixture::{Digest, Fixture},
+    report,
     workload::Case,
 };
 
 #[derive(Clone, Copy)]
-pub(crate) enum Sink {
+enum Sink {
     Search,
     Delivery,
 }
@@ -24,7 +26,7 @@ impl Sink {
 }
 
 /// Observed work for one execution through a benchmark sink.
-pub(crate) struct Sample {
+struct Sample {
     elapsed_ns: u128,
     first_hit_ns: Option<u128>,
     total: u64,
@@ -34,9 +36,9 @@ pub(crate) struct Sample {
 }
 
 impl Sample {
-    pub(crate) fn json(&self, sink: Sink) -> Value {
+    fn json(&self, repetition: usize) -> Value {
         json!({
-            "sink": sink.name(),
+            "repetition": repetition,
             "elapsed_ns": self.elapsed_ns,
             "first_hit_ns": self.first_hit_ns,
             "total": self.total,
@@ -47,7 +49,7 @@ impl Sample {
     }
 }
 
-pub(crate) fn run(
+fn run(
     fixture: &Fixture,
     collections: &[Collection<'_>],
     case: &Case,
@@ -87,6 +89,86 @@ pub(crate) fn run(
         digest,
         bytes: bytes.0,
     })
+}
+
+const QUERY_REPETITIONS: usize = 5;
+
+pub(crate) fn queries(
+    fixture: &Fixture,
+    indexed: &[Collection<'_>],
+    scans: &[Collection<'_>],
+    cases: &[Case],
+    checked: &[Verified],
+) -> Result<Vec<Value>, Box<dyn Error>> {
+    assert_eq!(cases.len(), checked.len());
+    cases
+        .iter()
+        .zip(checked)
+        .map(|(case, verified)| {
+            let mut groups = Vec::new();
+            for (mode, collections) in [("indexed", indexed), ("scan", scans)] {
+                for sink in [Sink::Search, Sink::Delivery] {
+                    let samples = repetitions(fixture, collections, case, sink, verified)?;
+                    groups.push(json!({"mode": mode, "sink": sink.name(), "timings": samples}));
+                }
+            }
+            if groups[1]["timings"]["warmup"]["bytes"] != groups[3]["timings"]["warmup"]["bytes"] {
+                return Err(
+                    io::Error::other(format!("{} delivery byte counts differ", case.name)).into(),
+                );
+            }
+            Ok(json!({
+                "case": case.name,
+                "request": report::request(&case.query),
+                "expected_full_count": case.expected_full(),
+                "diagnostics": verified.diagnostics,
+                "measurements": groups,
+            }))
+        })
+        .collect()
+}
+
+fn repetitions(
+    fixture: &Fixture,
+    collections: &[Collection<'_>],
+    case: &Case,
+    sink: Sink,
+    verified: &Verified,
+) -> Result<Value, Box<dyn Error>> {
+    let warmup = run(fixture, collections, case, sink)?;
+    let mut times = [0; QUERY_REPETITIONS];
+    let mut samples = Vec::with_capacity(QUERY_REPETITIONS);
+    for (index, elapsed) in times.iter_mut().enumerate() {
+        let sample = run(fixture, collections, case, sink)?;
+        if sample.bytes != warmup.bytes {
+            return Err(io::Error::other(format!("{} delivery bytes changed", case.name)).into());
+        }
+        verify_sample(&sample, case, verified)?;
+        *elapsed = sample.elapsed_ns;
+        samples.push(sample.json(index + 1));
+    }
+    verify_sample(&warmup, case, verified)?;
+    Ok(json!({"warmup": warmup.json(0), "samples": samples, "median_ns": median(times)}))
+}
+
+fn verify_sample(sample: &Sample, case: &Case, verified: &Verified) -> io::Result<()> {
+    let summary = QuerySummary {
+        total: sample.total,
+        emitted: sample.emitted,
+    };
+    if summary != verified.summary || sample.digest != verified.checksum {
+        return Err(io::Error::other(format!(
+            "{} measured rows disagree with the verified ordered page",
+            case.name
+        )));
+    }
+    Ok(())
+}
+
+pub(crate) fn median<const COUNT: usize>(mut samples: [u128; COUNT]) -> u128 {
+    assert!(COUNT > 0);
+    samples.sort_unstable();
+    samples[COUNT / 2]
 }
 
 /// A serialization destination that measures bytes without retaining the output.

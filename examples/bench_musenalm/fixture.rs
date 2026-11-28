@@ -22,7 +22,7 @@ pub(crate) struct Fixture {
 pub(crate) struct Input {
     pub(crate) name: &'static str,
     pub(crate) stems: Vec<String>,
-    records: Vec<Value>,
+    pub(crate) records: Vec<Value>,
 }
 
 impl Fixture {
@@ -55,13 +55,12 @@ impl Fixture {
         Ok(fixture)
     }
 
-    pub(crate) fn build(
-        &self,
-        settings: impl Fn(&str) -> Settings,
-    ) -> Result<Vec<Collection<'_>>, obj::Error> {
+    pub(crate) fn build(&self, settings: Vec<Settings>) -> Result<Vec<Collection<'_>>, obj::Error> {
+        assert_eq!(self.collections.len(), settings.len());
         self.collections
             .iter()
-            .map(|input| Collection::build(&input.records, settings(input.name)))
+            .zip(settings)
+            .map(|(input, settings)| Collection::build(&input.records, settings))
             .collect()
     }
 
@@ -105,7 +104,7 @@ fn sorted_files(directory: &Path) -> io::Result<Vec<(String, PathBuf)>> {
 }
 
 /// A stable, non-cryptographic checksum for corpus bytes and ordered result identities.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) struct Digest(u64);
 
 impl Digest {

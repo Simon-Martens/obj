@@ -9,6 +9,19 @@ pub(crate) struct Case {
 }
 
 impl Case {
+    pub(crate) fn expected_full(&self) -> Option<u64> {
+        match self.name {
+            "fictional_false" => Some(203),
+            "year_1808" => Some(60),
+            "year_range" => Some(3308),
+            "german_entries" => Some(4922),
+            "numbering_fraction" => Some(66),
+            "public_items" => Some(0),
+            "goethe_all" => Some(541),
+            _ => None,
+        }
+    }
+
     pub(crate) fn includes(&self, collection: &str) -> bool {
         self.collection.is_none_or(|scope| collection == scope)
     }
