@@ -136,7 +136,7 @@ fn shard(
     Ok((diagnostics, page))
 }
 
-fn collect(
+pub(crate) fn collect(
     collection: &Collection<'_>,
     query: &Query,
 ) -> Result<(QuerySummary, Vec<u64>), obj_core::ExecuteError<Infallible>> {
@@ -148,7 +148,7 @@ fn collect(
     Ok((summary, ordinals))
 }
 
-fn equal_ordinals(
+pub(crate) fn equal_ordinals(
     input: &Input,
     case: &Case,
     scope: &str,

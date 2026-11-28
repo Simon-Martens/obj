@@ -4,6 +4,7 @@ mod check;
 mod fixture;
 mod measure;
 mod report;
+mod smoke;
 mod workload;
 
 use std::{env, error::Error, io, path::Path, time::Instant};
@@ -31,6 +32,24 @@ fn main() -> Result<(), Box<dyn Error>> {
             fields: workload::fields(input.name),
         })
         .collect();
+    let cases = match profile {
+        Profile::Quick | Profile::JqSmoke => workload::quick_cases(),
+        Profile::Full => workload::cases(),
+    };
+    if profile == Profile::JqSmoke {
+        let indexed = fixture.build(settings)?;
+        return smoke::run(&root, &fixture, &indexed, &cases);
+    }
+    benchmark(&fixture, &settings, &cases, profile, load_ns)
+}
+
+fn benchmark(
+    fixture: &Fixture,
+    settings: &[Settings],
+    cases: &[workload::Case],
+    profile: Profile,
+    load_ns: u128,
+) -> Result<(), Box<dyn Error>> {
     let scans = fixture.build(vec![
         Settings {
             auto_fts: false,
@@ -38,20 +57,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         };
         settings.len()
     ])?;
-    let cases = match profile {
-        Profile::Quick => workload::quick_cases(),
-        Profile::Full => workload::cases(),
-    };
-    let (checked, build_diagnostics) = validate(&fixture, &settings, &scans, &cases, profile)?;
-    let (indexed, build_samples_ns) = measure_builds(&fixture, &settings)?;
-    let queries = measure::queries(&fixture, &indexed, &scans, &cases, &checked)?;
+    let (checked, build_diagnostics) = validate(fixture, settings, &scans, cases, profile)?;
+    let (indexed, build_samples_ns) = measure_builds(fixture, settings)?;
+    let queries = measure::queries(fixture, &indexed, &scans, cases, &checked)?;
 
     let report = json!({
         "profile": profile.name(),
         "environment": report::environment(),
         "corpus": fixture.identity(),
         "load_ns": load_ns,
-        "settings": report::settings(&fixture, &settings),
+        "settings": report::settings(fixture, settings),
         "validation": {
             "ordered_identity_parity": true,
             "page_parity": true,
@@ -113,6 +128,7 @@ fn measure_builds<'fixture>(
 enum Profile {
     Quick,
     Full,
+    JqSmoke,
 }
 
 impl Profile {
@@ -121,7 +137,10 @@ impl Profile {
         match arguments.as_slice() {
             [profile] if profile == "quick" => Ok(Self::Quick),
             [profile] if profile == "full" => Ok(Self::Full),
-            _ => Err(io::Error::other("usage: bench_musenalm <quick|full>")),
+            [profile] if profile == "jq-smoke" => Ok(Self::JqSmoke),
+            _ => Err(io::Error::other(
+                "usage: bench_musenalm <quick|full|jq-smoke>",
+            )),
         }
     }
 
@@ -129,12 +148,13 @@ impl Profile {
         match self {
             Self::Quick => "quick",
             Self::Full => "full",
+            Self::JqSmoke => "jq-smoke",
         }
     }
 
     fn records_max(self) -> usize {
         match self {
-            Self::Quick => 512,
+            Self::Quick | Self::JqSmoke => 512,
             Self::Full => usize::MAX,
         }
     }
