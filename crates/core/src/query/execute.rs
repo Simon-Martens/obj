@@ -9,9 +9,8 @@ use crate::{
 
 use super::{
     Error, Hit, Query, QuerySummary, merge,
-    plan::{Plan, PlannedTerm},
+    plan::{Plan, PlannedTerm, bind},
     sort,
-    term::BoundTerm,
 };
 
 /// The exact surviving slots of one segment, in its original coordinates.
@@ -27,7 +26,8 @@ impl<'a, R> Collection<'a, R> {
         query: &Query,
         emit: impl FnMut(Hit<'a, R>) -> Result<(), E>,
     ) -> Result<QuerySummary, ExecuteError<E>> {
-        let plan = self.plan(query)?;
+        let terms = bind(query)?;
+        let plan = self.plan(query, &terms)?;
         self.execute_plan(query, &plan, None, emit)
     }
 
@@ -38,7 +38,8 @@ impl<'a, R> Collection<'a, R> {
         mut emit: impl FnMut(Hit<'a, R>) -> Result<(), E>,
     ) -> Result<QueryDiagnostics, ExecuteError<E>> {
         let started = Instant::now();
-        let plan = self.plan(query)?;
+        let terms = bind(query)?;
+        let plan = self.plan(query, &terms)?;
         let mut trace = Trace::new(plan.terms.len());
         let mut first_hit_ns = None;
         let summary = self.execute_plan(query, &plan, Some(&mut trace), |hit| {
@@ -103,7 +104,7 @@ impl<'a, R> Collection<'a, R> {
                 slots: Slots::all(segment.count()),
             };
             for (term_index, plan) in terms.iter().enumerate() {
-                let route = self.segment_route(plan.route, segment.index());
+                let route = self.segment_route(plan.route(), segment.index());
                 let skipped = hits.slots.is_empty();
                 if let Some(trace) = trace.as_deref_mut() {
                     let mut work = TermWork::default();
@@ -139,20 +140,28 @@ impl<'a, R> Collection<'a, R> {
         folded: &mut String,
         mut work: Option<&mut TermWork>,
     ) -> Result<(), Error> {
-        if let Some(index) = route.index() {
-            let slots = self.indexes[index]
-                .lookup(hits.segment.index() as usize, &plan.predicate, &plan.probe)?
-                .ok_or_else(|| Error::Storage("missing dictionary in covered segment".into()))?;
+        let scan =
+            |row: &dyn crate::Record, scratch: &mut String| plan.predicate.matches(row, scratch);
+        let check: &crate::storage::Check<'_> = if route.index().is_some() {
+            let (_, prepared) = plan
+                .access
+                .as_ref()
+                .expect("indexed route has a prepared lookup");
+            let slots = (prepared.lookup)(hits.segment.index() as usize)?.ok_or_else(|| {
+                Error::Storage("index backend has no data for a covered segment".into())
+            })?;
             if let Some(work) = work.as_deref_mut() {
                 work.index_hits = slots.len();
             }
             hits.slots.intersect(&slots);
-            if matches!(route, AccessRoute::Exact { .. }) {
+            let Some(check) = &prepared.check else {
                 return Ok(());
-            }
-        }
-
-        let matched = self.verify(&plan.predicate, hits.segment, &hits.slots, folded)?;
+            };
+            check.as_ref()
+        } else {
+            &scan
+        };
+        let matched = self.verify(check, hits.segment, &hits.slots, folded)?;
         if let Some(work) = work {
             match route {
                 AccessRoute::Scan(_) => work.records_scanned = hits.slots.len(),
@@ -169,7 +178,7 @@ impl<'a, R> Collection<'a, R> {
 
     fn verify(
         &self,
-        term: &BoundTerm<'_>,
+        check: &crate::storage::Check<'_>,
         segment: SegmentRange,
         slots: &Slots,
         folded: &mut String,
@@ -177,7 +186,7 @@ impl<'a, R> Collection<'a, R> {
         let mut matched = Slots::default();
         for slot in slots.iter() {
             let ordinal = segment.ordinal(slot);
-            if term.matches(&self.records.view(ordinal), folded)? {
+            if check(&self.records.view(ordinal), folded)? {
                 matched.insert(slot);
             }
         }

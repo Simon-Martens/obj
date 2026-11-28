@@ -4,7 +4,7 @@
 use std::{borrow::Cow, collections::HashMap};
 
 use crate::query::text::for_each_folded;
-use crate::storage::{Backend, GramDictionary, Slots};
+use crate::storage::{DictionaryBackend, GramDictionary, Slots};
 
 const SCALAR_BITS: u32 = 21;
 const SKIP_ONE: u64 = 1 << (2 * SCALAR_BITS);
@@ -49,7 +49,7 @@ struct GramBlock {
 struct Channel {
     words: HashMap<u64, u64>,
     blocks: Vec<GramBlock>,
-    backend: Backend,
+    backend: DictionaryBackend,
     postings: Option<Box<dyn GramDictionary>>,
 }
 
@@ -58,7 +58,7 @@ const WORDS_MAX: usize = 16_384;
 const BLOCKS_MAX: usize = 131_072;
 
 impl Channel {
-    fn new(backend: Backend) -> Self {
+    fn new(backend: DictionaryBackend) -> Self {
         Self {
             words: HashMap::new(),
             blocks: Vec::new(),
@@ -137,7 +137,7 @@ pub(super) struct BigramBuilder {
 }
 
 impl BigramBuilder {
-    pub(super) fn new(backend: Backend) -> Self {
+    pub(super) fn new(backend: DictionaryBackend) -> Self {
         Self {
             adjacent: Channel::new(backend),
             skip_one: Channel::new(backend),

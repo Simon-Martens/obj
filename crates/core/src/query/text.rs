@@ -7,9 +7,9 @@ use super::{CaseSensitivity, Error};
 
 /// A prepared literal text query. Its folded form is shared by text operations.
 pub(crate) struct Needle<'query> {
-    literal: &'query str,
-    folded: String,
-    case: CaseSensitivity,
+    pub(crate) literal: &'query str,
+    folded: std::cell::OnceCell<String>,
+    pub(crate) case: CaseSensitivity,
 }
 
 impl<'query> Needle<'query> {
@@ -17,17 +17,19 @@ impl<'query> Needle<'query> {
         if literal.is_empty() {
             return Err(Error::EmptyNeedle);
         }
-        let mut folded = String::new();
-        fold_into(literal, &mut folded);
         Ok(Self {
             literal,
-            folded,
+            folded: std::cell::OnceCell::new(),
             case,
         })
     }
 
     pub(crate) fn folded(&self) -> &str {
-        &self.folded
+        self.folded.get_or_init(|| {
+            let mut text = String::new();
+            fold_into(self.literal, &mut text);
+            text
+        })
     }
 
     pub(crate) fn matches(&self, record: &dyn Record, folded: &mut String) -> Result<bool, Error> {
@@ -35,7 +37,7 @@ impl<'query> Needle<'query> {
             CaseSensitivity::Sensitive => span.contains(self.literal),
             CaseSensitivity::Insensitive => {
                 fold_into(span, folded);
-                folded.contains(&self.folded)
+                folded.contains(self.folded())
             }
         })
     }

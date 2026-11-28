@@ -1,0 +1,215 @@
+use super::{Cursor, IndexBackend, KeyBounds, Prepared, Slots, Store};
+use crate::{
+    Comparison, Error, Path, PathStep,
+    diagnostics::{IndexInventory, ScanReason},
+    index::{Index, IndexInfo, IndexTarget},
+    model::ScalarKey,
+    query::term::{BoundTerm, BoundValue},
+};
+use std::{
+    borrow::Cow,
+    collections::BTreeSet,
+    ops::Bound::{self, Unbounded},
+};
+
+/// One worker's field dictionary and its observed ordering capability.
+pub(super) struct FieldSegment {
+    pub(super) store: Box<dyn Store<ScalarKey>>,
+    pub(super) scalar_order: bool,
+}
+impl FieldSegment {
+    pub(super) fn new(backend: super::DictionaryBackend) -> Self {
+        Self {
+            store: backend.create(),
+            scalar_order: true,
+        }
+    }
+    pub(super) fn add(
+        &mut self,
+        path: &Path,
+        slot: u32,
+        row: &dyn crate::Record,
+    ) -> Result<(), Error> {
+        path.visit(row, |value| {
+            let key = ScalarKey::from_value(value)?;
+            if matches!(
+                key,
+                ScalarKey::NonEmptyArray
+                    | ScalarKey::EmptyArray
+                    | ScalarKey::NonEmptyObject
+                    | ScalarKey::EmptyObject
+            ) {
+                self.scalar_order = false;
+            }
+            self.store.insert(key, slot)?;
+            Ok(())
+        })
+    }
+}
+/// Ordered field postings, one dictionary per covered segment.
+pub(super) struct FieldIndex {
+    stores: Vec<Box<dyn Store<ScalarKey>>>,
+    scalar_order: bool,
+}
+
+impl FieldIndex {
+    pub(super) fn new(segment_count: usize) -> Self {
+        Self {
+            stores: Vec::with_capacity(segment_count),
+            scalar_order: true,
+        }
+    }
+    pub(super) fn push(&mut self, segment: FieldSegment) {
+        self.stores.push(segment.store);
+        self.scalar_order &= segment.scalar_order;
+    }
+    pub(super) fn seal(self, path: Path, covered_slots: u64) -> Index {
+        let info = IndexInfo {
+            scalar_order: self.scalar_order && !path.0.contains(&PathStep::Each),
+            target: IndexTarget::Field(path),
+            equality: true,
+            range: true,
+            literal_text: false,
+            covered_segments: self.stores.len() as u32,
+            covered_slots,
+        };
+        Index::new(info, self)
+    }
+}
+
+impl IndexBackend for FieldIndex {
+    fn prepare<'a>(&'a self, term: &'a BoundTerm<'_>) -> Result<Prepared<'a>, ScanReason> {
+        let BoundTerm::Compare {
+            comparison, value, ..
+        } = term
+        else {
+            return Err(ScanReason::UnsupportedComparison);
+        };
+        if *comparison == Comparison::Ne {
+            return Err(ScanReason::UnsupportedComparison);
+        }
+        let verify = match value {
+            BoundValue::Container(crate::Literal::Array(items)) => !items.is_empty(),
+            BoundValue::Container(crate::Literal::Object(fields)) => !fields.is_empty(),
+            _ => false,
+        };
+        // The dictionary's key representation is only needed on the first actual lookup.
+        let key = std::cell::OnceCell::new();
+        let mut query = Prepared {
+            lookup: Box::new(move |segment| {
+                self.stores
+                    .get(segment)
+                    .map(|store| {
+                        field_probe(
+                            store.as_ref(),
+                            *comparison,
+                            key.get_or_init(|| posting_key(value)),
+                        )
+                    })
+                    .transpose()
+            }),
+            check: None,
+        };
+        if verify {
+            query.check = Some(Box::new(|row, scratch| term.matches(row, scratch)));
+        }
+        Ok(query)
+    }
+
+    fn ordered(&self, segment: usize) -> Result<Cursor<'_, ScalarKey>, Error> {
+        let store = self
+            .stores
+            .get(segment)
+            .ok_or_else(|| Error::Storage("missing dictionary in covered segment".into()))?;
+        Ok(store.range((Unbounded, Unbounded))?)
+    }
+
+    fn tally(&self, inventory: &mut IndexInventory) -> Result<(), Error> {
+        let mut keys = BTreeSet::new();
+        for store in &self.stores {
+            for entry in store.range((Unbounded, Unbounded))? {
+                let entry = entry?;
+                inventory.posting_memberships += entry.slots.len();
+                inventory.payload_bytes +=
+                    field_key_bytes(&entry.key) + entry.slots.serialized_bytes();
+                keys.insert(entry.key);
+            }
+        }
+        inventory.distinct_keys = keys.len() as u64;
+        Ok(())
+    }
+}
+
+fn posting_key(value: &BoundValue<'_>) -> ScalarKey {
+    match value {
+        BoundValue::Null => ScalarKey::Null,
+        BoundValue::Bool(b) => ScalarKey::Bool(*b),
+        BoundValue::Number(n) => ScalarKey::Number(n.clone()),
+        BoundValue::Text(s) => ScalarKey::String((*s).into()),
+        BoundValue::Container(crate::Literal::Array(items)) => {
+            if items.is_empty() {
+                ScalarKey::EmptyArray
+            } else {
+                ScalarKey::NonEmptyArray
+            }
+        }
+        BoundValue::Container(crate::Literal::Object(fields)) => {
+            if fields.is_empty() {
+                ScalarKey::EmptyObject
+            } else {
+                ScalarKey::NonEmptyObject
+            }
+        }
+        BoundValue::Container(_) => unreachable!("bound container must be an array or object"),
+    }
+}
+
+fn field_probe<'index>(
+    store: &'index dyn Store<ScalarKey>,
+    comparison: Comparison,
+    key: &ScalarKey,
+) -> Result<Cow<'index, Slots>, Error> {
+    if comparison == Comparison::Eq {
+        return Ok(store
+            .get(key)?
+            .unwrap_or_else(|| Cow::Owned(Slots::default())));
+    }
+    let mut slots = Slots::default();
+    for entry in store.range(range_bounds(key, comparison))? {
+        slots.union(&entry?.slots);
+    }
+    Ok(Cow::Owned(slots))
+}
+
+fn range_bounds(key: &ScalarKey, comparison: Comparison) -> KeyBounds<'_, ScalarKey> {
+    use Bound::{Excluded, Included};
+
+    // The enum order puts every number between true and the empty string.
+    // The empty string starts its own key range.
+    static EMPTY_STRING: ScalarKey = ScalarKey::String(String::new());
+    let (first, last) = match key {
+        ScalarKey::Number(_) => (Excluded(&ScalarKey::Bool(true)), Excluded(&EMPTY_STRING)),
+        ScalarKey::String(_) => (Included(&EMPTY_STRING), Excluded(&ScalarKey::EmptyArray)),
+        _ => unreachable!("bind restricts ranges to numbers and strings"),
+    };
+    match comparison {
+        Comparison::Lt => (first, Excluded(key)),
+        Comparison::Le => (first, Included(key)),
+        Comparison::Gt => (Excluded(key), last),
+        Comparison::Ge => (Included(key), last),
+        Comparison::Eq | Comparison::Ne => unreachable!("range access requires a range comparison"),
+    }
+}
+fn field_key_bytes(key: &ScalarKey) -> u64 {
+    // Count one byte for the variant and the logical bytes of its payload.
+    1 + match key {
+        ScalarKey::Bool(_) => 1,
+        ScalarKey::Number(number) => number.payload_bytes(),
+        ScalarKey::String(text) => text.len() as u64,
+        _ => 0,
+    }
+}
+
+#[cfg(test)]
+#[path = "field.test.rs"]
+mod tests;

@@ -3,10 +3,10 @@ use std::{num::NonZeroUsize, thread, time::Instant};
 use crate::{
     Error, Path, Records,
     diagnostics::BuildDiagnostics,
-    index::{Index, IndexInfo, SegmentIndexes},
+    index::{Index, IndexInfo},
     ingestion,
     segmentation::{self, RECORDS_PER_SEGMENT, SegmentRange},
-    storage::Backend,
+    storage::{DictionaryBackend, SegmentIndexes},
 };
 
 /// The fields to index and whether to build a whole-record text index.
@@ -65,7 +65,7 @@ impl<'a, R: Sync> Collection<'a, R> {
             records,
             settings,
             RECORDS_PER_SEGMENT,
-            Backend::Memory,
+            DictionaryBackend::Memory,
             options,
             None,
         )
@@ -90,7 +90,7 @@ impl<'a, R: Sync> Collection<'a, R> {
                 records,
                 settings,
                 RECORDS_PER_SEGMENT,
-                Backend::Memory,
+                DictionaryBackend::Memory,
                 options,
                 Some(report),
             )
@@ -102,7 +102,7 @@ impl<'a, R: Sync> Collection<'a, R> {
         records: impl Into<Records<'a, R>>,
         settings: Settings,
         segment_size: u32,
-        backend: Backend,
+        backend: DictionaryBackend,
     ) -> Result<Self, Error> {
         Self::construct(
             records,
@@ -118,7 +118,7 @@ impl<'a, R: Sync> Collection<'a, R> {
         records: impl Into<Records<'a, R>>,
         settings: Settings,
         segment_size: u32,
-        backend: Backend,
+        backend: DictionaryBackend,
         options: BuildOptions,
         report: Option<&mut BuildDiagnostics>,
     ) -> Result<Self, Error> {
@@ -177,7 +177,7 @@ impl<'a, R> Collection<'a, R> {
                         SegmentIndexes::build(
                             records.range(s.ordinals()),
                             settings,
-                            Backend::Memory,
+                            DictionaryBackend::Memory,
                             measure,
                         )
                     })
@@ -227,18 +227,7 @@ impl<'a, R> Collection<'a, R> {
         if let Some(report) = report.as_deref_mut() {
             report.workers = workers;
         }
-        let mut indexes: Vec<_> = settings
-            .fields
-            .into_iter()
-            .map(|path| Index::field(path, segments.len()))
-            .collect();
-
-        if settings.auto_fts {
-            indexes.push(Index::text(segments.len()));
-        }
-        for segment in built {
-            segment.append_to(&mut indexes, report.as_deref_mut());
-        }
+        let indexes = SegmentIndexes::assemble(settings, built, report);
         Ok(Self {
             records,
             segments,

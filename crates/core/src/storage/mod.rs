@@ -1,4 +1,13 @@
-//! Segment dictionary operations. The resident backend stores Roaring postings.
+//! Collection-wide index backends and the per-segment dictionaries they use.
+
+mod bigram;
+mod build;
+mod field;
+mod index_backend;
+mod text;
+
+pub(crate) use build::SegmentIndexes;
+pub(crate) use index_backend::{Check, IndexBackend, Prepared};
 
 use std::{
     borrow::Cow,
@@ -133,13 +142,13 @@ impl GramDictionary for HashMap<u64, Slots> {
 
 /// Select the physical read and write implementation at construction.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Backend {
+pub(crate) enum DictionaryBackend {
     Memory,
     #[cfg(test)]
     Sorted,
 }
 
-impl Backend {
+impl DictionaryBackend {
     /// Build the dictionary directly from the first ordered batch.
     pub(crate) fn gram_dictionary(
         self,

@@ -1,16 +1,12 @@
-//! Logical index instances and their segment dictionaries.
+//! Logical targets, advertised capabilities and collection-local coverage.
 
-mod bigram;
-mod build;
-mod inventory;
-mod lookup;
-
-use bigram::BigramIndex;
-pub(crate) use build::SegmentIndexes;
-
-pub(crate) use lookup::{Probe, Proof};
-
-use crate::{Path, PathStep, model::ScalarKey, storage::Store};
+use crate::{
+    Error, Path,
+    diagnostics::{IndexInventory, ScanReason},
+    model::ScalarKey,
+    query::term::BoundTerm,
+    storage::{Cursor, IndexBackend, Prepared},
+};
 
 /// The selection indexed by one logical index instance.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -34,18 +30,20 @@ pub struct IndexInfo {
     pub covered_slots: u64,
 }
 
-/// One index owns a dictionary for each segment in its collection.
+/// One collection-wide index couples its metadata to a storage backend.
 pub(crate) struct Index {
     pub(crate) info: IndexInfo,
-    data: Dictionaries,
-}
-
-enum Dictionaries {
-    Field(Vec<Box<dyn Store<ScalarKey>>>),
-    Text(Vec<BigramIndex>),
+    backend: Box<dyn IndexBackend>,
 }
 
 impl Index {
+    pub(crate) fn new(info: IndexInfo, backend: impl IndexBackend + 'static) -> Self {
+        Self {
+            info,
+            backend: Box::new(backend),
+        }
+    }
+
     pub(crate) fn can_order(&self, path: &Path, segment_count: usize) -> bool {
         if !self.info.scalar_order {
             return false;
@@ -56,35 +54,27 @@ impl Index {
         matches!(&self.info.target, IndexTarget::Field(indexed) if indexed == path)
     }
 
-    pub(crate) fn field(path: Path, segment_capacity: usize) -> Self {
-        let scalar_order = !path.0.contains(&PathStep::Each);
-        Self {
-            info: IndexInfo {
-                target: IndexTarget::Field(path),
-                equality: true,
-                range: true,
-                literal_text: false,
-                scalar_order,
-                covered_segments: 0,
-                covered_slots: 0,
-            },
-            data: Dictionaries::Field(Vec::with_capacity(segment_capacity)),
-        }
+    pub(crate) fn prepare<'a>(
+        &'a self,
+        term: &'a BoundTerm<'_>,
+    ) -> Result<Prepared<'a>, ScanReason> {
+        self.backend.prepare(term)
     }
 
-    pub(crate) fn text(segment_capacity: usize) -> Self {
-        Self {
-            info: IndexInfo {
-                target: IndexTarget::WholeRecord,
-                equality: false,
-                range: false,
-                literal_text: true,
-                scalar_order: false,
-                covered_segments: 0,
-                covered_slots: 0,
-            },
-            data: Dictionaries::Text(Vec::with_capacity(segment_capacity)),
-        }
+    pub(crate) fn ordered(&self, segment: usize) -> Result<Cursor<'_, ScalarKey>, Error> {
+        assert!(self.info.scalar_order);
+        self.backend.ordered(segment)
+    }
+
+    pub(crate) fn inventory(&self) -> Result<IndexInventory, Error> {
+        let mut inventory = IndexInventory {
+            info: self.info.clone(),
+            distinct_keys: 0,
+            posting_memberships: 0,
+            payload_bytes: 0,
+        };
+        self.backend.tally(&mut inventory)?;
+        Ok(inventory)
     }
 }
 

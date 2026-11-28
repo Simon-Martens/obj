@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::{Collection, Path, PathStep, Settings, storage::Backend};
+use crate::{Collection, Path, PathStep, Settings, storage::DictionaryBackend};
 
 use super::{
     Comparison, Query, Sort, SortDirection, Term,
@@ -13,7 +13,7 @@ fn field_indexes_and_ordering_agree_with_scans_on_both_backends() {
     let each = Path(vec![PathStep::Key("tag".into()), PathStep::Each]);
     let oracle = scan(&records);
 
-    for backend in [Backend::Memory, Backend::Sorted] {
+    for backend in [DictionaryBackend::Memory, DictionaryBackend::Sorted] {
         let settings = Settings {
             auto_fts: false,
             fields: vec![path("tag"), each.clone(), path("year")],
@@ -82,7 +82,8 @@ fn ranges_are_bounded_to_the_literal_type_and_keep_exact_decimals() {
         auto_fts: false,
         fields: vec![root.clone()],
     };
-    let indexed = Collection::build_segmented(&records, settings, 3, Backend::Memory).unwrap();
+    let indexed =
+        Collection::build_segmented(&records, settings, 3, DictionaryBackend::Memory).unwrap();
 
     for (comparison, literal, ordinals) in [
         (Comparison::Eq, "1e0", vec![2, 3]),
@@ -127,8 +128,13 @@ fn ordered_merge_preserves_ties_and_missing_across_segments() {
     };
     let oracle = scan(&records);
     for size in [1, 2, 4, 9] {
-        let indexed =
-            Collection::build_segmented(&records, settings.clone(), size, Backend::Memory).unwrap();
+        let indexed = Collection::build_segmented(
+            &records,
+            settings.clone(),
+            size,
+            DictionaryBackend::Memory,
+        )
+        .unwrap();
         for (direction, expected) in [
             (SortDirection::Ascending, [3, 8, 4, 0, 2, 6, 5, 1, 7]),
             (SortDirection::Descending, [5, 0, 2, 6, 4, 8, 3, 1, 7]),

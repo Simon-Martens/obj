@@ -2,20 +2,26 @@ use std::cmp::Ordering;
 
 use crate::{Event, Literal, Record};
 
-use crate::{
-    Path,
-    model::{NumberKey, ScalarKey},
-};
+use crate::{Path, model::NumberKey};
 
 use super::{Comparison, Error, Term, text::Needle};
+
+/// The logical value of a query literal. Decimal comparisons share the same
+/// normalization for in-memory scans and backend preparation.
+pub(crate) enum BoundValue<'a> {
+    Null,
+    Bool(bool),
+    Number(NumberKey),
+    Text(&'a str),
+    Container(&'a Literal<'a>),
+}
 
 /// A predicate validated once, with its literal prepared for repeated comparison.
 pub(crate) enum BoundTerm<'query> {
     Compare {
         path: &'query Path,
         comparison: Comparison,
-        literal: &'query Literal<'query>,
-        key: ScalarKey,
+        value: BoundValue<'query>,
     },
     Fts(Needle<'query>),
 }
@@ -28,21 +34,25 @@ impl<'query> BoundTerm<'query> {
                 comparison,
                 literal,
             } => {
-                let key = ScalarKey::from_value(literal)?;
-                if comparison.is_range() {
-                    match key {
-                        ScalarKey::Number(_) | ScalarKey::String(_) => {}
-                        _ => return Err(Error::InvalidRangeLiteral),
+                if comparison.is_range()
+                    && !matches!(literal, Literal::Number(_) | Literal::String(_))
+                {
+                    return Err(Error::InvalidRangeLiteral);
+                }
+                let value = match literal {
+                    Literal::Null => BoundValue::Null,
+                    Literal::Bool(b) => BoundValue::Bool(*b),
+                    Literal::Number(n) => BoundValue::Number(NumberKey::parse(n)?),
+                    Literal::String(s) => BoundValue::Text(s),
+                    Literal::Array(_) | Literal::Object(_) => {
+                        literal.validate(0)?;
+                        BoundValue::Container(literal)
                     }
-                }
-                if matches!(key, ScalarKey::NonEmptyArray | ScalarKey::NonEmptyObject) {
-                    literal.validate(0)?;
-                }
+                };
                 Self::Compare {
                     path,
                     comparison: *comparison,
-                    literal,
-                    key,
+                    value,
                 }
             }
             Term::Fts { needle, case } => Self::Fts(Needle::new(needle, *case)?),
@@ -54,13 +64,12 @@ impl<'query> BoundTerm<'query> {
             Self::Compare {
                 path,
                 comparison,
-                literal,
-                key,
+                value,
             } => {
                 let mut found = false;
-                path.visit(record, |value| {
+                path.visit(record, |selected| {
                     if !found {
-                        found = selected_matches(value, *comparison, literal, key)?;
+                        found = selected_matches(selected, *comparison, value)?;
                     }
                     Ok(())
                 })?;
@@ -91,25 +100,18 @@ impl Comparison {
 fn selected_matches(
     selected: &dyn Record,
     comparison: Comparison,
-    literal: &Literal,
-    key: &ScalarKey,
+    value: &BoundValue<'_>,
 ) -> Result<bool, Error> {
-    if matches!(
-        key,
-        ScalarKey::NonEmptyObject
-            | ScalarKey::NonEmptyArray
-            | ScalarKey::EmptyArray
-            | ScalarKey::EmptyObject
-    ) {
+    if let BoundValue::Container(literal) = value {
         return Ok(literal.equals(selected)? == (comparison == Comparison::Eq));
     }
     let mut result = comparison == Comparison::Ne;
     selected.read(&mut |event| {
-        let order = match (event, key) {
-            (Event::Number(n), ScalarKey::Number(right)) => NumberKey::parse(n)?.cmp(right),
-            (Event::Text(s), ScalarKey::String(right)) => s.cmp(right),
-            (Event::Null, ScalarKey::Null) => Ordering::Equal,
-            (Event::Bool(left), ScalarKey::Bool(right)) => left.cmp(right),
+        let order = match (event, value) {
+            (Event::Number(n), BoundValue::Number(right)) => NumberKey::parse(n)?.cmp(right),
+            (Event::Text(s), BoundValue::Text(right)) => s.cmp(right),
+            (Event::Null, BoundValue::Null) => Ordering::Equal,
+            (Event::Bool(left), BoundValue::Bool(right)) => left.cmp(right),
             _ => return Ok(()),
         };
         result = comparison.matches_order(order);

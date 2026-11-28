@@ -1,6 +1,8 @@
 use serde_json::{Value, json};
 
-use crate::{CaseSensitivity, Collection, IndexTarget, Path, PathStep, Settings, storage::Backend};
+use crate::{
+    CaseSensitivity, Collection, IndexTarget, Path, PathStep, Settings, storage::DictionaryBackend,
+};
 
 use super::{
     Comparison, Query, Sort, SortDirection,
@@ -18,7 +20,7 @@ fn skip_one_postings_restrict_candidates_before_literal_verification() {
         terms: vec![fts("abc", CaseSensitivity::Sensitive)],
         ..Query::default()
     };
-    for backend in [Backend::Memory, Backend::Sorted] {
+    for backend in [DictionaryBackend::Memory, DictionaryBackend::Sorted] {
         let collection =
             Collection::build_segmented(&records, Settings::default(), 1, backend).unwrap();
         let mut ordinals = Vec::new();
@@ -54,7 +56,8 @@ fn text_candidates_preserve_literal_span_and_case_rules() {
     ];
     let corpus = Collection::build(&records, Settings::default()).unwrap();
     let sorted =
-        Collection::build_segmented(&records, Settings::default(), 2, Backend::Sorted).unwrap();
+        Collection::build_segmented(&records, Settings::default(), 2, DictionaryBackend::Sorted)
+            .unwrap();
     let oracle = scan(&records);
     let index = corpus.indexes().next().unwrap();
     assert_eq!(index.target, IndexTarget::WholeRecord);
@@ -94,7 +97,7 @@ fn worked_conjunction_verifies_candidates_in_either_term_order() {
             auto_fts,
         };
         let collection =
-            Collection::build_segmented(&records, settings, 2, Backend::Memory).unwrap();
+            Collection::build_segmented(&records, settings, 2, DictionaryBackend::Memory).unwrap();
         assert_eq!(matching(&collection, terms.clone()), [1]);
         terms.reverse();
         assert_eq!(matching(&collection, terms.clone()), [1]);
@@ -119,9 +122,9 @@ fn generated_records_agree_with_scans_across_coverage_and_page_shapes() {
         ],
     ];
     for (size, backend) in [
-        (1, Backend::Memory),
-        (3, Backend::Sorted),
-        (8, Backend::Memory),
+        (1, DictionaryBackend::Memory),
+        (3, DictionaryBackend::Sorted),
+        (8, DictionaryBackend::Memory),
     ] {
         for auto_fts in [false, true] {
             for fields in [vec![], vec![path("score"), path("tags"), tags.clone()]] {

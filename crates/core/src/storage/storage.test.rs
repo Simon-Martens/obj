@@ -1,6 +1,6 @@
 use std::{borrow::Cow, io, ops::Bound};
 
-use super::{Backend, Cursor, GramDictionary, KeyBounds, Posting, Slots, Store};
+use super::{Cursor, DictionaryBackend, GramDictionary, KeyBounds, Posting, Slots, Store};
 
 /// A sorted vector backend that returns owned read results.
 pub(super) struct Sorted<Key>(pub(super) Vec<(Key, Slots)>);
@@ -72,7 +72,7 @@ impl<Key: Clone + Ord + Send> Store<Key> for Sorted<Key> {
 #[test]
 fn both_backends_support_point_reads_and_bidirectional_ranges() {
     use Bound::{Excluded, Included, Unbounded};
-    for backend in [Backend::Memory, Backend::Sorted] {
+    for backend in [DictionaryBackend::Memory, DictionaryBackend::Sorted] {
         let mut store = backend.create::<u32>();
         for (key, slot) in [(30, 4), (10, 2), (20, 1), (10, 0), (10, 2), (40, 3)] {
             store.insert(key, slot).unwrap();

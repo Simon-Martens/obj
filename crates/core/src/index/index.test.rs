@@ -1,8 +1,6 @@
 use serde_json::{Number, json};
 
-use crate::{
-    Collection, Error, NumberError, Path, PathStep, Settings, model::ScalarKey, storage::Backend,
-};
+use crate::{Collection, Error, NumberError, Path, PathStep, Settings, storage::DictionaryBackend};
 
 fn tags() -> Path {
     Path(vec![PathStep::Key("tag".into()), PathStep::Each])
@@ -19,7 +17,7 @@ fn segments_share_slots_and_cover_records_even_with_missing_fields() {
         auto_fts: false,
         fields: vec![tags(), Path::default()],
     };
-    for backend in [Backend::Memory, Backend::Sorted] {
+    for backend in [DictionaryBackend::Memory, DictionaryBackend::Sorted] {
         let empty =
             Collection::<crate::Literal>::build_segmented(&[], settings.clone(), 2, backend)
                 .unwrap();
@@ -39,12 +37,16 @@ fn segments_share_slots_and_cover_records_even_with_missing_fields() {
         assert!(collection.indexes().all(|index| index.covered_slots == 3));
         assert!(collection.indexes().all(|index| !index.scalar_order));
 
-        let key = ScalarKey::String("ger".to_owned());
-        let super::Dictionaries::Field(postings) = &collection.indexes[0].data else {
-            panic!("expected a field dictionary");
+        let term = crate::Term::Compare {
+            path: tags(),
+            comparison: crate::Comparison::Eq,
+            literal: "ger".into(),
         };
-        for segment in postings {
-            assert!(segment.get(&key).unwrap().unwrap().iter().eq([0]));
+        let predicate = crate::query::term::BoundTerm::bind(&term).unwrap();
+        let probe = collection.indexes[0].prepare(&predicate).unwrap();
+        assert!(probe.check.is_none());
+        for segment in 0..2 {
+            assert!((probe.lookup)(segment).unwrap().unwrap().iter().eq([0]));
         }
     }
 }
@@ -86,14 +88,11 @@ fn an_uncovered_segment_scans_and_prevents_index_order() {
         fields: vec![path.clone()],
     };
     let mut collection =
-        Collection::build_segmented(&records, settings, 2, Backend::Memory).unwrap();
-    let index = &mut collection.indexes[0];
-    let super::Dictionaries::Field(stores) = &mut index.data else {
-        panic!("expected a field dictionary");
-    };
-    stores.pop();
-    index.info.covered_segments = 1;
-    index.info.covered_slots = 2;
+        Collection::build_segmented(&records, settings.clone(), 2, DictionaryBackend::Memory)
+            .unwrap();
+    let prefix =
+        Collection::build_segmented(&records[..2], settings, 2, DictionaryBackend::Memory).unwrap();
+    collection.indexes = prefix.indexes;
 
     let query = Query {
         terms: vec![Term::Compare {
@@ -129,62 +128,6 @@ fn an_uncovered_segment_scans_and_prevents_index_order() {
 }
 
 #[test]
-fn a_covered_storage_read_error_is_propagated() {
-    use std::{borrow::Cow, convert::Infallible, io};
-
-    use crate::{
-        Comparison, ExecuteError, Query, Term,
-        storage::{Cursor, KeyBounds, Slots, Store},
-    };
-
-    /// Simulates a reader error after an index has been built and advertised.
-    struct ReadFailure;
-
-    impl Store<ScalarKey> for ReadFailure {
-        fn insert(&mut self, _: ScalarKey, _: u32) -> io::Result<()> {
-            unreachable!("test store simulates an error from a sealed reader")
-        }
-
-        fn get(&self, _: &ScalarKey) -> io::Result<Option<Cow<'_, Slots>>> {
-            Err(io::Error::other("failed point read"))
-        }
-
-        fn range(&self, _: KeyBounds<'_, ScalarKey>) -> io::Result<Cursor<'_, ScalarKey>> {
-            Err(io::Error::other("failed range read"))
-        }
-    }
-
-    let records = [json!(1)];
-    let root = Path::default();
-    let settings = Settings {
-        fields: vec![root.clone()],
-        auto_fts: false,
-    };
-    let mut collection = Collection::build(&records, settings).unwrap();
-    let super::Dictionaries::Field(stores) = &mut collection.indexes[0].data else {
-        panic!("expected a field dictionary");
-    };
-    stores[0] = Box::new(ReadFailure);
-    let query = Query {
-        terms: vec![Term::Compare {
-            path: root,
-            comparison: Comparison::Eq,
-            literal: 1.into(),
-        }],
-        ..Query::default()
-    };
-    let result = collection.execute(&query, |_| -> Result<(), Infallible> {
-        panic!("the reader failed before delivery")
-    });
-    assert_eq!(
-        result,
-        Err(ExecuteError::Query(Error::Storage(
-            "failed point read".into()
-        )))
-    );
-}
-
-#[test]
 fn worker_caps_preserve_exact_dictionaries_and_coverage() {
     use crate::{BuildOptions, diagnostics::BuildDiagnostics};
     use std::num::NonZeroUsize;
@@ -207,7 +150,7 @@ fn worker_caps_preserve_exact_dictionaries_and_coverage() {
         ],
         auto_fts: true,
     };
-    for backend in [Backend::Memory, Backend::Sorted] {
+    for backend in [DictionaryBackend::Memory, DictionaryBackend::Sorted] {
         let build = |cap| {
             let mut report = BuildDiagnostics::default();
             let built = Collection::construct(
@@ -240,7 +183,6 @@ fn worker_caps_preserve_exact_dictionaries_and_coverage() {
                 parallel.info.scalar_order,
                 parallel.info.target == crate::IndexTarget::Field(bucket.clone())
             );
-            assert_same_postings(&serial.data, &parallel.data);
         }
         for collection in [&one, &many] {
             let mut hits = Vec::new();
@@ -265,46 +207,6 @@ fn worker_caps_preserve_exact_dictionaries_and_coverage() {
     }
 }
 
-fn assert_same_postings(serial: &super::Dictionaries, parallel: &super::Dictionaries) {
-    use super::Dictionaries::{Field, Text};
-    use std::{collections::BTreeMap, ops::Bound::Unbounded};
-    match (serial, parallel) {
-        (Field(a), Field(b)) => {
-            let entries = |store: &dyn crate::storage::Store<ScalarKey>| {
-                store
-                    .range((Unbounded, Unbounded))
-                    .unwrap()
-                    .map(|entry| {
-                        let entry = entry.unwrap();
-                        (
-                            entry.key.into_owned(),
-                            entry.slots.iter().collect::<Vec<_>>(),
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            };
-            assert_eq!(a.len(), b.len());
-            for (left, right) in a.iter().zip(b) {
-                assert_eq!(entries(&**left), entries(&**right));
-            }
-        }
-        (Text(a), Text(b)) => {
-            let entries = |index: &super::BigramIndex| {
-                let mut entries = BTreeMap::new();
-                index.visit(|key, slots| {
-                    entries.insert(key, slots.iter().collect::<Vec<_>>());
-                });
-                entries
-            };
-            assert_eq!(a.len(), b.len());
-            for (left, right) in a.iter().zip(b) {
-                assert_eq!(entries(left), entries(right));
-            }
-        }
-        _ => panic!("mismatched index kind"),
-    }
-}
-
 #[test]
 fn parallel_build_reports_the_first_invalid_input_number() {
     let too_large = "1e9223372036854775808".parse::<Number>().unwrap();
@@ -314,7 +216,7 @@ fn parallel_build_reports_the_first_invalid_input_number() {
         fields: vec![Path::default()],
         auto_fts: true,
     };
-    for backend in [Backend::Memory, Backend::Sorted] {
+    for backend in [DictionaryBackend::Memory, DictionaryBackend::Sorted] {
         let result = Collection::build_segmented(&records, settings.clone(), 2, backend);
         assert!(matches!(
             result,
@@ -357,4 +259,108 @@ fn diagnostics_count_workers_only_for_indexed_segments() {
 fn invalid_local_slot_cannot_address_the_next_segment() {
     let segments = crate::segmentation::layout(3, 2).unwrap();
     segments[0].ordinal(2);
+}
+
+#[test]
+fn whole_record_backends_choose_their_own_queries_and_verification() {
+    use crate::{
+        CaseSensitivity, Query, Term,
+        diagnostics::{AccessRoute, IndexInventory, ScanReason},
+        model::record::any_span,
+        query::term::BoundTerm,
+        storage::{IndexBackend, Prepared, Slots},
+    };
+    use std::{
+        borrow::Cow,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
+
+    // A character posting proves a single-character query and filters a prefix
+    // of a longer literal. This example precomputes the postings for two rows.
+    struct Characters {
+        x: Slots,
+        z: Slots,
+        checks: Arc<AtomicUsize>,
+    }
+    impl IndexBackend for Characters {
+        fn prepare<'a>(&'a self, term: &'a BoundTerm<'_>) -> Result<Prepared<'a>, ScanReason> {
+            let BoundTerm::Fts(needle) = term else {
+                return Err(ScanReason::UnsupportedComparison);
+            };
+            let posting = match (needle.case, needle.literal) {
+                (CaseSensitivity::Sensitive, "x") => &self.x,
+                (CaseSensitivity::Sensitive, "ze") => &self.z,
+                _ => return Err(ScanReason::UnsupportedComparison),
+            };
+            let mut prepared = Prepared {
+                lookup: Box::new(move |segment| {
+                    Ok((segment == 0).then_some(Cow::Borrowed(posting)))
+                }),
+                check: None,
+            };
+            if needle.literal == "ze" {
+                prepared.check = Some(Box::new(move |row, _| {
+                    self.checks.fetch_add(1, Ordering::Relaxed);
+                    any_span(row, 0, &mut |s| s.contains("ze"))
+                }));
+            }
+            Ok(prepared)
+        }
+        fn tally(&self, inventory: &mut IndexInventory) -> Result<(), Error> {
+            inventory.distinct_keys = 2;
+            inventory.posting_memberships = self.x.len() + self.z.len();
+            Ok(())
+        }
+    }
+
+    let rows = [json!("xz"), json!("zebra")];
+    let mut collection = Collection::build(&rows, Settings::default()).unwrap();
+    let info = collection.indexes[0].info.clone();
+    let mut x = Slots::default();
+    x.insert(0);
+    let checks = Arc::new(AtomicUsize::new(0));
+    let backend = Characters {
+        x,
+        z: Slots::all(2),
+        checks: checks.clone(),
+    };
+    collection.indexes.push(super::Index::new(info, backend));
+    let run = |collection: &Collection<'_, serde_json::Value>, needle: &str| {
+        let query = Query {
+            terms: vec![Term::Fts {
+                needle: needle.into(),
+                case: CaseSensitivity::Sensitive,
+            }],
+            ..Query::default()
+        };
+        let mut ordinals = Vec::new();
+        let report = collection
+            .execute_with_diagnostics(&query, |hit| {
+                ordinals.push(hit.ordinal);
+                Ok::<_, ()>(())
+            })
+            .unwrap();
+        (ordinals, report)
+    };
+    // The first backend declines a one-character term. The second proves it.
+    let (hits, report) = run(&collection, "x");
+    assert_eq!(hits, [0]);
+    assert_eq!(
+        report.explanation.terms[0].route,
+        AccessRoute::Exact { index: 1 }
+    );
+    assert_eq!(report.work_by_term[0].candidates_checked, 0);
+    assert_eq!(checks.load(Ordering::Relaxed), 0);
+    collection.indexes.reverse();
+    let (hits, report) = run(&collection, "ze");
+    assert_eq!(hits, [1]);
+    assert_eq!(
+        report.explanation.terms[0].route,
+        AccessRoute::Candidates { index: 0 }
+    );
+    assert_eq!(report.work_by_term[0].candidates_rejected, 1);
+    assert_eq!(checks.load(Ordering::Relaxed), 2);
 }

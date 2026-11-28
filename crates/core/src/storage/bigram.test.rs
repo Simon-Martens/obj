@@ -3,11 +3,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use unicode_casefold::{Locale, UnicodeCaseFold, Variant};
 
 use super::{BigramBuilder, SCALAR_BITS, SKIP_ONE};
-use crate::storage::Backend;
+use crate::storage::DictionaryBackend;
 
 #[test]
 fn bulk_postings_match_scalar_windows_across_word_boundaries() {
-    for backend in [Backend::Memory, Backend::Sorted] {
+    for backend in [DictionaryBackend::Memory, DictionaryBackend::Sorted] {
         for count in [0, 1, 63, 64, 65, 127, 128, 129] {
             let mut builder = BigramBuilder::new(backend);
             let mut expected = BTreeMap::<u64, BTreeSet<u32>>::new();
@@ -69,7 +69,7 @@ fn only_indexed_execution_prepares_a_text_probe_once_per_term() {
                 fields: vec![],
             },
             2,
-            Backend::Memory,
+            DictionaryBackend::Memory,
         )
         .unwrap();
         PREPARATIONS.set(0);
@@ -84,7 +84,7 @@ fn only_indexed_execution_prepares_a_text_probe_once_per_term() {
 #[test]
 fn bounded_batches_merge_overlapping_slots_and_later_words() {
     use super::{BLOCKS_MAX, Channel, WORDS_MAX};
-    for backend in [Backend::Memory, Backend::Sorted] {
+    for backend in [DictionaryBackend::Memory, DictionaryBackend::Sorted] {
         let mut channel = Channel::new(backend);
         for pair in 0..WORDS_MAX as u64 {
             channel.add(pair, 1, 0);
