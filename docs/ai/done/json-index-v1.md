@@ -437,3 +437,32 @@ ordered results, pagination, and diagnostic counters across 16 workloads. The fu
 passed all seven count anchors. Median build time was 76.8 ms on the repeated quick run and
 2.44 s on the full run, compared with 78.3 ms and 2.30 s in the archived baseline. The
 first quick rerun measured 109.5 ms. The archived samples identify the original revision.
+
+### Hundred-case quick benchmark and jq verification
+
+On 2026-11-28, `6eee4aebda` expanded the quick profile from 16 to 100 cases by adding
+12 cases per Musenalm collection. The 16-case full profile retains its seven corpus count
+anchors. Commit `f8140bb801` added the `jq-smoke` mode to the Musenalm example.
+
+The smoke mode passes the original quick-sample JSON files to jq in filename order. jq
+evaluates the typed predicates, sorts, and pages using its own operators. For case-insensitive
+text it applies the Unicode case-fold table used by the crate. The comparison checks exact
+totals, complete ordered identities, and delivered pages for all 100 cases. The all-collections
+Goethe query runs once per collection, giving 106 collection-level comparisons.
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+cargo test --workspace --all-targets --locked --offline
+cargo run --release --locked --offline -p obj-core --example bench_musenalm -- quick
+cargo run --release --locked --offline -p obj-core --example bench_musenalm -- jq-smoke
+cargo run --release --locked --offline -p obj-core --example bench_musenalm -- full
+```
+
+All 30 tests and both benchmark profiles passed on the Apple M5 test host. jq 1.8.2
+agreed on all 106 comparisons over 2,778 records. The original 16 queries reproduced
+their earlier counts, result order, pages, and diagnostic work counters. Median index build
+time was 78.1 ms for the quick sample and 2.50 s for the full corpus. On the quick sample,
+case-insensitive Goethe search checked 233 candidates and returned 12 records. Median
+search time was 1.93 ms indexed and 7.18 ms by scan. The retest measured `f8140bb801` in
+the existing `integration/json-index-v1` worktree.
