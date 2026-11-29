@@ -31,9 +31,6 @@ fn version(file: &File) -> Result<FileVersion, Error> {
 
 impl Reader {
     fn open(&mut self, index: usize, source: &Source, mapped: bool) -> Result<(), Error> {
-        if self.current.as_ref().is_some_and(|(i, _, _)| *i == index) {
-            return Ok(());
-        }
         let file = File::open(&source.path)?;
         let observed = version(&file)?;
         if *source.version.get_or_init(|| observed) != observed {
@@ -173,7 +170,10 @@ impl Reader {
         source: &Source,
         mapped: bool,
     ) -> Result<(), Error> {
-        self.open(row.file, source, mapped)?;
+        let fresh = self.current.as_ref().is_none_or(|(i, _, _)| *i != row.file);
+        if fresh {
+            self.open(row.file, source, mapped)?;
+        }
         let (_, file, map) = self.current.as_mut().unwrap();
         let known = source.version.get().unwrap();
         if end > known.len {
@@ -186,7 +186,8 @@ impl Reader {
         if let Some(map) = map {
             self.maps.push(map.clone());
         } else {
-            if version(file)? != *known {
+            // open already checked a fresh handle against the pinned version.
+            if !fresh && version(file)? != *known {
                 return Err(stale(&source.path));
             }
             let length = usize::try_from(end - row.start)
@@ -196,7 +197,9 @@ impl Reader {
                 .try_reserve(length)
                 .map_err(|e| Error::Reader(e.to_string()))?;
             self.buffer.resize(start + length, 0);
-            file.seek(SeekFrom::Start(row.start))?;
+            if !fresh || row.start != 0 {
+                file.seek(SeekFrom::Start(row.start))?;
+            }
             file.read_exact(&mut self.buffer[start..])?;
             if version(file)? != *known {
                 return Err(stale(&source.path));

@@ -190,3 +190,17 @@ fn errors_name_the_file_and_duplicate_stems_fail() {
         assert!(error.to_string().contains("duplicate record ID bad"));
     });
 }
+
+#[test]
+fn large_discovery_keeps_lengths_paired_with_sorted_paths() {
+    let dir = Directory::new();
+    for i in (0..2051).rev() {
+        fs::write(dir.0.join(format!("{i}.json")), i.to_string()).unwrap();
+    }
+    let mut expected: Vec<_> = (0..2051)
+        .map(|i| (dir.0.join(format!("{i}.json")), i.to_string().len() as u64))
+        .collect();
+    expected.sort();
+    let actual = discovery::files(dir.0.clone(), &["json".into()], false).unwrap();
+    assert_eq!(actual, expected);
+}

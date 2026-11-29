@@ -110,6 +110,7 @@ impl FileLoader for JsonLoader {
         })
         .await
         .map_err(|e| Error::Reader(format!("JSON discovery worker: {e}")))??;
+        out.reserve(files.len(), files.len());
         for (path, len) in files {
             out.push(&path, 0..len)?;
         }

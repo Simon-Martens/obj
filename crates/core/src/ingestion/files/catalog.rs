@@ -40,6 +40,14 @@ pub struct Discovery {
 }
 
 impl Discovery {
+    /// Reserve space for additional distinct files and record ranges when the loader knows both counts.
+    pub fn reserve(&mut self, additional_files: usize, additional_ranges: usize) {
+        self.files.reserve(additional_files);
+        self.paths.reserve(additional_files);
+        self.rows.reserve(additional_ranges);
+        self.by_range.reserve(additional_ranges);
+    }
+
     pub fn push(&mut self, path: &Path, range: Range<u64>) -> Result<(), Error> {
         if range.start > range.end {
             return Err(Error::Reader(format!(
