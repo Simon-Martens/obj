@@ -1,0 +1,758 @@
+{
+  "base": "ec75ac704d",
+  "fixture_files": 148486,
+  "full_builds": {
+    "full": [
+      [
+        1318.917,
+        2197.577,
+        8696.047
+      ],
+      [
+        1332.146,
+        2202.853,
+        8830.796
+      ],
+      [
+        1361.898,
+        2256.657,
+        8795.534
+      ],
+      [
+        1313.442,
+        2227.941,
+        8533.534
+      ],
+      [
+        1373.961,
+        2260.96,
+        8768.472
+      ],
+      [
+        1391.587,
+        2249.087,
+        8859.337
+      ],
+      [
+        1364.401,
+        2220.42,
+        8851.891
+      ],
+      [
+        1350.967,
+        2247.523,
+        8663.232
+      ]
+    ],
+    "no-fts": [
+      [
+        1220.717,
+        1305.854,
+        8822.589
+      ],
+      [
+        1233.196,
+        1347.131,
+        8725.429
+      ],
+      [
+        1231.976,
+        1330.515,
+        8833.89
+      ],
+      [
+        1234.758,
+        1338.874,
+        8849.809
+      ],
+      [
+        1274.466,
+        1333.349,
+        9170.725
+      ],
+      [
+        1259.289,
+        1330.448,
+        8866.931
+      ],
+      [
+        1306.724,
+        1376.263,
+        8300.709
+      ],
+      [
+        1259.38,
+        1311.831,
+        8993.386
+      ]
+    ],
+    "no-index": [
+      [
+        1170.228,
+        867.346,
+        8855.253
+      ],
+      [
+        1205.085,
+        884.654,
+        8983.76
+      ],
+      [
+        1202.632,
+        884.464,
+        9122.035
+      ],
+      [
+        1212.655,
+        886.308,
+        9133.373
+      ],
+      [
+        1237.43,
+        898.794,
+        8988.716
+      ],
+      [
+        1239.747,
+        887.86,
+        9209.138
+      ],
+      [
+        1245.004,
+        891.978,
+        9257.441
+      ],
+      [
+        1237.585,
+        894.589,
+        9182.225
+      ]
+    ]
+  },
+  "full_trace": {
+    "process_samples_wall_user_system_ms": [
+      [
+        1309.509,
+        2302.783,
+        8593.007
+      ],
+      [
+        1341.96,
+        2338.883,
+        8757.123
+      ],
+      [
+        1360.1,
+        2331.955,
+        8796.103
+      ],
+      [
+        1362.337,
+        2327.988,
+        8772.931
+      ],
+      [
+        1401.103,
+        2356.391,
+        8726.491
+      ],
+      [
+        1394.599,
+        2302.203,
+        8854.944
+      ],
+      [
+        1380.541,
+        2343.433,
+        8829.329
+      ],
+      [
+        1391.545,
+        2348.619,
+        8908.357
+      ]
+    ],
+    "process_medians_ms": [
+      1371.439,
+      2335.419,
+      8784.517
+    ],
+    "stages": {
+      "catalog": {
+        "calls": 7.0,
+        "cpu_ms": 6.743,
+        "worker_wall_ms": 6.749
+      },
+      "close": {
+        "calls": 148486,
+        "cpu_ms": 173.33,
+        "worker_wall_ms": 201.236
+      },
+      "discovery": {
+        "calls": 7.0,
+        "cpu_ms": 79.737,
+        "worker_wall_ms": 79.984
+      },
+      "drop_value": {
+        "calls": 148486,
+        "cpu_ms": 151.846,
+        "worker_wall_ms": 179.853
+      },
+      "index_add": {
+        "calls": 148486,
+        "cpu_ms": 922.456,
+        "worker_wall_ms": 972.741
+      },
+      "metadata": {
+        "calls": 148486,
+        "cpu_ms": 139.107,
+        "worker_wall_ms": 166.0
+      },
+      "open": {
+        "calls": 148486,
+        "cpu_ms": 8253.384,
+        "worker_wall_ms": 8492.297
+      },
+      "parse": {
+        "calls": 148486,
+        "cpu_ms": 612.168,
+        "worker_wall_ms": 672.177
+      },
+      "read": {
+        "calls": 148486,
+        "cpu_ms": 245.816,
+        "worker_wall_ms": 282.654
+      },
+      "seal": {
+        "calls": 91.0,
+        "cpu_ms": 463.371,
+        "worker_wall_ms": 477.139
+      },
+      "sources": {
+        "calls": 7.0,
+        "cpu_ms": 30.09,
+        "worker_wall_ms": 30.101
+      }
+    },
+    "critical_wall_median_ms": {
+      "open": 913.217,
+      "metadata": 14.838,
+      "read": 29.422,
+      "close": 18.474,
+      "other_input": 24.861,
+      "json_callback_excluding_insert_and_seal": 92.47,
+      "insert_and_locator": 107.4,
+      "seal": 49.798,
+      "worker_other": 0.327,
+      "pool_edges": 1.22,
+      "source_table": 30.239,
+      "final_catalog": 6.665,
+      "assemble": 0.037
+    }
+  },
+  "quick": {
+    "phase_medians_wall_user_system_ms": {
+      "fixture_load": [
+        121.839,
+        44.634,
+        76.981
+      ],
+      "scan_collection_build": [
+        0.003,
+        0.002,
+        0.001
+      ],
+      "diagnostic_index_build": [
+        19.064,
+        18.54,
+        0.534
+      ],
+      "validation": [
+        49.844,
+        49.692,
+        0.114
+      ],
+      "three_serial_builds": [
+        50.633,
+        50.454,
+        0.154
+      ],
+      "three_parallel_builds": [
+        49.355,
+        49.185,
+        0.141
+      ],
+      "query_workload": [
+        400.687,
+        392.52,
+        7.93
+      ],
+      "report": [
+        87.087,
+        7.013,
+        41.152
+      ]
+    },
+    "mode_medians_wall_user_system_ms": {
+      "scan_delivery": [
+        163.316,
+        163.085,
+        0.104
+      ],
+      "indexed_delivery": [
+        94.74,
+        94.614,
+        0.056
+      ],
+      "indexed_search": [
+        31.41,
+        31.339,
+        0.068
+      ],
+      "scan_search": [
+        99.677,
+        99.527,
+        0.057
+      ]
+    }
+  },
+  "worker_scaling": {
+    "1": {
+      "process_samples_wall_user_system_ms": [
+        [
+          3698.2,
+          1413.295,
+          2281.0
+        ],
+        [
+          3713.742,
+          1394.252,
+          2298.532
+        ],
+        [
+          3737.735,
+          1424.162,
+          2313.729
+        ],
+        [
+          3700.007,
+          1419.724,
+          2284.427
+        ],
+        [
+          3734.348,
+          1445.627,
+          2294.325
+        ],
+        [
+          3686.992,
+          1415.021,
+          2276.43
+        ],
+        [
+          3953.31,
+          1480.313,
+          2397.592
+        ],
+        [
+          3806.866,
+          1449.418,
+          2352.294
+        ]
+      ],
+      "process_medians_ms": [
+        3724.045,
+        1421.943,
+        2296.428
+      ],
+      "stages": {
+        "catalog": {
+          "calls": 7.0,
+          "cpu_ms": 5.933,
+          "worker_wall_ms": 5.939
+        },
+        "close": {
+          "calls": 148486,
+          "cpu_ms": 55.905,
+          "worker_wall_ms": 74.981
+        },
+        "discovery": {
+          "calls": 7.0,
+          "cpu_ms": 89.35,
+          "worker_wall_ms": 89.585
+        },
+        "drop_value": {
+          "calls": 148486,
+          "cpu_ms": 85.497,
+          "worker_wall_ms": 104.763
+        },
+        "index_add": {
+          "calls": 148486,
+          "cpu_ms": 524.185,
+          "worker_wall_ms": 546.867
+        },
+        "metadata": {
+          "calls": 148486,
+          "cpu_ms": 61.166,
+          "worker_wall_ms": 80.411
+        },
+        "open": {
+          "calls": 148486,
+          "cpu_ms": 2065.968,
+          "worker_wall_ms": 2092.649
+        },
+        "parse": {
+          "calls": 148486,
+          "cpu_ms": 373.304,
+          "worker_wall_ms": 395.896
+        },
+        "read": {
+          "calls": 148486,
+          "cpu_ms": 151.817,
+          "worker_wall_ms": 177.782
+        },
+        "seal": {
+          "calls": 41.0,
+          "cpu_ms": 289.883,
+          "worker_wall_ms": 290.035
+        },
+        "sources": {
+          "calls": 7.0,
+          "cpu_ms": 30.257,
+          "worker_wall_ms": 30.305
+        }
+      },
+      "critical_wall_median_ms": {
+        "open": 2042.512,
+        "metadata": 52.377,
+        "read": 138.94,
+        "close": 44.752,
+        "other_input": 27.681,
+        "json_callback_excluding_insert_and_seal": 477.769,
+        "insert_and_locator": 512.076,
+        "seal": 290.214,
+        "worker_other": 0.452,
+        "pool_edges": 0.607,
+        "source_table": 30.224,
+        "final_catalog": 5.755,
+        "assemble": 0.035
+      }
+    },
+    "4": {
+      "process_samples_wall_user_system_ms": [
+        [
+          1640.361,
+          1695.701,
+          4089.921
+        ],
+        [
+          1565.921,
+          1707.725,
+          3933.629
+        ],
+        [
+          1745.063,
+          1778.474,
+          4374.804
+        ],
+        [
+          1592.434,
+          1725.726,
+          4056.536
+        ],
+        [
+          1591.51,
+          1752.936,
+          4000.684
+        ],
+        [
+          1523.771,
+          1670.249,
+          3848.677
+        ],
+        [
+          1638.267,
+          1781.978,
+          4167.181
+        ],
+        [
+          1636.77,
+          1761.196,
+          4106.621
+        ]
+      ],
+      "process_medians_ms": [
+        1614.602,
+        1739.331,
+        4073.229
+      ],
+      "stages": {
+        "catalog": {
+          "calls": 7.0,
+          "cpu_ms": 6.708,
+          "worker_wall_ms": 6.715
+        },
+        "close": {
+          "calls": 148486,
+          "cpu_ms": 116.138,
+          "worker_wall_ms": 138.775
+        },
+        "discovery": {
+          "calls": 7.0,
+          "cpu_ms": 89.885,
+          "worker_wall_ms": 90.109
+        },
+        "drop_value": {
+          "calls": 148486,
+          "cpu_ms": 113.7,
+          "worker_wall_ms": 136.444
+        },
+        "index_add": {
+          "calls": 148486,
+          "cpu_ms": 620.052,
+          "worker_wall_ms": 647.589
+        },
+        "metadata": {
+          "calls": 148486,
+          "cpu_ms": 88.996,
+          "worker_wall_ms": 111.832
+        },
+        "open": {
+          "calls": 148486,
+          "cpu_ms": 3680.811,
+          "worker_wall_ms": 3721.143
+        },
+        "parse": {
+          "calls": 148486,
+          "cpu_ms": 461.887,
+          "worker_wall_ms": 492.53
+        },
+        "read": {
+          "calls": 148486,
+          "cpu_ms": 198.124,
+          "worker_wall_ms": 227.38
+        },
+        "seal": {
+          "calls": 57.0,
+          "cpu_ms": 367.972,
+          "worker_wall_ms": 373.222
+        },
+        "sources": {
+          "calls": 7.0,
+          "cpu_ms": 30.228,
+          "worker_wall_ms": 30.264
+        }
+      },
+      "critical_wall_median_ms": {
+        "open": 955.015,
+        "metadata": 21.203,
+        "read": 48.407,
+        "close": 26.499,
+        "other_input": 12.499,
+        "json_callback_excluding_insert_and_seal": 156.358,
+        "insert_and_locator": 159.93,
+        "seal": 94.66,
+        "worker_other": 0.414,
+        "pool_edges": 1.402,
+        "source_table": 30.71,
+        "final_catalog": 6.399,
+        "assemble": 0.043
+      }
+    },
+    "10": {
+      "process_samples_wall_user_system_ms": [
+        [
+          1676.066,
+          2588.306,
+          7140.643
+        ],
+        [
+          1330.168,
+          2380.01,
+          7923.53
+        ],
+        [
+          1352.556,
+          2443.082,
+          8191.599
+        ],
+        [
+          1327.972,
+          2328.422,
+          8225.892
+        ],
+        [
+          1356.587,
+          2363.796,
+          8088.908
+        ],
+        [
+          1368.777,
+          2413.039,
+          8085.336
+        ],
+        [
+          1437.63,
+          2469.845,
+          7944.298
+        ],
+        [
+          1373.349,
+          2445.807,
+          8241.086
+        ]
+      ],
+      "process_medians_ms": [
+        1362.682,
+        2428.061,
+        8087.122
+      ],
+      "stages": {
+        "catalog": {
+          "calls": 7.0,
+          "cpu_ms": 6.602,
+          "worker_wall_ms": 6.603
+        },
+        "close": {
+          "calls": 148486,
+          "cpu_ms": 175.266,
+          "worker_wall_ms": 218.582
+        },
+        "discovery": {
+          "calls": 7.0,
+          "cpu_ms": 93.783,
+          "worker_wall_ms": 94.458
+        },
+        "drop_value": {
+          "calls": 148486,
+          "cpu_ms": 156.922,
+          "worker_wall_ms": 194.352
+        },
+        "index_add": {
+          "calls": 148486,
+          "cpu_ms": 994.918,
+          "worker_wall_ms": 1097.287
+        },
+        "metadata": {
+          "calls": 148486,
+          "cpu_ms": 143.405,
+          "worker_wall_ms": 182.359
+        },
+        "open": {
+          "calls": 148486,
+          "cpu_ms": 7371.284,
+          "worker_wall_ms": 8027.284
+        },
+        "parse": {
+          "calls": 148486,
+          "cpu_ms": 637.635,
+          "worker_wall_ms": 723.262
+        },
+        "read": {
+          "calls": 148486,
+          "cpu_ms": 296.463,
+          "worker_wall_ms": 647.663
+        },
+        "seal": {
+          "calls": 91.0,
+          "cpu_ms": 468.085,
+          "worker_wall_ms": 492.62
+        },
+        "sources": {
+          "calls": 7.0,
+          "cpu_ms": 31.176,
+          "worker_wall_ms": 31.667
+        }
+      },
+      "critical_wall_median_ms": {
+        "open": 868.357,
+        "metadata": 16.398,
+        "read": 32.477,
+        "close": 19.368,
+        "other_input": 27.928,
+        "json_callback_excluding_insert_and_seal": 96.85,
+        "insert_and_locator": 112.655,
+        "seal": 56.534,
+        "worker_other": 0.407,
+        "pool_edges": 1.281,
+        "source_table": 29.37,
+        "final_catalog": 6.686,
+        "assemble": 0.04
+      }
+    }
+  },
+  "sampled_stacks": {
+    "ingest": {
+      "thread_delta_us": 33057496,
+      "leaf_pct": {
+        "__open": 56.29,
+        "__psynch_cvwait": 29.06,
+        "<unresolved libsystem_malloc.dylib>": 1.94,
+        "read": 1.61,
+        "obj_core::query::text::for_each_folded::<<obj_core::storage::bigram::BigramBuilder>::add_span::{closure#1}>": 1.13,
+        "close": 1.13,
+        "<roaring::bitmap::RoaringBitmap>::from_sorted_iter::<core::iter::adapters::flatten::FlatMap<core::slice::iter::Iter<obj_core::storage::bigram::GramBlock>, core::iter::sources::from_fn::FromFn<<obj_core::storage::bigram::Channel>::publish::{closure#2}::{closure#0}::{closure#0}>, <obj_core::storage::bigram::Channel>::publish::{closure#2}::{closure#0}>>": 0.93,
+        "<roaring::bitmap::store::Store>::push_unchecked": 0.83,
+        "fstat": 0.82,
+        "_platform_memcmp": 0.53,
+        "core::slice::sort::unstable::quicksort::quicksort::<obj_core::storage::bigram::GramBlock, <[obj_core::storage::bigram::GramBlock]>::sort_unstable_by_key<(u16, u32), <obj_core::storage::bigram::Channel>::publish::{closure#0}>::{closure#0}>": 0.48,
+        "<roaring::bitmap::container::Container>::push_unchecked": 0.44,
+        "__getdirentries64": 0.41,
+        "<obj_core::storage::walk::Walker>::visit::{closure#0}": 0.39,
+        "core::str::converts::from_utf8": 0.34
+      }
+    },
+    "quick": {
+      "thread_delta_us": 1150546,
+      "leaf_pct": {
+        "obj_core::query::text::fold_into": 15.9,
+        "serde_json::ser::format_escaped_str::<&mut bench_musenalm::measure::CountingWriter, serde_json::ser::CompactFormatter>": 15.48,
+        "<bench_musenalm::measure::CountingWriter as core::io::write::Write>::write_all": 11.87,
+        "<&str as core::str::pattern::Pattern>::is_contained_in": 7.82,
+        "obj_core::helpers::serde::map_key::<alloc::string::String, <obj_core::helpers::serde::Compound as serde_core::ser::SerializeMap>::serialize_entry<alloc::string::String, serde_json::value::Value>::{closure#0}>::{closure#0}": 7.45,
+        "obj_core::model::record::any_span::{closure#0}": 7.15,
+        "<&serde_json::value::Value as obj_core::model::record::Record>::read": 5.43,
+        "<serde_json::value::Value as obj_core::model::record::Record>::read": 3.91,
+        "_platform_memcmp": 3.7,
+        "obj_core::model::record::select::{closure#0}": 2.86,
+        "<&&serde_json::value::Value as obj_core::model::record::Record>::read": 2.54,
+        "<serde_json::value::Value as serde_core::ser::Serialize>::serialize::<&mut serde_json::ser::Serializer<&mut bench_musenalm::measure::CountingWriter>>": 2.07,
+        "_platform_memmove": 1.9,
+        "<unresolved libsystem_malloc.dylib>": 1.67,
+        "<serde_json::ser::Compound<&mut bench_musenalm::measure::CountingWriter, serde_json::ser::CompactFormatter> as serde_core::ser::SerializeMap>::serialize_entry::<alloc::string::String, serde_json::value::Value>": 1.52
+      }
+    },
+    "indexed": {
+      "thread_delta_us": 3219251,
+      "leaf_pct": {
+        "obj_core::query::text::fold_into": 15.87,
+        "obj_core::helpers::serde::map_key::<alloc::string::String, <obj_core::helpers::serde::Compound as serde_core::ser::SerializeMap>::serialize_entry<alloc::string::String, serde_json::value::Value>::{closure#0}>::{closure#0}": 13.08,
+        "<&str as core::str::pattern::Pattern>::is_contained_in": 12.67,
+        "obj_core::model::record::any_span::{closure#0}": 9.68,
+        "<&serde_json::value::Value as obj_core::model::record::Record>::read": 7.25,
+        "obj_core::model::record::select::{closure#0}": 5.6,
+        "_platform_memcmp": 5.13,
+        "<serde_json::value::Value as obj_core::model::record::Record>::read": 4.63,
+        "<&&serde_json::value::Value as obj_core::model::record::Record>::read": 3.82,
+        "_platform_memmove": 2.68,
+        "<obj_core::helpers::serde::Reader<&serde_json::value::Value> as serde_core::ser::Serializer>::collect_seq::<&alloc::vec::Vec<serde_json::value::Value>>": 2.12,
+        "bench_musenalm::measure::run::{closure#0}": 2.08,
+        "<roaring::bitmap::store::Store as core::ops::bit::BitAndAssign<&roaring::bitmap::store::Store>>::bitand_assign": 1.88,
+        "<&roaring::bitmap::store::array_store::ArrayStore as core::ops::bit::BitOr>::bitor": 1.82,
+        "<unicode_casefold::CaseFold<core::iter::sources::once::Once<char>> as core::iter::traits::iterator::Iterator>::next": 1.53
+      }
+    }
+  },
+  "environment": {
+    "OS": "macOS 27.2.1",
+    "CPU": "Apple M5",
+    "logical_cpus": 10,
+    "rustc": "1.100.0",
+    "samply": "0.13.1"
+  },
+  "empty_thread_clock_calibration": {
+    "calls": 1000000,
+    "cpu_ns": 122252504,
+    "worker_wall_ns": 259146773
+  }
+}

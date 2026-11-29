@@ -1,0 +1,180 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index f76785e..228d267 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -65,6 +65,7 @@ name = "obj-core"
+ version = "0.1.0"
+ dependencies = [
+  "htmlize",
++ "libc",
+  "memchr",
+  "memmap2",
+  "quick-xml",
+diff --git a/crates/core/Cargo.toml b/crates/core/Cargo.toml
+index e6b24c2..c9f027f 100644
+--- a/crates/core/Cargo.toml
++++ b/crates/core/Cargo.toml
+@@ -31,3 +31,6 @@ optional = true
+ [[example]]
+ name = "bench_file_ingestion"
+ required-features = ["file-ingestion"]
++
++[dependencies.libc]
++version = "0.2"
+diff --git a/crates/core/src/lib.rs b/crates/core/src/lib.rs
+index dff5b3d..d0e48de 100644
+--- a/crates/core/src/lib.rs
++++ b/crates/core/src/lib.rs
+@@ -71,3 +71,6 @@ pub use query::{
+ pub use ingestion::Records;
+ #[cfg(feature = "file-ingestion")]
+ pub use ingestion::{FileCatalog, FileCollection, FileLoader};
++
++#[doc(hidden)]
++pub mod profile_probe;
+diff --git a/crates/core/src/profile_probe.rs b/crates/core/src/profile_probe.rs
+new file mode 100644
+index 0000000..bfbb2e5
+--- /dev/null
++++ b/crates/core/src/profile_probe.rs
+@@ -0,0 +1,85 @@
++//! Temporary macOS probes for the Musenalm profiling build.
++use serde_json::{Value, json};
++use std::{
++    sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed},
++    time::Instant,
++};
++
++pub fn process_cpu() -> [u64; 2] {
++    let mut usage = std::mem::MaybeUninit::uninit();
++    assert_eq!(
++        unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) },
++        0
++    );
++    let usage = unsafe { usage.assume_init() };
++    [usage.ru_utime, usage.ru_stime]
++        .map(|v| v.tv_sec as u64 * 1_000_000_000 + v.tv_usec as u64 * 1_000)
++}
++
++/// A monotonic wall interval and the process's user and system CPU intervals.
++pub struct Process(Instant, [u64; 2]);
++impl Process {
++    pub fn start() -> Self {
++        Self(Instant::now(), process_cpu())
++    }
++    pub fn elapsed(&self) -> [u64; 3] {
++        let [u, s] = process_cpu();
++        [
++            self.0.elapsed().as_nanos() as u64,
++            u - self.1[0],
++            s - self.1[1],
++        ]
++    }
++}
++
++pub static OFFSET: AtomicUsize = AtomicUsize::new(usize::MAX);
++pub fn sampled(i: usize) -> bool {
++    i % 8 == OFFSET.load(Relaxed)
++}
++pub const STAGES: [&str; 11] = [
++    "open",
++    "metadata",
++    "read",
++    "close",
++    "parse",
++    "drop_value",
++    "index_add",
++    "seal",
++    "discovery",
++    "sources",
++    "catalog",
++];
++static CPU: [AtomicU64; 11] = [const { AtomicU64::new(0) }; 11];
++static WALL: [AtomicU64; 11] = [const { AtomicU64::new(0) }; 11];
++static CALLS: [AtomicU64; 11] = [const { AtomicU64::new(0) }; 11];
++
++/// Thread CPU is read only on a synchronous span that stays on one thread.
++pub struct Stamp(Instant, u64);
++fn thread_cpu() -> u64 {
++    let mut ts = std::mem::MaybeUninit::uninit();
++    assert_eq!(
++        unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, ts.as_mut_ptr()) },
++        0
++    );
++    let ts = unsafe { ts.assume_init() };
++    ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64
++}
++impl Stamp {
++    pub fn start() -> Self {
++        Self(Instant::now(), thread_cpu())
++    }
++    pub fn end(self, stage: usize) {
++        let cpu = thread_cpu() - self.1;
++        let wall = self.0.elapsed().as_nanos() as u64;
++        CPU[stage].fetch_add(cpu, Relaxed);
++        WALL[stage].fetch_add(wall, Relaxed);
++        CALLS[stage].fetch_add(1, Relaxed);
++    }
++}
++pub fn stages() -> Value {
++    let mut result = json!({});
++    for (i, name) in STAGES.iter().enumerate() {
++        result[name] = json!({"cpu_ns":CPU[i].load(Relaxed),"worker_wall_ns":WALL[i].load(Relaxed),"calls":CALLS[i].load(Relaxed)});
++    }
++    result
++}
+diff --git a/crates/loader-json/examples/profile_musenalm.rs b/crates/loader-json/examples/profile_musenalm.rs
+new file mode 100644
+index 0000000..47033a3
+--- /dev/null
++++ b/crates/loader-json/examples/profile_musenalm.rs
+@@ -0,0 +1,49 @@
++//! Build-time user CPU, system CPU and elapsed time for the direct JSON loader.
++#[path = "musenalm/fixture.rs"]
++mod fixture;
++use obj_core::{
++    BuildOptions,
++    profile_probe::{self, Process},
++};
++use obj_loader_json::JsonLoader;
++use serde_json::json;
++fn main() -> Result<(), Box<dyn std::error::Error>> {
++    let mut args = std::env::args().skip(1);
++    let mode = args.next().unwrap_or_else(|| "full".into());
++    if let Some(offset) = args.next() {
++        profile_probe::OFFSET.store(offset.parse()?, std::sync::atomic::Ordering::Relaxed);
++    }
++    let runtime = tokio::runtime::Runtime::new()?;
++    let mut collections = Vec::new();
++    let schemas = fixture::schemas()?;
++    let options = BuildOptions {
++        max_workers: std::env::var("PROFILE_WORKERS")
++            .ok()
++            .map(|n| n.parse())
++            .transpose()?,
++    };
++    let clock = Process::start();
++    let mut rows = Vec::new();
++    for (name, path, mut settings) in schemas {
++        match mode.as_str() {
++            "full" => {}
++            "no-fts" => settings.auto_fts = false,
++            "no-index" => {
++                settings.auto_fts = false;
++                settings.fields.clear();
++            }
++            _ => panic!("unknown mode"),
++        }
++        let now = Process::start();
++        let collection = runtime.block_on(JsonLoader::new(path)?.load(settings, options))?;
++        rows.push(json!([name, collection.catalog().len(), now.elapsed()]));
++        collections.push(collection);
++    }
++    let times = clock.elapsed();
++    println!(
++        "{}",
++        json!({"build_ns":times,"collections":rows,"stages":profile_probe::stages()})
++    );
++    std::hint::black_box(&collections);
++    Ok(())
++}
