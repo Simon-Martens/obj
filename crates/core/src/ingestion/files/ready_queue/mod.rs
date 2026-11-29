@@ -184,7 +184,7 @@ async fn feed<R: Send + 'static>(
                 window,
                 reply,
             }));
-            ordered
+            if ordered
                 .send(Ordered {
                     group,
                     first,
@@ -192,7 +192,11 @@ async fn feed<R: Send + 'static>(
                     reply: receive,
                 })
                 .await
-                .map_err(|_| Error::Reader("ordered indexer stopped".into()))?;
+                .is_err()
+            {
+                // The indexer reports the original file/decode error through the join set.
+                return Ok(Finished::Feeder);
+            }
             first = next;
         }
         debug_assert!(pending.is_none());
