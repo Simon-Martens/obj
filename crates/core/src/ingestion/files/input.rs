@@ -74,7 +74,11 @@ impl Input {
                 let (mut file, v) = match input.pending.take() {
                     Some(opened) => opened,
                     None => {
+                        #[cfg(all(target_os = "macos", feature = "macos-limit-opens"))]
+                        let permit = open_permit();
                         let f = File::open(&source.path)?;
+                        #[cfg(all(target_os = "macos", feature = "macos-limit-opens"))]
+                        drop(permit);
                         let v = version(&f)?;
                         source
                             .version
@@ -130,4 +134,15 @@ pub(super) async fn budget(
     } else {
         (Some(jobs.budget.read().await), None)
     }
+}
+
+/// Share four slots across ingestion workers. Only the blocking pool waits for a slot.
+#[cfg(all(target_os = "macos", feature = "macos-limit-opens"))]
+fn open_permit() -> tokio::sync::SemaphorePermit<'static> {
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+    SLOTS.try_acquire().unwrap_or_else(|_| {
+        tokio::runtime::Handle::current()
+            .block_on(SLOTS.acquire())
+            .expect("ingestion open semaphore is never closed")
+    })
 }
