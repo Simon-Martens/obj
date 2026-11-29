@@ -2,6 +2,8 @@
 
 Test whether publishing a file as soon as its read completes improves the first full Musenalm build.
 
+The branch removed the per-file feature in `73db4b4771`. The experiment remains reproducible at the revision below. [32-file batch follow-up](musenalm-batch32.md)
+
 ## Implementation report
 
 The opt-in `obj-loader-json/macos-per-file-handoff` feature enables the shared macOS queue and submits one file per parser job. The reader opens the file, versions it, reads the bytes and publishes directly to the parser queue. Another thread can start decoding while the reader takes its next job. Four threads perform I/O. Parsing and index construction share the ten CPU slots configured for this benchmark. The two buffers per indexing worker, oversized-file admission and ordered index insertion are the same as in the batched version. The bounded pipeline can therefore hold fewer files ahead of indexing when each buffer carries just one file.
