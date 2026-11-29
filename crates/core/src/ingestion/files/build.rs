@@ -1,6 +1,6 @@
 //! Stream bounded file batches to workers. Only complete file transactions enter the publisher.
 use super::{
-    catalog::{Location, Row, Segment},
+    catalog::{FileExtent, Location, Row, Segment},
     input::Input,
     live::Publisher,
     *,
@@ -35,7 +35,7 @@ struct Batch<'a> {
     index: SegmentIndexes,
     rows: Vec<Row>,
     segments: Vec<Arc<Segment>>,
-    files: Vec<(usize, usize, Option<Box<[usize]>>)>,
+    files: Vec<FileExtent>,
 }
 impl<'a> Batch<'a> {
     fn new(settings: &'a Settings) -> Self {
@@ -129,14 +129,14 @@ impl Staging {
         Ok((!sorted).then(|| ranges.into_iter().map(|r| r.2).collect()))
     }
 }
-async fn parse<'a, L: FileLoader>(
+async fn parse<L: FileLoader>(
     loader: &L,
     src: FileInput<'_>,
     id: usize,
     scratch: &mut L::Scratch,
     batch: &mut Batch<'_>,
-    private: &mut Batch<'a>,
-    p: &'a Publisher,
+    private: &mut Batch<'_>,
+    p: &Publisher,
 ) -> Result<(), Error> {
     let path = src.path;
     let version = src.version;
@@ -149,7 +149,7 @@ async fn parse<'a, L: FileLoader>(
     let parsed = loader
         .records(src, scratch, |range, name, value| {
             let result = if range.start > range.end || range.end > version.len {
-                Err(Error::Reader("invalid record range".into()))
+                Err(Error::InvalidRecordRange)
             } else {
                 staged.emit(
                     private,
@@ -180,13 +180,12 @@ async fn parse<'a, L: FileLoader>(
         if matches!(e, Error::Storage(_) | Error::Cancelled) {
             return Err(e);
         }
-        let kind = if matches!(e, Error::FileSchema(_)) {
-            FailureKind::Schema
-        } else {
-            FailureKind::Parse
+        let kind = match e {
+            Error::FileSchema(_) => FailureKind::Schema,
+            Error::InvalidRecordRange => FailureKind::InvalidRange,
+            _ => FailureKind::Parse,
         };
         reject(kind, e.to_string());
-        *private = Batch::new(&p.settings);
         return Ok(());
     }
     let order = match staged.validate() {
@@ -209,7 +208,11 @@ async fn parse<'a, L: FileLoader>(
     for (row, value) in staged.tail {
         batch.add(row, value)?;
     }
-    batch.files.push((id, count, order));
+    batch.files.push(FileExtent {
+        file: id,
+        count,
+        range_order: order,
+    });
     if spanning || !batch.segments.is_empty() {
         batch.publish(p)?;
     }
@@ -265,7 +268,7 @@ async fn worker<L: FileLoader>(
             }
             input.clear(large);
         }
-        if first {
+        if first && !batch.files.is_empty() {
             batch.publish(&p)?;
             first = false;
         }

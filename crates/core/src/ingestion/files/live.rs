@@ -50,7 +50,7 @@ pub(super) struct State {
     pub revision: u64,
     pub state: BuildState,
     pub files: FileTable,
-    final_bases: Option<Arc<[usize]>>,
+    final_bases: Option<Arc<FileOrder>>,
     pub chunks: Vec<Arc<Segment>>,
     pub ranges: Vec<SegmentRange>,
     pub failures: Vec<FailedFile>,
@@ -95,6 +95,9 @@ impl Publisher {
     }
     pub fn register(&self, paths: Vec<PathBuf>) -> Result<Vec<(usize, Arc<Source>)>, Error> {
         let mut s = self.state.lock().unwrap();
+        if s.state != BuildState::Building {
+            return Err(Error::Cancelled);
+        }
         let mut routes = self.routes.write().unwrap();
         let mut out = Vec::with_capacity(paths.len());
         for path in paths {
@@ -113,15 +116,16 @@ impl Publisher {
         }
         Ok(out)
     }
-    pub fn opened(&self, file: usize, source: &Source, version: FileVersion) {
+    pub fn opened(&self, file: usize, source: &Source, version: FileVersion) -> Result<(), Error> {
         let mut s = self.state.lock().unwrap();
         if s.state != BuildState::Building {
-            return;
+            return Err(Error::Cancelled);
         }
         s.visible_files += 1;
         source.version.set(version).unwrap();
         source.opened.set(s.revision + 1).unwrap();
         self.advance(&mut s, [file]);
+        Ok(())
     }
     pub fn failed(&self, file: usize, error: FailedFile) {
         let mut s = self.state.lock().unwrap();
@@ -163,12 +167,19 @@ impl Publisher {
     pub fn publish(
         &self,
         segments: Vec<Arc<Segment>>,
-        files: Vec<(usize, usize, Option<Box<[usize]>>)>,
+        files: Vec<FileExtent>,
     ) -> Result<(), Error> {
         let mut s = self.state.lock().unwrap();
         if s.state != BuildState::Building {
             return Err(Error::Cancelled);
         }
+        u32::try_from(
+            s.ranges
+                .len()
+                .checked_add(segments.len())
+                .ok_or(Error::TooManySegments)?,
+        )
+        .map_err(|_| Error::TooManySegments)?;
         let revision = s.revision + 1;
         let mut first = s.ranges.last().map_or(0, |r| r.ordinals().end);
         for segment in segments {
@@ -176,7 +187,12 @@ impl Publisher {
             s.chunks.push(segment);
         }
         let mut changed = Vec::with_capacity(files.len());
-        for (id, count, range_order) in files {
+        for FileExtent {
+            file: id,
+            count,
+            range_order,
+        } in files
+        {
             assert!(
                 s.files[id]
                     .placed
@@ -198,7 +214,7 @@ impl Publisher {
         // Sort outside the publication lock, so the GUI can query during final ordering.
         let bases = if status == BuildState::Complete {
             let files = self.state.lock().unwrap().files.clone();
-            Some(files.bases(u64::MAX, self.path_order))
+            Some(files.order(u64::MAX, self.path_order))
         } else {
             None
         };

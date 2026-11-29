@@ -147,20 +147,31 @@ impl<L: FileLoader> FileCollection<L> {
         Self::start(loader, settings, options)?.finish().await
     }
 
+    /// Start a live build backed by file mappings on the current Tokio runtime.
+    /// # Safety
+    /// Every discovered file must remain immutable throughout construction, queries,
+    /// and any in-flight file reads after cancellation.
+    pub unsafe fn start_mapped(
+        loader: L,
+        settings: Settings,
+        options: BuildOptions,
+    ) -> Result<LiveBuild<L>, Error> {
+        LiveBuild::start(loader, settings, options, true)
+    }
+
     /// Build using file mappings. The caller must control all writers to these inputs.
     /// # Safety
     /// Every discovered path must identify immutable contents throughout construction,
     /// queries, and in-flight file reads after cancellation. Use immutable snapshot paths.
-    pub unsafe fn build_mapped(
+    pub async unsafe fn build_mapped(
         loader: L,
         settings: Settings,
         options: BuildOptions,
-    ) -> impl Future<Output = Result<Self, Error>> {
-        async move {
-            LiveBuild::start(loader, settings, options, true)?
-                .finish()
-                .await
-        }
+    ) -> Result<Self, Error> {
+        // The caller guarantees the same immutable inputs required by start_mapped.
+        unsafe { Self::start_mapped(loader, settings, options) }?
+            .finish()
+            .await
     }
 
     pub fn catalog(&self) -> &FileCatalog {

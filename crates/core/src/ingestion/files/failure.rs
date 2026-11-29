@@ -4,7 +4,7 @@ use crate::{
     CaseSensitivity, Error,
     helpers::{TextFinder, scan_bytes},
     query::text::fold_into,
-    storage::bigram::{Gram, query_keys},
+    storage::bigram::{Gram, folded_pairs, query_keys},
 };
 use std::{fs::File, io::Read, path::Path, sync::Arc};
 
@@ -38,10 +38,10 @@ impl FailedFile {
     ) -> Self {
         let grams = bytes.map(|bytes| {
             let mut grams = std::collections::BTreeSet::new();
-            let mut folded = String::new();
             for chunk in bytes.utf8_chunks() {
-                fold_into(chunk.valid(), &mut folded);
-                grams.extend(query_keys(&folded));
+                folded_pairs(chunk.valid(), |gram| {
+                    grams.insert(gram);
+                });
             }
             Arc::from(grams.into_iter().collect::<Vec<_>>())
         });

@@ -33,6 +33,7 @@ impl FieldSegment {
     fn writable(&mut self) -> &mut (dyn Store<ScalarKey> + 'static) {
         Arc::get_mut(&mut self.store).expect("open segment has one owner")
     }
+    #[cfg(feature = "file-ingestion")]
     pub(super) fn insert(&mut self, slot: u32, key: ScalarKey) -> Result<(), Error> {
         self.writable().insert(key, slot)?;
         Ok(())

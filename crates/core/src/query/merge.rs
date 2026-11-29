@@ -184,7 +184,7 @@ pub(super) fn file_page(
             group.clear();
             return;
         }
-        group.sort_unstable_by_key(|&i| ordinal(i));
+        group.sort_by_cached_key(|&i| ordinal(i));
         let n = (*count).min(group.len() - *skip);
         result.extend_from_slice(&group[*skip..*skip + n]);
         *skip = 0;

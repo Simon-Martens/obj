@@ -4,6 +4,7 @@ pub(crate) mod bigram;
 mod build;
 mod field;
 mod index_backend;
+#[cfg(feature = "file-ingestion")]
 mod projection;
 mod text;
 mod walk;

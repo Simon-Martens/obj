@@ -61,6 +61,7 @@ struct JsonLoader {
     opened: Mutex<Vec<PathBuf>>,
     pointers: Mutex<Vec<(u64, usize)>>,
     reject_scan: bool,
+    path_order: bool,
     scanned: Mutex<Vec<u64>>,
 }
 impl FileLoader for JsonLoader {
@@ -73,7 +74,16 @@ impl FileLoader for JsonLoader {
             .filter(|(path, _)| seen.insert(path))
             .map(|(p, _)| p.clone())
             .collect();
+        if self.path_order {
+            for chunk in paths.chunks(2) {
+                sender.send(chunk.to_vec()).await?;
+            }
+            return Ok(());
+        }
         sender.ordered(paths.into_iter()).await
+    }
+    fn path_order(&self) -> bool {
+        self.path_order
     }
     async fn records(
         &self,
@@ -230,6 +240,63 @@ fn file_queries_match_direct_order_counts_and_pages() {
                         assert_eq!(actual, expected);
                     }
                 }
+            }
+        }
+    });
+}
+
+#[test]
+fn interleaved_segments_page_in_logical_path_order() {
+    let folder = Folder::new();
+    runtime().block_on(async {
+        let mut loader = JsonLoader {
+            path_order: true,
+            ..Default::default()
+        };
+        for id in ["c", "a", "d", "b"] {
+            let path = folder.0.join(id);
+            let bytes = serde_json::to_vec(&serde_json::json!({
+                "id": id, "indexed": "same", "computed": "same"
+            }))
+            .unwrap();
+            fs::write(&path, &bytes).unwrap();
+            loader.locations.push((path, 0..bytes.len() as u64));
+        }
+        let settings = Settings {
+            fields: vec![field("indexed")],
+            auto_fts: false,
+        };
+        let files = FileCollection::build(loader, settings, workers(1))
+            .await
+            .unwrap();
+        let b = files.catalog().metadata("b").unwrap();
+        let c = files.catalog().metadata("c").unwrap();
+        assert_ne!(b.handle.segment, c.handle.segment);
+        assert_eq!(
+            files.catalog().record_id(b.path, b.range.clone()),
+            Some("b")
+        );
+        for key in [None, Some("indexed"), Some("computed")] {
+            for direction in [SortDirection::Ascending, SortDirection::Descending] {
+                let query = Query {
+                    sort: key.map(|name| Sort {
+                        path: field(name),
+                        direction,
+                    }),
+                    offset: 1,
+                    limit: Some(2),
+                    ..Default::default()
+                };
+                let mut page = Vec::new();
+                let summary = files
+                    .execute(query, |h| {
+                        page.push((h.id, h.ordinal, h.handle));
+                        Ok::<_, ()>(())
+                    })
+                    .await
+                    .unwrap();
+                assert_eq!(summary.total, 4);
+                assert_eq!(page, [("b", 1, b.handle), ("c", 2, c.handle)]);
             }
         }
     });

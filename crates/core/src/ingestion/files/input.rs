@@ -64,7 +64,7 @@ impl Input {
                     .and_then(|f| Ok((read::version(&f).map_err(std::io::Error::other)?, f)));
                 match opened {
                     Ok((v, f)) => {
-                        p.opened(id, &source, v);
+                        p.opened(id, &source, v)?;
                         (id, source, f, v)
                     }
                     Err(e) => {

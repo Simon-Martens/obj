@@ -29,6 +29,17 @@ fn pair_walker(mut emit: impl FnMut(Gram)) -> impl FnMut(u8) {
     }
 }
 
+pub(crate) fn folded_pairs(span: &str, emit: impl FnMut(Gram)) {
+    let mut walk = pair_walker(emit);
+    for_each_folded(span, |scalar| {
+        if scalar.is_ascii() {
+            walk(scalar as u8);
+        } else {
+            scalar.encode_utf8(&mut [0; 4]).bytes().for_each(&mut walk);
+        }
+    });
+}
+
 pub(crate) fn query_keys(folded: &str) -> Vec<Gram> {
     #[cfg(test)]
     tests::PREPARATIONS.set(tests::PREPARATIONS.get() + 1);
@@ -145,16 +156,9 @@ impl BigramBuilder {
     pub(crate) fn add_span(&mut self, slot: u32, span: &str) {
         assert_eq!(slot, self.count);
         let bit = 1 << (slot % WORD_BITS);
-        let mut walk = pair_walker(|gram| match gram {
+        folded_pairs(span, |gram| match gram {
             Gram::Adjacent(pair) => self.adjacent.add(pair, bit),
             Gram::SkipOne(pair) => self.skip_one.add(pair, bit),
-        });
-        for_each_folded(span, |scalar| {
-            if scalar.is_ascii() {
-                walk(scalar as u8);
-            } else {
-                scalar.encode_utf8(&mut [0; 4]).bytes().for_each(&mut walk);
-            }
         });
     }
 

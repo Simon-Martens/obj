@@ -62,9 +62,18 @@ impl<L: FileLoader> FileCollection<L> {
         if count > 0 {
             let mut deliver = |i| emit(self.catalog.hit(i)).map_err(ExecuteError::Callback);
             match plan.sort {
+                SortRoute::InputOrder if total as usize >= self.catalog.len().div_ceil(8) => {
+                    let matches = self.catalog.input_records().filter(|&i| {
+                        let h = self.catalog.sources.handle(i);
+                        hits[h.segment].slots.contains(h.slot)
+                    });
+                    for i in matches.skip(start).take(count) {
+                        deliver(i)?
+                    }
+                }
                 SortRoute::InputOrder => {
                     let mut rows = super::execute::input_order(&hits).collect::<Vec<_>>();
-                    rows.sort_unstable_by_key(|&i| self.catalog.ordinal(i));
+                    rows.sort_by_cached_key(|&i| self.catalog.ordinal(i));
                     for i in rows.into_iter().skip(start).take(count) {
                         deliver(i)?;
                     }

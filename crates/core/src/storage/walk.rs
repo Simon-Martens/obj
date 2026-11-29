@@ -1,4 +1,5 @@
 //! Route one shallow visit per logical value to every interested index.
+#[cfg(feature = "file-ingestion")]
 use super::projection::{FieldOp, Projection};
 use super::{bigram::BigramBuilder, build::SegmentIndexes};
 use crate::{Error, Event, Path, PathStep, Record, Settings, model::ScalarKey};
@@ -100,6 +101,7 @@ impl<'a> Routes<'a> {
             batch,
             text,
             measure,
+            #[cfg(feature = "file-ingestion")]
             capture: None,
         }
         .visit(record, range, 0)?;
@@ -123,6 +125,7 @@ struct Walker<'a, 's> {
     batch: &'a mut SegmentIndexes,
     text: &'a mut Option<BigramBuilder>,
     measure: bool,
+    #[cfg(feature = "file-ingestion")]
     capture: Option<&'a mut Projection>,
 }
 impl Walker<'_, '_> {
@@ -140,11 +143,12 @@ impl Walker<'_, '_> {
                     for i in active.clone() {
                         let prefix = &self.routes.nodes[self.routes.active[i]];
                         for &field in &prefix.through_key {
+                            #[cfg(feature = "file-ingestion")]
                             if let Some(out) = &mut self.capture {
-                                out.fields.push(FieldOp::Implicit(field))
-                            } else {
-                                self.batch.fields[field].implicit_array();
+                                out.fields.push(FieldOp::Implicit(field));
+                                continue;
                             }
+                            self.batch.fields[field].implicit_array();
                         }
                     }
                 }
@@ -181,11 +185,12 @@ impl Walker<'_, '_> {
                         // No indexed path enters this subtree. Use the text-only walker.
                         let stamp = self.measure.then(Instant::now);
                         crate::model::record::any_span(child, depth + 1, &mut |span| {
+                            #[cfg(feature = "file-ingestion")]
                             if let Some(out) = &mut self.capture {
-                                out.spans.push(span.to_owned())
-                            } else {
-                                text.add_span(self.batch.count, span);
+                                out.spans.push(span.to_owned());
+                                return false;
                             }
+                            text.add_span(self.batch.count, span);
                             false
                         })?;
                         if let Some(t) = stamp {
@@ -199,9 +204,14 @@ impl Walker<'_, '_> {
                         (&mut self.text, scalar)
                     {
                         let start = self.measure.then(Instant::now);
-                        if let Some(out) = &mut self.capture {
-                            out.spans.push(span.to_owned())
-                        } else {
+                        #[cfg(feature = "file-ingestion")]
+                        let captured = self.capture.as_mut().is_some_and(|out| {
+                            out.spans.push(span.to_owned());
+                            true
+                        });
+                        #[cfg(not(feature = "file-ingestion"))]
+                        let captured = false;
+                        if !captured {
                             text.add_span(self.batch.count, span);
                         }
                         if let Some(t) = start {
@@ -210,6 +220,7 @@ impl Walker<'_, '_> {
                     }
                     for i in active.clone() {
                         if let Some(field) = self.routes.nodes[self.routes.active[i]].target {
+                            #[cfg(feature = "file-ingestion")]
                             if let Some(out) = &mut self.capture {
                                 out.scalar(field, scalar)?;
                                 continue;
@@ -228,11 +239,12 @@ impl Walker<'_, '_> {
         if let Some(key) = container {
             for i in active {
                 if let Some(field) = self.routes.nodes[self.routes.active[i]].target {
+                    #[cfg(feature = "file-ingestion")]
                     if let Some(out) = &mut self.capture {
-                        out.fields.push(FieldOp::Shape(field, key.clone()))
-                    } else {
-                        self.batch.fields[field].container(self.batch.count, key.clone())?;
+                        out.fields.push(FieldOp::Shape(field, key.clone()));
+                        continue;
                     }
+                    self.batch.fields[field].container(self.batch.count, key.clone())?;
                 }
             }
         }

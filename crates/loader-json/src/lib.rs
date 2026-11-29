@@ -81,6 +81,28 @@ impl JsonLoader {
     }
 
     /// Start ingesting and inspect file metadata, failures, or revision-pinned search results.
+    ///
+    /// ```no_run
+    /// use obj_core::{BuildOptions, Error, Settings, ingestion::BuildState};
+    /// use obj_loader_json::JsonLoader;
+    /// # async fn show() -> Result<(), Error> {
+    /// let session = JsonLoader::new("records")?.start(Settings::default(), BuildOptions::default())?;
+    /// let mut updates = session.subscribe();
+    /// let mut revision = 0;
+    /// loop {
+    ///     let changes = session.changes_since(revision);
+    ///     revision = changes.revision;
+    ///     for file in changes.files {
+    ///         // Update the GUI row keyed by file.handle.
+    ///         println!("{} {:?} {:?}", file.path.display(), file.version, file.status);
+    ///     }
+    ///     if changes.state != BuildState::Building { break }
+    ///     // A search action can call session.snapshot() at any time.
+    ///     updates.changed().await.map_err(|_| Error::Cancelled)?;
+    /// }
+    /// let collection = session.finish().await?;
+    /// # Ok(()) }
+    /// ```
     pub fn start(
         self,
         schema: Settings,

@@ -20,6 +20,13 @@ pub struct RecordHandle {
     pub slot: u32,
 }
 
+/// Placement queued alongside the sealed segments, in worker emission order.
+pub(super) struct FileExtent {
+    pub file: usize,
+    pub count: usize,
+    pub range_order: Option<Box<[usize]>>,
+}
+
 /// A file's immutable published extent in physical segment order.
 pub(super) struct Placement {
     pub first: usize,
@@ -77,6 +84,11 @@ pub(super) struct Routes {
     pub ids: HashMap<Arc<str>, (usize, usize)>,
 }
 
+/// Snapshot input order and each file's first logical ordinal; only files are sorted.
+pub(super) struct FileOrder {
+    pub files: Vec<usize>,
+    pub bases: Vec<usize>,
+}
 /// Append-only pages let a snapshot pin a million file handles by cloning page references.
 #[derive(Default, Clone)]
 pub(super) struct FileTable {
@@ -98,7 +110,7 @@ impl FileTable {
     pub fn get(&self, i: usize) -> Option<&Arc<Source>> {
         self.pages.get(i / Self::PAGE)?.get(i % Self::PAGE)
     }
-    pub fn bases(&self, revision: u64, path_order: bool) -> Arc<[usize]> {
+    pub fn order(&self, revision: u64, path_order: bool) -> Arc<FileOrder> {
         let mut files: Vec<_> = (0..self.len)
             .filter(|&i| self[i].placed.get().is_some_and(|p| p.revision <= revision))
             .collect();
@@ -114,11 +126,11 @@ impl FileTable {
         }
         let mut bases = vec![0; self.len];
         let mut next = 0;
-        for i in files {
+        for &i in &files {
             bases[i] = next;
             next += self[i].placed.get().unwrap().count;
         }
-        bases.into()
+        Arc::new(FileOrder { files, bases })
     }
 }
 impl std::ops::Index<usize> for FileTable {
@@ -157,7 +169,7 @@ impl Sources {
     pub(super) fn source(&self, i: usize) -> &Source {
         &self.files[i]
     }
-    pub(super) fn handle(&self, i: usize) -> RecordHandle {
+    pub(crate) fn handle(&self, i: usize) -> RecordHandle {
         let segment = self.ranges.partition_point(|s| s.ordinals().end <= i);
         RecordHandle {
             segment,
@@ -176,7 +188,7 @@ pub struct FileCatalog {
     pub(super) routes: Arc<RwLock<Routes>>,
     pub(super) revision: u64,
     pub(super) path_order: bool,
-    pub(super) bases: OnceLock<Arc<[usize]>>,
+    pub(super) bases: OnceLock<Arc<FileOrder>>,
 }
 /// Metadata for a record; ordinal is dense within this snapshot, handle survives later snapshots.
 #[derive(Debug, Clone)]
@@ -231,10 +243,18 @@ impl FileCatalog {
     }
     pub(crate) fn ordinal(&self, i: usize) -> usize {
         let f = self.sources.row(i).loc.file;
-        let bases = self
-            .bases
-            .get_or_init(|| self.sources.files.bases(self.revision, self.path_order));
-        bases[f] + (i - self.sources.files[f].placed.get().unwrap().first)
+        self.order().bases[f] + (i - self.sources.files[f].placed.get().unwrap().first)
+    }
+    fn order(&self) -> &FileOrder {
+        self.bases
+            .get_or_init(|| self.sources.files.order(self.revision, self.path_order))
+    }
+    /// Dense pages can stop after their last hit without sorting every match in the collection.
+    pub(crate) fn input_records(&self) -> impl Iterator<Item = usize> + '_ {
+        self.order().files.iter().flat_map(|&f| {
+            let p = self.sources.files[f].placed.get().unwrap();
+            p.first..p.first + p.count
+        })
     }
     pub(crate) fn hit(&self, i: usize) -> FileHit<'_> {
         let handle = self.sources.handle(i);

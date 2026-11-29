@@ -6,10 +6,15 @@ use crate::{NumberError, Path};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Error {
     Reader(String),
+    /// A loader-reported validation failure scoped to the current source.
     FileSchema(String),
+    InvalidRecordRange,
     Cancelled,
     StaleSource(std::path::PathBuf),
-    FilterSyntax { offset: usize, message: String },
+    FilterSyntax {
+        offset: usize,
+        message: String,
+    },
     InvalidPredicate(&'static str),
     DepthLimit,
     DuplicateField(Path),
@@ -18,7 +23,9 @@ pub enum Error {
     EmptyNeedle,
     InvalidRangeLiteral,
     WildcardSort,
-    ContainerSortKey { ordinal: u64 },
+    ContainerSortKey {
+        ordinal: u64,
+    },
     Number(NumberError),
 }
 
@@ -44,6 +51,7 @@ impl fmt::Display for Error {
             Self::StaleSource(path) => {
                 write!(formatter, "indexed file changed: {}", path.display())
             }
+            Self::InvalidRecordRange => formatter.write_str("invalid record range"),
             Self::Cancelled => formatter.write_str("file build cancelled"),
             Self::FileSchema(message) => formatter.write_str(message),
             Self::Reader(message) => formatter.write_str(message),

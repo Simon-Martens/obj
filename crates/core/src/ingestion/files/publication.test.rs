@@ -61,11 +61,11 @@ impl FileLoader for Loader {
         mut emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         let name = input.path.file_stem().unwrap().to_str().unwrap();
-        if name == "slow" {
-            if let Some(g) = &self.gates {
-                g.parsing.notify_one();
-                g.parser.notified().await;
-            }
+        if name == "slow"
+            && let Some(g) = &self.gates
+        {
+            g.parsing.notify_one();
+            g.parser.notified().await;
         }
         match name {
             "broken" | "large" => {
