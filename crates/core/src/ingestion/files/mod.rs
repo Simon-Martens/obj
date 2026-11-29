@@ -20,10 +20,19 @@ use std::{
     sync::Arc,
 };
 
-/// One opened file with the metadata and bytes shared by all records it emits.
+/// How the loader reads a source and whether it captures a version.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FileMode {
+    Buffered,
+    Mapped,
+    FilenameOnly,
+}
+
+/// One opened file with bytes shared by all records it emits.
 pub struct FileInput<'a> {
     pub path: &'a Path,
-    pub version: FileVersion,
+    /// Present for versioned builds.
+    pub version: Option<FileVersion>,
     pub bytes: &'a [u8],
 }
 
@@ -32,7 +41,7 @@ pub use crate::query::file_filter::{ScanQuery, ScanResult};
 /// Callbacks can run concurrently. Each worker owns its reusable scratch.
 pub trait FileLoader: Send + Sync + 'static {
     type Scratch: Default + Send;
-    /// List source paths in ordinal order. The service opens each path and captures its metadata.
+    /// List source paths in ordinal order. The service opens each path to read its records.
     fn files(&self) -> impl Future<Output = Result<Vec<PathBuf>, Error>> + Send;
     /// Discover and lend records directly from the opened bytes. Emit absolute file ranges in
     /// ordinal order.
@@ -69,7 +78,18 @@ impl<L: FileLoader> FileCollection<L> {
         settings: Settings,
         options: BuildOptions,
     ) -> Result<Self, Error> {
-        Self::construct(loader, settings, options, false).await
+        Self::construct(loader, settings, options, FileMode::Buffered).await
+    }
+
+    /// Build from buffered reads to EOF, retaining only the source path as file metadata.
+    /// Record IDs and byte ranges are still indexed. Keep inputs stable for the lifetime
+    /// of this collection: reopens cannot detect edits without a recorded version.
+    pub async fn build_filename_only(
+        loader: L,
+        settings: Settings,
+        options: BuildOptions,
+    ) -> Result<Self, Error> {
+        Self::construct(loader, settings, options, FileMode::FilenameOnly).await
     }
 
     /// Build using file mappings. The caller must control all writers to these inputs.
@@ -81,7 +101,7 @@ impl<L: FileLoader> FileCollection<L> {
         settings: Settings,
         options: BuildOptions,
     ) -> impl Future<Output = Result<Self, Error>> {
-        Self::construct(loader, settings, options, true)
+        Self::construct(loader, settings, options, FileMode::Mapped)
     }
 
     pub fn catalog(&self) -> &FileCatalog {

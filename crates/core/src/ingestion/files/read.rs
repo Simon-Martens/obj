@@ -1,4 +1,5 @@
 //! Coalesce nearby records into bounded reads, borrowing subranges through the callback.
+use super::FileMode;
 use super::catalog::{FileVersion, Location, Source, Sources, stale};
 use crate::Error;
 use std::{
@@ -32,11 +33,13 @@ pub(super) fn version(file: &File) -> Result<FileVersion, Error> {
 impl Reader {
     fn open(&mut self, index: usize, source: &Source, mapped: bool) -> Result<(), Error> {
         let file = File::open(&source.path)?;
-        let observed = version(&file)?;
-        if source.version.get() != Some(&observed) {
+        let known = source.version.get();
+        if let Some(expected) = known
+            && version(&file)? != *expected
+        {
             return Err(stale(&source.path));
         }
-        let map = if mapped && observed.len > 0 {
+        let map = if let Some(observed) = known.filter(|v| mapped && v.len > 0) {
             let mut cache = source.mapping.lock().unwrap();
             if let Some(map) = cache.upgrade() {
                 Some(map)
@@ -85,7 +88,7 @@ impl Reader {
         let count = self.jobs.len();
         let large = budget > WINDOW;
         // Reserve once before reading any payload, so growing the batch never moves file bytes.
-        if !large && !sources.mapped {
+        if !large && sources.mode != FileMode::Mapped {
             self.buffer.reserve(budget as usize);
         }
         let exclusive = if large {
@@ -133,7 +136,7 @@ impl Reader {
                 end = end.max(r.end);
                 next += 1;
             }
-            self.fill(row, end, source, sources.mapped)
+            self.fill(row, end, source, sources.mode == FileMode::Mapped)
                 .map_err(|error| match error {
                     Error::Storage(s) => Error::Storage(format!(
                         "{} [{}..{end}]: {s}",
@@ -182,8 +185,9 @@ impl Reader {
             self.open(row.file, source, mapped)?;
         }
         let (_, file, map) = self.current.as_mut().unwrap();
-        let known = source.version.get().unwrap();
-        if end > known.len {
+        if let Some(known) = source.version.get()
+            && end > known.len
+        {
             return Err(Error::Reader(format!(
                 "{}: range ends at {end}, length {}",
                 source.path.display(),

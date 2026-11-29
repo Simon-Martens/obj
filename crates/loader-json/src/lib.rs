@@ -116,7 +116,7 @@ impl FileLoader for JsonLoader {
         mut emit: impl FnMut(std::ops::Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         let row = parse(input.path, input.bytes)?;
-        emit(0..input.version.len, self.id(input.path)?, &row)
+        emit(0..input.bytes.len() as u64, self.id(input.path)?, &row)
     }
 
     async fn scan(

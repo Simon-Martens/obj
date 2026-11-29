@@ -1,0 +1,958 @@
+{
+  "base": "676cddbae3",
+  "fixture_files": 148486,
+  "fixture_bytes": 193297230,
+  "workers": 16,
+  "warm_cache": true,
+  "elapsed_unit": "ns",
+  "rotation_samples": [
+    {
+      "round": 0,
+      "mode": "names",
+      "indexes": "no-index",
+      "elapsed_ns": 69336451
+    },
+    {
+      "round": 0,
+      "mode": "versioned",
+      "indexes": "no-index",
+      "elapsed_ns": 435005520
+    },
+    {
+      "round": 0,
+      "mode": "filename-only",
+      "indexes": "no-index",
+      "elapsed_ns": 424412540
+    },
+    {
+      "round": 0,
+      "mode": "stat-control",
+      "indexes": "no-index",
+      "elapsed_ns": 441177089
+    },
+    {
+      "round": 0,
+      "mode": "versioned",
+      "indexes": "full",
+      "elapsed_ns": 725725550
+    },
+    {
+      "round": 0,
+      "mode": "filename-only",
+      "indexes": "full",
+      "elapsed_ns": 728322626
+    },
+    {
+      "round": 0,
+      "mode": "stat-control",
+      "indexes": "full",
+      "elapsed_ns": 727793392
+    },
+    {
+      "round": 0,
+      "mode": "rg-files",
+      "indexes": "",
+      "elapsed_ns": 116157216
+    },
+    {
+      "round": 0,
+      "mode": "rg-search",
+      "indexes": "",
+      "elapsed_ns": 162910144
+    },
+    {
+      "round": 1,
+      "mode": "versioned",
+      "indexes": "no-index",
+      "elapsed_ns": 434553001
+    },
+    {
+      "round": 1,
+      "mode": "filename-only",
+      "indexes": "no-index",
+      "elapsed_ns": 418237195
+    },
+    {
+      "round": 1,
+      "mode": "stat-control",
+      "indexes": "no-index",
+      "elapsed_ns": 444692399
+    },
+    {
+      "round": 1,
+      "mode": "versioned",
+      "indexes": "full",
+      "elapsed_ns": 724800723
+    },
+    {
+      "round": 1,
+      "mode": "filename-only",
+      "indexes": "full",
+      "elapsed_ns": 707134171
+    },
+    {
+      "round": 1,
+      "mode": "stat-control",
+      "indexes": "full",
+      "elapsed_ns": 728703180
+    },
+    {
+      "round": 1,
+      "mode": "rg-files",
+      "indexes": "",
+      "elapsed_ns": 113730769
+    },
+    {
+      "round": 1,
+      "mode": "rg-search",
+      "indexes": "",
+      "elapsed_ns": 167174480
+    },
+    {
+      "round": 1,
+      "mode": "names",
+      "indexes": "no-index",
+      "elapsed_ns": 70332402
+    },
+    {
+      "round": 2,
+      "mode": "filename-only",
+      "indexes": "no-index",
+      "elapsed_ns": 420396309
+    },
+    {
+      "round": 2,
+      "mode": "stat-control",
+      "indexes": "no-index",
+      "elapsed_ns": 440410549
+    },
+    {
+      "round": 2,
+      "mode": "versioned",
+      "indexes": "full",
+      "elapsed_ns": 724994907
+    },
+    {
+      "round": 2,
+      "mode": "filename-only",
+      "indexes": "full",
+      "elapsed_ns": 713331577
+    },
+    {
+      "round": 2,
+      "mode": "stat-control",
+      "indexes": "full",
+      "elapsed_ns": 725498794
+    },
+    {
+      "round": 2,
+      "mode": "rg-files",
+      "indexes": "",
+      "elapsed_ns": 118562242
+    },
+    {
+      "round": 2,
+      "mode": "rg-search",
+      "indexes": "",
+      "elapsed_ns": 165049659
+    },
+    {
+      "round": 2,
+      "mode": "names",
+      "indexes": "no-index",
+      "elapsed_ns": 71681695
+    },
+    {
+      "round": 2,
+      "mode": "versioned",
+      "indexes": "no-index",
+      "elapsed_ns": 434322749
+    },
+    {
+      "round": 3,
+      "mode": "stat-control",
+      "indexes": "no-index",
+      "elapsed_ns": 440600697
+    },
+    {
+      "round": 3,
+      "mode": "versioned",
+      "indexes": "full",
+      "elapsed_ns": 715040737
+    },
+    {
+      "round": 3,
+      "mode": "filename-only",
+      "indexes": "full",
+      "elapsed_ns": 736377720
+    },
+    {
+      "round": 3,
+      "mode": "stat-control",
+      "indexes": "full",
+      "elapsed_ns": 722230928
+    },
+    {
+      "round": 3,
+      "mode": "rg-files",
+      "indexes": "",
+      "elapsed_ns": 115473251
+    },
+    {
+      "round": 3,
+      "mode": "rg-search",
+      "indexes": "",
+      "elapsed_ns": 161350995
+    },
+    {
+      "round": 3,
+      "mode": "names",
+      "indexes": "no-index",
+      "elapsed_ns": 70018062
+    },
+    {
+      "round": 3,
+      "mode": "versioned",
+      "indexes": "no-index",
+      "elapsed_ns": 440078847
+    },
+    {
+      "round": 3,
+      "mode": "filename-only",
+      "indexes": "no-index",
+      "elapsed_ns": 424684521
+    },
+    {
+      "round": 4,
+      "mode": "versioned",
+      "indexes": "full",
+      "elapsed_ns": 718721177
+    },
+    {
+      "round": 4,
+      "mode": "filename-only",
+      "indexes": "full",
+      "elapsed_ns": 721437357
+    },
+    {
+      "round": 4,
+      "mode": "stat-control",
+      "indexes": "full",
+      "elapsed_ns": 749124424
+    },
+    {
+      "round": 4,
+      "mode": "rg-files",
+      "indexes": "",
+      "elapsed_ns": 114237201
+    },
+    {
+      "round": 4,
+      "mode": "rg-search",
+      "indexes": "",
+      "elapsed_ns": 163181342
+    },
+    {
+      "round": 4,
+      "mode": "names",
+      "indexes": "no-index",
+      "elapsed_ns": 70637384
+    },
+    {
+      "round": 4,
+      "mode": "versioned",
+      "indexes": "no-index",
+      "elapsed_ns": 434319402
+    },
+    {
+      "round": 4,
+      "mode": "filename-only",
+      "indexes": "no-index",
+      "elapsed_ns": 419665918
+    },
+    {
+      "round": 4,
+      "mode": "stat-control",
+      "indexes": "no-index",
+      "elapsed_ns": 437006778
+    },
+    {
+      "round": 5,
+      "mode": "filename-only",
+      "indexes": "full",
+      "elapsed_ns": 718367623
+    },
+    {
+      "round": 5,
+      "mode": "stat-control",
+      "indexes": "full",
+      "elapsed_ns": 737489387
+    },
+    {
+      "round": 5,
+      "mode": "rg-files",
+      "indexes": "",
+      "elapsed_ns": 115325443
+    },
+    {
+      "round": 5,
+      "mode": "rg-search",
+      "indexes": "",
+      "elapsed_ns": 167495303
+    },
+    {
+      "round": 5,
+      "mode": "names",
+      "indexes": "no-index",
+      "elapsed_ns": 73781498
+    },
+    {
+      "round": 5,
+      "mode": "versioned",
+      "indexes": "no-index",
+      "elapsed_ns": 441414224
+    },
+    {
+      "round": 5,
+      "mode": "filename-only",
+      "indexes": "no-index",
+      "elapsed_ns": 510730217
+    },
+    {
+      "round": 5,
+      "mode": "stat-control",
+      "indexes": "no-index",
+      "elapsed_ns": 490663087
+    },
+    {
+      "round": 5,
+      "mode": "versioned",
+      "indexes": "full",
+      "elapsed_ns": 719998446
+    },
+    {
+      "round": 6,
+      "mode": "stat-control",
+      "indexes": "full",
+      "elapsed_ns": 728263404
+    },
+    {
+      "round": 6,
+      "mode": "rg-files",
+      "indexes": "",
+      "elapsed_ns": 112948651
+    },
+    {
+      "round": 6,
+      "mode": "rg-search",
+      "indexes": "",
+      "elapsed_ns": 161402532
+    },
+    {
+      "round": 6,
+      "mode": "names",
+      "indexes": "no-index",
+      "elapsed_ns": 71727501
+    },
+    {
+      "round": 6,
+      "mode": "versioned",
+      "indexes": "no-index",
+      "elapsed_ns": 431893026
+    },
+    {
+      "round": 6,
+      "mode": "filename-only",
+      "indexes": "no-index",
+      "elapsed_ns": 418309731
+    },
+    {
+      "round": 6,
+      "mode": "stat-control",
+      "indexes": "no-index",
+      "elapsed_ns": 442033397
+    },
+    {
+      "round": 6,
+      "mode": "versioned",
+      "indexes": "full",
+      "elapsed_ns": 719590479
+    },
+    {
+      "round": 6,
+      "mode": "filename-only",
+      "indexes": "full",
+      "elapsed_ns": 718965927
+    },
+    {
+      "round": 7,
+      "mode": "rg-files",
+      "indexes": "",
+      "elapsed_ns": 112936298
+    },
+    {
+      "round": 7,
+      "mode": "rg-search",
+      "indexes": "",
+      "elapsed_ns": 165022980
+    },
+    {
+      "round": 7,
+      "mode": "names",
+      "indexes": "no-index",
+      "elapsed_ns": 72779066
+    },
+    {
+      "round": 7,
+      "mode": "versioned",
+      "indexes": "no-index",
+      "elapsed_ns": 426692582
+    },
+    {
+      "round": 7,
+      "mode": "filename-only",
+      "indexes": "no-index",
+      "elapsed_ns": 425224014
+    },
+    {
+      "round": 7,
+      "mode": "stat-control",
+      "indexes": "no-index",
+      "elapsed_ns": 442180232
+    },
+    {
+      "round": 7,
+      "mode": "versioned",
+      "indexes": "full",
+      "elapsed_ns": 728422213
+    },
+    {
+      "round": 7,
+      "mode": "filename-only",
+      "indexes": "full",
+      "elapsed_ns": 711939524
+    },
+    {
+      "round": 7,
+      "mode": "stat-control",
+      "indexes": "full",
+      "elapsed_ns": 737411612
+    },
+    {
+      "round": 8,
+      "mode": "rg-search",
+      "indexes": "",
+      "elapsed_ns": 164205895
+    },
+    {
+      "round": 8,
+      "mode": "names",
+      "indexes": "no-index",
+      "elapsed_ns": 70252782
+    },
+    {
+      "round": 8,
+      "mode": "versioned",
+      "indexes": "no-index",
+      "elapsed_ns": 430838696
+    },
+    {
+      "round": 8,
+      "mode": "filename-only",
+      "indexes": "no-index",
+      "elapsed_ns": 431140062
+    },
+    {
+      "round": 8,
+      "mode": "stat-control",
+      "indexes": "no-index",
+      "elapsed_ns": 466397856
+    },
+    {
+      "round": 8,
+      "mode": "versioned",
+      "indexes": "full",
+      "elapsed_ns": 752391709
+    },
+    {
+      "round": 8,
+      "mode": "filename-only",
+      "indexes": "full",
+      "elapsed_ns": 728871276
+    },
+    {
+      "round": 8,
+      "mode": "stat-control",
+      "indexes": "full",
+      "elapsed_ns": 748711760
+    },
+    {
+      "round": 8,
+      "mode": "rg-files",
+      "indexes": "",
+      "elapsed_ns": 115710037
+    }
+  ],
+  "stat_syscall_counts": {
+    "names": {
+      "getdents64": 195,
+      "openat": 32,
+      "read": 35,
+      "statx": 13,
+      "fstat": 13,
+      "pread64": 2
+    },
+    "versioned": {
+      "openat": 148616,
+      "read": 148661,
+      "statx": 148583,
+      "getdents64": 195,
+      "fstat": 13,
+      "pread64": 2
+    },
+    "filename-only": {
+      "read": 299403,
+      "openat": 148616,
+      "getdents64": 195,
+      "statx": 97,
+      "fstat": 13,
+      "pread64": 2
+    },
+    "stat-control": {
+      "read": 299402,
+      "openat": 148615,
+      "statx": 148583,
+      "getdents64": 195,
+      "fstat": 13,
+      "pread64": 2
+    }
+  },
+  "phase_samples": [
+    {
+      "round": 0,
+      "source": "versioned",
+      "elapsed_ns": 444813236,
+      "phase_ns": {
+        "discovery": 81683295,
+        "source_path_table": 61342260,
+        "workers": 247202428,
+        "merge": 42829,
+        "id_range_catalog": 53691616,
+        "assembly": 8757
+      }
+    },
+    {
+      "round": 0,
+      "source": "filename-only",
+      "elapsed_ns": 430936039,
+      "phase_ns": {
+        "discovery": 68004048,
+        "source_path_table": 62042618,
+        "workers": 247389417,
+        "merge": 40126,
+        "id_range_catalog": 52539332,
+        "assembly": 9437
+      }
+    },
+    {
+      "round": 1,
+      "source": "filename-only",
+      "elapsed_ns": 437904233,
+      "phase_ns": {
+        "discovery": 70749104,
+        "source_path_table": 63935919,
+        "workers": 247695794,
+        "merge": 35487,
+        "id_range_catalog": 54646138,
+        "assembly": 7694
+      }
+    },
+    {
+      "round": 1,
+      "source": "versioned",
+      "elapsed_ns": 436871985,
+      "phase_ns": {
+        "discovery": 73192723,
+        "source_path_table": 63408970,
+        "workers": 247750025,
+        "merge": 30628,
+        "id_range_catalog": 51640094,
+        "assembly": 10719
+      }
+    },
+    {
+      "round": 2,
+      "source": "versioned",
+      "elapsed_ns": 443589909,
+      "phase_ns": {
+        "discovery": 70872214,
+        "source_path_table": 65952328,
+        "workers": 251657862,
+        "merge": 29576,
+        "id_range_catalog": 53899375,
+        "assembly": 16751
+      }
+    },
+    {
+      "round": 2,
+      "source": "filename-only",
+      "elapsed_ns": 431296135,
+      "phase_ns": {
+        "discovery": 70276757,
+        "source_path_table": 64965655,
+        "workers": 242123851,
+        "merge": 36648,
+        "id_range_catalog": 53040182,
+        "assembly": 8637
+      }
+    },
+    {
+      "round": 3,
+      "source": "filename-only",
+      "elapsed_ns": 430763195,
+      "phase_ns": {
+        "discovery": 69067586,
+        "source_path_table": 65748442,
+        "workers": 242500331,
+        "merge": 34585,
+        "id_range_catalog": 52582143,
+        "assembly": 7955
+      }
+    },
+    {
+      "round": 3,
+      "source": "versioned",
+      "elapsed_ns": 425526943,
+      "phase_ns": {
+        "discovery": 71959509,
+        "source_path_table": 63452412,
+        "workers": 240447802,
+        "merge": 47230,
+        "id_range_catalog": 48798198,
+        "assembly": 7322
+      }
+    },
+    {
+      "round": 4,
+      "source": "versioned",
+      "elapsed_ns": 435769355,
+      "phase_ns": {
+        "discovery": 71500384,
+        "source_path_table": 63803263,
+        "workers": 248465527,
+        "merge": 48772,
+        "id_range_catalog": 51169410,
+        "assembly": 8166
+      }
+    },
+    {
+      "round": 4,
+      "source": "filename-only",
+      "elapsed_ns": 426388750,
+      "phase_ns": {
+        "discovery": 71187708,
+        "source_path_table": 61899588,
+        "workers": 241384823,
+        "merge": 34835,
+        "id_range_catalog": 50993500,
+        "assembly": 9346
+      }
+    },
+    {
+      "round": 5,
+      "source": "filename-only",
+      "elapsed_ns": 427648015,
+      "phase_ns": {
+        "discovery": 70325589,
+        "source_path_table": 64531869,
+        "workers": 239302504,
+        "merge": 36079,
+        "id_range_catalog": 52652805,
+        "assembly": 8716
+      }
+    },
+    {
+      "round": 5,
+      "source": "versioned",
+      "elapsed_ns": 437240106,
+      "phase_ns": {
+        "discovery": 72206901,
+        "source_path_table": 63409602,
+        "workers": 246063438,
+        "merge": 35819,
+        "id_range_catalog": 54722562,
+        "assembly": 8474
+      }
+    },
+    {
+      "round": 6,
+      "source": "versioned",
+      "elapsed_ns": 430923406,
+      "phase_ns": {
+        "discovery": 69731424,
+        "source_path_table": 64292921,
+        "workers": 243858527,
+        "merge": 36408,
+        "id_range_catalog": 52114706,
+        "assembly": 10730
+      }
+    },
+    {
+      "round": 6,
+      "source": "filename-only",
+      "elapsed_ns": 458556742,
+      "phase_ns": {
+        "discovery": 82192812,
+        "source_path_table": 63590403,
+        "workers": 250400912,
+        "merge": 33193,
+        "id_range_catalog": 61303157,
+        "assembly": 12865
+      }
+    },
+    {
+      "round": 7,
+      "source": "filename-only",
+      "elapsed_ns": 433068924,
+      "phase_ns": {
+        "discovery": 69410261,
+        "source_path_table": 62913453,
+        "workers": 246371536,
+        "merge": 32490,
+        "id_range_catalog": 53507489,
+        "assembly": 8737
+      }
+    },
+    {
+      "round": 7,
+      "source": "versioned",
+      "elapsed_ns": 433835163,
+      "phase_ns": {
+        "discovery": 70677991,
+        "source_path_table": 68769307,
+        "workers": 244742679,
+        "merge": 43580,
+        "id_range_catalog": 48821792,
+        "assembly": 7265
+      }
+    }
+  ],
+  "index_samples": [
+    {
+      "round": 0,
+      "mode": "versioned",
+      "indexes": "full",
+      "elapsed_ns": 723861569
+    },
+    {
+      "round": 0,
+      "mode": "filename-only",
+      "indexes": "full",
+      "elapsed_ns": 722651066
+    },
+    {
+      "round": 0,
+      "mode": "versioned",
+      "indexes": "no-fts",
+      "elapsed_ns": 540263712
+    },
+    {
+      "round": 0,
+      "mode": "filename-only",
+      "indexes": "no-fts",
+      "elapsed_ns": 534694694
+    },
+    {
+      "round": 0,
+      "mode": "versioned",
+      "indexes": "no-index",
+      "elapsed_ns": 433079845
+    },
+    {
+      "round": 0,
+      "mode": "filename-only",
+      "indexes": "no-index",
+      "elapsed_ns": 427776977
+    },
+    {
+      "round": 1,
+      "mode": "filename-only",
+      "indexes": "full",
+      "elapsed_ns": 717024000
+    },
+    {
+      "round": 1,
+      "mode": "versioned",
+      "indexes": "no-fts",
+      "elapsed_ns": 553754924
+    },
+    {
+      "round": 1,
+      "mode": "filename-only",
+      "indexes": "no-fts",
+      "elapsed_ns": 548976592
+    },
+    {
+      "round": 1,
+      "mode": "versioned",
+      "indexes": "no-index",
+      "elapsed_ns": 463529339
+    },
+    {
+      "round": 1,
+      "mode": "filename-only",
+      "indexes": "no-index",
+      "elapsed_ns": 469401074
+    },
+    {
+      "round": 1,
+      "mode": "versioned",
+      "indexes": "full",
+      "elapsed_ns": 730004043
+    },
+    {
+      "round": 2,
+      "mode": "versioned",
+      "indexes": "no-fts",
+      "elapsed_ns": 546958823
+    },
+    {
+      "round": 2,
+      "mode": "filename-only",
+      "indexes": "no-fts",
+      "elapsed_ns": 541759400
+    },
+    {
+      "round": 2,
+      "mode": "versioned",
+      "indexes": "no-index",
+      "elapsed_ns": 442256475
+    },
+    {
+      "round": 2,
+      "mode": "filename-only",
+      "indexes": "no-index",
+      "elapsed_ns": 435926210
+    },
+    {
+      "round": 2,
+      "mode": "versioned",
+      "indexes": "full",
+      "elapsed_ns": 736276310
+    },
+    {
+      "round": 2,
+      "mode": "filename-only",
+      "indexes": "full",
+      "elapsed_ns": 723702420
+    },
+    {
+      "round": 3,
+      "mode": "filename-only",
+      "indexes": "no-fts",
+      "elapsed_ns": 542295116
+    },
+    {
+      "round": 3,
+      "mode": "versioned",
+      "indexes": "no-index",
+      "elapsed_ns": 443162957
+    },
+    {
+      "round": 3,
+      "mode": "filename-only",
+      "indexes": "no-index",
+      "elapsed_ns": 434056158
+    },
+    {
+      "round": 3,
+      "mode": "versioned",
+      "indexes": "full",
+      "elapsed_ns": 741949072
+    },
+    {
+      "round": 3,
+      "mode": "filename-only",
+      "indexes": "full",
+      "elapsed_ns": 730728263
+    },
+    {
+      "round": 3,
+      "mode": "versioned",
+      "indexes": "no-fts",
+      "elapsed_ns": 556800311
+    },
+    {
+      "round": 4,
+      "mode": "versioned",
+      "indexes": "no-index",
+      "elapsed_ns": 442087768
+    },
+    {
+      "round": 4,
+      "mode": "filename-only",
+      "indexes": "no-index",
+      "elapsed_ns": 432546533
+    },
+    {
+      "round": 4,
+      "mode": "versioned",
+      "indexes": "full",
+      "elapsed_ns": 741025768
+    },
+    {
+      "round": 4,
+      "mode": "filename-only",
+      "indexes": "full",
+      "elapsed_ns": 712875420
+    },
+    {
+      "round": 4,
+      "mode": "versioned",
+      "indexes": "no-fts",
+      "elapsed_ns": 564045546
+    },
+    {
+      "round": 4,
+      "mode": "filename-only",
+      "indexes": "no-fts",
+      "elapsed_ns": 543365145
+    },
+    {
+      "round": 5,
+      "mode": "filename-only",
+      "indexes": "no-index",
+      "elapsed_ns": 427934042
+    },
+    {
+      "round": 5,
+      "mode": "versioned",
+      "indexes": "full",
+      "elapsed_ns": 755884809
+    },
+    {
+      "round": 5,
+      "mode": "filename-only",
+      "indexes": "full",
+      "elapsed_ns": 716595046
+    },
+    {
+      "round": 5,
+      "mode": "versioned",
+      "indexes": "no-fts",
+      "elapsed_ns": 547291507
+    },
+    {
+      "round": 5,
+      "mode": "filename-only",
+      "indexes": "no-fts",
+      "elapsed_ns": 544849613
+    },
+    {
+      "round": 5,
+      "mode": "versioned",
+      "indexes": "no-index",
+      "elapsed_ns": 438113216
+    }
+  ]
+}
