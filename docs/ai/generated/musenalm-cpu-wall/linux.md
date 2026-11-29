@@ -98,7 +98,3 @@ Measured 2026-11-29 at branch revision `633305f33c`. The Rust sources, lockfile 
 6. On the unpatched report branch, `cargo test --workspace --all-targets --locked --offline` and `cargo test --workspace --doc --locked --offline` passed (87 tests and 4 doc tests).
 
 The [Linux measurements](linux-samples.jsonl) contain one JSON object per run for the loader comparison, worker sweep and quick benchmark, plus a fixture and environment header. Time triples use nanoseconds in elapsed, user CPU, system CPU order. The per-function `stages` entries retain each sampling offset's actual call counts and timer totals. `critical_wall_ns` holds the last-worker and serial stage sums for that run. The final JSONL entry contains the native sample counts, total sampled periods, and the fifteen highest-weighted symbols for each workload.
-
-## Batched opens on Linux
-
-A follow-up compared ordinary opens with multithreaded io_uring batches at up to 16 workers. [Batched-open results and reproduction](io-uring/README.md)
