@@ -404,11 +404,11 @@ fn parallel_callbacks_borrow_the_same_mapping_and_keep_discovery_order() {
 }
 
 #[test]
-fn ordinary_reader_reuses_its_allocation_for_successive_files() {
+fn read_ahead_reuses_two_buffers_across_successive_batches() {
     let folder = Folder::new();
     runtime().block_on(async {
         let mut loader = JsonLoader::default();
-        for n in 0..128 {
+        for n in 0..256 {
             let id = format!("{n:03}");
             let bytes = format!(r#"{{"id":"{id}"}}"#);
             let path = folder.0.join(&id);
@@ -419,8 +419,10 @@ fn ordinary_reader_reuses_its_allocation_for_successive_files() {
             .await
             .unwrap();
         let addresses = files.loader.pointers.lock().unwrap();
-        assert_eq!(addresses.len(), 128);
-        assert_eq!(addresses[0].1, addresses[64].1);
+        assert_eq!(addresses.len(), 256);
+        assert_ne!(addresses[0].1, addresses[64].1);
+        assert_eq!(addresses[0].1, addresses[128].1);
+        assert_eq!(addresses[64].1, addresses[192].1);
     });
 }
 
@@ -525,4 +527,69 @@ fn computed_sort_opens_proven_matches_only_when_page_needs_them() {
             assert_eq!(seen, expected);
         }
     });
+}
+
+#[test]
+fn prefetch_can_finish_while_current_bytes_are_borrowed() {
+    use super::read_ahead::{ReadAhead, ReadBudget};
+    let folder = Folder::new();
+    let paths = [folder.0.join("first"), folder.0.join("second")];
+    fs::write(&paths[0], b"one").unwrap();
+    fs::write(&paths[1], b"two").unwrap();
+    let sources = Arc::new(Sources::new(paths.to_vec(), false).unwrap());
+    let (done, received) = std::sync::mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        runtime().block_on(async {
+            let mut reads = ReadAhead::new(Arc::new(ReadBudget::new(1)), sources.clone());
+            reads.start(0..1);
+            let mut first = reads.receive().await.unwrap();
+            reads.prefetch(&mut first.input, 1..2);
+            let first_bytes = first.input.record(&sources, 0, 0).bytes;
+            let second = reads.receive().await.unwrap();
+            assert_eq!(first_bytes, b"one");
+            assert_eq!(second.input.record(&sources, 1, 0).bytes, b"two");
+        });
+        done.send(()).unwrap();
+    });
+    received
+        .recv_timeout(std::time::Duration::from_secs(15))
+        .unwrap();
+    thread.join().unwrap();
+}
+
+#[test]
+fn oversized_successors_keep_file_order_with_one_blocking_thread() {
+    let (done, received) = std::sync::mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        let folder = Folder::new();
+        runtime().block_on(async {
+            let mut loader = JsonLoader::default();
+            for n in 0..12 {
+                let id = n.to_string();
+                let row = format!(r#"{{"id":"{id}"}}"#);
+                let path = folder.0.join(id);
+                fs::write(&path, &row).unwrap();
+                if n % 3 != 2 {
+                    fs::OpenOptions::new()
+                        .write(true)
+                        .open(&path)
+                        .unwrap()
+                        .set_len(read::WINDOW + 1)
+                        .unwrap();
+                }
+                loader.locations.push((path, 0..row.len() as u64));
+            }
+            let files = FileCollection::build(loader, Settings::default(), workers(2))
+                .await
+                .unwrap();
+            for n in 0..12 {
+                assert_eq!(files.catalog().metadata(&n.to_string()).unwrap().ordinal, n);
+            }
+        });
+        done.send(()).unwrap();
+    });
+    received
+        .recv_timeout(std::time::Duration::from_secs(15))
+        .unwrap();
+    thread.join().unwrap();
 }

@@ -1,5 +1,9 @@
 //! Construct catalog locators and indexes together as each open file yields records.
-use super::{catalog::Location, input::Input, *};
+use super::{
+    catalog::Location,
+    read_ahead::{ReadAhead, ReadBudget},
+    *,
+};
 
 impl<L: FileLoader> FileCollection<L> {
     pub(super) async fn construct(
@@ -17,9 +21,11 @@ impl<L: FileLoader> FileCollection<L> {
             .clamp(1, RECORDS_PER_SEGMENT as usize);
         let loader = Arc::new(loader);
         let settings = Arc::new(settings);
+        let budget = Arc::new(ReadBudget::new(workers));
         let work = |jobs| {
             build_worker(
                 jobs,
+                budget.clone(),
                 size,
                 loader.clone(),
                 sources.clone(),
@@ -66,12 +72,13 @@ struct Group {
 
 async fn build_worker<L: FileLoader>(
     jobs: Arc<workers::Jobs>,
+    budget: Arc<ReadBudget>,
     size: usize,
     loader: Arc<L>,
     sources: Arc<Sources>,
     settings: Arc<Settings>,
 ) -> Result<Vec<Group>, Error> {
-    let mut input = Input::default();
+    let mut reads = ReadAhead::new(budget, sources.clone());
     let mut scratch = L::Scratch::default();
     let mut builder = SegmentBuilder::new(&settings, DictionaryBackend::Memory);
     let mut results = Vec::new();
@@ -84,10 +91,14 @@ async fn build_worker<L: FileLoader>(
         let mut batch = builder.start();
         let mut next = index * size;
         let end = (next + size).min(sources.files.len());
+        reads.start(next..end);
         while next < end {
-            let large = input.oversized();
-            let _budget = input::budget(&jobs, large).await;
-            input.read(&sources, next..end, large).await?;
+            let mut batch_input = reads.receive().await?;
+            let input = &mut batch_input.input;
+            let following = next + input.len();
+            if following < end {
+                reads.prefetch(input, following..end);
+            }
             for slot in 0..input.len() {
                 let file = next + slot;
                 let src = input.record(&sources, file, slot);
@@ -117,8 +128,8 @@ async fn build_worker<L: FileLoader>(
                     })
                     .await?;
             }
-            next += input.len();
-            input.clear(large);
+            next = following;
+            reads.recycle(batch_input);
         }
         if batch.count > 0 {
             group.segments.push(builder.finish(batch, false));

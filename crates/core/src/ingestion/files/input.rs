@@ -4,10 +4,9 @@ use super::{
     FileInput,
     catalog::{FileVersion, Sources},
     read::{BATCH, WINDOW, version},
-    workers::Jobs,
 };
 use crate::Error;
-use std::{fs::File, io::Read, ops::Range, sync::Arc};
+use std::{fs::File, io::Read, ops::Range};
 
 /// Bytes lent to record callbacks until all callbacks in this batch return.
 enum Span {
@@ -40,6 +39,11 @@ impl Input {
         }
     }
 
+    pub fn transfer_pending(&mut self, next: &mut Self) {
+        debug_assert!(next.pending.is_none());
+        next.pending = self.pending.take();
+    }
+
     pub fn oversized(&self) -> bool {
         self.pending.as_ref().is_some_and(|(_, v)| v.len > WINDOW)
     }
@@ -52,82 +56,58 @@ impl Input {
         }
     }
 
-    pub async fn read(
+    pub fn read(
         &mut self,
-        sources: &Arc<Sources>,
+        sources: &Sources,
         range: Range<usize>,
         oversized: bool,
     ) -> Result<(), Error> {
-        let mut input = std::mem::take(self);
-        let sources = sources.clone();
-        *self = tokio::task::spawn_blocking(move || {
-            // Reserve before the first payload so later files cannot move earlier bytes.
-            if !oversized && !sources.mapped && range.len() > 1 {
-                input
-                    .bytes
-                    .try_reserve(WINDOW as usize)
+        // Reserve before the first payload so later files cannot move earlier bytes.
+        if !oversized && !sources.mapped && range.len() > 1 {
+            self.bytes
+                .try_reserve(WINDOW as usize)
+                .map_err(|e| Error::Reader(e.to_string()))?;
+        }
+        let mut payload = 0u64;
+        for i in range.take(BATCH) {
+            let source = sources.source(i);
+            let (mut file, v) = match self.pending.take() {
+                Some(opened) => opened,
+                None => {
+                    let f = File::open(&source.path)?;
+                    let v = version(&f)?;
+                    source
+                        .version
+                        .set(v)
+                        .expect("one ingestion owner per source");
+                    (f, v)
+                }
+            };
+            if !oversized && v.len > WINDOW - payload {
+                self.pending = Some((file, v));
+                break;
+            }
+            let len = usize::try_from(v.len)
+                .map_err(|_| Error::Reader("file exceeds address space".into()))?;
+            let span = if sources.mapped && len != 0 {
+                // The build_mapped contract keeps the input immutable. Supplying the observed
+                // length also avoids a second metadata call inside memmap2.
+                Span::Mapping(unsafe { memmap2::MmapOptions::new().len(len).map(&file)? })
+            } else {
+                let start = self.bytes.len();
+                self.bytes
+                    .try_reserve(len)
                     .map_err(|e| Error::Reader(e.to_string()))?;
+                self.bytes.resize(start + len, 0);
+                file.read_exact(&mut self.bytes[start..])?;
+                Span::Buffer(start..start + len)
+            };
+            self.spans.push(span);
+            payload += v.len;
+            if oversized {
+                break;
             }
-            let mut payload = 0u64;
-            for i in range.take(BATCH) {
-                let source = sources.source(i);
-                let (mut file, v) = match input.pending.take() {
-                    Some(opened) => opened,
-                    None => {
-                        let f = File::open(&source.path)?;
-                        let v = version(&f)?;
-                        source
-                            .version
-                            .set(v)
-                            .expect("one ingestion owner per source");
-                        (f, v)
-                    }
-                };
-                if !oversized && v.len > WINDOW - payload {
-                    input.pending = Some((file, v));
-                    break;
-                }
-                let len = usize::try_from(v.len)
-                    .map_err(|_| Error::Reader("file exceeds address space".into()))?;
-                let span = if sources.mapped && len != 0 {
-                    // The build_mapped contract keeps the input immutable. Supplying the observed
-                    // length also avoids a second metadata call inside memmap2.
-                    Span::Mapping(unsafe { memmap2::MmapOptions::new().len(len).map(&file)? })
-                } else {
-                    let start = input.bytes.len();
-                    input
-                        .bytes
-                        .try_reserve(len)
-                        .map_err(|e| Error::Reader(e.to_string()))?;
-                    input.bytes.resize(start + len, 0);
-                    file.read_exact(&mut input.bytes[start..])?;
-                    Span::Buffer(start..start + len)
-                };
-                input.spans.push(span);
-                payload += v.len;
-                if oversized {
-                    break;
-                }
-            }
-            Ok::<_, Error>(input)
-        })
-        .await
-        .map_err(|e| Error::Reader(e.to_string()))??;
+        }
         Ok(())
-    }
-}
-
-/// Hold the shared or exclusive byte budget while file bytes are being loaded and consumed.
-pub(super) async fn budget(
-    jobs: &Jobs,
-    large: bool,
-) -> (
-    Option<tokio::sync::RwLockReadGuard<'_, ()>>,
-    Option<tokio::sync::RwLockWriteGuard<'_, ()>>,
-) {
-    if large {
-        (None, Some(jobs.budget.write().await))
-    } else {
-        (Some(jobs.budget.read().await), None)
     }
 }

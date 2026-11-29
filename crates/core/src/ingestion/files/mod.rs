@@ -3,6 +3,7 @@ mod build;
 mod catalog;
 mod input;
 mod read;
+mod read_ahead;
 mod workers;
 
 use crate::{
