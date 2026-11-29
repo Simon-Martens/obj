@@ -1,0 +1,49 @@
+--- a/crates/core/src/ingestion/files/input.rs
++++ b/crates/core/src/ingestion/files/input.rs
+@@ -74,9 +74,20 @@
+                 let (mut file, v) = match input.pending.take() {
+                     Some(opened) => opened,
+                     None => {
++                        let sample = crate::profile_probe::sampled(i);
++                        #[cfg(all(target_os = "macos", feature = "macos-limit-opens"))]
++                        let admission = sample.then(crate::profile_probe::Stamp::start);
+                         #[cfg(all(target_os = "macos", feature = "macos-limit-opens"))]
+                         let permit = open_permit();
++                        #[cfg(all(target_os = "macos", feature = "macos-limit-opens"))]
++                        if let Some(stamp) = admission {
++                            stamp.end(11);
++                        }
++                        let open = sample.then(crate::profile_probe::Stamp::start);
+                         let f = File::open(&source.path)?;
++                        if let Some(stamp) = open {
++                            stamp.end(0);
++                        }
+                         #[cfg(all(target_os = "macos", feature = "macos-limit-opens"))]
+                         drop(permit);
+                         let v = version(&f)?;
+--- a/crates/core/src/profile_probe.rs
++++ b/crates/core/src/profile_probe.rs
+@@ -36,7 +36,7 @@
+ pub fn sampled(i: usize) -> bool {
+     i % 8 == OFFSET.load(Relaxed)
+ }
+-pub const STAGES: [&str; 11] = [
++pub const STAGES: [&str; 12] = [
+     "open",
+     "metadata",
+     "read",
+@@ -48,10 +48,11 @@
+     "discovery",
+     "sources",
+     "catalog",
++    "open_admission",
+ ];
+-static CPU: [AtomicU64; 11] = [const { AtomicU64::new(0) }; 11];
+-static WALL: [AtomicU64; 11] = [const { AtomicU64::new(0) }; 11];
+-static CALLS: [AtomicU64; 11] = [const { AtomicU64::new(0) }; 11];
++static CPU: [AtomicU64; 12] = [const { AtomicU64::new(0) }; 12];
++static WALL: [AtomicU64; 12] = [const { AtomicU64::new(0) }; 12];
++static CALLS: [AtomicU64; 12] = [const { AtomicU64::new(0) }; 12];
+
+ /// Thread CPU is read only on a synchronous span that stays on one thread.
+ pub struct Stamp(Instant, u64);
