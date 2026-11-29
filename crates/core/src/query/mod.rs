@@ -153,4 +153,6 @@ mod diagnostics_tests;
 mod filter_tests;
 
 #[cfg(feature = "file-ingestion")]
+pub(crate) mod file_filter;
+#[cfg(feature = "file-ingestion")]
 mod files;

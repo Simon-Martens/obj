@@ -4,8 +4,8 @@
 //! the input and supplies decoded text. A hit borrows the original record.
 //!
 //! The optional `file-ingestion` feature exposes `FileCollection` and `FileLoader`.
-//! Build on a Tokio runtime. The loader discovers ranges, lends a structured record and ID
-//! from each opened range, and verifies candidates. File hits borrow catalog metadata.
+//! Build on a Tokio runtime. The loader lists filenames and emits record ranges, IDs and
+//! structured values from each opened file. File hits borrow the captured metadata.
 //! The `bench_file_ingestion` example implements the three callbacks for plain text.
 //!
 //! ```

@@ -54,6 +54,9 @@ impl<R> Collection<'_, R> {
 
 pub(crate) fn validate_fields(fields: &[Path]) -> Result<(), Error> {
     for (index, path) in fields.iter().enumerate() {
+        if path.0.len() > crate::model::record::DEPTH_MAX {
+            return Err(Error::DepthLimit);
+        }
         if fields[..index].contains(path) {
             return Err(Error::DuplicateField(path.clone()));
         }

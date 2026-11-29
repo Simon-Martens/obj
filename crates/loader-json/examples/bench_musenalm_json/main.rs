@@ -6,7 +6,7 @@ mod fixture;
 use obj_core::{
     BuildOptions, CaseSensitivity, Error, FileCollection, FileLoader, Query, Record, Sort,
     SortDirection, Term,
-    ingestion::{Candidates, Discovery, FileHit, FileInput, ScanQuery},
+    ingestion::{FileHit, FileInput, ScanQuery, ScanResult},
 };
 use obj_loader_json::JsonLoader;
 use serde::Deserialize;
@@ -45,23 +45,23 @@ struct TimedLoader {
 }
 impl FileLoader for TimedLoader {
     type Scratch = String;
-    async fn discover(&self, sink: &mut Discovery) -> Result<(), Error> {
+    async fn files(&self) -> Result<Vec<std::path::PathBuf>, Error> {
         let start = Instant::now();
-        self.json.discover(sink).await?;
+        let paths = self.json.files().await?;
         self.times.discovery.set(start.elapsed()).unwrap();
-        Ok(())
+        Ok(paths)
     }
-    async fn open<T: Send>(
+    async fn records(
         &self,
         input: FileInput<'_>,
         scratch: &mut String,
-        emit: impl FnOnce(&str, &dyn Record) -> Result<T, Error> + Send,
-    ) -> Result<T, Error> {
+        mut emit: impl FnMut(std::ops::Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+    ) -> Result<(), Error> {
         let start = Instant::now();
         self.json
-            .open(input, scratch, |id, record| {
+            .records(input, scratch, |range, id, row| {
                 let parsed = Instant::now();
-                let result = emit(id, record);
+                let result = emit(range, id, row);
                 self.times
                     .insert_ns
                     .fetch_add(parsed.elapsed().as_nanos() as u64, Ordering::Relaxed);
@@ -74,20 +74,17 @@ impl FileLoader for TimedLoader {
     }
     async fn scan(
         &self,
-        q: ScanQuery<'_>,
-        batch: Candidates<'_>,
+        query: ScanQuery<'_>,
+        bytes: &[u8],
         scratch: &mut String,
-        matched: &mut [bool],
-    ) -> Result<(), Error> {
+    ) -> Result<ScanResult, Error> {
         let start = Instant::now();
-        self.json.scan(q, batch, scratch, matched).await?;
+        let result = self.json.scan(query, bytes, scratch).await;
         self.scans
             .worker_ns
             .fetch_add(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
-        self.scans
-            .candidates
-            .fetch_add(matched.len() as u64, Ordering::Relaxed);
-        Ok(())
+        self.scans.candidates.fetch_add(1, Ordering::Relaxed);
+        result
     }
 }
 
@@ -116,9 +113,8 @@ type Collections = BTreeMap<String, FileCollection<TimedLoader>>;
 fn prepare(c: &Case) -> Result<(Query<'static>, bool), Error> {
     let (filter, post) = match c.id.as_str() {
         "Q034" | "Q047" => (None, false),
-        "Q063" | "Q067" | "Q070" | "Q072" | "Q077" | "Q109" | "Q111" | "Q119" | "Q124" | "Q125" => {
-            (None, true)
-        }
+        "Q063" | "Q064" | "Q067" | "Q070" | "Q072" | "Q077" | "Q109" | "Q111" | "Q119" | "Q124"
+        | "Q125" => (None, true),
         "Q080" => (
             Some("data.description != null || data.description = null"),
             false,
@@ -127,7 +123,6 @@ fn prepare(c: &Case) -> Result<(Query<'static>, bool), Error> {
             Some("data.gnd.preferredName != null || data.gnd.preferredName = null"),
             false,
         ),
-        "Q064" => (c.filter.as_deref(), true),
         "Q085" => (Some(r#"language[*] = "ger""#), false),
         "Q106" => (Some("data = null"), false),
         "Q107" | "Q147" => (Some("data != null"), false),

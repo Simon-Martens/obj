@@ -27,51 +27,54 @@ impl FieldSegment {
             explicit_values_complete: true,
         }
     }
-    pub(super) fn add(
+    pub(super) fn implicit_array(&mut self) {
+        self.explicit_values_complete = false;
+    }
+
+    pub(super) fn container(&mut self, slot: u32, key: ScalarKey) -> Result<(), Error> {
+        self.explicit_values_complete &=
+            !matches!(key, ScalarKey::NonEmptyArray | ScalarKey::EmptyArray);
+        self.scalar_order = false;
+        self.store.insert(key, slot)?;
+        Ok(())
+    }
+
+    pub(super) fn scalar(
         &mut self,
-        path: &Path,
         slot: u32,
-        row: &dyn crate::Record,
-        key_buffer: &mut String,
+        event: crate::Event<'_>,
+        buffer: &mut String,
     ) -> Result<(), Error> {
-        let mut implicit_array = false;
-        crate::model::record::select(row, &path.0, &mut implicit_array, &mut |value| {
-            let reuse = key_buffer.capacity() != 0;
-            let key = ScalarKey::from_value(value, key_buffer)?;
-            self.explicit_values_complete &=
-                !matches!(key, ScalarKey::NonEmptyArray | ScalarKey::EmptyArray);
-            if matches!(
-                key,
-                ScalarKey::NonEmptyArray
-                    | ScalarKey::EmptyArray
-                    | ScalarKey::NonEmptyObject
-                    | ScalarKey::EmptyObject
-            ) {
-                self.scalar_order = false;
-            }
-            // A run of new keys needs only one tree search per insertion. The
-            // first duplicate seeds a buffer for subsequent borrowed probes.
-            match key {
-                ScalarKey::String(text) if reuse && self.store.insert_existing(&key, slot)? => {
-                    *key_buffer = text;
-                }
-                ScalarKey::String(mut text) => {
-                    // A short new key must not retain a large previous probe.
-                    if reuse {
-                        text.shrink_to_fit();
+        let key = match event {
+            crate::Event::Null => ScalarKey::Null,
+            crate::Event::Bool(b) => ScalarKey::Bool(b),
+            crate::Event::Number(n) => ScalarKey::Number(crate::model::NumberKey::parse(n)?),
+            crate::Event::Text(s) => {
+                let reuse = buffer.capacity() != 0;
+                buffer.clear();
+                buffer.push_str(s);
+                let key = ScalarKey::String(std::mem::take(buffer));
+                if reuse && self.store.insert_existing(&key, slot)? {
+                    if let ScalarKey::String(s) = key {
+                        *buffer = s;
                     }
-                    let len = text.len();
-                    if self.store.insert(ScalarKey::String(text), slot)? {
-                        key_buffer.reserve(len);
-                    }
+                    return Ok(());
                 }
-                _ => {
-                    self.store.insert(key, slot)?;
+                let ScalarKey::String(mut text) = key else {
+                    unreachable!()
+                };
+                if reuse {
+                    text.shrink_to_fit();
                 }
+                let len = text.len();
+                if self.store.insert(ScalarKey::String(text), slot)? {
+                    buffer.reserve(len);
+                }
+                return Ok(());
             }
-            Ok(())
-        })?;
-        self.explicit_values_complete &= !implicit_array;
+            _ => unreachable!("expected scalar event"),
+        };
+        self.store.insert(key, slot)?;
         Ok(())
     }
 }

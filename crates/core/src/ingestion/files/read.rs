@@ -7,7 +7,7 @@ use std::{
     sync::Arc,
 };
 
-const WINDOW: u64 = 256 * 1024;
+pub(super) const WINDOW: u64 = 256 * 1024;
 const GAP: u64 = 256;
 pub(super) const BATCH: usize = 64;
 
@@ -21,7 +21,7 @@ pub(super) struct Reader {
     maps: Vec<Arc<memmap2::Mmap>>,
 }
 
-fn version(file: &File) -> Result<FileVersion, Error> {
+pub(super) fn version(file: &File) -> Result<FileVersion, Error> {
     let meta = file.metadata()?;
     Ok(FileVersion {
         len: meta.len(),
@@ -33,7 +33,7 @@ impl Reader {
     fn open(&mut self, index: usize, source: &Source, mapped: bool) -> Result<(), Error> {
         let file = File::open(&source.path)?;
         let observed = version(&file)?;
-        if *source.version.get_or_init(|| observed) != observed {
+        if source.version.get() != Some(&observed) {
             return Err(stale(&source.path));
         }
         let map = if mapped && observed.len > 0 {
@@ -42,7 +42,14 @@ impl Reader {
                 Some(map)
             } else {
                 // build_mapped requires immutable file identity and contents for the collection lifetime.
-                let map = Arc::new(unsafe { memmap2::Mmap::map(&file)? });
+                let map = Arc::new(unsafe {
+                    memmap2::MmapOptions::new()
+                        .len(
+                            usize::try_from(observed.len)
+                                .map_err(|_| Error::Reader("file exceeds address space".into()))?,
+                        )
+                        .map(&file)?
+                });
                 *cache = Arc::downgrade(&map);
                 Some(map)
             }
@@ -186,10 +193,6 @@ impl Reader {
         if let Some(map) = map {
             self.maps.push(map.clone());
         } else {
-            // open already checked a fresh handle against the pinned version.
-            if !fresh && version(file)? != *known {
-                return Err(stale(&source.path));
-            }
             let length = usize::try_from(end - row.start)
                 .map_err(|_| Error::Reader("range exceeds address space".into()))?;
             let start = self.buffer.len();
@@ -201,9 +204,6 @@ impl Reader {
                 file.seek(SeekFrom::Start(row.start))?;
             }
             file.read_exact(&mut self.buffer[start..])?;
-            if version(file)? != *known {
-                return Err(stale(&source.path));
-            }
         }
         Ok(())
     }

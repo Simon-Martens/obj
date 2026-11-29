@@ -18,7 +18,7 @@ mod scan;
 use obj_core::{
     BuildOptions, Error, FileCollection, FileLoader, Record, Settings,
     helpers::json_from_slice,
-    ingestion::{Candidates, Discovery, FileInput, ScanQuery},
+    ingestion::{FileInput, ScanQuery, ScanResult},
 };
 use std::{
     ffi::OsString,
@@ -99,49 +99,36 @@ fn parse(path: &Path, bytes: &[u8]) -> Result<serde_json::Value, Error> {
 impl FileLoader for JsonLoader {
     type Scratch = String;
 
-    async fn discover(&self, out: &mut Discovery) -> Result<(), Error> {
+    async fn files(&self) -> Result<Vec<PathBuf>, Error> {
         let (directory, extensions, recursive) = (
             self.directory.clone(),
             self.extensions.clone(),
             self.recursive,
         );
-        let files = tokio::task::spawn_blocking(move || {
-            discovery::files(directory, &extensions, recursive)
-        })
-        .await
-        .map_err(|e| Error::Reader(format!("JSON discovery worker: {e}")))??;
-        out.reserve(files.len(), files.len());
-        for (path, len) in files {
-            out.push(&path, 0..len)?;
-        }
-        Ok(())
+        tokio::task::spawn_blocking(move || discovery::files(directory, &extensions, recursive))
+            .await
+            .map_err(|e| Error::Reader(format!("JSON directory worker: {e}")))?
     }
-
-    async fn open<T: Send>(
+    async fn records(
         &self,
         input: FileInput<'_>,
         _: &mut String,
-        emit: impl FnOnce(&str, &dyn Record) -> Result<T, Error> + Send,
-    ) -> Result<T, Error> {
+        mut emit: impl FnMut(std::ops::Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+    ) -> Result<(), Error> {
         let row = parse(input.path, input.bytes)?;
-        emit(self.id(input.path)?, &row)
+        emit(0..input.version.len, self.id(input.path)?, &row)
     }
 
     async fn scan(
         &self,
         query: ScanQuery<'_>,
-        candidates: Candidates<'_>,
+        bytes: &[u8],
         scratch: &mut String,
-        matched: &mut [bool],
-    ) -> Result<(), Error> {
-        for ((hit, bytes), result) in candidates.iter().zip(matched) {
-            let row = parse(hit.path, bytes)?;
-            *result = match query.text {
-                Some(text) => scan::matches(text, &row, scratch)?,
-                None => query.matches_record(&row, scratch)?,
-            };
-        }
-        Ok(())
+    ) -> Result<ScanResult, Error> {
+        let row = parse(query.hit().path, bytes)?;
+        query.evaluate_with_text(&row, scratch, |finder, buf| {
+            scan::matches(finder, &row, buf)
+        })
     }
 }
 

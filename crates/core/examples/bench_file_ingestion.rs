@@ -3,7 +3,7 @@
 use obj_core::{
     BuildOptions, Error, FileCollection, FileLoader, Query, Record, Settings,
     helpers::scan_bytes,
-    ingestion::{Candidates, Discovery, FileInput, ScanQuery},
+    ingestion::{FileInput, ScanQuery, ScanResult},
 };
 use std::{
     alloc::{GlobalAlloc, Layout, System},
@@ -48,41 +48,40 @@ struct PlainText {
 }
 impl FileLoader for PlainText {
     type Scratch = String;
-    async fn discover(&self, out: &mut Discovery) -> Result<(), Error> {
-        let packed = self.dir.join("packed");
-        for i in 0..RECORDS {
-            let start = (i * WIDTH) as u64;
-            if self.packed {
-                out.push(&packed, start..start + WIDTH as u64)?;
-            } else {
-                out.push(&self.dir.join(i.to_string()), 0..WIDTH as u64)?;
-            }
-        }
-        Ok(())
+    async fn files(&self) -> Result<Vec<PathBuf>, Error> {
+        Ok(if self.packed {
+            vec![self.dir.join("packed")]
+        } else {
+            (0..RECORDS).map(|i| self.dir.join(i.to_string())).collect()
+        })
     }
-    async fn open<T: Send>(
+    async fn records(
         &self,
         input: FileInput<'_>,
         _: &mut String,
-        emit: impl FnOnce(&str, &dyn Record) -> Result<T, Error> + Send,
-    ) -> Result<T, Error> {
+        mut emit: impl FnMut(std::ops::Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+    ) -> Result<(), Error> {
         self.bytes.fetch_add(input.bytes.len(), Relaxed);
-        let text = std::str::from_utf8(input.bytes).map_err(|e| Error::Reader(e.to_string()))?;
-        emit(&text[..8], &text)
+        let (records, tail) = input.bytes.as_chunks::<WIDTH>();
+        if !tail.is_empty() {
+            return Err(Error::Reader("partial fixed-width record".into()));
+        }
+        for (i, bytes) in records.iter().enumerate() {
+            let start = (i * WIDTH) as u64;
+            let text = std::str::from_utf8(bytes).map_err(|e| Error::Reader(e.to_string()))?;
+            emit(start..start + WIDTH as u64, &text[..8], &text)?;
+        }
+        Ok(())
     }
     async fn scan(
         &self,
         query: ScanQuery<'_>,
-        batch: Candidates<'_>,
+        bytes: &[u8],
         scratch: &mut String,
-        matched: &mut [bool],
-    ) -> Result<(), Error> {
-        let term = query.text.unwrap();
-        for ((_, bytes), matched) in batch.iter().zip(matched) {
-            self.bytes.fetch_add(bytes.len(), Relaxed);
-            *matched = scan_bytes(term, bytes, scratch)?;
-        }
-        Ok(())
+    ) -> Result<ScanResult, Error> {
+        self.bytes.fetch_add(bytes.len(), Relaxed);
+        let text = std::str::from_utf8(bytes).map_err(|e| Error::Reader(e.to_string()))?;
+        query.evaluate_with_text(&text, scratch, |finder, buf| scan_bytes(finder, bytes, buf))
     }
 }
 

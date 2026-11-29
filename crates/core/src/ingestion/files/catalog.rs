@@ -30,77 +30,47 @@ pub(super) struct Location {
     pub end: u64,
 }
 
-/// Discovery output. Parallel discoverers may share the sink behind their own lock.
-#[derive(Default)]
-pub struct Discovery {
+/// Source paths and record ranges shared by the catalog and query workers.
+pub(crate) struct Sources {
     paths: HashMap<Arc<Path>, usize>,
-    files: Vec<Source>,
+    pub(super) files: Vec<Source>,
     rows: Vec<Location>,
     by_range: HashMap<Location, usize>,
-}
-
-impl Discovery {
-    /// Reserve space for additional distinct files and record ranges when the loader knows both counts.
-    pub fn reserve(&mut self, additional_files: usize, additional_ranges: usize) {
-        self.files.reserve(additional_files);
-        self.paths.reserve(additional_files);
-        self.rows.reserve(additional_ranges);
-        self.by_range.reserve(additional_ranges);
-    }
-
-    pub fn push(&mut self, path: &Path, range: Range<u64>) -> Result<(), Error> {
-        if range.start > range.end {
-            return Err(Error::Reader(format!(
-                "reversed range in {}",
-                path.display()
-            )));
-        }
-        let file = match self.paths.get(path) {
-            Some(index) => *index,
-            None => {
-                let path: Arc<Path> = Arc::from(path);
-                let index = self.files.len();
-                self.paths.insert(path.clone(), index);
-                self.files.push(Source {
-                    path,
-                    version: OnceLock::new(),
-                    mapping: Mutex::default(),
-                });
-                index
-            }
-        };
-        let location = Location {
-            file,
-            start: range.start,
-            end: range.end,
-        };
-        match self.by_range.entry(location) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(self.rows.len());
-            }
-            _ => {
-                return Err(Error::Reader(format!(
-                    "duplicate range in {}",
-                    path.display()
-                )));
-            }
-        }
-        self.rows.push(location);
-        Ok(())
-    }
-}
-
-/// The byte source shared by workers during ingestion and querying.
-pub(crate) struct Sources {
-    pub(super) discovery: Discovery,
     pub(super) mapped: bool,
 }
 impl Sources {
-    pub(super) fn rows(&self) -> &[Location] {
-        &self.discovery.rows
+    pub(super) fn new(paths: Vec<PathBuf>, mapped: bool) -> Result<Self, Error> {
+        let count = paths.len();
+        let mut table = HashMap::with_capacity(count);
+        let mut files = Vec::with_capacity(count);
+        for path in paths {
+            let path: Arc<Path> = Arc::from(path);
+            if table.insert(path.clone(), files.len()).is_some() {
+                return Err(Error::Reader(format!(
+                    "duplicate source path {}",
+                    path.display()
+                )));
+            }
+            files.push(Source {
+                path,
+                version: OnceLock::new(),
+                mapping: Mutex::default(),
+            });
+        }
+        Ok(Self {
+            paths: table,
+            files,
+            rows: Vec::new(),
+            by_range: HashMap::new(),
+            mapped,
+        })
     }
-    pub(super) fn source(&self, index: usize) -> &Source {
-        &self.discovery.files[index]
+
+    pub(super) fn rows(&self) -> &[Location] {
+        &self.rows
+    }
+    pub(super) fn source(&self, i: usize) -> &Source {
+        &self.files[i]
     }
 }
 
@@ -122,15 +92,30 @@ pub struct FileHit<'a> {
 }
 
 impl FileCatalog {
-    pub(super) fn new(sources: Arc<Sources>, ids: Vec<Arc<str>>) -> Result<Self, Error> {
-        let mut by_id = HashMap::with_capacity(ids.len());
-        for (ordinal, id) in ids.iter().enumerate() {
+    pub(super) fn new(
+        mut sources: Sources,
+        count: usize,
+        records: impl Iterator<Item = (Location, Arc<str>)>,
+    ) -> Result<Self, Error> {
+        let mut by_id = HashMap::with_capacity(count);
+        let mut ids = Vec::with_capacity(count);
+        sources.rows.reserve(count);
+        sources.by_range.reserve(count);
+        for (ordinal, (row, id)) in records.enumerate() {
+            if sources.by_range.insert(row, ordinal).is_some() {
+                return Err(Error::Reader(format!(
+                    "duplicate range in {}",
+                    sources.source(row.file).path.display()
+                )));
+            }
             if by_id.insert(id.clone(), ordinal).is_some() {
                 return Err(Error::Reader(format!("duplicate record ID {id}")));
             }
+            ids.push(id);
+            sources.rows.push(row);
         }
         Ok(Self {
-            sources,
+            sources: Arc::new(sources),
             ids,
             by_id,
         })
@@ -142,7 +127,7 @@ impl FileCatalog {
         self.ids.is_empty()
     }
     pub fn record_id(&self, path: &Path, range: Range<u64>) -> Option<&str> {
-        let discovery = &self.sources.discovery;
+        let discovery = &self.sources;
         let file = *discovery.paths.get(path)?;
         let ordinal = *discovery.by_range.get(&Location {
             file,

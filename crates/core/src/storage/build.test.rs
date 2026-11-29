@@ -65,3 +65,60 @@ fn serial_and_parallel_workers_seal_identical_postings_in_segment_order() {
         }
     }
 }
+
+#[test]
+fn overlapping_fields_and_text_read_each_value_once() {
+    use crate::{Event, Record, Visitor};
+    use std::cell::Cell;
+
+    /// Refuse to replay a value to a second index in the same build.
+    struct Once<'a>(Cell<bool>, Event<'a>, Option<Event<'a>>);
+    impl Record for Once<'_> {
+        fn read(&self, emit: &mut Visitor<'_>) -> Result<(), Error> {
+            assert!(!self.0.replace(true), "value read twice");
+            emit(self.1)?;
+            if let Some(child) = self.2 {
+                emit(child)?;
+            }
+            Ok(())
+        }
+    }
+    let text = Once(Cell::new(false), Event::Text("Straße"), None);
+    let object = Once(
+        Cell::new(false),
+        Event::Object,
+        Some(Event::Field("name", &text)),
+    );
+    let array = Once(
+        Cell::new(false),
+        Event::Array,
+        Some(Event::Element(&object)),
+    );
+    let root = Once(
+        Cell::new(false),
+        Event::Object,
+        Some(Event::Field("people", &array)),
+    );
+    let settings = Settings {
+        fields: ["people", "people[*].name", "people[0].name"]
+            .into_iter()
+            .map(|p| p.parse().unwrap())
+            .collect(),
+        auto_fts: true,
+    };
+    let mut builder = SegmentBuilder::new(&settings, DictionaryBackend::Memory);
+    let mut batch = builder.start();
+    builder.add(&mut batch, &root, false).unwrap();
+    assert!(
+        [root.0.get(), array.0.get(), object.0.get(), text.0.get()]
+            .into_iter()
+            .all(|visited| visited)
+    );
+    assert!(
+        batch.fields[1]
+            .store
+            .get(&crate::model::ScalarKey::String("Straße".into()))
+            .unwrap()
+            .is_some()
+    );
+}

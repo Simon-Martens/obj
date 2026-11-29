@@ -47,7 +47,7 @@ fn scalar_keys_distinguish_empty_and_populated_values() {
         (json!({}), ScalarKey::EmptyObject),
         (json!({"a": null}), ScalarKey::NonEmptyObject),
     ] {
-        assert_eq!(ScalarKey::from_value(&value, &mut String::new()), Ok(key));
+        assert_eq!(ScalarKey::from_value(&value), Ok(key));
     }
 }
 

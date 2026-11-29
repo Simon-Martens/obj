@@ -1,27 +1,61 @@
-//! Apply the shared plan across file segments, batching each leaf's remaining candidates.
-use super::{
-    execute::SegmentHits,
-    merge,
-    plan::{self, Instruction, PlannedTerm},
-};
+//! Resolve indexed facts first, then verify each outstanding record once per query.
+use super::{execute::SegmentHits, file_filter::FileFilter, merge, plan};
 use crate::{
-    Error, ExecuteError, FileCollection, FileLoader, Query, QuerySummary, Term,
-    diagnostics::SortRoute, ingestion::FileHit, storage::Slots,
+    Error, ExecuteError, FileCollection, FileLoader, Query, QuerySummary, SortDirection,
+    diagnostics::SortRoute, ingestion::FileHit,
 };
 use std::sync::Arc;
 
 impl<L: FileLoader> FileCollection<L> {
-    /// Execute an owned query, or reuse an Arc<Query> across searches. Hits arrive in page order.
+    /// Execute an owned query, or share an Arc<Query> across searches. Hits arrive in page order.
     pub async fn execute<'a, E>(
         &'a self,
         query: impl Into<Arc<Query<'static>>>,
         mut emit: impl FnMut(FileHit<'a>) -> Result<(), E>,
     ) -> Result<QuerySummary, ExecuteError<E>> {
         let query = query.into();
-        let mut leaves = Vec::new();
-        let bindings = plan::bind_with(&query, |term| leaves.push(term))?;
+        let bindings = plan::bind(&query)?;
         let plan = plan::plan_indexes(&self.indexes, self.segments.len(), &query, &bindings)?;
-        let hits = self.select_files(&query, &plan, &leaves).await?;
+        let filter = Arc::new(FileFilter::new(
+            query.clone(),
+            &plan,
+            &self.indexes,
+            self.segments.len(),
+        )?);
+        let mut hits = Vec::with_capacity(self.segments.len());
+        let mut pending = Vec::new();
+        for (index, &segment) in self.segments.iter().enumerate() {
+            let (certain, mut possible) = filter.bounds(index, segment.count());
+            possible.subtract(&certain);
+            pending.extend(possible.iter().map(|slot| segment.ordinal(slot)));
+            hits.push(SegmentHits {
+                segment,
+                slots: certain,
+            });
+        }
+        let certain: u64 = hits.iter().map(|h| h.slots.len()).sum();
+        let sort = matches!(plan.sort, SortRoute::Computed)
+            && query.limit != Some(0)
+            && certain + pending.len() as u64 > query.offset;
+        // Defer opening proven hits for a sort if the requested page might be empty.
+        let defer = sort && certain > 0 && certain <= query.offset;
+        if sort && !defer {
+            pending.extend(super::execute::input_order(&hits));
+        }
+        let mut verified = self.scan_files(filter.clone(), pending, sort).await?;
+        let deferred = if defer {
+            super::execute::input_order(&hits).collect()
+        } else {
+            Vec::new()
+        };
+        for (ordinal, _) in &verified {
+            let i = self
+                .segments
+                .partition_point(|s| s.ordinals().end <= *ordinal);
+            hits[i]
+                .slots
+                .insert((*ordinal - self.segments[i].ordinals().start) as u32);
+        }
         let total: u64 = hits.iter().map(|h| h.slots.len()).sum();
         let start = query.offset.min(total) as usize;
         let count = query.limit.unwrap_or(total).min(total - start as u64) as usize;
@@ -34,11 +68,10 @@ impl<L: FileLoader> FileCollection<L> {
                     }
                 }
                 SortRoute::Indexed { index } => {
-                    let sort = query.sort.as_ref().unwrap();
-                    for (pos, i) in
-                        merge::indexed_order(&self.indexes[index], hits, sort.direction)?
-                            .take(start + count)
-                            .enumerate()
+                    let dir = query.sort.as_ref().unwrap().direction;
+                    for (pos, i) in merge::indexed_order(&self.indexes[index], hits, dir)?
+                        .take(start + count)
+                        .enumerate()
                     {
                         let i = i?;
                         if pos >= start {
@@ -47,11 +80,24 @@ impl<L: FileLoader> FileCollection<L> {
                     }
                 }
                 SortRoute::Computed => {
-                    let ordinals = super::execute::input_order(&hits).collect();
-                    let ordered = self
-                        .sort_files(query.sort.clone().unwrap(), ordinals)
-                        .await?;
-                    for i in ordered.skip(start).take(count) {
+                    if defer {
+                        verified.extend(self.scan_files(filter, deferred, true).await?);
+                    }
+                    let mut ranks = verified
+                        .into_iter()
+                        .map(|(i, k)| Ok((k?, i)))
+                        .collect::<Result<Vec<_>, Error>>()?;
+                    let descending =
+                        query.sort.as_ref().unwrap().direction == SortDirection::Descending;
+                    ranks.sort_unstable_by(|(a, i), (b, j)| {
+                        match (a, b) {
+                            (Some(a), Some(b)) if descending => b.cmp(a),
+                            (Some(a), Some(b)) => a.cmp(b),
+                            _ => b.is_some().cmp(&a.is_some()),
+                        }
+                        .then_with(|| i.cmp(j))
+                    });
+                    for (_, i) in ranks.into_iter().skip(start).take(count) {
                         deliver(i)?;
                     }
                 }
@@ -61,76 +107,5 @@ impl<L: FileLoader> FileCollection<L> {
             total,
             emitted: count as u64,
         })
-    }
-
-    async fn select_files(
-        &self,
-        query: &Arc<Query<'static>>,
-        plan: &plan::Plan<'_>,
-        leaves: &[&Term<'static>],
-    ) -> Result<Vec<SegmentHits>, Error> {
-        let mut hits: Vec<_> = self
-            .segments
-            .iter()
-            .map(|&segment| SegmentHits {
-                segment,
-                slots: Slots::all(segment.count()),
-            })
-            .collect();
-        let mut saved = Vec::new();
-        for op in plan.program {
-            match *op {
-                Instruction::Save => {
-                    saved.push(hits.iter().map(|h| h.slots.clone()).collect::<Vec<_>>())
-                }
-                Instruction::Complement => {
-                    let input = saved.pop().expect("balanced filter");
-                    for (mut slots, hit) in input.into_iter().zip(&mut hits) {
-                        slots.subtract(&hit.slots);
-                        hit.slots = slots;
-                    }
-                }
-                Instruction::Leaf(i) => {
-                    self.file_leaf(query, leaves[i], &plan.terms[i], &mut hits)
-                        .await?
-                }
-            }
-        }
-        Ok(hits)
-    }
-
-    async fn file_leaf(
-        &self,
-        query: &Arc<Query<'static>>,
-        leaf: &Term<'static>,
-        term: &PlannedTerm<'_>,
-        hits: &mut [SegmentHits],
-    ) -> Result<(), Error> {
-        let mut ordinals = Vec::new();
-        for hit in hits.iter_mut().filter(|h| !h.slots.is_empty()) {
-            let segment = hit.segment.index() as usize;
-            if let Ok((index, prepared)) = &term.access
-                && segment < self.indexes[*index].info.covered_segments as usize
-            {
-                let slots = (prepared.lookup)(segment)?
-                    .ok_or_else(|| Error::Storage("missing covered segment".into()))?;
-                hit.slots.intersect(&slots);
-                if prepared.check.is_none() {
-                    continue;
-                }
-            }
-            ordinals.extend(hit.slots.iter().map(|slot| hit.segment.ordinal(slot)));
-            hit.slots = Slots::default();
-        }
-        if !ordinals.is_empty() {
-            let width = self.segments[0].count() as usize;
-            for i in self
-                .verify_files(query.clone(), leaf.clone(), ordinals)
-                .await?
-            {
-                hits[i / width].slots.insert((i % width) as u32);
-            }
-        }
-        Ok(())
     }
 }

@@ -70,10 +70,11 @@ fn a_short_new_key_does_not_keep_the_previous_long_probe_buffer() {
 
     let mut field = super::FieldSegment::new(DictionaryBackend::Memory);
     let mut buffer = String::new();
-    let path = Path::default();
     let long = "a".repeat(8192);
     for (slot, text) in [&long[..], &long, &long, "b"].into_iter().enumerate() {
-        field.add(&path, slot as u32, &text, &mut buffer).unwrap();
+        field
+            .scalar(slot as u32, crate::Event::Text(text), &mut buffer)
+            .unwrap();
     }
     let mut entries = field.store.range((Unbounded, Unbounded)).unwrap();
     assert!(entries.next().unwrap().unwrap().slots.iter().eq([0, 1, 2]));

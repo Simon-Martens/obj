@@ -5,6 +5,7 @@ mod build;
 mod field;
 mod index_backend;
 mod text;
+mod walk;
 
 pub(crate) use build::{SegmentBuilder, SegmentIndexes};
 pub(crate) use index_backend::{Check, IndexBackend, Prepared};
@@ -37,6 +38,11 @@ impl Slots {
 
     pub(crate) fn serialized_bytes(&self) -> u64 {
         self.0.serialized_size() as u64
+    }
+
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn contains(&self, slot: u32) -> bool {
+        self.0.contains(slot)
     }
 
     pub(crate) fn len(&self) -> u64 {

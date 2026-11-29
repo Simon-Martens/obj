@@ -1,0 +1,259 @@
+//! Establish certain and possible matches from indexes before requesting source bytes.
+use super::{plan::Plan, term::BoundTerm};
+use crate::{
+    Error, Query, Record, Term, helpers::TextFinder, index::Index, ingestion::FileHit,
+    model::ScalarKey, storage::Slots,
+};
+use std::sync::Arc;
+
+/// A leaf's posting set in one segment. An absent set requires source verification.
+pub(crate) enum Evidence {
+    Scan,
+    Exact(Slots),
+    Candidates(Slots),
+}
+
+impl Evidence {
+    fn truth(&self, slot: u32) -> Option<bool> {
+        match self {
+            Self::Scan => None,
+            Self::Exact(set) => Some(set.contains(slot)),
+            Self::Candidates(set) => {
+                if set.contains(slot) {
+                    None
+                } else {
+                    Some(false)
+                }
+            }
+        }
+    }
+}
+
+/// Structure shared by bitmap selection and short-circuit verification of one candidate.
+enum Expr {
+    All(Vec<Self>),
+    Any(Vec<Self>),
+    Not(Box<Self>),
+    Leaf(usize),
+}
+impl Expr {
+    fn compile(term: &Term, next: &mut usize) -> Self {
+        match term {
+            Term::And(terms) => Self::All(terms.iter().map(|t| Self::compile(t, next)).collect()),
+            Term::Or(terms) => Self::Any(terms.iter().map(|t| Self::compile(t, next)).collect()),
+            Term::Not(t) => Self::Not(Box::new(Self::compile(t, next))),
+            _ => {
+                let i = *next;
+                *next += 1;
+                Self::Leaf(i)
+            }
+        }
+    }
+
+    fn bounds(&self, evidence: &[Evidence], count: u32) -> (Slots, Slots) {
+        match self {
+            Self::Leaf(i) => match &evidence[*i] {
+                Evidence::Scan => (Slots::default(), Slots::all(count)),
+                Evidence::Exact(set) => (set.clone(), set.clone()),
+                Evidence::Candidates(set) => (Slots::default(), set.clone()),
+            },
+            Self::Not(child) => {
+                let (low, high) = child.bounds(evidence, count);
+                let mut certain = Slots::all(count);
+                certain.subtract(&high);
+                let mut possible = Slots::all(count);
+                possible.subtract(&low);
+                (certain, possible)
+            }
+            Self::All(terms) => {
+                let mut low = Slots::all(count);
+                let mut high = low.clone();
+                for term in terms {
+                    let (l, h) = term.bounds(evidence, count);
+                    low.intersect(&l);
+                    high.intersect(&h);
+                }
+                (low, high)
+            }
+            Self::Any(terms) => {
+                let mut low = Slots::default();
+                let mut high = Slots::default();
+                for term in terms {
+                    let (l, h) = term.bounds(evidence, count);
+                    low.union(&l);
+                    high.union(&h);
+                }
+                (low, high)
+            }
+        }
+    }
+
+    fn matches(&self, check: &mut impl FnMut(usize) -> Result<bool, Error>) -> Result<bool, Error> {
+        match self {
+            Self::Leaf(i) => check(*i),
+            Self::Not(t) => Ok(!t.matches(check)?),
+            Self::All(ts) => {
+                for t in ts {
+                    if !t.matches(check)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            Self::Any(ts) => {
+                for t in ts {
+                    if t.matches(check)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+        }
+    }
+}
+
+/// Query-wide immutable state owned by the asynchronous scan workers.
+pub(crate) struct FileFilter {
+    pub query: Arc<Query<'static>>,
+    expr: Expr,
+    pub evidence: Vec<Vec<Evidence>>,
+    finders: Vec<Option<TextFinder>>,
+}
+impl FileFilter {
+    pub fn new(
+        query: Arc<Query<'static>>,
+        plan: &Plan<'_>,
+        indexes: &[Index],
+        segments: usize,
+    ) -> Result<Self, Error> {
+        let mut next = 0;
+        let expr = Expr::All(
+            query
+                .terms
+                .iter()
+                .map(|t| Expr::compile(t, &mut next))
+                .collect(),
+        );
+        let mut evidence = Vec::with_capacity(segments);
+        for s in 0..segments {
+            let mut terms = Vec::with_capacity(plan.terms.len());
+            for term in &plan.terms {
+                let proof = match &term.access {
+                    Ok((i, prepared)) if s < indexes[*i].info.covered_segments as usize => {
+                        let slots = (prepared.lookup)(s)?
+                            .ok_or_else(|| Error::Storage("missing covered segment".into()))?
+                            .into_owned();
+                        if prepared.check.is_some() {
+                            Evidence::Candidates(slots)
+                        } else {
+                            Evidence::Exact(slots)
+                        }
+                    }
+                    _ => Evidence::Scan,
+                };
+                terms.push(proof);
+            }
+            evidence.push(terms);
+        }
+        let finders = plan
+            .terms
+            .iter()
+            .map(|t| match t.predicate {
+                BoundTerm::Fts(n) => TextFinder::new(n.literal, n.case).map(Some),
+                _ => Ok(None),
+            })
+            .collect::<Result<_, Error>>()?;
+        Ok(Self {
+            query,
+            expr,
+            evidence,
+            finders,
+        })
+    }
+    pub fn bindings(&self) -> Result<Vec<BoundTerm<'_>>, Error> {
+        Ok(super::plan::bind(&self.query)?.terms)
+    }
+    pub fn bounds(&self, s: usize, count: u32) -> (Slots, Slots) {
+        self.expr.bounds(&self.evidence[s], count)
+    }
+}
+
+/// All residual predicates and the optional sort for one borrowed candidate.
+pub struct ScanQuery<'a> {
+    pub(crate) filter: &'a FileFilter,
+    pub(crate) bindings: &'a [BoundTerm<'a>],
+    pub(crate) segment: usize,
+    pub(crate) slot: u32,
+    pub(crate) sort: bool,
+    pub(crate) hit: FileHit<'a>,
+}
+/// The result of checking a candidate with its optional computed ordering key.
+pub struct ScanResult(pub(crate) Option<Result<Option<ScalarKey>, Error>>);
+
+impl ScanQuery<'_> {
+    pub fn query(&self) -> &Query<'_> {
+        &self.filter.query
+    }
+    pub fn hit(&self) -> &FileHit<'_> {
+        &self.hit
+    }
+
+    /// Evaluate all remaining conditions on this decoded record and extract a key if it matches.
+    pub fn evaluate(&self, row: &dyn Record, scratch: &mut String) -> Result<ScanResult, Error> {
+        self.evaluate_terms(row, |i| self.bindings[i].matches(row, scratch))
+    }
+
+    /// Use a format-specific SIMD text scanner over the same decoded record.
+    pub fn evaluate_with_text(
+        &self,
+        row: &dyn Record,
+        scratch: &mut String,
+        mut text: impl FnMut(&TextFinder, &mut String) -> Result<bool, Error>,
+    ) -> Result<ScanResult, Error> {
+        self.evaluate_terms(row, |i| match &self.filter.finders[i] {
+            Some(f) => text(f, scratch),
+            None => self.bindings[i].matches(row, scratch),
+        })
+    }
+    fn evaluate_terms(
+        &self,
+        row: &dyn Record,
+        mut term: impl FnMut(usize) -> Result<bool, Error>,
+    ) -> Result<ScanResult, Error> {
+        if !self
+            .filter
+            .expr
+            .matches(
+                &mut |i| match self.filter.evidence[self.segment][i].truth(self.slot) {
+                    Some(yes) => Ok(yes),
+                    None => term(i),
+                },
+            )?
+        {
+            return Ok(ScanResult(None));
+        }
+        let mut key = None;
+        // Keep sort errors until pagination establishes that ordering is required.
+        let result = if self.sort {
+            self.filter
+                .query
+                .sort
+                .as_ref()
+                .unwrap()
+                .path
+                .visit(row, |value| {
+                    let scalar = ScalarKey::from_value(value)?;
+                    if scalar >= ScalarKey::EmptyArray {
+                        return Err(Error::ContainerSortKey {
+                            ordinal: self.hit.ordinal,
+                        });
+                    }
+                    key = Some(scalar);
+                    Ok(())
+                })
+        } else {
+            Ok(())
+        };
+        Ok(ScanResult(Some(result.map(|()| key))))
+    }
+}

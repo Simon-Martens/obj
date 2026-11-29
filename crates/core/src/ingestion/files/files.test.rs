@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    CaseSensitivity, Collection, ExecuteError, PathStep, Sort, SortDirection, helpers::scan_bytes,
+    CaseSensitivity, Collection, ExecuteError, PathStep, Query, Sort, SortDirection, Term,
 };
 use serde_json::Value;
 use std::{
@@ -52,72 +52,72 @@ impl Gate {
     }
 }
 
-/// Discovers known fixture ranges. ID and logical data are parsed in the open callback.
+/// The records callback emits fixture ranges directly from each opened file.
 #[derive(Default)]
 struct JsonLoader {
     locations: Vec<(PathBuf, Range<u64>)>,
-    gate: Option<(Gate, Gate)>,
+    record_gate: Option<Gate>,
+    scan_gate: Option<Gate>,
+    opened: Mutex<Vec<PathBuf>>,
     pointers: Mutex<Vec<(u64, usize)>>,
     reject_scan: bool,
+    scanned: Mutex<Vec<u64>>,
 }
 impl FileLoader for JsonLoader {
     type Scratch = String;
-    async fn discover(&self, out: &mut Discovery) -> Result<(), Error> {
-        for (path, range) in &self.locations {
-            out.push(path, range.clone())?;
-        }
-        Ok(())
+    async fn files(&self) -> Result<Vec<PathBuf>, Error> {
+        let mut seen = std::collections::HashSet::new();
+        Ok(self
+            .locations
+            .iter()
+            .filter(|(path, _)| seen.insert(path))
+            .map(|(p, _)| p.clone())
+            .collect())
     }
-    async fn open<T: Send>(
+    async fn records(
         &self,
         input: FileInput<'_>,
         _: &mut String,
-        emit: impl FnOnce(&str, &dyn Record) -> Result<T, Error> + Send,
-    ) -> Result<T, Error> {
-        if let Some((gate, _)) = &self.gate {
+        mut emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+    ) -> Result<(), Error> {
+        self.opened.lock().unwrap().push(input.path.to_owned());
+        if let Some(gate) = &self.record_gate {
             gate.wait().await;
         }
-        self.pointers
-            .lock()
-            .unwrap()
-            .push((input.range.start, input.bytes.as_ptr() as usize));
-        let value: Value = crate::helpers::json_from_slice(input.bytes)
-            .map_err(|e| Error::Reader(e.to_string()))?;
-        emit(value["id"].as_str().unwrap(), &value)
+        for (path, r) in &self.locations {
+            if path != input.path {
+                continue;
+            }
+            if r.end > input.version.len || r.end < r.start {
+                return Err(Error::Reader("invalid fixture range".into()));
+            }
+            let bytes = &input.bytes[r.start as usize..r.end as usize];
+            self.pointers
+                .lock()
+                .unwrap()
+                .push((r.start, bytes.as_ptr() as usize));
+            let value: Value =
+                crate::helpers::json_from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
+            emit(r.clone(), value["id"].as_str().unwrap(), &value)?;
+        }
+        Ok(())
     }
     async fn scan(
         &self,
         query: ScanQuery<'_>,
-        batch: Candidates<'_>,
+        bytes: &[u8],
         scratch: &mut String,
-        matched: &mut [bool],
-    ) -> Result<(), Error> {
+    ) -> Result<ScanResult, Error> {
         if self.reject_scan {
             return Err(Error::Reader("scan failed".into()));
         }
-        if let Some((_, gate)) = &self.gate {
+        if let Some(gate) = &self.scan_gate {
             gate.wait().await;
         }
-        for ((_, bytes), out) in batch.iter().zip(matched) {
-            let value: Value =
-                crate::helpers::json_from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
-            // This fixture contains string-valued fields. Search their decoded values only.
-            *out = if let Some(text) = query.text {
-                let mut yes = false;
-                for span in value
-                    .as_object()
-                    .unwrap()
-                    .values()
-                    .filter_map(Value::as_str)
-                {
-                    yes |= scan_bytes(text, span.as_bytes(), scratch)?;
-                }
-                yes
-            } else {
-                query.matches_record(&value, scratch)?
-            };
-        }
-        Ok(())
+        let row: Value =
+            crate::helpers::json_from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
+        self.scanned.lock().unwrap().push(query.hit().ordinal);
+        query.evaluate(&row, scratch)
     }
 }
 
@@ -315,6 +315,56 @@ fn invalid_inputs_fail_without_a_partial_catalog() {
 }
 
 #[test]
+fn unequal_file_groups_open_once_and_keep_absolute_ordinals() {
+    let folder = Folder::new();
+    let mut loader = JsonLoader::default();
+    if workers(2).workers(2) == 2 {
+        loader.record_gate = Some(Gate::new());
+    }
+    let mut paths = Vec::new();
+    for (file, rows) in [1, 2, RECORDS_PER_SEGMENT + 1].into_iter().enumerate() {
+        let path = folder.0.join(file.to_string());
+        let mut bytes = String::new();
+        for slot in 0..rows {
+            let start = bytes.len() as u64;
+            bytes.push_str(&format!(
+                r#"{{"id":"{file}-{slot}","flag":{}}}"#,
+                slot == rows - 1
+            ));
+            loader
+                .locations
+                .push((path.clone(), start..bytes.len() as u64));
+        }
+        fs::write(&path, bytes).unwrap();
+        paths.push(path);
+    }
+    runtime().block_on(async {
+        let files = FileCollection::build(loader, Settings::default(), workers(2))
+            .await
+            .unwrap();
+        let mut opened = files.loader.opened.lock().unwrap().clone();
+        opened.sort();
+        assert_eq!(opened, paths);
+        for (ordinal, (path, range)) in files.loader.locations.iter().enumerate() {
+            let id = files.catalog().record_id(path, range.clone()).unwrap();
+            assert_eq!(
+                files.catalog().metadata(id).unwrap().ordinal,
+                ordinal as u64
+            );
+        }
+        let mut hits = Vec::new();
+        files
+            .execute(Query::parse("flag = true").unwrap(), |h| {
+                hits.push(h.ordinal);
+                Ok::<_, ()>(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(hits, [0, 2, u64::from(RECORDS_PER_SEGMENT) + 3]);
+    });
+}
+
+#[test]
 fn parallel_callbacks_borrow_the_same_mapping_and_keep_discovery_order() {
     if workers(2).workers(2) < 2 {
         return;
@@ -324,7 +374,7 @@ fn parallel_callbacks_borrow_the_same_mapping_and_keep_discovery_order() {
         let folder = Folder::new();
         runtime().block_on(async {
             let mut loader = fixture(&folder, &ROWS[..2]);
-            loader.gate = Some((Gate::new(), Gate::new()));
+            loader.scan_gate = Some(Gate::new());
             // The private file is immutable until the collection and its workers have finished.
             let files =
                 unsafe { FileCollection::build_mapped(loader, Settings::default(), workers(2)) }
@@ -405,6 +455,74 @@ fn reordered_ranges_oversized_records_and_bigram_false_positives() {
                 .unwrap();
             assert_eq!(hits, ["large", "false"]);
             assert_eq!(files.catalog().metadata("real").unwrap().ordinal, 0);
+        }
+    });
+}
+
+#[test]
+fn compound_filter_and_computed_order_share_one_decode_per_candidate() {
+    let folder = Folder::new();
+    runtime().block_on(async {
+        let files = FileCollection::build(
+            fixture(&folder, &ROWS),
+            Settings {
+                fields: vec![field("rank")],
+                auto_fts: false,
+            },
+            workers(2),
+        )
+        .await
+        .unwrap();
+        let mut query =
+            Query::parse(r#"rank = "2" && ("Faust" || "Else") && !("missing")"#).unwrap();
+        query.sort = Some(Sort {
+            path: field("note"),
+            direction: SortDirection::Ascending,
+        });
+        let mut ids = Vec::new();
+        files
+            .execute(query, |hit| {
+                ids.push(hit.id);
+                Ok::<_, ()>(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(ids, ["c", "a"]);
+        let mut reads = files.loader.scanned.lock().unwrap().clone();
+        reads.sort_unstable();
+        assert_eq!(reads, [0, 2]);
+    });
+}
+
+#[test]
+fn computed_sort_opens_proven_matches_only_when_page_needs_them() {
+    let folder = Folder::new();
+    runtime().block_on(async {
+        let files = FileCollection::build(
+            fixture(&folder, &ROWS),
+            Settings {
+                fields: vec![field("rank")],
+                auto_fts: false,
+            },
+            workers(2),
+        )
+        .await
+        .unwrap();
+        let mut query = Query::parse(r#"rank = "2" || "FaXs""#).unwrap();
+        query.sort = Some(Sort {
+            path: field("title"),
+            direction: SortDirection::Ascending,
+        });
+        for (offset, expected) in [(3, vec![1, 3]), (2, vec![0, 1, 2, 3])] {
+            query.offset = offset;
+            let summary = files
+                .execute(query.clone(), |_| Ok::<_, ()>(()))
+                .await
+                .unwrap();
+            assert_eq!(summary.total, 3);
+            let mut seen = std::mem::take(&mut *files.loader.scanned.lock().unwrap());
+            seen.sort_unstable();
+            assert_eq!(seen, expected);
         }
     });
 }

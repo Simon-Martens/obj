@@ -49,3 +49,12 @@ pub(crate) fn layout(records: usize, segment_size: u32) -> Result<Vec<SegmentRan
     assert_eq!(segments.len(), segment_count);
     Ok(segments)
 }
+
+/// Append a worker-sealed segment after its file group is assigned an ordinal base.
+#[cfg(feature = "file-ingestion")]
+pub(crate) fn append(segments: &mut Vec<SegmentRange>, count: u32) -> Result<(), Error> {
+    let index = u32::try_from(segments.len()).map_err(|_| Error::TooManySegments)?;
+    let base = segments.last().map_or(0, |s| s.ordinals().end);
+    segments.push(SegmentRange { index, base, count });
+    Ok(())
+}

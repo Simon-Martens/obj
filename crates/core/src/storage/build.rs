@@ -15,17 +15,18 @@ use crate::{
 
 /// Sealed dictionaries in settings order, plus optional worker phase measurements.
 pub(crate) struct SegmentIndexes {
-    fields: Vec<FieldSegment>,
+    pub(super) fields: Vec<FieldSegment>,
     text: Option<BigramIndex>,
-    count: u32,
-    field_ns: u128,
-    fts_ns: u128,
+    pub(crate) count: u32,
+    pub(super) field_ns: u128,
+    pub(super) fts_ns: u128,
     finalization_ns: u128,
 }
 
 /// Temporary buffers shared by successive segments on one worker.
 pub(crate) struct SegmentBuilder<'a> {
-    field_buffers: Vec<(&'a crate::Path, String)>,
+    routes: super::walk::Routes<'a>,
+    field_count: usize,
     backend: DictionaryBackend,
     text: Option<BigramBuilder>,
 }
@@ -33,11 +34,8 @@ pub(crate) struct SegmentBuilder<'a> {
 impl<'a> SegmentBuilder<'a> {
     pub(crate) fn new(settings: &'a Settings, backend: DictionaryBackend) -> Self {
         Self {
-            field_buffers: settings
-                .fields
-                .iter()
-                .map(|path| (path, String::new()))
-                .collect(),
+            routes: super::walk::Routes::new(settings),
+            field_count: settings.fields.len(),
             backend,
             text: settings.auto_fts.then(|| BigramBuilder::new(backend)),
         }
@@ -57,9 +55,7 @@ impl<'a> SegmentBuilder<'a> {
 
     pub(crate) fn start(&self) -> SegmentIndexes {
         SegmentIndexes {
-            fields: self
-                .field_buffers
-                .iter()
+            fields: (0..self.field_count)
                 .map(|_| FieldSegment::new(self.backend))
                 .collect(),
             count: 0,
@@ -76,24 +72,7 @@ impl<'a> SegmentBuilder<'a> {
         record: &dyn crate::Record,
         measure: bool,
     ) -> Result<(), Error> {
-        let slot = batch.count;
-        if !batch.fields.is_empty() {
-            let started = measure.then(Instant::now);
-            for (field, (path, buffer)) in batch.fields.iter_mut().zip(&mut self.field_buffers) {
-                field.add(path, slot, record, buffer)?;
-            }
-            if let Some(started) = started {
-                batch.field_ns += started.elapsed().as_nanos();
-            }
-        }
-        if let Some(text) = &mut self.text {
-            let started = measure.then(Instant::now);
-            text.add_record(slot, record)?;
-            if let Some(started) = started {
-                batch.fts_ns += started.elapsed().as_nanos();
-            }
-        }
-
+        self.routes.add(batch, &mut self.text, record, measure)?;
         batch.count += 1;
         Ok(())
     }

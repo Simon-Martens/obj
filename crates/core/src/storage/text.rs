@@ -10,16 +10,6 @@ use crate::{
 };
 use std::{collections::BTreeSet, sync::OnceLock};
 
-impl bigram::BigramBuilder {
-    pub(super) fn add_record(&mut self, slot: u32, row: &dyn crate::Record) -> Result<(), Error> {
-        crate::model::record::any_span(row, 0, &mut |span| {
-            self.add_span(slot, span);
-            false
-        })?;
-        self.finish_record(slot);
-        Ok(())
-    }
-}
 /// Whole-record text postings across the collection's covered segments.
 pub(super) struct TextIndex(pub(super) Vec<BigramIndex>);
 

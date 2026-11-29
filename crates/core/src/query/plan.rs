@@ -7,7 +7,7 @@ use crate::{
 use super::{Error, Query, sort, term::BoundTerm};
 
 /// The validated predicate and the access method for each term, in caller order.
-pub(super) struct Plan<'query> {
+pub(crate) struct Plan<'query> {
     pub(super) terms: Vec<PlannedTerm<'query>>,
     pub(super) sort: SortRoute,
     pub(super) program: &'query [Instruction],
@@ -43,7 +43,7 @@ pub(super) enum Instruction {
 /// Leaves in source order and the Boolean operations connecting them.
 #[derive(Default)]
 pub(super) struct Bindings<'a> {
-    terms: Vec<BoundTerm<'a>>,
+    pub(super) terms: Vec<BoundTerm<'a>>,
     program: Vec<Instruction>,
 }
 
