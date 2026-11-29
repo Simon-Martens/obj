@@ -1,0 +1,703 @@
+{
+  "revision": "12a47366e89726131c708ebb3720850e5799c59e",
+  "files": 148486,
+  "bytes": 193297230,
+  "build_wall_ms": {
+    "main": [
+      1400.377,
+      1392.453,
+      1352.905,
+      1420.286,
+      1401.743,
+      1433.461
+    ],
+    "trace": [
+      1343.195,
+      1436.503,
+      1377.356,
+      1406.324,
+      1372.203,
+      1431.98
+    ],
+    "full": [
+      1365.073,
+      1369.762,
+      1403.946,
+      1387.702,
+      1395.16,
+      1399.552
+    ],
+    "no_fts": [
+      1238.273,
+      1240.359,
+      1301.329,
+      1268.088,
+      1277.693,
+      1290.57
+    ],
+    "no_indexes": [
+      1205.611,
+      1238.265,
+      1227.347,
+      1227.939,
+      1237.721,
+      1265.369
+    ],
+    "file_only": [
+      1175.58,
+      1193.129,
+      1194.623,
+      1203.5,
+      1213.569,
+      1219.236
+    ]
+  },
+  "main_collections": [
+    [
+      {
+        "collection": "agents",
+        "discovery_ms": 2.0869590000000002,
+        "ingest_index_ms": 49.715124,
+        "records": 4010,
+        "total_ms": 51.802082999999996,
+        "worker_decode_ms": 97.228786,
+        "worker_insert_ms": 95.106956
+      },
+      {
+        "collection": "contents",
+        "discovery_ms": 66.93975,
+        "ingest_index_ms": 1182.198333,
+        "records": 133948,
+        "total_ms": 1249.138083,
+        "worker_decode_ms": 553.269174,
+        "worker_insert_ms": 1338.463296
+      },
+      {
+        "collection": "entries",
+        "discovery_ms": 2.230541,
+        "ingest_index_ms": 46.594667,
+        "records": 4928,
+        "total_ms": 48.825208,
+        "worker_decode_ms": 41.308602,
+        "worker_insert_ms": 51.960164
+      },
+      {
+        "collection": "items",
+        "discovery_ms": 1.9150420000000001,
+        "ingest_index_ms": 35.281082999999995,
+        "records": 4180,
+        "total_ms": 37.196124999999995,
+        "worker_decode_ms": 8.548798,
+        "worker_insert_ms": 10.305367
+      },
+      {
+        "collection": "pages",
+        "discovery_ms": 0.050374999999999996,
+        "ingest_index_ms": 0.264333,
+        "records": 8,
+        "total_ms": 0.31470800000000004,
+        "worker_decode_ms": 0.017958,
+        "worker_insert_ms": 0.046999
+      },
+      {
+        "collection": "places",
+        "discovery_ms": 0.129708,
+        "ingest_index_ms": 1.897209,
+        "records": 210,
+        "total_ms": 2.026917,
+        "worker_decode_ms": 0.214253,
+        "worker_insert_ms": 0.215082
+      },
+      {
+        "collection": "series",
+        "discovery_ms": 0.565125,
+        "ingest_index_ms": 10.508666999999999,
+        "records": 1202,
+        "total_ms": 11.073792000000001,
+        "worker_decode_ms": 2.692187,
+        "worker_insert_ms": 3.45184
+      }
+    ],
+    [
+      {
+        "collection": "agents",
+        "discovery_ms": 1.898583,
+        "ingest_index_ms": 50.369707999999996,
+        "records": 4010,
+        "total_ms": 52.268291000000005,
+        "worker_decode_ms": 100.165259,
+        "worker_insert_ms": 99.43863
+      },
+      {
+        "collection": "contents",
+        "discovery_ms": 68.053375,
+        "ingest_index_ms": 1157.9439169999998,
+        "records": 133948,
+        "total_ms": 1225.997292,
+        "worker_decode_ms": 533.911123,
+        "worker_insert_ms": 1277.605412
+      },
+      {
+        "collection": "entries",
+        "discovery_ms": 2.3109580000000003,
+        "ingest_index_ms": 47.158875,
+        "records": 4928,
+        "total_ms": 49.469833,
+        "worker_decode_ms": 34.769543,
+        "worker_insert_ms": 45.947764
+      },
+      {
+        "collection": "items",
+        "discovery_ms": 1.820125,
+        "ingest_index_ms": 45.650292,
+        "records": 4180,
+        "total_ms": 47.470417,
+        "worker_decode_ms": 10.898755,
+        "worker_insert_ms": 13.330264
+      },
+      {
+        "collection": "pages",
+        "discovery_ms": 0.051958,
+        "ingest_index_ms": 0.391042,
+        "records": 8,
+        "total_ms": 0.443,
+        "worker_decode_ms": 0.0265,
+        "worker_insert_ms": 0.033
+      },
+      {
+        "collection": "places",
+        "discovery_ms": 0.123333,
+        "ingest_index_ms": 2.749292,
+        "records": 210,
+        "total_ms": 2.872625,
+        "worker_decode_ms": 0.214048,
+        "worker_insert_ms": 0.278544
+      },
+      {
+        "collection": "series",
+        "discovery_ms": 0.563375,
+        "ingest_index_ms": 13.368375,
+        "records": 1202,
+        "total_ms": 13.93175,
+        "worker_decode_ms": 3.531107,
+        "worker_insert_ms": 4.419965
+      }
+    ],
+    [
+      {
+        "collection": "agents",
+        "discovery_ms": 1.8863750000000001,
+        "ingest_index_ms": 48.153166,
+        "records": 4010,
+        "total_ms": 50.039541,
+        "worker_decode_ms": 96.175494,
+        "worker_insert_ms": 89.959138
+      },
+      {
+        "collection": "contents",
+        "discovery_ms": 67.289292,
+        "ingest_index_ms": 1138.116124,
+        "records": 133948,
+        "total_ms": 1205.405416,
+        "worker_decode_ms": 527.40159,
+        "worker_insert_ms": 1223.057646
+      },
+      {
+        "collection": "entries",
+        "discovery_ms": 2.372333,
+        "ingest_index_ms": 44.939917,
+        "records": 4928,
+        "total_ms": 47.31225,
+        "worker_decode_ms": 35.786544,
+        "worker_insert_ms": 46.809673
+      },
+      {
+        "collection": "items",
+        "discovery_ms": 1.893875,
+        "ingest_index_ms": 34.807917,
+        "records": 4180,
+        "total_ms": 36.701792,
+        "worker_decode_ms": 7.831585,
+        "worker_insert_ms": 9.147421
+      },
+      {
+        "collection": "pages",
+        "discovery_ms": 0.042583,
+        "ingest_index_ms": 0.262667,
+        "records": 8,
+        "total_ms": 0.30525,
+        "worker_decode_ms": 0.018292,
+        "worker_insert_ms": 0.050167
+      },
+      {
+        "collection": "places",
+        "discovery_ms": 0.13349999999999998,
+        "ingest_index_ms": 1.859833,
+        "records": 210,
+        "total_ms": 1.9933329999999998,
+        "worker_decode_ms": 0.215457,
+        "worker_insert_ms": 0.229047
+      },
+      {
+        "collection": "series",
+        "discovery_ms": 0.574292,
+        "ingest_index_ms": 10.572750000000001,
+        "records": 1202,
+        "total_ms": 11.147041999999999,
+        "worker_decode_ms": 2.81066,
+        "worker_insert_ms": 3.522365
+      }
+    ],
+    [
+      {
+        "collection": "agents",
+        "discovery_ms": 1.8482500000000002,
+        "ingest_index_ms": 49.774583,
+        "records": 4010,
+        "total_ms": 51.622833,
+        "worker_decode_ms": 98.674931,
+        "worker_insert_ms": 95.199409
+      },
+      {
+        "collection": "contents",
+        "discovery_ms": 68.313542,
+        "ingest_index_ms": 1189.124958,
+        "records": 133948,
+        "total_ms": 1257.4385000000002,
+        "worker_decode_ms": 573.46525,
+        "worker_insert_ms": 1387.880928
+      },
+      {
+        "collection": "entries",
+        "discovery_ms": 2.4801659999999996,
+        "ingest_index_ms": 49.587251,
+        "records": 4928,
+        "total_ms": 52.067417,
+        "worker_decode_ms": 39.082714,
+        "worker_insert_ms": 52.62487
+      },
+      {
+        "collection": "items",
+        "discovery_ms": 1.856792,
+        "ingest_index_ms": 40.833583,
+        "records": 4180,
+        "total_ms": 42.690375,
+        "worker_decode_ms": 9.031556,
+        "worker_insert_ms": 11.702288
+      },
+      {
+        "collection": "pages",
+        "discovery_ms": 0.052583,
+        "ingest_index_ms": 0.23291699999999999,
+        "records": 8,
+        "total_ms": 0.2855,
+        "worker_decode_ms": 0.025124,
+        "worker_insert_ms": 0.049833
+      },
+      {
+        "collection": "places",
+        "discovery_ms": 0.134334,
+        "ingest_index_ms": 1.990291,
+        "records": 210,
+        "total_ms": 2.1246250000000004,
+        "worker_decode_ms": 0.235045,
+        "worker_insert_ms": 0.243998
+      },
+      {
+        "collection": "series",
+        "discovery_ms": 0.603125,
+        "ingest_index_ms": 13.454041,
+        "records": 1202,
+        "total_ms": 14.057165999999999,
+        "worker_decode_ms": 2.771459,
+        "worker_insert_ms": 3.577129
+      }
+    ],
+    [
+      {
+        "collection": "agents",
+        "discovery_ms": 2.174292,
+        "ingest_index_ms": 54.249541,
+        "records": 4010,
+        "total_ms": 56.423833,
+        "worker_decode_ms": 106.733486,
+        "worker_insert_ms": 106.744637
+      },
+      {
+        "collection": "contents",
+        "discovery_ms": 70.804166,
+        "ingest_index_ms": 1173.053626,
+        "records": 133948,
+        "total_ms": 1243.857792,
+        "worker_decode_ms": 536.291649,
+        "worker_insert_ms": 1269.112072
+      },
+      {
+        "collection": "entries",
+        "discovery_ms": 2.193917,
+        "ingest_index_ms": 44.912749000000005,
+        "records": 4928,
+        "total_ms": 47.106666,
+        "worker_decode_ms": 35.262607,
+        "worker_insert_ms": 47.100317
+      },
+      {
+        "collection": "items",
+        "discovery_ms": 1.937959,
+        "ingest_index_ms": 34.641583,
+        "records": 4180,
+        "total_ms": 36.579542,
+        "worker_decode_ms": 7.722911,
+        "worker_insert_ms": 9.274783
+      },
+      {
+        "collection": "pages",
+        "discovery_ms": 0.046167,
+        "ingest_index_ms": 0.368124,
+        "records": 8,
+        "total_ms": 0.414291,
+        "worker_decode_ms": 0.014958,
+        "worker_insert_ms": 0.027042
+      },
+      {
+        "collection": "places",
+        "discovery_ms": 0.130958,
+        "ingest_index_ms": 2.73175,
+        "records": 210,
+        "total_ms": 2.862708,
+        "worker_decode_ms": 0.404333,
+        "worker_insert_ms": 0.375368
+      },
+      {
+        "collection": "series",
+        "discovery_ms": 0.579125,
+        "ingest_index_ms": 13.918958,
+        "records": 1202,
+        "total_ms": 14.498083,
+        "worker_decode_ms": 2.99394,
+        "worker_insert_ms": 3.725775
+      }
+    ],
+    [
+      {
+        "collection": "agents",
+        "discovery_ms": 1.82125,
+        "ingest_index_ms": 49.098042,
+        "records": 4010,
+        "total_ms": 50.919292,
+        "worker_decode_ms": 96.174582,
+        "worker_insert_ms": 93.401907
+      },
+      {
+        "collection": "contents",
+        "discovery_ms": 69.365042,
+        "ingest_index_ms": 1190.570999,
+        "records": 133948,
+        "total_ms": 1259.936041,
+        "worker_decode_ms": 565.31814,
+        "worker_insert_ms": 1346.1135
+      },
+      {
+        "collection": "entries",
+        "discovery_ms": 2.2812919999999997,
+        "ingest_index_ms": 54.851208,
+        "records": 4928,
+        "total_ms": 57.1325,
+        "worker_decode_ms": 39.523278,
+        "worker_insert_ms": 54.032238
+      },
+      {
+        "collection": "items",
+        "discovery_ms": 1.9538749999999998,
+        "ingest_index_ms": 44.388333,
+        "records": 4180,
+        "total_ms": 46.342208,
+        "worker_decode_ms": 9.187625,
+        "worker_insert_ms": 11.057982
+      },
+      {
+        "collection": "pages",
+        "discovery_ms": 0.046416,
+        "ingest_index_ms": 0.41274999999999995,
+        "records": 8,
+        "total_ms": 0.459166,
+        "worker_decode_ms": 0.0365,
+        "worker_insert_ms": 0.093748
+      },
+      {
+        "collection": "places",
+        "discovery_ms": 0.126542,
+        "ingest_index_ms": 2.629458,
+        "records": 210,
+        "total_ms": 2.7560000000000002,
+        "worker_decode_ms": 0.248793,
+        "worker_insert_ms": 0.252542
+      },
+      {
+        "collection": "series",
+        "discovery_ms": 0.583375,
+        "ingest_index_ms": 15.332333,
+        "records": 1202,
+        "total_ms": 15.915708,
+        "worker_decode_ms": 3.120501,
+        "worker_insert_ms": 4.037663
+      }
+    ]
+  ],
+  "traces": [
+    {
+      "serial_and_last_worker_ms": {
+        "open": 885.745,
+        "metadata": 14.554,
+        "read": 32.83,
+        "close": 18.795,
+        "io_other": 20.258,
+        "callback": 92.361,
+        "insert": 108.017,
+        "seal": 59.4,
+        "worker_other": 0.443,
+        "discovery": 74.381,
+        "sources": 27.321,
+        "catalog": 6.427,
+        "assemble": 0.041,
+        "worker_edges": 2.221,
+        "outside": 0.404
+      },
+      "sum_across_workers_ms": {
+        "open": 8269.288,
+        "metadata": 133.326,
+        "read": 294.98,
+        "close": 175.938,
+        "io_other": 212.978,
+        "callback": 841.751,
+        "insert": 993.41,
+        "seal": 506.283,
+        "worker_other": 3.821
+      }
+    },
+    {
+      "serial_and_last_worker_ms": {
+        "open": 921.789,
+        "metadata": 15.992,
+        "read": 38.021,
+        "close": 18.685,
+        "io_other": 29.951,
+        "callback": 96.952,
+        "insert": 118.61,
+        "seal": 59.361,
+        "worker_other": 0.368,
+        "discovery": 88.881,
+        "sources": 39.542,
+        "catalog": 6.531,
+        "assemble": 0.06,
+        "worker_edges": 1.481,
+        "outside": 0.28
+      },
+      "sum_across_workers_ms": {
+        "open": 8605.163,
+        "metadata": 146.728,
+        "read": 345.134,
+        "close": 177.424,
+        "io_other": 279.942,
+        "callback": 864.566,
+        "insert": 1063.582,
+        "seal": 504.105,
+        "worker_other": 3.853
+      }
+    },
+    {
+      "serial_and_last_worker_ms": {
+        "open": 911.894,
+        "metadata": 16.259,
+        "read": 31.218,
+        "close": 18.882,
+        "io_other": 26.374,
+        "callback": 99.171,
+        "insert": 112.981,
+        "seal": 51.037,
+        "worker_other": 0.481,
+        "discovery": 74.006,
+        "sources": 27.227,
+        "catalog": 6.401,
+        "assemble": 0.045,
+        "worker_edges": 1.11,
+        "outside": 0.268
+      },
+      "sum_across_workers_ms": {
+        "open": 8441.214,
+        "metadata": 138.995,
+        "read": 295.514,
+        "close": 170.215,
+        "io_other": 244.0,
+        "callback": 855.161,
+        "insert": 1018.394,
+        "seal": 509.376,
+        "worker_other": 4.316
+      }
+    },
+    {
+      "serial_and_last_worker_ms": {
+        "open": 903.763,
+        "metadata": 14.59,
+        "read": 36.391,
+        "close": 18.506,
+        "io_other": 31.034,
+        "callback": 109.065,
+        "insert": 118.972,
+        "seal": 56.677,
+        "worker_other": 0.504,
+        "discovery": 81.231,
+        "sources": 27.693,
+        "catalog": 6.357,
+        "assemble": 0.041,
+        "worker_edges": 1.261,
+        "outside": 0.241
+      },
+      "sum_across_workers_ms": {
+        "open": 8405.874,
+        "metadata": 142.374,
+        "read": 311.365,
+        "close": 174.277,
+        "io_other": 287.009,
+        "callback": 932.582,
+        "insert": 1114.485,
+        "seal": 525.505,
+        "worker_other": 4.326
+      }
+    },
+    {
+      "serial_and_last_worker_ms": {
+        "open": 913.163,
+        "metadata": 15.421,
+        "read": 35.593,
+        "close": 18.387,
+        "io_other": 14.754,
+        "callback": 96.947,
+        "insert": 111.53,
+        "seal": 57.598,
+        "worker_other": 0.336,
+        "discovery": 73.715,
+        "sources": 26.902,
+        "catalog": 6.428,
+        "assemble": 0.04,
+        "worker_edges": 1.149,
+        "outside": 0.24
+      },
+      "sum_across_workers_ms": {
+        "open": 8521.612,
+        "metadata": 137.071,
+        "read": 309.275,
+        "close": 166.449,
+        "io_other": 131.569,
+        "callback": 846.216,
+        "insert": 974.532,
+        "seal": 497.058,
+        "worker_other": 6.393
+      }
+    },
+    {
+      "serial_and_last_worker_ms": {
+        "open": 919.555,
+        "metadata": 15.568,
+        "read": 58.254,
+        "close": 22.176,
+        "io_other": 23.518,
+        "callback": 98.884,
+        "insert": 118.962,
+        "seal": 61.116,
+        "worker_other": 0.602,
+        "discovery": 76.302,
+        "sources": 27.758,
+        "catalog": 6.961,
+        "assemble": 0.051,
+        "worker_edges": 1.811,
+        "outside": 0.462
+      },
+      "sum_across_workers_ms": {
+        "open": 8490.573,
+        "metadata": 144.062,
+        "read": 514.165,
+        "close": 178.716,
+        "io_other": 257.392,
+        "callback": 886.803,
+        "insert": 1069.428,
+        "seal": 545.812,
+        "worker_other": 4.415
+      }
+    }
+  ],
+  "path_experiment_wall_ms": {
+    "abs": [
+      1400.578,
+      1587.417,
+      1448.749,
+      1424.415,
+      1510.357,
+      1505.846,
+      1499.153,
+      1513.605
+    ],
+    "abs_clean": [
+      1362.257,
+      1397.519,
+      1351.027,
+      1381.646,
+      1397.655,
+      1429.486,
+      1450.681,
+      1496.877
+    ],
+    "dirfd": [
+      1383.989,
+      1520.204,
+      1394.106,
+      1459.898,
+      1478.304,
+      1755.208,
+      1510.262,
+      1550.261
+    ],
+    "dirfd_clean": [
+      1318.373,
+      1534.798,
+      1456.792,
+      1398.541,
+      1442.413,
+      1722.228,
+      1512.177,
+      1500.027
+    ]
+  },
+  "worker_experiment_wall_ms": {
+    "1": [
+      3562.678,
+      3870.123,
+      3739.844
+    ],
+    "2": [
+      2303.228,
+      2670.573,
+      3027.666
+    ],
+    "4": [
+      1860.543,
+      2374.991,
+      2370.341
+    ],
+    "6": [
+      2078.619,
+      2144.837,
+      2096.997
+    ],
+    "8": [
+      1947.273,
+      1849.343,
+      2140.823
+    ],
+    "10": [
+      1775.448,
+      1831.707,
+      1844.151
+    ]
+  }
+}
