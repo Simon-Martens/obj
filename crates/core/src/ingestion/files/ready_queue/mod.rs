@@ -12,8 +12,6 @@ use tokio::{
     task::JoinSet,
 };
 
-const FILES_PER_BATCH: usize = 32;
-
 type Decode<L, R> = fn(&L, FileInput<'_>) -> Result<(Arc<str>, R), Error>;
 
 /// A parser may claim any completed window; its reply goes to the owning segment builder.
@@ -165,9 +163,8 @@ async fn feed<R: Send + 'static>(
         while first < end {
             let mut input = buffers.recv().await.expect("feeder owns a return sender");
             input.swap_pending(&mut pending);
-            let batch_end = end.min(first + FILES_PER_BATCH);
             let mut window = readers
-                .read(input, plan.sources.clone(), first..batch_end)
+                .read(input, plan.sources.clone(), first..end)
                 .await?;
             window.input.swap_pending(&mut pending);
             let next = first + window.input.len();
