@@ -1,0 +1,55 @@
+--- a/crates/loader-json/examples/bench_musenalm_json/main.rs
++++ b/crates/loader-json/examples/bench_musenalm_json/main.rs
+@@ -107,7 +107,7 @@
+     field: String,
+     descending: bool,
+ }
+-type Collections = BTreeMap<String, FileCollection<TimedLoader>>;
++type Collections = BTreeMap<String, FileCollection<JsonLoader>>;
+
+ /// Translate the manifest's fixed syntax. For adapter cases, the native portion narrows candidates.
+ fn prepare(c: &Case) -> Result<(Query<'static>, bool), Error> {
+@@ -219,9 +219,11 @@
+     let (mut query, post) = prepare(c)?;
+     let planning = ms(start.elapsed());
+     let mut total = 0;
++    let mut ids = Vec::new();
+     let mut emitted = 0;
+     let mut first = None;
+     let mut emit = |hit: &FileHit<'_>| -> Result<(), Error> {
++        ids.push(json!([hit.path, hit.id, hit.ordinal, hit.range.start, hit.range.end]));
+         deliver(c, hit)?;
+         first.get_or_insert_with(|| ms(start.elapsed()));
+         emitted += 1;
+@@ -285,7 +287,7 @@
+         "native"
+     };
+     Ok(
+-        json!({"id":c.id,"route":route,"total":total,"emitted":emitted,"ms":elapsed,"prepare_ms":planning,"first_ms":first}),
++        json!({"id":c.id,"page":ids,"route":route,"total":total,"emitted":emitted,"ms":elapsed,"prepare_ms":planning,"first_ms":first}),
+     )
+ }
+
+@@ -307,20 +309,8 @@
+     let scans = Arc::new(ScanTimes::default());
+     for (name, path, settings) in schemas {
+         let start = Instant::now();
+-        let times = Arc::new(BuildTimes::default());
+-        let loader = TimedLoader {
+-            json: JsonLoader::new(path)?,
+-            times: times.clone(),
+-            scans: scans.clone(),
+-        };
+-        let col = runtime.block_on(FileCollection::build(
+-            loader,
+-            settings,
+-            BuildOptions::default(),
+-        ))?;
+-        let elapsed = start.elapsed();
+-        let discover = *times.discovery.get().unwrap();
+-        builds.push(json!({"collection":name,"records":col.catalog().len(),"discovery_ms":ms(discover),"ingest_index_ms":ms(elapsed-discover),"worker_decode_ms":times.decode_ns.load(Ordering::Relaxed) as f64/1e6,"worker_insert_ms":times.insert_ns.load(Ordering::Relaxed) as f64/1e6,"total_ms":ms(elapsed)}));
++        let col = runtime.block_on(JsonLoader::new(path.canonicalize()?)?.load(settings, BuildOptions::default()))?;
++        builds.push(json!({"collection":name,"records":col.catalog().len(),"total_ms":ms(start.elapsed())}));
+         collections.insert(name, col);
+     }
+     if build_only {

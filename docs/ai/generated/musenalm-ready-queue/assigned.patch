@@ -1,0 +1,15 @@
+--- a/crates/core/src/ingestion/files/ready_queue/mod.rs
++++ b/crates/core/src/ingestion/files/ready_queue/mod.rs
+@@ -87,11 +87,10 @@
+ ) -> Result<Vec<Group>, Error> {
+     let readers = Readers::new(workers)?;
+     let cpu = Arc::new(Semaphore::new(workers));
+-    let shared = Arc::new(Ready::new());
+     let mut queues = Vec::with_capacity(workers);
+     let mut tasks = JoinSet::new();
+     for _ in 0..workers {
+-        let queue = shared.clone();
++        let queue = Arc::new(Ready::new());
+         queues.push(queue.clone());
+         let (ordered, replies) = mpsc::channel(2);
+         let (recycle, buffers) = mpsc::channel(2);

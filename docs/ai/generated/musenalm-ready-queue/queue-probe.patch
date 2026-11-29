@@ -1,0 +1,98 @@
+--- a/crates/core/src/ingestion/files/ready_queue/channel.rs
++++ b/crates/core/src/ingestion/files/ready_queue/channel.rs
+@@ -17,16 +17,25 @@
+     }
+
+     pub fn push(&self, entry: Option<T>) {
++        if entry.is_some() { crate::profile_probe::queue_publish(self as *const _ as usize); }
+         self.entries.lock().unwrap().push_back(entry);
+         self.count.add_permits(1);
+     }
+
+     pub async fn pop(&self) -> Option<T> {
+-        self.count.acquire().await.expect("open queue").forget();
+-        self.entries
++        let immediate = self.count.try_acquire().ok();
++        let empty = immediate.is_none();
++        let other = empty && crate::profile_probe::other_ready(self as *const _ as usize);
++        match immediate {
++            Some(permit) => permit.forget(),
++            None => self.count.acquire().await.expect("open queue").forget(),
++        }
++        let entry = self.entries
+             .lock()
+             .unwrap()
+             .pop_front()
+-            .expect("one entry per permit")
++            .expect("one entry per permit");
++        if entry.is_some() { crate::profile_probe::queue_claim(self as *const _ as usize, empty, other); }
++        entry
+     }
+ }
+--- a/crates/core/src/ingestion/files/ready_queue/mod.rs
++++ b/crates/core/src/ingestion/files/ready_queue/mod.rs
+@@ -16,6 +16,7 @@
+
+ /// A parser may claim any completed window; its reply goes to the owning segment builder.
+ struct Job<R> {
++    origin: usize,
+     first: usize,
+     window: Window,
+     reply: oneshot::Sender<Result<Decoded<R>, Error>>,
+@@ -90,7 +91,7 @@
+     let shared = Arc::new(Ready::new());
+     let mut queues = Vec::with_capacity(workers);
+     let mut tasks = JoinSet::new();
+-    for _ in 0..workers {
++    for lane in 0..workers {
+         let queue = shared.clone();
+         queues.push(queue.clone());
+         let (ordered, replies) = mpsc::channel(2);
+@@ -102,6 +103,7 @@
+                 .expect("two input slots");
+         }
+         tasks.spawn(feed(
++            lane,
+             plan.clone(),
+             readers.clone(),
+             queue.clone(),
+@@ -110,6 +112,7 @@
+             recycle.clone(),
+         ));
+         tasks.spawn(parse(
++            lane,
+             queue,
+             loader.clone(),
+             plan.sources.clone(),
+@@ -144,6 +147,7 @@
+ }
+
+ async fn feed<R: Send + 'static>(
++    origin: usize,
+     plan: Arc<Plan>,
+     readers: Readers,
+     queue: Arc<Ready<Job<R>>>,
+@@ -180,6 +184,7 @@
+             }
+             let (reply, receive) = oneshot::channel();
+             queue.push(Some(Job {
++                origin,
+                 first,
+                 window,
+                 reply,
+@@ -201,6 +206,7 @@
+ }
+
+ async fn parse<L: FileLoader, R: Record + Send + 'static>(
++    lane: usize,
+     queue: Arc<Ready<Job<R>>>,
+     loader: Arc<L>,
+     sources: Arc<Sources>,
+@@ -208,6 +214,7 @@
+     cpu: Arc<Semaphore>,
+ ) -> Result<Finished, Error> {
+     while let Some(job) = queue.pop().await {
++        crate::profile_probe::CROSS.fetch_add(usize::from(job.origin != lane), Ordering::Relaxed);
+         let permit = cpu.acquire().await.expect("open CPU budget");
+         let input = &job.window.input;
+         let rows: Result<Vec<_>, _> = (0..input.len())
