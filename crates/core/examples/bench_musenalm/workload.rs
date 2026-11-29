@@ -38,7 +38,7 @@ pub(crate) fn fields(collection: &str) -> Vec<Path> {
             Path(vec![PathStep::Key("language".into()), PathStep::Each]),
         ],
         "items" => vec![path("public")],
-        "places" => vec![path("fictional")],
+        "places" => vec![path("fictional"), path("name")],
         "series" => vec![path("frequency")],
         _ => vec![],
     }
@@ -107,7 +107,7 @@ fn route_cases() -> Vec<Case> {
     let goethe = fts("Goethe", Insensitive);
     vec![
         filter(
-            "unindexed_name",
+            "place_name",
             "places",
             vec![compare("name", Eq, json!("Heilbronn"))],
         ),
