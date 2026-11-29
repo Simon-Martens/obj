@@ -12,6 +12,7 @@
 //!     .extensions(["json", "*.record"])?.load(schema, BuildOptions::default()).await?;
 //! # Ok(()) }
 //! ```
+use obj_core::ingestion::WorkerLocalFileLoader;
 mod discovery;
 mod scan;
 
@@ -112,11 +113,10 @@ impl FileLoader for JsonLoader {
     async fn records(
         &self,
         input: FileInput<'_>,
-        _: &mut String,
-        mut emit: impl FnMut(std::ops::Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        scratch: &mut String,
+        emit: impl FnMut(std::ops::Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
-        let row = parse(input.path, input.bytes)?;
-        emit(0..input.version.len, self.id(input.path)?, &row)
+        self.records_sync(input, scratch, emit)
     }
 
     async fn scan(
@@ -129,6 +129,18 @@ impl FileLoader for JsonLoader {
         query.evaluate_with_text(&row, scratch, |finder, buf| {
             scan::matches(finder, &row, buf)
         })
+    }
+}
+
+impl WorkerLocalFileLoader for JsonLoader {
+    fn records_sync(
+        &self,
+        input: FileInput<'_>,
+        _: &mut String,
+        mut emit: impl FnMut(std::ops::Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+    ) -> Result<(), Error> {
+        let row = parse(input.path, input.bytes)?;
+        emit(0..input.version.len, self.id(input.path)?, &row)
     }
 }
 

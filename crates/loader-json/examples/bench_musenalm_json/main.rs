@@ -1,12 +1,13 @@
 //! Full file-backed run of the prototype's 150 Musenalm requests.
 //! Pass `--build-only` to measure discovery and ingestion without running queries.
+//! Compare the default async build with `--worker-batch` and `--worker-file`.
 mod adapter;
 #[path = "../musenalm/fixture.rs"]
 mod fixture;
 use obj_core::{
     BuildOptions, CaseSensitivity, Error, FileCollection, FileLoader, Query, Record, Sort,
     SortDirection, Term,
-    ingestion::{FileHit, FileInput, ScanQuery, ScanResult},
+    ingestion::{FileHit, FileInput, ScanQuery, ScanResult, WorkerLocalFileLoader, WorkerRead},
 };
 use obj_loader_json::JsonLoader;
 use serde::Deserialize;
@@ -55,22 +56,9 @@ impl FileLoader for TimedLoader {
         &self,
         input: FileInput<'_>,
         scratch: &mut String,
-        mut emit: impl FnMut(std::ops::Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        emit: impl FnMut(std::ops::Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
-        let start = Instant::now();
-        self.json
-            .records(input, scratch, |range, id, row| {
-                let parsed = Instant::now();
-                let result = emit(range, id, row);
-                self.times
-                    .insert_ns
-                    .fetch_add(parsed.elapsed().as_nanos() as u64, Ordering::Relaxed);
-                self.times
-                    .decode_ns
-                    .fetch_add((parsed - start).as_nanos() as u64, Ordering::Relaxed);
-                result
-            })
-            .await
+        self.records_sync(input, scratch, emit)
     }
     async fn scan(
         &self,
@@ -85,6 +73,28 @@ impl FileLoader for TimedLoader {
             .fetch_add(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
         self.scans.candidates.fetch_add(1, Ordering::Relaxed);
         result
+    }
+}
+
+impl WorkerLocalFileLoader for TimedLoader {
+    fn records_sync(
+        &self,
+        input: FileInput<'_>,
+        scratch: &mut String,
+        mut emit: impl FnMut(std::ops::Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+    ) -> Result<(), Error> {
+        let start = Instant::now();
+        self.json.records_sync(input, scratch, |range, id, row| {
+            let parsed = Instant::now();
+            let result = emit(range, id, row);
+            self.times
+                .insert_ns
+                .fetch_add(parsed.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            self.times
+                .decode_ns
+                .fetch_add((parsed - start).as_nanos() as u64, Ordering::Relaxed);
+            result
+        })
     }
 }
 
@@ -290,12 +300,21 @@ async fn run(c: &Case, collections: &Collections) -> Result<Value, Box<dyn std::
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = std::env::args_os().skip(1);
-    let build_only = match (args.next(), args.next()) {
-        (None, None) => false,
-        (Some(arg), None) if arg == "--build-only" => true,
-        _ => return Err("usage: bench_musenalm_json [--build-only]".into()),
-    };
+    let mut build_only = false;
+    let mut schedule = None;
+    for arg in std::env::args().skip(1) {
+        match arg.as_str() {
+            "--build-only" => build_only = true,
+            "--worker-batch" if schedule.is_none() => schedule = Some(WorkerRead::Batch),
+            "--worker-file" if schedule.is_none() => schedule = Some(WorkerRead::File),
+            _ => {
+                return Err(
+                    "usage: bench_musenalm_json [--build-only] [--worker-batch | --worker-file]"
+                        .into(),
+                );
+            }
+        }
+    }
     let started = Instant::now();
     let runtime = tokio::runtime::Builder::new_multi_thread().build()?;
     let cases: Vec<Case> = serde_json::from_str(include_str!("queries.json"))?;
@@ -313,11 +332,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             times: times.clone(),
             scans: scans.clone(),
         };
-        let col = runtime.block_on(FileCollection::build(
-            loader,
-            settings,
-            BuildOptions::default(),
-        ))?;
+        let options = BuildOptions::default();
+        let col = match schedule {
+            Some(read) => runtime.block_on(FileCollection::build_worker_local(
+                loader, settings, options, read,
+            ))?,
+            None => runtime.block_on(FileCollection::build(loader, settings, options))?,
+        };
         let elapsed = start.elapsed();
         let discover = *times.discovery.get().unwrap();
         builds.push(json!({"collection":name,"records":col.catalog().len(),"discovery_ms":ms(discover),"ingest_index_ms":ms(elapsed-discover),"worker_decode_ms":times.decode_ns.load(Ordering::Relaxed) as f64/1e6,"worker_insert_ms":times.insert_ns.load(Ordering::Relaxed) as f64/1e6,"total_ms":ms(elapsed)}));

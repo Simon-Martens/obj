@@ -202,3 +202,55 @@ fn large_directory_lists_paths_in_order() {
     let actual = discovery::files(dir.0.clone(), &["json".into()], false).unwrap();
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn worker_local_builds_handle_oversized_files_and_propagate_decode_errors() {
+    use obj_core::ingestion::WorkerRead;
+
+    let dir = Directory::new();
+    dir.write("a.json", r#""first""#);
+    dir.write("b.json", &format!(r#""{}🦀""#, "x".repeat(300_000)));
+    dir.write("c.json", r#""last""#);
+    let one_worker = BuildOptions {
+        max_workers: std::num::NonZeroUsize::new(1),
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        for mode in [WorkerRead::Batch, WorkerRead::File] {
+            let col = FileCollection::build_worker_local(
+                dir.loader(),
+                Settings::default(),
+                one_worker,
+                mode,
+            )
+            .await
+            .unwrap();
+            let mut q = Query::default();
+            q.terms.push(Term::Fts {
+                needle: "🦀".into(),
+                case: CaseSensitivity::Sensitive,
+            });
+            assert_eq!(ids(&col, q).await, ["b"]);
+            let hit = col.catalog().metadata("b").unwrap();
+            assert_eq!(hit.ordinal, 1);
+            assert_eq!(hit.range, 0..300_006);
+            assert_eq!(col.catalog().record_id(hit.path, hit.range), Some("b"));
+        }
+        dir.write("c.json", "{broken");
+        for mode in [WorkerRead::Batch, WorkerRead::File] {
+            assert!(
+                FileCollection::build_worker_local(
+                    dir.loader(),
+                    Settings::default(),
+                    BuildOptions::default(),
+                    mode
+                )
+                .await
+                .is_err()
+            );
+        }
+    });
+}

@@ -51,6 +51,24 @@ pub trait FileLoader: Send + Sync + 'static {
     ) -> impl Future<Output = Result<ScanResult, Error>> + Send;
 }
 
+/// An opt-in synchronous decoder for the worker-local ingestion experiment.
+pub trait WorkerLocalFileLoader: FileLoader {
+    /// Emit the same records, IDs and byte ranges as `records`, in the same order.
+    fn records_sync(
+        &self,
+        input: FileInput<'_>,
+        scratch: &mut Self::Scratch,
+        emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+    ) -> Result<(), Error>;
+}
+
+/// How much input to read before decoding it on the same blocking worker.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum WorkerRead {
+    Batch,
+    File,
+}
+
 /// Immutable search indexes, loader and file catalog for one collection.
 pub struct FileCollection<L> {
     pub(crate) loader: Arc<L>,
@@ -69,7 +87,29 @@ impl<L: FileLoader> FileCollection<L> {
         settings: Settings,
         options: BuildOptions,
     ) -> Result<Self, Error> {
-        Self::construct(loader, settings, options, false).await
+        Self::construct(loader, settings, options, false, None).await
+    }
+
+    /// Experimental buffered build that keeps I/O and synchronous decoding on one worker.
+    pub async fn build_worker_local(
+        loader: L,
+        settings: Settings,
+        options: BuildOptions,
+        read: WorkerRead,
+    ) -> Result<Self, Error>
+    where
+        L: WorkerLocalFileLoader,
+    {
+        Self::construct(
+            loader,
+            settings,
+            options,
+            false,
+            Some((read, |l, input, scratch, emit| {
+                l.records_sync(input, scratch, emit)
+            })),
+        )
+        .await
     }
 
     /// Build using file mappings. The caller must control all writers to these inputs.
@@ -81,7 +121,7 @@ impl<L: FileLoader> FileCollection<L> {
         settings: Settings,
         options: BuildOptions,
     ) -> impl Future<Output = Result<Self, Error>> {
-        Self::construct(loader, settings, options, true)
+        Self::construct(loader, settings, options, true, None)
     }
 
     pub fn catalog(&self) -> &FileCatalog {

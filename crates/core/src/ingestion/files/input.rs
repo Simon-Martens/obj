@@ -61,58 +61,66 @@ impl Input {
         let mut input = std::mem::take(self);
         let sources = sources.clone();
         *self = tokio::task::spawn_blocking(move || {
-            // Reserve before the first payload so later files cannot move earlier bytes.
-            if !oversized && !sources.mapped && range.len() > 1 {
-                input
-                    .bytes
-                    .try_reserve(WINDOW as usize)
-                    .map_err(|e| Error::Reader(e.to_string()))?;
-            }
-            let mut payload = 0u64;
-            for i in range.take(BATCH) {
-                let source = sources.source(i);
-                let (mut file, v) = match input.pending.take() {
-                    Some(opened) => opened,
-                    None => {
-                        let f = File::open(&source.path)?;
-                        let v = version(&f)?;
-                        source
-                            .version
-                            .set(v)
-                            .expect("one ingestion owner per source");
-                        (f, v)
-                    }
-                };
-                if !oversized && v.len > WINDOW - payload {
-                    input.pending = Some((file, v));
-                    break;
-                }
-                let len = usize::try_from(v.len)
-                    .map_err(|_| Error::Reader("file exceeds address space".into()))?;
-                let span = if sources.mapped && len != 0 {
-                    // The build_mapped contract keeps the input immutable. Supplying the observed
-                    // length also avoids a second metadata call inside memmap2.
-                    Span::Mapping(unsafe { memmap2::MmapOptions::new().len(len).map(&file)? })
-                } else {
-                    let start = input.bytes.len();
-                    input
-                        .bytes
-                        .try_reserve(len)
-                        .map_err(|e| Error::Reader(e.to_string()))?;
-                    input.bytes.resize(start + len, 0);
-                    file.read_exact(&mut input.bytes[start..])?;
-                    Span::Buffer(start..start + len)
-                };
-                input.spans.push(span);
-                payload += v.len;
-                if oversized {
-                    break;
-                }
-            }
+            input.read_here(&sources, range, oversized)?;
             Ok::<_, Error>(input)
         })
         .await
         .map_err(|e| Error::Reader(e.to_string()))??;
+        Ok(())
+    }
+
+    pub fn read_here(
+        &mut self,
+        sources: &Sources,
+        range: Range<usize>,
+        oversized: bool,
+    ) -> Result<(), Error> {
+        // Reserve before the first payload so later files cannot move earlier bytes.
+        if !oversized && !sources.mapped && range.len() > 1 {
+            self.bytes
+                .try_reserve(WINDOW as usize)
+                .map_err(|e| Error::Reader(e.to_string()))?;
+        }
+        let mut payload = 0u64;
+        for i in range.take(BATCH) {
+            let source = sources.source(i);
+            let (mut file, v) = match self.pending.take() {
+                Some(opened) => opened,
+                None => {
+                    let f = File::open(&source.path)?;
+                    let v = version(&f)?;
+                    source
+                        .version
+                        .set(v)
+                        .expect("one ingestion owner per source");
+                    (f, v)
+                }
+            };
+            if !oversized && v.len > WINDOW - payload {
+                self.pending = Some((file, v));
+                break;
+            }
+            let len = usize::try_from(v.len)
+                .map_err(|_| Error::Reader("file exceeds address space".into()))?;
+            let span = if sources.mapped && len != 0 {
+                // The build_mapped contract keeps the input immutable. Supplying the observed
+                // length also avoids a second metadata call inside memmap2.
+                Span::Mapping(unsafe { memmap2::MmapOptions::new().len(len).map(&file)? })
+            } else {
+                let start = self.bytes.len();
+                self.bytes
+                    .try_reserve(len)
+                    .map_err(|e| Error::Reader(e.to_string()))?;
+                self.bytes.resize(start + len, 0);
+                file.read_exact(&mut self.bytes[start..])?;
+                Span::Buffer(start..start + len)
+            };
+            self.spans.push(span);
+            payload += v.len;
+            if oversized {
+                break;
+            }
+        }
         Ok(())
     }
 }
