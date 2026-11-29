@@ -59,3 +59,21 @@ Both fixtures built faster with reuse in two pairs and slower in two. The alloca
 | Amazon reviews | 4 | 20.049 | 19.483 | 1810.8 | 1805.9 |
 
 To reproduce, use the existing [profile driver and comparison script](../generated/live-file-publication/compare.sh). In a temporary copy of the script, change the baseline revision to `4437a2c2b0` and the baseline flags to `--cfg live`. Set `OBJ_PROFILE_REV=8798bd7f48` and run it from the integration worktree with the original examples directory as its argument.
+
+### Memory after build completion
+
+On the same M5, release builds at `4437a2c2b0` (main) and `27250e7246` (reuse) used the same canonical input paths, schemas and ten-worker limit as the build-time comparison. Each fixture had one warm-up per revision and three measured pairs in alternating order. Each process verified the expected record count and zero failed files. All seven Musenalm collections stayed alive together.
+
+All values are medians in MiB. Current RSS was sampled with the Tokio runtime alive immediately after the last build session returned its finished collection, before any queries. The retained heap is the allocator space owned by the completed collections.
+
+| Fixture | Revision | Current RSS | Retained heap | All search indexes | Whole-record full text | Field indexes | Catalogs and other collection data |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Musenalm | main | 470.1 | 385.2 | 315.4 | 249.6 | 65.8 | 69.8 |
+| Musenalm | reuse | 467.9 | 384.8 | 315.0 | 249.2 | 65.8 | 69.8 |
+| Amazon reviews | main | 1,808.2 | 1,659.2 | 1,187.5 | 1,178.4 | 9.0 | 471.8 |
+| Amazon reviews | reuse | 1,807.9 | 1,659.4 | 1,187.6 | 1,178.6 | 9.0 | 471.8 |
+
+RSS comes from the Mach task’s current `resident_size`. For allocation attribution, a temporary diagnostic build shut down the runtime, released the collection-wide and segment-local references to the full-text dictionaries, then released the field indexes, and finally dropped the remaining collections. It sampled `malloc_zone_statistics(NULL).size_in_use` across all malloc zones at each step. Every catalog still contained its original record count after releasing both index types. The last column includes catalog rows, file paths and metadata, ID and path maps, ordering tables, and other collection overhead. Values include allocator size-class rounding. Separately rounded medians can differ slightly from their sum.
+
+In one additional reuse run on Musenalm, current RSS measured 467.3 MiB at completion and 467.3 MiB after ten seconds idle with all collections and the runtime alive.
+In one additional reuse run on Amazon reviews, current RSS measured 1,817.2 MiB at completion and 1,817.1 MiB after ten seconds idle with all collections and the runtime alive.
