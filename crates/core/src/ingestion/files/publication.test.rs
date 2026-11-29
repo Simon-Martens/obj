@@ -243,3 +243,80 @@ fn cancellation_freezes_snapshot_and_wakes_waiters() {
         assert!(matches!(session.finish().await, Err(Error::Cancelled)));
     })
 }
+
+#[test]
+fn truncated_open_file_keeps_metadata_and_reports_read_failure() {
+    let d = Directory::new();
+    let path = d.file("truncated", &vec![0; read::WINDOW as usize + 1]);
+    let publisher = live::Publisher::new(Settings::default(), opts(1), false, false);
+    let mut batch = publisher.register(vec![path.clone()]).unwrap().into();
+    let mut reader = input::Input::default();
+
+    // Oversized input defers its payload read after opening and announcing its metadata.
+    reader.read(&mut batch, &publisher, false).unwrap();
+    assert!(reader.oversized());
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_len(0)
+        .unwrap();
+    reader.read(&mut batch, &publisher, true).unwrap();
+    assert!(reader.files.is_empty());
+
+    let snapshot = publisher.snapshot(Arc::new(Loader {
+        paths: vec![path],
+        gates: None,
+    }));
+    assert!(snapshot.catalog().is_empty());
+    let [failure] = snapshot.failed_files() else {
+        panic!("expected one read failure")
+    };
+    assert_eq!(failure.kind, FailureKind::Read);
+    assert_eq!(failure.version.unwrap().len, read::WINDOW + 1);
+    assert!(!failure.searchable());
+    assert!(matches!(
+        snapshot.files().next().unwrap().status,
+        FileStatus::Failed(_)
+    ));
+}
+
+#[test]
+fn fatal_duplicate_source_preserves_already_published_segment() {
+    let d = Directory::new();
+    let path = d.file("good", b"ok");
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        // One worker publishes its first batch before claiming the duplicate source.
+        let session = FileCollection::start(
+            Loader {
+                paths: vec![path.clone(), path.clone()],
+                gates: None,
+            },
+            Settings::default(),
+            opts(1),
+        )
+        .unwrap();
+        let mut revisions = session.subscribe();
+        while session.progress().state == BuildState::Building {
+            revisions.changed().await.unwrap();
+        }
+        let snapshot = session.snapshot();
+        let BuildState::Failed(error) = snapshot.state() else {
+            panic!("expected a fatal build error")
+        };
+        assert!(
+            matches!(error, Error::Reader(message) if message.contains("duplicate source path"))
+        );
+        assert_eq!(snapshot.catalog().record_id(&path, 0..2), Some("good"));
+        assert_eq!(
+            snapshot
+                .execute(Query::default(), |_| Ok::<_, ()>(()))
+                .await
+                .unwrap()
+                .total,
+            1
+        );
+        assert!(snapshot.failed_files().is_empty());
+        assert_eq!(session.finish().await.err().as_ref(), Some(error));
+    });
+}
