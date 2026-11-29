@@ -12,6 +12,8 @@ use tokio::{
     task::JoinSet,
 };
 
+const FILES_PER_BATCH: usize = 32;
+
 type Decode<L, R> = fn(&L, FileInput<'_>) -> Result<(Arc<str>, R), Error>;
 
 /// A parser may claim any completed window; its reply goes to the owning segment builder.
@@ -163,24 +165,28 @@ async fn feed<R: Send + 'static>(
         while first < end {
             let mut input = buffers.recv().await.expect("feeder owns a return sender");
             input.swap_pending(&mut pending);
-            let publication = read_and_publish(
-                &readers,
-                input,
-                plan.sources.clone(),
-                first..end,
-                queue.clone(),
-            )
-            .await?;
-            pending = publication.pending;
-            let (next, receive) = match publication.progress {
-                Progress::Published { next, receive } => (next, receive),
-                Progress::Retry(input) => {
-                    // The oversized file stays open until the retry has the exclusive permit.
-                    debug_assert!(pending.is_some());
-                    recycle.try_send(input).ok().expect("one free return slot");
-                    continue;
-                }
-            };
+            let batch_end = end.min(first + FILES_PER_BATCH);
+            let mut window = readers
+                .read(input, plan.sources.clone(), first..batch_end)
+                .await?;
+            window.input.swap_pending(&mut pending);
+            let next = first + window.input.len();
+            if next == first {
+                // Discovery of an oversized file consumed no payload. Return the ordinary
+                // permit before retrying the same ordinal with the exclusive permit.
+                debug_assert!(pending.is_some());
+                recycle
+                    .try_send(window.input)
+                    .ok()
+                    .expect("one free return slot");
+                continue;
+            }
+            let (reply, receive) = oneshot::channel();
+            queue.push(Some(Job {
+                first,
+                window,
+                reply,
+            }));
             if ordered
                 .send(Ordered {
                     group,
@@ -199,59 +205,6 @@ async fn feed<R: Send + 'static>(
         debug_assert!(pending.is_none());
     }
     Ok(Finished::Feeder)
-}
-
-/// The feeder retains the next open handle and routes a published job's reply to its indexer.
-struct Publication<R> {
-    pending: Option<(std::fs::File, FileVersion)>,
-    progress: Progress<R>,
-}
-
-/// An oversized discovery must retry with the open file and an exclusive memory permit.
-enum Progress<R> {
-    Retry(Input),
-    Published {
-        next: usize,
-        receive: oneshot::Receiver<Result<Decoded<R>, Error>>,
-    },
-}
-
-async fn read_and_publish<R: Send + 'static>(
-    readers: &Readers,
-    input: Input,
-    sources: Arc<Sources>,
-    range: Range<usize>,
-    queue: Arc<Ready<Job<R>>>,
-) -> Result<Publication<R>, Error> {
-    let first = range.start;
-    let publish = move |mut window: Window| {
-        let mut pending = None;
-        window.input.swap_pending(&mut pending);
-        let next = first + window.input.len();
-        let progress = if next == first {
-            Progress::Retry(window.input)
-        } else {
-            let (reply, receive) = oneshot::channel();
-            queue.push(Some(Job {
-                first,
-                window,
-                reply,
-            }));
-            Progress::Published { next, receive }
-        };
-        Publication { pending, progress }
-    };
-    if cfg!(feature = "per-file-handoff") {
-        // The I/O thread wakes a parser as soon as this file is ready.
-        readers
-            .read(input, sources, first..first + 1, publish)
-            .await
-    } else {
-        let window = readers
-            .read(input, sources, range, std::convert::identity)
-            .await?;
-        Ok(publish(window))
-    }
 }
 
 async fn parse<L: FileLoader, R: Record + Send + 'static>(

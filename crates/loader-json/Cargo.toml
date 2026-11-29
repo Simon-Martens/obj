@@ -5,7 +5,6 @@ edition = "2024"
 license = "Unlicense"
 
 [features]
-macos-per-file-handoff = ["macos-ready-queue", "obj-core/per-file-handoff"]
 macos-ready-queue = ["obj-core/ready-queue"]
 
 [dependencies]
