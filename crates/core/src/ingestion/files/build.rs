@@ -6,10 +6,10 @@ impl<L: FileLoader> FileCollection<L> {
         loader: L,
         settings: Settings,
         options: BuildOptions,
-        mode: FileMode,
+        mapped: bool,
     ) -> Result<Self, Error> {
         crate::collection::validate_fields(&settings.fields)?;
-        let sources = Arc::new(Sources::new(loader.files().await?, mode)?);
+        let sources = Arc::new(Sources::new(loader.files().await?, mapped)?);
         let count = sources.files.len();
         let workers = options.workers(count).max(1);
         let size = count
@@ -91,7 +91,7 @@ async fn build_worker<L: FileLoader>(
             for slot in 0..input.len() {
                 let file = next + slot;
                 let src = input.record(&sources, file, slot);
-                let len = src.bytes.len() as u64;
+                let len = src.version.len;
                 loader
                     .records(src, &mut scratch, |range, id, row| {
                         if range.start > range.end || range.end > len {

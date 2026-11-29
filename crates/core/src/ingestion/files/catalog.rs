@@ -1,5 +1,4 @@
 //! Dense collection ordinals link exact source locations and loader IDs.
-use super::FileMode;
 use crate::Error;
 use std::{
     collections::HashMap,
@@ -37,10 +36,10 @@ pub(crate) struct Sources {
     pub(super) files: Vec<Source>,
     rows: Vec<Location>,
     by_range: HashMap<Location, usize>,
-    pub(super) mode: FileMode,
+    pub(super) mapped: bool,
 }
 impl Sources {
-    pub(super) fn new(paths: Vec<PathBuf>, mode: FileMode) -> Result<Self, Error> {
+    pub(super) fn new(paths: Vec<PathBuf>, mapped: bool) -> Result<Self, Error> {
         let count = paths.len();
         let mut table = HashMap::with_capacity(count);
         let mut files = Vec::with_capacity(count);
@@ -63,7 +62,7 @@ impl Sources {
             files,
             rows: Vec::new(),
             by_range: HashMap::new(),
-            mode,
+            mapped,
         })
     }
 
@@ -89,8 +88,7 @@ pub struct FileHit<'a> {
     pub id: &'a str,
     pub path: &'a Path,
     pub range: Range<u64>,
-    /// Absent in a filename-only build.
-    pub version: Option<FileVersion>,
+    pub version: FileVersion,
 }
 
 impl FileCatalog {
@@ -149,7 +147,7 @@ impl FileCatalog {
             id: &self.ids[i],
             path: &file.path,
             range: row.start..row.end,
-            version: file.version.get().copied(),
+            version: *file.version.get().expect("published file version"),
         }
     }
 }

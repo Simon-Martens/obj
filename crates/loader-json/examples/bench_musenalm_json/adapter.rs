@@ -16,12 +16,9 @@ pub fn accepts(id: &str, hit: &FileHit<'_>) -> Result<bool, Error> {
         "Q064" => document(hit)?["name"]
             .as_str()
             .is_some_and(|name| name.starts_with("Leip")),
-        "Q109" => hit.version.expect("versioned benchmark build").len >= 4096,
+        "Q109" => hit.version.len >= 4096,
         "Q111" => hit.range.start == 0,
-        "Q119" => {
-            hit.version.expect("versioned benchmark build").modified
-                >= SystemTime::UNIX_EPOCH + Duration::from_secs(1767225600)
-        }
+        "Q119" => hit.version.modified >= SystemTime::UNIX_EPOCH + Duration::from_secs(1767225600),
         "Q124" => match fs::metadata(hit.path)?.created() {
             Ok(_) => false,
             Err(e) if e.kind() == std::io::ErrorKind::Unsupported => true,
@@ -65,7 +62,7 @@ pub fn compound<'a>(
     for hit in hits {
         let row = document(&hit)?;
         let primary = if fields[0].field == "@file.size" {
-            Some(hit.version.expect("versioned benchmark build").len as f64)
+            Some(hit.version.len as f64)
         } else {
             row[&fields[0].field].as_f64()
         };

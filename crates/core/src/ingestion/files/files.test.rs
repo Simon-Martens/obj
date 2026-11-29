@@ -88,7 +88,7 @@ impl FileLoader for JsonLoader {
             if path != input.path {
                 continue;
             }
-            if r.end > input.bytes.len() as u64 || r.end < r.start {
+            if r.end > input.version.len || r.end < r.start {
                 return Err(Error::Reader("invalid fixture range".into()));
             }
             let bytes = &input.bytes[r.start as usize..r.end as usize];
@@ -178,7 +178,7 @@ fn file_queries_match_direct_order_counts_and_pages() {
                 Some("a")
             );
             assert_eq!(
-                hit.version.unwrap().modified,
+                hit.version.modified,
                 fs::metadata(hit.path).unwrap().modified().unwrap()
             );
             assert_eq!(files.catalog().len(), 4);
