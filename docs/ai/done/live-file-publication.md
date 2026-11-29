@@ -121,3 +121,11 @@ sh docs/ai/generated/live-file-publication/failure.sh "$OBJ_PROFILE_OUT"
 ```
 
 For the existing 150-query benchmark, run `cargo run --release --offline --locked -p obj-loader-json --example bench_musenalm_json` in each revision's extracted source directory using the same fixture checkout. The saved measurements include [all measured pairs](../generated/live-file-publication/runs.csv), the [late-failure runs](../generated/live-file-publication/late-failure.csv), and the [per-query results](../generated/live-file-publication/queries.csv).
+
+### Follow-up on file creation time
+
+Commit `7af4e1d703` adds `FileVersion::created` as an optional filesystem creation timestamp. Live rows expose it alongside size and modification time immediately on open. The same captured metadata is available on record hits and readable failed-file entries. Filesystems that omit it yield `None`. Source verification still compares size and modification time. A gated parser test checks the timestamp against filesystem metadata in the Parsing, Indexed, and Failed states and verifies the slow file retains its metadata on publication.
+
+On the M5, creation time comes from the existing handle metadata call. The installed Rust implementation reads the birth-time fields from the returned stat structure. The extra filesystem cost is zero additional opens and zero additional metadata calls. The measured size of `FileVersion` went from 24 to 40 bytes, adding 16 bytes to that value per source, or about 15.3 MiB per million source values before allocator and layout effects.
+
+Six alternating warm-cache pairs of the release Musenalm driver at ten workers (148,486 files) had median wall times of 1.358 s before and 1.342 s after. The baseline was `889424e10f`. The pairs in seconds, before/after, were 2.236/1.471, 1.363/1.320, 1.311/1.361, 1.389/1.311, 1.319/1.373, 1.354/1.323. These are full-build timings. On this machine the resolver reads one extra field from metadata already obtained. Workspace tests (91), documentation tests (5), formatting and Clippy with warnings denied passed locally. [Cross-platform test run](https://github.com/Simon-Martens/obj/actions/runs/46315903413)
