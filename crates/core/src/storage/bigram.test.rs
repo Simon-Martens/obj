@@ -8,11 +8,12 @@ use crate::storage::DictionaryBackend;
 #[test]
 fn bulk_postings_match_scalar_windows_across_word_boundaries() {
     for backend in [DictionaryBackend::Memory, DictionaryBackend::Sorted] {
-        for count in [0, 1, 63, 64, 65, 127, 128, 129] {
-            let mut builder = BigramBuilder::new(backend);
+        let mut builder = BigramBuilder::new(backend);
+        for count in [0, 1, 63, 64, 65, 3, 127, 128, 129] {
             let mut expected = BTreeMap::<u64, BTreeSet<u32>>::new();
             for slot in 0..count {
                 let spans: &[&str] = match slot % 5 {
+                    _ if count == 3 => &[],
                     0 => &["aaaAa", "a", "a"],
                     1 => &["Aßİ𐐀", "ﬃ"],
                     2 => &["1808", "08"],

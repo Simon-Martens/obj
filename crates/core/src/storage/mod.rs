@@ -6,7 +6,7 @@ mod field;
 mod index_backend;
 mod text;
 
-pub(crate) use build::SegmentIndexes;
+pub(crate) use build::{SegmentBuilder, SegmentIndexes};
 pub(crate) use index_backend::{Check, IndexBackend, Prepared};
 
 use std::{
@@ -83,7 +83,10 @@ pub(crate) struct Posting<'store, Key: Clone> {
 }
 
 pub(crate) trait Store<Key: Clone>: Send {
-    fn insert(&mut self, key: Key, slot: u32) -> io::Result<()>;
+    /// Return whether the key already had a posting.
+    fn insert(&mut self, key: Key, slot: u32) -> io::Result<bool>;
+
+    fn insert_existing(&mut self, key: &Key, slot: u32) -> io::Result<bool>;
 
     fn get(&self, key: &Key) -> io::Result<Option<Cow<'_, Slots>>>;
     fn range(&self, bounds: KeyBounds<'_, Key>) -> io::Result<Cursor<'_, Key>>;
@@ -93,9 +96,26 @@ pub(crate) trait Store<Key: Clone>: Send {
 struct Memory<Key>(BTreeMap<Key, Slots>);
 
 impl<Key: Clone + Ord + Send> Store<Key> for Memory<Key> {
-    fn insert(&mut self, key: Key, slot: u32) -> io::Result<()> {
-        self.0.entry(key).or_default().insert(slot);
-        Ok(())
+    fn insert(&mut self, key: Key, slot: u32) -> io::Result<bool> {
+        use std::collections::btree_map::Entry;
+        match self.0.entry(key) {
+            Entry::Vacant(entry) => {
+                entry.insert(Slots::default()).insert(slot);
+                Ok(false)
+            }
+            Entry::Occupied(mut entry) => {
+                entry.get_mut().insert(slot);
+                Ok(true)
+            }
+        }
+    }
+
+    fn insert_existing(&mut self, key: &Key, slot: u32) -> io::Result<bool> {
+        if let Some(slots) = self.0.get_mut(key) {
+            slots.insert(slot);
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     fn get(&self, key: &Key) -> io::Result<Option<Cow<'_, Slots>>> {

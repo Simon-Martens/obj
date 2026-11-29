@@ -95,9 +95,11 @@ impl Channel {
             }));
     }
 
-    fn finish(mut self) -> Box<dyn GramDictionary> {
+    fn finish(&mut self) -> Box<dyn GramDictionary> {
         self.publish();
-        self.postings.expect("publishing creates the dictionary")
+        self.postings
+            .take()
+            .expect("publishing creates the dictionary")
     }
 
     fn publish(&mut self) {
@@ -129,7 +131,7 @@ impl Channel {
     }
 }
 
-/// Construction state for a single segment, discarded when its dictionaries are sealed.
+/// Worker-local staging buffers retained when each segment is sealed.
 pub(super) struct BigramBuilder {
     adjacent: Channel,
     skip_one: Channel,
@@ -175,11 +177,12 @@ impl BigramBuilder {
         self.skip_one.flush(first_slot);
     }
 
-    pub(super) fn finish(mut self, count: u32) -> BigramIndex {
+    pub(super) fn finish(&mut self, count: u32) -> BigramIndex {
         assert_eq!(self.count, count);
         if !count.is_multiple_of(WORD_BITS) {
             self.flush(count - 1);
         }
+        self.count = 0;
         BigramIndex {
             adjacent: self.adjacent.finish(),
             skip_one: self.skip_one.finish(),

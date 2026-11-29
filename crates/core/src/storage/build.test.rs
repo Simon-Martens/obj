@@ -19,9 +19,12 @@ fn serial_and_parallel_workers_seal_identical_postings_in_segment_order() {
     };
     for backend in [DictionaryBackend::Memory, DictionaryBackend::Sorted] {
         let build = |workers| {
-            ingestion::dispatch(&ranges, workers, |segment| {
-                SegmentIndexes::build(records.range(segment.ordinals()), &settings, backend, false)
-            })
+            ingestion::dispatch(
+                &ranges,
+                workers,
+                || SegmentBuilder::new(&settings, backend),
+                |builder, segment| builder.build(records.range(segment.ordinals()), false),
+            )
             .unwrap()
             .0
         };

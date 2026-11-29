@@ -32,10 +32,12 @@ impl FieldSegment {
         path: &Path,
         slot: u32,
         row: &dyn crate::Record,
+        key_buffer: &mut String,
     ) -> Result<(), Error> {
         let mut implicit_array = false;
         crate::model::record::select(row, &path.0, &mut implicit_array, &mut |value| {
-            let key = ScalarKey::from_value(value)?;
+            let reuse = key_buffer.capacity() != 0;
+            let key = ScalarKey::from_value(value, key_buffer)?;
             self.explicit_values_complete &=
                 !matches!(key, ScalarKey::NonEmptyArray | ScalarKey::EmptyArray);
             if matches!(
@@ -47,7 +49,26 @@ impl FieldSegment {
             ) {
                 self.scalar_order = false;
             }
-            self.store.insert(key, slot)?;
+            // A run of new keys needs only one tree search per insertion. The
+            // first duplicate seeds a buffer for subsequent borrowed probes.
+            match key {
+                ScalarKey::String(text) if reuse && self.store.insert_existing(&key, slot)? => {
+                    *key_buffer = text;
+                }
+                ScalarKey::String(mut text) => {
+                    // A short new key must not retain a large previous probe.
+                    if reuse {
+                        text.shrink_to_fit();
+                    }
+                    let len = text.len();
+                    if self.store.insert(ScalarKey::String(text), slot)? {
+                        key_buffer.reserve(len);
+                    }
+                }
+                _ => {
+                    self.store.insert(key, slot)?;
+                }
+            }
             Ok(())
         })?;
         self.explicit_values_complete &= !implicit_array;

@@ -6,7 +6,7 @@ use crate::{
     index::{Index, IndexInfo},
     ingestion,
     segmentation::{self, RECORDS_PER_SEGMENT, SegmentRange},
-    storage::{DictionaryBackend, SegmentIndexes},
+    storage::{DictionaryBackend, SegmentBuilder, SegmentIndexes},
 };
 
 /// The fields to index and whether to build a whole-record text index.
@@ -129,14 +129,12 @@ impl<'a, R: Sync> Collection<'a, R> {
             segment_size,
             report,
             |segments, settings, measure| {
-                ingestion::dispatch(segments, options.workers(segments.len()), |segment| {
-                    SegmentIndexes::build(
-                        records.range(segment.ordinals()),
-                        settings,
-                        backend,
-                        measure,
-                    )
-                })
+                ingestion::dispatch(
+                    segments,
+                    options.workers(segments.len()),
+                    || SegmentBuilder::new(settings, backend),
+                    |builder, segment| builder.build(records.range(segment.ordinals()), measure),
+                )
             },
         )
     }
@@ -171,16 +169,10 @@ impl<'a, R> Collection<'a, R> {
             RECORDS_PER_SEGMENT,
             report,
             |segments, settings, measure| {
+                let mut builder = SegmentBuilder::new(settings, DictionaryBackend::Memory);
                 let built = segments
                     .iter()
-                    .map(|s| {
-                        SegmentIndexes::build(
-                            records.range(s.ordinals()),
-                            settings,
-                            DictionaryBackend::Memory,
-                            measure,
-                        )
-                    })
+                    .map(|s| builder.build(records.range(s.ordinals()), measure))
                     .collect::<Result<_, _>>()?;
                 Ok((built, usize::from(!segments.is_empty())))
             },

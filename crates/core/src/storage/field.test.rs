@@ -13,8 +13,12 @@ fn a_covered_storage_read_error_is_propagated() {
     struct ReadFailure;
 
     impl Store<ScalarKey> for ReadFailure {
-        fn insert(&mut self, _: ScalarKey, _: u32) -> io::Result<()> {
+        fn insert(&mut self, _: ScalarKey, _: u32) -> io::Result<bool> {
             unreachable!("test store simulates an error from a sealed reader")
+        }
+
+        fn insert_existing(&mut self, _: &ScalarKey, _: u32) -> io::Result<bool> {
+            unreachable!("test store is already sealed")
         }
 
         fn get(&self, _: &ScalarKey) -> io::Result<Option<Cow<'_, Slots>>> {
@@ -57,4 +61,27 @@ fn a_covered_storage_read_error_is_propagated() {
             "failed point read".into()
         )))
     );
+}
+
+#[test]
+fn a_short_new_key_does_not_keep_the_previous_long_probe_buffer() {
+    use crate::storage::DictionaryBackend;
+    use std::ops::Bound::Unbounded;
+
+    let mut field = super::FieldSegment::new(DictionaryBackend::Memory);
+    let mut buffer = String::new();
+    let path = Path::default();
+    let long = "a".repeat(8192);
+    for (slot, text) in [&long[..], &long, &long, "b"].into_iter().enumerate() {
+        field.add(&path, slot as u32, &text, &mut buffer).unwrap();
+    }
+    let mut entries = field.store.range((Unbounded, Unbounded)).unwrap();
+    assert!(entries.next().unwrap().unwrap().slots.iter().eq([0, 1, 2]));
+    let short = entries.next().unwrap().unwrap();
+    let ScalarKey::String(key) = short.key.as_ref() else {
+        panic!("expected text key")
+    };
+    assert_eq!(key, "b");
+    assert!(key.capacity() < long.len());
+    assert!(short.slots.iter().eq([3]));
 }

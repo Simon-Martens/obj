@@ -26,11 +26,11 @@ impl GramDictionary for Sorted<u64> {
 }
 
 impl<Key: Clone + Ord + Send> Store<Key> for Sorted<Key> {
-    fn insert(&mut self, key: Key, slot: u32) -> io::Result<()> {
-        let index = match self
+    fn insert(&mut self, key: Key, slot: u32) -> io::Result<bool> {
+        let search = self
             .0
-            .binary_search_by(|(candidate, _)| candidate.cmp(&key))
-        {
+            .binary_search_by(|(candidate, _)| candidate.cmp(&key));
+        let index = match search {
             Ok(index) => index,
             Err(index) => {
                 self.0.insert(index, (key, Slots::default()));
@@ -38,7 +38,15 @@ impl<Key: Clone + Ord + Send> Store<Key> for Sorted<Key> {
             }
         };
         self.0[index].1.insert(slot);
-        Ok(())
+        Ok(search.is_ok())
+    }
+
+    fn insert_existing(&mut self, key: &Key, slot: u32) -> io::Result<bool> {
+        if let Ok(i) = self.0.binary_search_by(|(candidate, _)| candidate.cmp(key)) {
+            self.0[i].1.insert(slot);
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     fn get(&self, key: &Key) -> io::Result<Option<Cow<'_, Slots>>> {

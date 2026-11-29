@@ -23,33 +23,50 @@ pub(crate) struct SegmentIndexes {
     finalization_ns: u128,
 }
 
-impl SegmentIndexes {
+/// Temporary buffers shared by successive segments on one worker.
+pub(crate) struct SegmentBuilder<'a> {
+    field_buffers: Vec<(&'a crate::Path, String)>,
+    backend: DictionaryBackend,
+    text: Option<BigramBuilder>,
+}
+
+impl<'a> SegmentBuilder<'a> {
+    pub(crate) fn new(settings: &'a Settings, backend: DictionaryBackend) -> Self {
+        Self {
+            field_buffers: settings
+                .fields
+                .iter()
+                .map(|path| (path, String::new()))
+                .collect(),
+            backend,
+            text: settings.auto_fts.then(|| BigramBuilder::new(backend)),
+        }
+    }
+
     pub(crate) fn build<R>(
+        &mut self,
         records: Records<'_, R>,
-        settings: &Settings,
-        backend: DictionaryBackend,
         measure: bool,
-    ) -> Result<Self, Error> {
-        let mut fields: Vec<_> = settings
-            .fields
+    ) -> Result<SegmentIndexes, Error> {
+        let mut fields: Vec<_> = self
+            .field_buffers
             .iter()
-            .map(|_| FieldSegment::new(backend))
+            .map(|_| FieldSegment::new(self.backend))
             .collect();
-        let mut text = settings.auto_fts.then(|| BigramBuilder::new(backend));
         let (mut field_ns, mut fts_ns) = (0, 0);
         for slot in 0..records.rows.len() {
             let record = records.view(slot);
             let slot = slot as u32;
             if !fields.is_empty() {
                 let started = measure.then(Instant::now);
-                for (field, path) in fields.iter_mut().zip(&settings.fields) {
-                    field.add(path, slot, &record)?;
+                for (field, (path, buffer)) in fields.iter_mut().zip(&mut self.field_buffers) {
+                    field.add(path, slot, &record, buffer)?;
                 }
                 if let Some(started) = started {
                     field_ns += started.elapsed().as_nanos();
                 }
             }
-            if let Some(text) = &mut text {
+            if let Some(text) = &mut self.text {
                 let started = measure.then(Instant::now);
                 text.add_record(slot, &record)?;
                 if let Some(started) = started {
@@ -59,9 +76,9 @@ impl SegmentIndexes {
         }
         let count = records.rows.len() as u32;
         let started = measure.then(Instant::now);
-        let text = text.map(|builder| builder.finish(count));
+        let text = self.text.as_mut().map(|builder| builder.finish(count));
         let finalization_ns = started.map_or(0, |start| start.elapsed().as_nanos());
-        Ok(Self {
+        Ok(SegmentIndexes {
             fields,
             text,
             count,
@@ -70,7 +87,9 @@ impl SegmentIndexes {
             finalization_ns,
         })
     }
+}
 
+impl SegmentIndexes {
     /// Transfer worker-owned dictionaries in segment order. Only the storage
     /// factory knows which implementation supplies each configured target.
     pub(crate) fn assemble(
