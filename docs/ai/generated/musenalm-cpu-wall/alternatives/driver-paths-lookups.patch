@@ -1,0 +1,66 @@
+diff --git a/crates/loader-json/examples/musenalm/fixture.rs b/crates/loader-json/examples/musenalm/fixture.rs
+index a5b1992..93a2e60 100644
+--- a/crates/loader-json/examples/musenalm/fixture.rs
++++ b/crates/loader-json/examples/musenalm/fixture.rs
+@@ -50,7 +50,9 @@ type CollectionSpec = (String, PathBuf, Settings);
+
+ /// Read the seven schema files in collection order.
+ pub fn schemas() -> Result<Vec<CollectionSpec>, Box<dyn Error>> {
+-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/musenalm");
++    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
++        .join("../../examples/musenalm")
++        .canonicalize()?;
+     let mut schemas = Vec::new();
+     for entry in fs::read_dir(root.join(".objekte/collections"))? {
+         let path = entry?.path();
+diff --git a/crates/loader-json/examples/profile_musenalm.rs b/crates/loader-json/examples/profile_musenalm.rs
+index 47033a3..d0c4141 100644
+--- a/crates/loader-json/examples/profile_musenalm.rs
++++ b/crates/loader-json/examples/profile_musenalm.rs
+@@ -40,9 +40,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+         collections.push(collection);
+     }
+     let times = clock.elapsed();
++    let mut lookup_ns = [0u64; 2];
++    if std::env::var_os("PROFILE_LOOKUPS").is_some() {
++        use std::convert::Infallible;
++        use std::hint::black_box;
++        use std::time::Instant;
++        for collection in &collections {
++            let catalog = collection.catalog();
++            let mut hits = Vec::with_capacity(catalog.len());
++            runtime.block_on(collection.execute(obj_core::Query::default(), |hit| {
++                hits.push(hit);
++                Ok::<_, Infallible>(())
++            }))?;
++            // Fixed Fisher-Yates shuffle so both backends probe the same keys.
++            let mut rng = 42u64;
++            for i in (1..hits.len()).rev() {
++                rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
++                hits.swap(i, ((u128::from(rng) * (i + 1) as u128) >> 64) as usize);
++            }
++            let started = Instant::now();
++            for h in &hits {
++                assert_eq!(
++                    black_box(catalog.metadata(h.id).unwrap()).ordinal,
++                    h.ordinal
++                );
++            }
++            lookup_ns[0] += started.elapsed().as_nanos() as u64;
++            let started = Instant::now();
++            for h in &hits {
++                assert_eq!(
++                    black_box(catalog.record_id(h.path, h.range.clone())),
++                    Some(h.id)
++                );
++            }
++            lookup_ns[1] += started.elapsed().as_nanos() as u64;
++        }
++    }
+     println!(
+         "{}",
+-        json!({"build_ns":times,"collections":rows,"stages":profile_probe::stages()})
++        json!({"lookup_ns":lookup_ns,"build_ns":times,"collections":rows,"stages":profile_probe::stages()})
+     );
+     std::hint::black_box(&collections);
+     Ok(())

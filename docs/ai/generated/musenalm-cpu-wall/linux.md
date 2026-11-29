@@ -2,6 +2,8 @@
 
 The full loader built all indexes for 148,486 JSON files in **711 ms on this Ryzen 7 5700G** and **1,356 ms on the M5**, with warm filesystem caches and each machine's default worker limit. File opens contributed **67 ms (9%)** of the traced Linux build's elapsed time, compared with **913 ms (67%)** on the M5. At a matched limit of ten workers the gap persisted, at 91 ms versus 868 ms. These results compare two complete machines, including their CPUs, filesystems, and OS versions. [M5 report](../../done/musenalm-loader-profile.md) · [M5 samples](timings.json) · [Linux samples](linux-samples.jsonl)
 
+A follow-up on the same Linux machine compares ripgrep, JSON validation, catalog data structures, and process allocators at 16 workers. It also measures field postings and FTS separately. [Linux loader alternatives](alternatives/README.md)
+
 ## Ingestion
 
 All three configurations discover, open, read, and parse the same files and retain the seven catalogs. The table gives medians from eight fresh processes per configuration. CPU time sums work across threads. Total CPU is the median of each run's user plus system time.

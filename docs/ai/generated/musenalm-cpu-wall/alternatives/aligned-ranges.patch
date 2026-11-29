@@ -1,0 +1,62 @@
+diff --git a/crates/core/src/ingestion/files/catalog.rs b/crates/core/src/ingestion/files/catalog.rs
+index 76094b8..4cc8e1d 100644
+--- a/crates/core/src/ingestion/files/catalog.rs
++++ b/crates/core/src/ingestion/files/catalog.rs
+@@ -100,20 +100,31 @@ impl FileCatalog {
+         let mut by_id = HashMap::with_capacity(count);
+         let mut ids = Vec::with_capacity(count);
+         sources.rows.reserve(count);
+-        sources.by_range.reserve(count);
+         for (ordinal, (row, id)) in records.enumerate() {
+-            if sources.by_range.insert(row, ordinal).is_some() {
+-                return Err(Error::Reader(format!(
+-                    "duplicate range in {}",
+-                    sources.source(row.file).path.display()
+-                )));
+-            }
+             if by_id.insert(id.clone(), ordinal).is_some() {
+                 return Err(Error::Reader(format!("duplicate record ID {id}")));
+             }
+             ids.push(id);
+             sources.rows.push(row);
+         }
++        // When file and record ordinals coincide, rows already provide the reverse
++        // lookup. Distinct file indices also guarantee that those ranges are unique.
++        if sources
++            .rows
++            .iter()
++            .enumerate()
++            .any(|(i, row)| row.file != i)
++        {
++            sources.by_range.reserve(count);
++            for (ordinal, &row) in sources.rows.iter().enumerate() {
++                if sources.by_range.insert(row, ordinal).is_some() {
++                    return Err(Error::Reader(format!(
++                        "duplicate range in {}",
++                        sources.source(row.file).path.display()
++                    )));
++                }
++            }
++        }
+         Ok(Self {
+             sources: Arc::new(sources),
+             ids,
+@@ -129,11 +140,16 @@ impl FileCatalog {
+     pub fn record_id(&self, path: &Path, range: Range<u64>) -> Option<&str> {
+         let discovery = &self.sources;
+         let file = *discovery.paths.get(path)?;
+-        let ordinal = *discovery.by_range.get(&Location {
++        let row = Location {
+             file,
+             start: range.start,
+             end: range.end,
+-        })?;
++        };
++        let ordinal = if discovery.by_range.is_empty() {
++            (discovery.rows.get(file) == Some(&row)).then_some(file)?
++        } else {
++            *discovery.by_range.get(&row)?
++        };
+         Some(&self.ids[ordinal])
+     }
+     pub fn metadata(&self, id: &str) -> Option<FileHit<'_>> {

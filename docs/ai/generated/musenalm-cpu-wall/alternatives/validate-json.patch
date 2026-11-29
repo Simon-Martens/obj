@@ -1,0 +1,183 @@
+diff --git a/crates/loader-json/Cargo.toml b/crates/loader-json/Cargo.toml
+index acdf917..ceeb35b 100644
+--- a/crates/loader-json/Cargo.toml
++++ b/crates/loader-json/Cargo.toml
+@@ -5,10 +5,10 @@ edition = "2024"
+ license = "Unlicense"
+
+ [dependencies]
++serde = { version = "=1.0.229", features = ["derive"] }
+ obj-core = { path = "../core", features = ["file-ingestion"] }
+ serde_json = { version = "=1.0.154", features = ["arbitrary_precision"] }
+ tokio = { version = "=1.54.1", features = ["rt"] }
+
+ [dev-dependencies]
+-serde = { version = "=1.0.229", features = ["derive"] }
+ tokio = { version = "=1.54.1", features = ["rt-multi-thread"] }
+diff --git a/crates/loader-json/src/lib.rs b/crates/loader-json/src/lib.rs
+index 7c5d608..9571067 100644
+--- a/crates/loader-json/src/lib.rs
++++ b/crates/loader-json/src/lib.rs
+@@ -30,6 +30,7 @@ use std::{
+ pub struct JsonLoader {
+     directory: PathBuf,
+     recursive: bool,
++    validate_only: bool,
+     extensions: Vec<OsString>,
+ }
+
+@@ -39,6 +40,7 @@ impl JsonLoader {
+         Ok(Self {
+             directory: std::path::absolute(directory)?,
+             recursive: false,
++            validate_only: false,
+             extensions: vec!["json".into()],
+         })
+     }
+@@ -73,10 +75,11 @@ impl JsonLoader {
+
+     /// Apply the schema's indexed paths and whole-record FTS setting on the current Tokio runtime.
+     pub async fn load(
+-        self,
++        mut self,
+         schema: Settings,
+         options: BuildOptions,
+     ) -> Result<FileCollection<Self>, Error> {
++        self.validate_only = schema.fields.is_empty() && !schema.auto_fts;
+         FileCollection::build(self, schema, options).await
+     }
+
+@@ -96,6 +99,77 @@ fn parse(path: &Path, bytes: &[u8]) -> Result<serde_json::Value, Error> {
+     json_from_slice(bytes).map_err(|e| Error::Reader(format!("{}: {e}", path.display())))
+ }
+
++// Classify the first key the same way as the configured serde_json value parser.
++#[derive(serde::Deserialize)]
++#[serde(field_identifier)]
++enum FirstKey {
++    #[serde(rename = "$serde_json::private::Number")]
++    Number,
++    #[serde(other)]
++    Other,
++}
++
++// Retain serde_json::Value's treatment of arbitrary-precision numbers and
++// reserved object keys. Invalid input also receives the original parser error.
++fn validate(path: &Path, bytes: &[u8]) -> Result<(), Error> {
++    if json_from_slice::<Checked>(bytes).is_err() {
++        parse(path, bytes)?;
++    }
++    Ok(())
++}
++
++#[derive(Clone, Copy)]
++struct Checked;
++
++impl<'de> serde::Deserialize<'de> for Checked {
++    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
++        d.deserialize_any(Checked)
++    }
++}
++
++impl<'de> serde::de::Visitor<'de> for Checked {
++    type Value = Self;
++
++    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.write_str("a JSON value")
++    }
++    fn visit_unit<E>(self) -> Result<Self, E> {
++        Ok(self)
++    }
++    fn visit_bool<E>(self, _: bool) -> Result<Self, E> {
++        Ok(self)
++    }
++    fn visit_i64<E>(self, _: i64) -> Result<Self, E> {
++        Ok(self)
++    }
++    fn visit_u64<E>(self, _: u64) -> Result<Self, E> {
++        Ok(self)
++    }
++    fn visit_f64<E>(self, _: f64) -> Result<Self, E> {
++        Ok(self)
++    }
++    fn visit_str<E>(self, _: &str) -> Result<Self, E> {
++        Ok(self)
++    }
++    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut a: A) -> Result<Self, A::Error> {
++        while a.next_element::<Checked>()?.is_some() {}
++        Ok(self)
++    }
++    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut a: A) -> Result<Self, A::Error> {
++        match a.next_key::<FirstKey>()? {
++            Some(FirstKey::Number) => {
++                return Err(serde::de::Error::custom("number requires full parser"));
++            }
++            Some(FirstKey::Other) => {
++                a.next_value::<Checked>()?;
++            }
++            None => return Ok(self),
++        }
++        while a.next_entry::<Checked, Checked>()?.is_some() {}
++        Ok(self)
++    }
++}
++
+ impl FileLoader for JsonLoader {
+     type Scratch = String;
+
+@@ -115,7 +189,12 @@ impl FileLoader for JsonLoader {
+         _: &mut String,
+         mut emit: impl FnMut(std::ops::Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+     ) -> Result<(), Error> {
+-        let row = parse(input.path, input.bytes)?;
++        let row = if self.validate_only {
++            validate(input.path, input.bytes)?;
++            serde_json::Value::Null
++        } else {
++            parse(input.path, input.bytes)?
++        };
+         emit(0..input.version.len, self.id(input.path)?, &row)
+     }
+
+diff --git a/crates/loader-json/src/loader.test.rs b/crates/loader-json/src/loader.test.rs
+index 282cd0a..7628467 100644
+--- a/crates/loader-json/src/loader.test.rs
++++ b/crates/loader-json/src/loader.test.rs
+@@ -202,3 +202,37 @@ fn large_directory_lists_paths_in_order() {
+     let actual = discovery::files(dir.0.clone(), &["json".into()], false).unwrap();
+     assert_eq!(actual, expected);
+ }
++
++#[test]
++fn catalog_validation_agrees_with_full_decode() {
++    let path = Path::new("record.json");
++    let mut samples: Vec<Vec<u8>> = vec![
++        br#"{"s":"a\u00e9","b":[true,null,1234567890123456789012345678901234567890]}"#.to_vec(),
++        br#"{"s":"x","s":3.15e-23}"#.to_vec(),
++        br#"{"$serde_json::private::Number":"123"}"#.to_vec(),
++        br#"{"$serde_json::private::Number":"this is invalid"}"#.to_vec(),
++        br#"{"\u0024serde_json::private::Number":false}"#.to_vec(),
++        br#"[null,{}] null"#.to_vec(),
++        br#""\ud800""#.to_vec(),
++        br#"[0,]"#.to_vec(),
++        vec![34, 255, 34],
++    ];
++    samples.push([vec![91; 200], vec![93; 200]].concat());
++    for sample in samples {
++        let check = |input: &[u8]| {
++            assert_eq!(
++                validate(path, input).err().map(|e| e.to_string()),
++                parse(path, input).err().map(|e| e.to_string()),
++                "{input:?}"
++            );
++        };
++        check(&sample);
++        for index in 0..sample.len() {
++            let mut changed = sample.clone();
++            for byte in [0, b'0', b'"', b'}', b'\\', 255] {
++                changed[index] = byte;
++                check(&changed);
++            }
++        }
++    }
++}
