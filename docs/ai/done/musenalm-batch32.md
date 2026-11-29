@@ -19,7 +19,7 @@ Apple M5, ten logical CPUs, macOS 27.2.1, Rust 1.100.0, battery power. Each run 
 | 32 | 1,325.5 ms | 7.245 s | 1,183.6 ms |
 | 64 | 1,329.1 ms | 7.227 s | 1,179.7 ms |
 
-The 32-file cap finished first in 12 of 20 pairs. It saved 6.8 ms at the median within-pair difference and 3.6 ms (0.27%) by the two full-build medians. The sixth and fifteenth ordered paired differences ranged from 30.5 ms faster to 33.6 ms slower with 32. The runs support similar build performance at both sizes. The branch keeps the requested 32-file cap. [Raw timings](../generated/musenalm-batch32/runs.csv)
+The 32-file cap finished first in 12 of 20 pairs. It saved 6.8 ms at the median within-pair difference and 3.6 ms (0.27%) by the two full-build medians. The sixth and fifteenth ordered paired differences ranged from 30.5 ms faster to 33.6 ms slower with 32. The runs support similar build performance at both sizes. [Raw timings](../generated/musenalm-batch32/runs.csv)
 
 Reproduce from the integration worktree with the fixture under `examples`.
 
@@ -39,3 +39,7 @@ cargo test --workspace --all-targets --all-features --locked --offline
 cargo test --workspace --all-features --doc --locked --offline
 cargo fmt --all --check
 ```
+
+## Final batch size
+
+On 2026-11-29, commit `9e61ae1f36` restored the 64-file cap on `integration/musenalm-ready-queue` at the user's request. The crate sources match the measured 64-file control at `7be9d2c58a`. With the macOS feature enabled, four dedicated readers feed the shared queue on the M5 and parsing and indexing share the full ten-worker budget. After the revert, the formatting check, 88 all-feature workspace tests and four documentation tests passed.
