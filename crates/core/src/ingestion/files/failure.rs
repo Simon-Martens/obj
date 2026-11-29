@@ -70,9 +70,7 @@ impl FailedFile {
             return Ok(false);
         }
         let mut file = File::open(&self.path)?;
-        if Some(read::version(&file)?) != self.version {
-            return Err(super::catalog::stale(&self.path));
-        }
+        read::verify_version(&file, &self.path, self.version.as_ref())?;
         bytes.clear();
         file.read_to_end(bytes)?;
         for chunk in bytes.utf8_chunks() {

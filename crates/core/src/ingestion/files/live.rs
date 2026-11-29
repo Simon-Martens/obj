@@ -14,8 +14,11 @@ pub enum BuildState {
 /// Status of a discovered file at a particular revision.
 #[derive(Debug, Clone)]
 pub enum FileStatus {
+    /// Metadata is available. Reading, parsing, or publication is still in progress.
     Parsing,
+    /// The file is published, with this many searchable records (possibly zero).
     Indexed(usize),
+    /// The file failed to open, read, or index. The diagnostic describes the failure.
     Failed(FailedFile),
 }
 /// One GUI file-list entry. The handle remains stable until the session is discarded.

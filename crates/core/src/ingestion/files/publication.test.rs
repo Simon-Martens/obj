@@ -131,10 +131,13 @@ fn metadata_then_search_while_an_earlier_file_and_discovery_are_blocked() {
         let row = changes.files.iter().find(|f| *f.path == slow).unwrap();
         assert!(matches!(row.status, FileStatus::Parsing));
         assert_eq!(row.version.unwrap().len, 3);
+        let created = |path: &Path| fs::metadata(path).unwrap().created().ok();
+        assert_eq!(row.version.unwrap().created, created(&slow));
         let partial = session.snapshot();
         assert_eq!(partial.state(), &BuildState::Building);
         assert_eq!(partial.catalog().record_id(&fast, 0..2), Some("fast"));
         let hit = partial.catalog().metadata("fast").unwrap();
+        assert_eq!(hit.version.created, created(&fast));
         assert_eq!(
             partial
                 .execute(Query::default(), |h| {
@@ -147,6 +150,10 @@ fn metadata_then_search_while_an_earlier_file_and_discovery_are_blocked() {
             1
         );
         assert_eq!(partial.failed_files()[0].kind, FailureKind::Schema);
+        assert_eq!(
+            partial.failed_files()[0].version.unwrap().created,
+            created(&broken)
+        );
         assert_eq!(
             partial
                 .search_failed("STRASSE", CaseSensitivity::Insensitive)
@@ -167,6 +174,9 @@ fn metadata_then_search_while_an_earlier_file_and_discovery_are_blocked() {
         gates.discovery.notify_one();
         let finished = session.finish().await.unwrap();
         assert_eq!(finished.state(), &BuildState::Complete);
+        let indexed = finished.files().find(|f| *f.path == slow).unwrap();
+        assert!(matches!(indexed.status, FileStatus::Indexed(1)));
+        assert_eq!(indexed.version, row.version);
         assert_eq!(finished.catalog().resolve(hit.handle).unwrap().ordinal, 1);
         assert_eq!(partial.catalog().len(), 1);
         assert!(partial.catalog().metadata("slow").is_none());

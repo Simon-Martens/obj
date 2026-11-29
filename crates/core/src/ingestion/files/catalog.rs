@@ -6,11 +6,13 @@ use std::{
     time::SystemTime,
 };
 
-/// Length and mtime taken from the handle used to read this file.
+/// Metadata captured from the handle used to read this file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileVersion {
     pub len: u64,
     pub modified: SystemTime,
+    /// Filesystem creation time, when available on the opened handle.
+    pub created: Option<SystemTime>,
 }
 
 /// Stable within a build, including snapshots acquired before completion.

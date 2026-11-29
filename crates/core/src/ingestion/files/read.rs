@@ -4,6 +4,7 @@ use crate::Error;
 use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
+    path::Path,
     sync::Arc,
 };
 
@@ -26,17 +27,30 @@ pub(super) fn version(file: &File) -> Result<FileVersion, Error> {
     Ok(FileVersion {
         len: meta.len(),
         modified: meta.modified()?,
+        created: meta.created().ok(),
     })
+}
+
+/// Source verification uses length and modification time. Creation time is display metadata.
+pub(super) fn verify_version(
+    file: &File,
+    path: &Path,
+    expected: Option<&FileVersion>,
+) -> Result<u64, Error> {
+    let meta = file.metadata()?;
+    let modified = meta.modified()?;
+    if expected.is_some_and(|v| v.len == meta.len() && v.modified == modified) {
+        Ok(meta.len())
+    } else {
+        Err(stale(path))
+    }
 }
 
 impl Reader {
     fn open(&mut self, index: usize, source: &Source, mapped: bool) -> Result<(), Error> {
         let file = File::open(&source.path)?;
-        let observed = version(&file)?;
-        if source.version.get() != Some(&observed) {
-            return Err(stale(&source.path));
-        }
-        let map = if mapped && observed.len > 0 {
+        let len = verify_version(&file, &source.path, source.version.get())?;
+        let map = if mapped && len > 0 {
             let mut cache = source.mapping.lock().unwrap();
             if let Some(map) = cache.upgrade() {
                 Some(map)
@@ -45,7 +59,7 @@ impl Reader {
                 let map = Arc::new(unsafe {
                     memmap2::MmapOptions::new()
                         .len(
-                            usize::try_from(observed.len)
+                            usize::try_from(len)
                                 .map_err(|_| Error::Reader("file exceeds address space".into()))?,
                         )
                         .map(&file)?
