@@ -1,0 +1,11 @@
+--- a/crates/core/src/ingestion/files/ready_queue/mod.rs
++++ b/crates/core/src/ingestion/files/ready_queue/mod.rs
+@@ -244,7 +244,7 @@
+     if cfg!(feature = "per-file-handoff") {
+         // The I/O thread wakes a parser as soon as this file is ready.
+         readers
+-            .read(input, sources, first..first + 1, publish)
++            .read(input, sources, range, publish)
+             .await
+     } else {
+         let window = readers
