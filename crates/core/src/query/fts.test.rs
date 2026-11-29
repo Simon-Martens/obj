@@ -42,6 +42,32 @@ fn skip_one_postings_restrict_candidates_before_literal_verification() {
 }
 
 #[test]
+fn multibyte_single_scalar_uses_postings_then_checks_the_decoded_span() {
+    // 中 is E4 B8 AD. The first row contains E4 B8, B8 AD and E4 .. AD
+    // in separate values, so all its byte-pair postings match.
+    let records = [
+        json!(["一", "渭", "\u{402d}"]),
+        json!("中文"),
+        json!("unrelated"),
+    ];
+    let query = Query {
+        terms: vec![fts("中", CaseSensitivity::Sensitive)],
+        ..Query::default()
+    };
+    let indexed = Collection::build(&records, Settings::default()).unwrap();
+    let mut ordinals = Vec::new();
+    let trace = indexed
+        .execute_with_diagnostics(&query, |hit| {
+            ordinals.push(hit.ordinal);
+            Ok::<_, std::convert::Infallible>(())
+        })
+        .unwrap();
+    assert_eq!(trace.work_by_term[0].candidates_checked, 2);
+    assert_eq!(trace.work_by_term[0].candidates_rejected, 1);
+    assert_eq!(ordinals, [1]);
+}
+
+#[test]
 fn text_candidates_preserve_literal_span_and_case_rules() {
     use CaseSensitivity::{Insensitive, Sensitive};
     let records = [

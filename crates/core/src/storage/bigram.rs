@@ -1,38 +1,39 @@
-//! Unicode bigram construction adapted from Objekte's native in-memory builder.
-//! Each segment has independent adjacent and skip-1 posting dictionaries.
-
-use std::{borrow::Cow, collections::HashMap};
+//! Adjacent and skip-one byte pairs from the UTF-8 encoding of each Unicode-folded span.
+use std::borrow::Cow;
 
 use crate::query::text::for_each_folded;
 use crate::storage::{DictionaryBackend, GramDictionary, Slots};
 
-const SCALAR_BITS: u32 = 21;
-const SKIP_ONE: u64 = 1 << (2 * SCALAR_BITS);
 const WORD_BITS: u32 = u64::BITS;
+const PAIR_COUNT: usize = 1 << u16::BITS;
 
-/// Visit pairs in one folded span. A fresh walker resets both positions.
-fn pair_walker(mut emit: impl FnMut(bool, u64)) -> impl FnMut(char) {
+/// A byte pair and the distance between its endpoints in the folded UTF-8 stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Gram {
+    Adjacent(u16),
+    SkipOne(u16),
+}
+
+/// Start a new walker for each text or number span so pairs never cross value boundaries.
+fn pair_walker(mut emit: impl FnMut(Gram)) -> impl FnMut(u8) {
     let mut previous = None;
     let mut before_previous = None;
-    move |scalar| {
-        let pair = |left: char| (u64::from(left) << SCALAR_BITS) | u64::from(scalar);
+    move |byte| {
         if let Some(left) = previous {
-            emit(false, pair(left));
+            emit(Gram::Adjacent(u16::from_be_bytes([left, byte])));
         }
         if let Some(left) = before_previous {
-            emit(true, pair(left));
+            emit(Gram::SkipOne(u16::from_be_bytes([left, byte])));
         }
-        before_previous = previous.replace(scalar);
+        before_previous = previous.replace(byte);
     }
 }
 
-pub(super) fn query_keys(folded: &str) -> Vec<u64> {
+pub(super) fn query_keys(folded: &str) -> Vec<Gram> {
     #[cfg(test)]
     tests::PREPARATIONS.set(tests::PREPARATIONS.get() + 1);
     let mut keys = Vec::new();
-    folded.chars().for_each(pair_walker(|skip, pair| {
-        keys.push(if skip { SKIP_ONE | pair } else { pair });
-    }));
+    folded.bytes().for_each(pair_walker(|gram| keys.push(gram)));
     keys.sort_unstable();
     keys.dedup();
     keys
@@ -40,27 +41,28 @@ pub(super) fn query_keys(folded: &str) -> Vec<u64> {
 
 /// The slots containing one pair in a consecutive group of up to 64 records.
 struct GramBlock {
-    pair: u64,
+    pair: u16,
     first_slot: u32,
     bits: u64,
 }
 
 /// One channel accumulates record bits before publishing ordered postings.
 struct Channel {
-    words: HashMap<u64, u64>,
+    words: Box<[u64]>,
+    touched: Vec<u16>,
     blocks: Vec<GramBlock>,
     backend: DictionaryBackend,
     postings: Option<Box<dyn GramDictionary>>,
 }
 
-// Limits apply to each of the two channels of an active segment worker.
-const WORDS_MAX: usize = 16_384;
-const BLOCKS_MAX: usize = 131_072;
+// A complete 64-record word always fits in one batch, even if every byte pair occurs.
+const BLOCKS_MAX: usize = 2 * PAIR_COUNT;
 
 impl Channel {
     fn new(backend: DictionaryBackend) -> Self {
         Self {
-            words: HashMap::new(),
+            words: vec![0; PAIR_COUNT].into_boxed_slice(),
+            touched: Vec::new(),
             blocks: Vec::new(),
             backend,
             postings: None,
@@ -68,30 +70,23 @@ impl Channel {
     }
 
     #[inline]
-    fn add(&mut self, pair: u64, bit: u64, first_slot: u32) {
-        if self.words.len() == WORDS_MAX {
-            // Publish before resuming this word. Later occurrences of this pair
-            // may overlap the published slots and are combined by set union.
-            self.spill_word(first_slot);
+    fn add(&mut self, pair: u16, bit: u64) {
+        let word = &mut self.words[usize::from(pair)];
+        if *word == 0 {
+            self.touched.push(pair);
         }
-        *self.words.entry(pair).or_default() |= bit;
-    }
-
-    #[cold]
-    fn spill_word(&mut self, first_slot: u32) {
-        self.flush(first_slot);
-        self.publish();
+        *word |= bit;
     }
 
     fn flush(&mut self, first_slot: u32) {
-        if self.blocks.len() + self.words.len() > BLOCKS_MAX {
+        if self.blocks.len() + self.touched.len() > BLOCKS_MAX {
             self.publish();
         }
         self.blocks
-            .extend(self.words.drain().map(|(pair, bits)| GramBlock {
+            .extend(self.touched.drain(..).map(|pair| GramBlock {
                 pair,
                 first_slot,
-                bits,
+                bits: std::mem::take(&mut self.words[usize::from(pair)]),
             }));
     }
 
@@ -150,17 +145,17 @@ impl BigramBuilder {
     pub(super) fn add_span(&mut self, slot: u32, span: &str) {
         assert_eq!(slot, self.count);
         let bit = 1 << (slot % WORD_BITS);
-        for_each_folded(
-            span,
-            pair_walker(|skip, pair| {
-                let channel = if skip {
-                    &mut self.skip_one
-                } else {
-                    &mut self.adjacent
-                };
-                channel.add(pair, bit, slot - slot % WORD_BITS);
-            }),
-        );
+        let mut walk = pair_walker(|gram| match gram {
+            Gram::Adjacent(pair) => self.adjacent.add(pair, bit),
+            Gram::SkipOne(pair) => self.skip_one.add(pair, bit),
+        });
+        for_each_folded(span, |scalar| {
+            if scalar.is_ascii() {
+                walk(scalar as u8);
+            } else {
+                scalar.encode_utf8(&mut [0; 4]).bytes().for_each(&mut walk);
+            }
+        });
     }
 
     pub(super) fn finish_record(&mut self, slot: u32) {
@@ -197,16 +192,15 @@ pub(super) struct BigramIndex {
 }
 
 impl BigramIndex {
-    pub(super) fn candidates(&self, keys: &[u64]) -> Cow<'_, Slots> {
+    pub(super) fn candidates(&self, keys: &[Gram]) -> Cow<'_, Slots> {
         assert!(!keys.is_empty());
         let mut columns = Vec::with_capacity(keys.len());
         for &key in keys {
-            let store = if key & SKIP_ONE == 0 {
-                &self.adjacent
-            } else {
-                &self.skip_one
+            let slots = match key {
+                Gram::Adjacent(pair) => self.adjacent.posting(pair),
+                Gram::SkipOne(pair) => self.skip_one.posting(pair),
             };
-            let Some(slots) = store.posting(key & !SKIP_ONE) else {
+            let Some(slots) = slots else {
                 return Cow::Owned(Slots::default());
             };
             columns.push(slots);
@@ -222,10 +216,11 @@ impl BigramIndex {
         result
     }
 
-    pub(super) fn visit(&self, mut emit: impl FnMut(u64, &Slots)) {
-        self.adjacent.visit(&mut emit);
+    pub(super) fn visit(&self, mut emit: impl FnMut(Gram, &Slots)) {
+        self.adjacent
+            .visit(&mut |pair, slots| emit(Gram::Adjacent(pair), slots));
         self.skip_one
-            .visit(&mut |pair, slots| emit(SKIP_ONE | pair, slots));
+            .visit(&mut |pair, slots| emit(Gram::SkipOne(pair), slots));
     }
 }
 

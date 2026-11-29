@@ -10,12 +10,7 @@ mod walk;
 pub(crate) use build::{SegmentBuilder, SegmentIndexes};
 pub(crate) use index_backend::{Check, IndexBackend, Prepared};
 
-use std::{
-    borrow::Cow,
-    collections::{BTreeMap, HashMap},
-    io,
-    ops::Bound,
-};
+use std::{borrow::Cow, collections::BTreeMap, io, ops::Bound};
 
 use roaring::RoaringBitmap;
 
@@ -140,26 +135,28 @@ impl<Key: Clone + Ord + Send + Sync> Store<Key> for Memory<Key> {
 
 /// Point reads and inventory traversal over finalized bigram postings.
 pub(crate) trait GramDictionary: Send + Sync {
-    fn merge(&mut self, key: u64, slots: Slots);
-    fn posting(&self, key: u64) -> Option<&Slots>;
-    fn visit(&self, emit: &mut dyn FnMut(u64, &Slots));
+    fn merge(&mut self, key: u16, slots: Slots);
+    fn posting(&self, key: u16) -> Option<&Slots>;
+    fn visit(&self, emit: &mut dyn FnMut(u16, &Slots));
 }
 
-impl GramDictionary for HashMap<u64, Slots> {
-    fn merge(&mut self, key: u64, slots: Slots) {
+impl GramDictionary for BTreeMap<u16, Slots> {
+    fn merge(&mut self, key: u16, slots: Slots) {
         match self.entry(key) {
-            std::collections::hash_map::Entry::Occupied(mut entry) => entry.get_mut().union(&slots),
-            std::collections::hash_map::Entry::Vacant(entry) => {
+            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                entry.get_mut().union(&slots)
+            }
+            std::collections::btree_map::Entry::Vacant(entry) => {
                 entry.insert(slots);
             }
         }
     }
 
-    fn posting(&self, key: u64) -> Option<&Slots> {
+    fn posting(&self, key: u16) -> Option<&Slots> {
         self.get(&key)
     }
 
-    fn visit(&self, emit: &mut dyn FnMut(u64, &Slots)) {
+    fn visit(&self, emit: &mut dyn FnMut(u16, &Slots)) {
         for (&key, slots) in self {
             emit(key, slots);
         }
@@ -178,10 +175,10 @@ impl DictionaryBackend {
     /// Build the dictionary directly from the first ordered batch.
     pub(crate) fn gram_dictionary(
         self,
-        entries: impl Iterator<Item = (u64, Slots)>,
+        entries: impl Iterator<Item = (u16, Slots)>,
     ) -> Box<dyn GramDictionary> {
         match self {
-            Self::Memory => Box::new(entries.collect::<HashMap<_, _>>()),
+            Self::Memory => Box::new(entries.collect::<BTreeMap<_, _>>()),
             #[cfg(test)]
             Self::Sorted => Box::new(tests::Sorted(entries.collect())),
         }

@@ -2,19 +2,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use unicode_casefold::{Locale, UnicodeCaseFold, Variant};
 
-use super::{BigramBuilder, SCALAR_BITS, SKIP_ONE};
+use super::{BigramBuilder, Gram};
 use crate::storage::DictionaryBackend;
 
 #[test]
-fn bulk_postings_match_scalar_windows_across_word_boundaries() {
+fn bulk_postings_match_folded_utf8_windows_across_word_boundaries() {
     for backend in [DictionaryBackend::Memory, DictionaryBackend::Sorted] {
         let mut builder = BigramBuilder::new(backend);
         for count in [0, 1, 63, 64, 65, 3, 127, 128, 129] {
-            let mut expected = BTreeMap::<u64, BTreeSet<u32>>::new();
+            let mut expected = BTreeMap::<Gram, BTreeSet<u32>>::new();
             for slot in 0..count {
                 let spans: &[&str] = match slot % 5 {
                     _ if count == 3 => &[],
-                    0 => &["aaaAa", "a", "a"],
+                    0 => &["aaaAa", "a", "a", "Σς", "𝄞", "\u{10ffff}", "\0ß"],
                     1 => &["Aßİ𐐀", "ﬃ"],
                     2 => &["1808", "08"],
                     3 => &["", "🙂"],
@@ -25,14 +25,17 @@ fn bulk_postings_match_scalar_windows_across_word_boundaries() {
                 }
                 builder.finish_record(slot);
                 for span in spans {
-                    let chars: Vec<_> = span
+                    let folded: String = span
                         .case_fold_with(Variant::Full, Locale::NonTurkic)
                         .collect();
-                    for (width, tag) in [(2, 0), (3, SKIP_ONE)] {
-                        for window in chars.windows(width) {
-                            let key = tag
-                                | (u64::from(window[0]) << SCALAR_BITS)
-                                | u64::from(window[width - 1]);
+                    for width in [2, 3] {
+                        for window in folded.as_bytes().windows(width) {
+                            let pair = u16::from_be_bytes([window[0], window[width - 1]]);
+                            let key = if width == 2 {
+                                Gram::Adjacent(pair)
+                            } else {
+                                Gram::SkipOne(pair)
+                            };
                             expected.entry(key).or_default().insert(slot);
                         }
                     }
@@ -84,31 +87,31 @@ fn only_indexed_execution_prepares_a_text_probe_once_per_term() {
 
 #[test]
 fn bounded_batches_merge_overlapping_slots_and_later_words() {
-    use super::{BLOCKS_MAX, Channel, WORDS_MAX};
+    use super::{BLOCKS_MAX, Channel, PAIR_COUNT};
     for backend in [DictionaryBackend::Memory, DictionaryBackend::Sorted] {
         let mut channel = Channel::new(backend);
-        for pair in 0..WORDS_MAX as u64 {
-            channel.add(pair, 1, 0);
+        for pair in 0..=u16::MAX {
+            channel.add(pair, 1);
         }
-        channel.add(0, 3, 0);
+        channel.add(0, 3);
         channel.flush(0);
-        let pairs = WORDS_MAX / 2;
+        let pairs = PAIR_COUNT / 2;
         let words = BLOCKS_MAX / pairs + 1;
         for word in 1..=words {
-            for pair in 0..pairs as u64 {
-                channel.add(pair, 1, word as u32 * 64);
+            for pair in 0..pairs as u16 {
+                channel.add(pair, 1);
             }
             channel.flush(word as u32 * 64);
             assert!(channel.blocks.len() <= BLOCKS_MAX);
         }
         let postings = channel.finish();
-        for pair in 0..WORDS_MAX as u64 {
+        for pair in 0..=u16::MAX {
             let slots = postings.posting(pair).unwrap();
             let mut expected = vec![0];
             if pair == 0 {
                 expected.push(1);
             }
-            if pair < pairs as u64 {
+            if usize::from(pair) < pairs {
                 expected.extend((1..=words as u32).map(|word| 64 * word));
             }
             assert!(slots.iter().eq(expected));

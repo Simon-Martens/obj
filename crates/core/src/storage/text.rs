@@ -33,7 +33,7 @@ impl IndexBackend for TextIndex {
         let BoundTerm::Fts(needle) = term else {
             return Err(ScanReason::UnsupportedComparison);
         };
-        if needle.folded().chars().nth(1).is_none() {
+        if needle.folded().len() < 2 {
             return Err(ScanReason::ShortNeedle);
         }
         let grams = OnceLock::new();
@@ -52,7 +52,7 @@ impl IndexBackend for TextIndex {
             segment.visit(|key, slots| {
                 keys.insert(key);
                 inventory.posting_memberships += slots.len();
-                inventory.payload_bytes += 8 + slots.serialized_bytes();
+                inventory.payload_bytes += size_of::<u16>() as u64 + slots.serialized_bytes();
             });
         }
         inventory.distinct_keys = keys.len() as u64;

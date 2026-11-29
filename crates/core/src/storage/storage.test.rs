@@ -5,20 +5,20 @@ use super::{Cursor, DictionaryBackend, GramDictionary, KeyBounds, Posting, Slots
 /// A sorted vector backend that returns owned read results.
 pub(super) struct Sorted<Key>(pub(super) Vec<(Key, Slots)>);
 
-impl GramDictionary for Sorted<u64> {
-    fn merge(&mut self, key: u64, slots: Slots) {
+impl GramDictionary for Sorted<u16> {
+    fn merge(&mut self, key: u16, slots: Slots) {
         match self.0.binary_search_by_key(&key, |(key, _)| *key) {
             Ok(index) => self.0[index].1.union(&slots),
             Err(index) => self.0.insert(index, (key, slots)),
         }
     }
 
-    fn posting(&self, key: u64) -> Option<&Slots> {
+    fn posting(&self, key: u16) -> Option<&Slots> {
         let index = self.0.binary_search_by_key(&key, |(key, _)| *key).ok()?;
         Some(&self.0[index].1)
     }
 
-    fn visit(&self, emit: &mut dyn FnMut(u64, &Slots)) {
+    fn visit(&self, emit: &mut dyn FnMut(u16, &Slots)) {
         for (key, slots) in &self.0 {
             emit(*key, slots);
         }
