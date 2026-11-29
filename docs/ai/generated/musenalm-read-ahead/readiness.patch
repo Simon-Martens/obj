@@ -1,0 +1,98 @@
+--- a/crates/core/src/ingestion/files/read_ahead.rs
++++ b/crates/core/src/ingestion/files/read_ahead.rs
+@@ -63,6 +63,7 @@
+ pub(super) struct ReadAhead {
+     budget: Arc<ReadBudget>,
+     sources: Arc<Sources>,
++    ready: Arc<std::sync::atomic::AtomicBool>,
+     spare: Input,
+     pending: JoinSet<Result<Loaded, Error>>,
+ }
+@@ -72,6 +73,7 @@
+         Self {
+             budget,
+             sources,
++            ready: Default::default(),
+             spare: Input::default(),
+             pending: JoinSet::new(),
+         }
+@@ -80,12 +82,20 @@
+     pub fn start(&mut self, range: Range<usize>) {
+         debug_assert!(self.pending.is_empty());
+         debug_assert!(!range.is_empty());
++        let ready = self.ready.clone();
++        ready.store(false, std::sync::atomic::Ordering::Relaxed);
+         let sources = self.sources.clone();
+         let mut input = std::mem::take(&mut self.spare);
+         let oversized = input.oversized();
+         let windows = if oversized { self.budget.capacity } else { 1 };
+         let read = move |(memory, _reader): (OwnedSemaphorePermit, OwnedSemaphorePermit)| {
++            use crate::profile_probe::{READERS, PEAK_READERS};
++            use std::sync::atomic::Ordering::Relaxed;
++            let readers = READERS.fetch_add(1, Relaxed) + 1;
++            PEAK_READERS.fetch_max(readers, Relaxed);
+             input.read(&sources, range, oversized)?;
++            READERS.fetch_sub(1, Relaxed);
++            ready.store(true, std::sync::atomic::Ordering::Release);
+             Ok(Loaded {
+                 input,
+                 _memory: memory,
+@@ -113,6 +123,10 @@
+         self.start(range);
+     }
+
++    pub fn is_ready(&self) -> bool {
++        self.ready.load(std::sync::atomic::Ordering::Acquire)
++    }
++
+     pub async fn receive(&mut self) -> Result<Loaded, Error> {
+         self.pending
+             .join_next()
+--- a/crates/core/src/ingestion/files/build.rs
++++ b/crates/core/src/ingestion/files/build.rs
+@@ -91,12 +91,20 @@
+         let mut batch = builder.start();
+         let mut next = index * size;
+         let end = (next + size).min(sources.files.len());
++        let mut prefetched = false;
+         reads.start(next..end);
+         while next < end {
++            if prefetched {
++                use crate::profile_probe::{READY, REQUESTED};
++                use std::sync::atomic::Ordering::Relaxed;
++                REQUESTED.fetch_add(1, Relaxed);
++                READY.fetch_add(usize::from(reads.is_ready()), Relaxed);
++            }
+             let mut batch_input = reads.receive().await?;
+             let input = &mut batch_input.input;
+             let following = next + input.len();
+             if following < end {
++                prefetched = true;
+                 reads.prefetch(input, following..end);
+             }
+             for slot in 0..input.len() {
+--- a/crates/core/src/profile_probe.rs
++++ b/crates/core/src/profile_probe.rs
+@@ -83,3 +83,8 @@
+     }
+     result
+ }
++
++pub static READY: AtomicUsize = AtomicUsize::new(0);
++pub static REQUESTED: AtomicUsize = AtomicUsize::new(0);
++pub static READERS: AtomicUsize = AtomicUsize::new(0);
++pub static PEAK_READERS: AtomicUsize = AtomicUsize::new(0);
+--- a/crates/loader-json/examples/profile_musenalm.rs
++++ b/crates/loader-json/examples/profile_musenalm.rs
+@@ -41,9 +41,10 @@
+         collections.push(collection);
+     }
+     let times = clock.elapsed();
++    use std::sync::atomic::Ordering::Relaxed;
+     println!(
+         "{}",
+-        json!({"build_ns":times,"collections":rows,"stages":profile_probe::stages()})
++        json!({"build_ns":times, "read_ahead":[profile_probe::READY.load(Relaxed), profile_probe::REQUESTED.load(Relaxed)], "peak_readers":profile_probe::PEAK_READERS.load(Relaxed),"collections":rows,"stages":profile_probe::stages()})
+     );
+     std::hint::black_box(&collections);
+     Ok(())
