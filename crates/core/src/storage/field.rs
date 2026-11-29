@@ -138,7 +138,7 @@ impl IndexBackend for FieldIndex {
             _ => false,
         };
         // The dictionary's key representation is only needed on the first actual lookup.
-        let key = std::cell::OnceCell::new();
+        let key = std::sync::OnceLock::new();
         let mut query = Prepared {
             lookup: Box::new(move |segment| {
                 self.stores

@@ -1,0 +1,167 @@
+//! Warm-cache comparison of fixed-length plain-text records, packed and one per file.
+//! cargo run --release --features file-ingestion --example bench_file_ingestion
+use obj_core::{
+    BuildOptions, Error, FileCollection, FileLoader, Query, Record, Settings,
+    helpers::scan_bytes,
+    ingestion::{Candidates, Discovery, FileInput, ScanQuery},
+};
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    fs::{self, File},
+    io::Write,
+    num::NonZeroUsize,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+    },
+    time::Instant,
+};
+
+/// Process-wide allocation traffic during the measured operation, including Tokio workers.
+struct AllocationCount;
+#[global_allocator]
+static ALLOCATOR: AllocationCount = AllocationCount;
+static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+unsafe impl GlobalAlloc for AllocationCount {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        ALLOCATIONS.fetch_add(1, Relaxed);
+        unsafe { System.alloc(l) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        unsafe { System.dealloc(p, l) }
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        ALLOCATIONS.fetch_add(1, Relaxed);
+        unsafe { System.realloc(p, l, n) }
+    }
+}
+
+const RECORDS: usize = 4096;
+const WIDTH: usize = 64;
+
+/// No gaps in either layout. Every byte read is lent to the loader once per operation.
+struct PlainText {
+    dir: PathBuf,
+    packed: bool,
+    bytes: Arc<AtomicUsize>,
+}
+impl FileLoader for PlainText {
+    type Scratch = String;
+    async fn discover(&self, out: &mut Discovery) -> Result<(), Error> {
+        let packed = self.dir.join("packed");
+        for i in 0..RECORDS {
+            let start = (i * WIDTH) as u64;
+            if self.packed {
+                out.push(&packed, start..start + WIDTH as u64)?;
+            } else {
+                out.push(&self.dir.join(i.to_string()), 0..WIDTH as u64)?;
+            }
+        }
+        Ok(())
+    }
+    async fn open<T: Send>(
+        &self,
+        input: FileInput<'_>,
+        _: &mut String,
+        emit: impl FnOnce(&str, &dyn Record) -> Result<T, Error> + Send,
+    ) -> Result<T, Error> {
+        self.bytes.fetch_add(input.bytes.len(), Relaxed);
+        let text = std::str::from_utf8(input.bytes).map_err(|e| Error::Reader(e.to_string()))?;
+        emit(&text[..8], &text)
+    }
+    async fn scan(
+        &self,
+        query: ScanQuery<'_>,
+        batch: Candidates<'_>,
+        scratch: &mut String,
+        matched: &mut [bool],
+    ) -> Result<(), Error> {
+        let term = query.text.unwrap();
+        for ((_, bytes), matched) in batch.iter().zip(matched) {
+            self.bytes.fetch_add(bytes.len(), Relaxed);
+            *matched = scan_bytes(term, bytes, scratch)?;
+        }
+        Ok(())
+    }
+}
+
+/// Benchmark-owned files only. Directory creation must succeed before cleanup is armed.
+struct Fixture(PathBuf);
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+fn fixture() -> std::io::Result<Fixture> {
+    let dir = std::env::temp_dir().join(format!("obj-file-benchmark-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    let dir = Fixture(dir);
+    let mut packed = File::create(dir.0.join("packed"))?;
+    for i in 0..RECORDS {
+        let text = format!("{i:08} {:<55}", "common literal text");
+        assert_eq!(text.len(), WIDTH);
+        packed.write_all(text.as_bytes())?;
+        fs::write(dir.0.join(i.to_string()), text)?;
+    }
+    Ok(dir)
+}
+
+async fn measure(
+    dir: &Path,
+    packed: bool,
+    workers: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
+    for sample in 0..4 {
+        let bytes = Arc::new(AtomicUsize::new(0));
+        let loader = PlainText {
+            dir: dir.into(),
+            packed,
+            bytes: bytes.clone(),
+        };
+        let options = BuildOptions {
+            max_workers: NonZeroUsize::new(workers),
+        };
+        let start = Instant::now();
+        let allocations = ALLOCATIONS.load(Relaxed);
+        let collection = FileCollection::build(loader, Settings::default(), options).await?;
+        let build_us = start.elapsed().as_micros();
+        let build_allocations = ALLOCATIONS.load(Relaxed) - allocations;
+        let build_bytes = bytes.swap(0, Relaxed);
+        let query = Query::parse(r#""common""#)?;
+        let start = Instant::now();
+        let allocations = ALLOCATIONS.load(Relaxed);
+        let summary = collection
+            .execute(query, |_| Ok::<_, std::convert::Infallible>(()))
+            .await?;
+        let scan_us = start.elapsed().as_micros();
+        let scan_allocations = ALLOCATIONS.load(Relaxed) - allocations;
+        let scan_bytes = bytes.load(Relaxed);
+        assert_eq!(summary.total, RECORDS as u64);
+        assert_eq!(
+            (build_bytes, scan_bytes),
+            (RECORDS * WIDTH, RECORDS * WIDTH)
+        );
+        if sample > 0 {
+            println!(
+                "{packed},{workers},{build_us},{scan_us},{build_bytes},{scan_bytes},{build_allocations},{scan_allocations}"
+            );
+        }
+    }
+    Ok(())
+}
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = fixture()?;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .build()?;
+    println!(
+        "packed,workers,build_us,scan_us,build_bytes,scan_bytes,build_allocations,scan_allocations"
+    );
+    for packed in [true, false] {
+        for workers in [1, 4] {
+            runtime.block_on(measure(&fixture.0, packed, workers))?;
+        }
+    }
+    Ok(())
+}

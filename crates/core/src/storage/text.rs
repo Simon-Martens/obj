@@ -8,7 +8,7 @@ use crate::{
     index::{Index, IndexInfo, IndexTarget},
     query::term::BoundTerm,
 };
-use std::{cell::OnceCell, collections::BTreeSet};
+use std::{collections::BTreeSet, sync::OnceLock};
 
 impl bigram::BigramBuilder {
     pub(super) fn add_record(&mut self, slot: u32, row: &dyn crate::Record) -> Result<(), Error> {
@@ -46,7 +46,7 @@ impl IndexBackend for TextIndex {
         if needle.folded().chars().nth(1).is_none() {
             return Err(ScanReason::ShortNeedle);
         }
-        let grams = OnceCell::new();
+        let grams = OnceLock::new();
         Ok(Prepared {
             lookup: Box::new(move |segment| {
                 Ok(self.0.get(segment).map(|store| {

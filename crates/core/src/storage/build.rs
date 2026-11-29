@@ -48,44 +48,64 @@ impl<'a> SegmentBuilder<'a> {
         records: Records<'_, R>,
         measure: bool,
     ) -> Result<SegmentIndexes, Error> {
-        let mut fields: Vec<_> = self
-            .field_buffers
-            .iter()
-            .map(|_| FieldSegment::new(self.backend))
-            .collect();
-        let (mut field_ns, mut fts_ns) = (0, 0);
+        let mut batch = self.start();
         for slot in 0..records.rows.len() {
-            let record = records.view(slot);
-            let slot = slot as u32;
-            if !fields.is_empty() {
-                let started = measure.then(Instant::now);
-                for (field, (path, buffer)) in fields.iter_mut().zip(&mut self.field_buffers) {
-                    field.add(path, slot, &record, buffer)?;
-                }
-                if let Some(started) = started {
-                    field_ns += started.elapsed().as_nanos();
-                }
+            self.add(&mut batch, &records.view(slot), measure)?;
+        }
+        Ok(self.finish(batch, measure))
+    }
+
+    pub(crate) fn start(&self) -> SegmentIndexes {
+        SegmentIndexes {
+            fields: self
+                .field_buffers
+                .iter()
+                .map(|_| FieldSegment::new(self.backend))
+                .collect(),
+            count: 0,
+            text: None,
+            field_ns: 0,
+            fts_ns: 0,
+            finalization_ns: 0,
+        }
+    }
+
+    pub(crate) fn add(
+        &mut self,
+        batch: &mut SegmentIndexes,
+        record: &dyn crate::Record,
+        measure: bool,
+    ) -> Result<(), Error> {
+        let slot = batch.count;
+        if !batch.fields.is_empty() {
+            let started = measure.then(Instant::now);
+            for (field, (path, buffer)) in batch.fields.iter_mut().zip(&mut self.field_buffers) {
+                field.add(path, slot, record, buffer)?;
             }
-            if let Some(text) = &mut self.text {
-                let started = measure.then(Instant::now);
-                text.add_record(slot, &record)?;
-                if let Some(started) = started {
-                    fts_ns += started.elapsed().as_nanos();
-                }
+            if let Some(started) = started {
+                batch.field_ns += started.elapsed().as_nanos();
             }
         }
-        let count = records.rows.len() as u32;
+        if let Some(text) = &mut self.text {
+            let started = measure.then(Instant::now);
+            text.add_record(slot, record)?;
+            if let Some(started) = started {
+                batch.fts_ns += started.elapsed().as_nanos();
+            }
+        }
+
+        batch.count += 1;
+        Ok(())
+    }
+
+    pub(crate) fn finish(&mut self, mut batch: SegmentIndexes, measure: bool) -> SegmentIndexes {
         let started = measure.then(Instant::now);
-        let text = self.text.as_mut().map(|builder| builder.finish(count));
-        let finalization_ns = started.map_or(0, |start| start.elapsed().as_nanos());
-        Ok(SegmentIndexes {
-            fields,
-            text,
-            count,
-            field_ns,
-            fts_ns,
-            finalization_ns,
-        })
+        batch.text = self
+            .text
+            .as_mut()
+            .map(|builder| builder.finish(batch.count));
+        batch.finalization_ns = started.map_or(0, |start| start.elapsed().as_nanos());
+        batch
     }
 }
 

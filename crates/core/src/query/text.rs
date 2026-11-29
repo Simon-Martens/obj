@@ -8,7 +8,7 @@ use super::{CaseSensitivity, Error};
 /// A prepared literal text query. Its folded form is shared by text operations.
 pub(crate) struct Needle<'query> {
     pub(crate) literal: &'query str,
-    folded: std::cell::OnceCell<String>,
+    folded: std::sync::OnceLock<String>,
     pub(crate) case: CaseSensitivity,
 }
 
@@ -19,7 +19,7 @@ impl<'query> Needle<'query> {
         }
         Ok(Self {
             literal,
-            folded: std::cell::OnceCell::new(),
+            folded: std::sync::OnceLock::new(),
             case,
         })
     }
@@ -44,7 +44,7 @@ impl<'query> Needle<'query> {
 }
 
 // Full non-Turkic folding matches the Objekte verifier, including expansions.
-fn fold_into(text: &str, output: &mut String) {
+pub(crate) fn fold_into(text: &str, output: &mut String) {
     output.clear();
     if text.is_ascii() {
         output.push_str(text);

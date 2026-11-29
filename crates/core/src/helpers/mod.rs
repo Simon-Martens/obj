@@ -21,3 +21,8 @@ pub use decode::{
 #[cfg(test)]
 #[path = "decode.test.rs"]
 mod tests;
+
+#[cfg(feature = "file-ingestion")]
+mod scan;
+#[cfg(feature = "file-ingestion")]
+pub use scan::{TextFinder, scan_bytes};

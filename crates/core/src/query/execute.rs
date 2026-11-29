@@ -238,7 +238,7 @@ impl<'a, R> Collection<'a, R> {
     }
 }
 
-fn input_order(matches: &[SegmentHits]) -> impl Iterator<Item = usize> + '_ {
+pub(super) fn input_order(matches: &[SegmentHits]) -> impl Iterator<Item = usize> + '_ {
     matches
         .iter()
         .flat_map(|hits| hits.slots.iter().map(|slot| hits.segment.ordinal(slot)))

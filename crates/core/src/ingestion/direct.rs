@@ -1,6 +1,6 @@
 //! Borrow a whole slice and, optionally, a loader that interprets each row.
-use super::{Record, Visitor};
 use crate::Error;
+use crate::{Record, Visitor};
 use std::ops::Range;
 
 type ReadRow<'a, R> = dyn Fn(&R, &mut Visitor<'_>) -> Result<(), Error> + Sync + 'a;

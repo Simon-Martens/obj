@@ -3,8 +3,6 @@
 mod literal;
 mod number;
 mod path;
-mod source;
-pub use source::Records;
 pub(crate) mod record;
 pub use literal::Literal;
 pub use record::{Event, Record, Visitor};

@@ -1,7 +1,12 @@
-//! In-memory querying and indexing of borrowed records.
+//! In-memory querying and indexing over direct records or loader-defined file ranges.
 //!
 //! Pass a slice of Serde values or loader-defined [Record]s. The caller owns
 //! the input and supplies decoded text. A hit borrows the original record.
+//!
+//! The optional `file-ingestion` feature exposes `FileCollection` and `FileLoader`.
+//! Build on a Tokio runtime. The loader discovers ranges, lends a structured record and ID
+//! from each opened range, and verifies candidates. File hits borrow catalog metadata.
+//! The `bench_file_ingestion` example implements the three callbacks for plain text.
 //!
 //! ```
 //! use obj_core::{Collection, Path, PathStep, Query, Settings};
@@ -48,7 +53,7 @@ mod collection;
 pub mod diagnostics;
 pub mod helpers;
 mod index;
-mod ingestion;
+pub mod ingestion;
 mod model;
 mod query;
 mod segmentation;
@@ -57,8 +62,12 @@ mod storage;
 pub use index::{IndexInfo, IndexTarget};
 
 pub use collection::{BuildOptions, Collection, Settings};
-pub use model::{Event, Literal, NumberError, Path, PathStep, Record, Records, Visitor};
+pub use model::{Event, Literal, NumberError, Path, PathStep, Record, Visitor};
 pub use query::{
     CaseSensitivity, Comparison, Error, ExecuteError, Hit, Operand, Quantifier, Query,
     QuerySummary, Sort, SortDirection, Term, parse_filter, parse_filter_with,
 };
+
+pub use ingestion::Records;
+#[cfg(feature = "file-ingestion")]
+pub use ingestion::{FileCatalog, FileCollection, FileLoader};

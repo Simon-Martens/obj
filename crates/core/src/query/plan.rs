@@ -48,14 +48,26 @@ pub(super) struct Bindings<'a> {
 }
 
 pub(super) fn bind<'a>(query: &'a Query) -> Result<Bindings<'a>, Error> {
+    bind_with(query, |_| ())
+}
+
+pub(super) fn bind_with<'a, 'q>(
+    query: &'a Query<'q>,
+    mut leaf: impl FnMut(&'a super::Term<'q>),
+) -> Result<Bindings<'a>, Error> {
     let mut bindings = Bindings::default();
     for term in &query.terms {
-        bindings.compile(term, 0)?;
+        bindings.compile(term, 0, &mut leaf)?;
     }
     Ok(bindings)
 }
 impl<'a> Bindings<'a> {
-    fn compile(&mut self, term: &'a super::Term<'_>, depth: usize) -> Result<(), Error> {
+    fn compile<'q>(
+        &mut self,
+        term: &'a super::Term<'q>,
+        depth: usize,
+        leaf: &mut impl FnMut(&'a super::Term<'q>),
+    ) -> Result<(), Error> {
         if depth > super::FILTER_DEPTH_MAX {
             return Err(Error::InvalidPredicate("filter nested too deeply"));
         }
@@ -64,12 +76,12 @@ impl<'a> Bindings<'a> {
         match term {
             Term::And(nodes) => {
                 for node in nodes {
-                    self.compile(node, depth + 1)?;
+                    self.compile(node, depth + 1, leaf)?;
                 }
             }
             Term::Not(node) => {
                 self.program.push(Save);
-                self.compile(node, depth + 1)?;
+                self.compile(node, depth + 1, leaf)?;
                 self.program.push(Complement);
             }
             Term::Or(nodes) => {
@@ -77,7 +89,7 @@ impl<'a> Bindings<'a> {
                 self.program.push(Save);
                 for node in nodes {
                     self.program.push(Save);
-                    self.compile(node, depth + 1)?;
+                    self.compile(node, depth + 1, leaf)?;
                     self.program.push(Complement);
                 }
                 self.program.push(Complement);
@@ -85,6 +97,7 @@ impl<'a> Bindings<'a> {
             _ => {
                 self.program.push(Instruction::Leaf(self.terms.len()));
                 self.terms.push(BoundTerm::bind(term)?);
+                leaf(term);
             }
         }
         Ok(())
@@ -104,30 +117,7 @@ impl<R> Collection<'_, R> {
         query: &Query,
         bindings: &'a Bindings<'a>,
     ) -> Result<Plan<'a>, Error> {
-        let terms = bindings
-            .terms
-            .iter()
-            .map(|predicate| PlannedTerm {
-                predicate,
-                access: self.choose_access(predicate),
-            })
-            .collect();
-        sort::validate(query.sort.as_ref())?;
-        let sort = match &query.sort {
-            None => SortRoute::InputOrder,
-            Some(sort) => {
-                let index = self
-                    .indexes
-                    .iter()
-                    .position(|index| index.can_order(&sort.path, self.segments.len()));
-                index.map_or(SortRoute::Computed, |index| SortRoute::Indexed { index })
-            }
-        };
-        Ok(Plan {
-            terms,
-            sort,
-            program: &bindings.program,
-        })
+        plan_indexes(&self.indexes, self.segments.len(), query, bindings)
     }
 
     pub(super) fn describe_plan(&self, plan: &Plan<'_>) -> Explanation {
@@ -161,30 +151,61 @@ impl<R> Collection<'_, R> {
             _ => route,
         }
     }
+}
 
-    fn choose_access<'a>(
-        &'a self,
-        term: &'a BoundTerm<'_>,
-    ) -> Result<(usize, Prepared<'a>), ScanReason> {
-        let mut fallback = match term {
-            BoundTerm::Compare { .. } => ScanReason::UnindexedPath,
-            BoundTerm::Predicate(_) => ScanReason::UnindexedPath,
-            BoundTerm::Fts(_) => ScanReason::TextIndexDisabled,
+pub(super) fn plan_indexes<'a>(
+    indexes: &'a [crate::index::Index],
+    segment_count: usize,
+    query: &Query,
+    bindings: &'a Bindings<'a>,
+) -> Result<Plan<'a>, Error> {
+    let terms = bindings
+        .terms
+        .iter()
+        .map(|predicate| PlannedTerm {
+            predicate,
+            access: choose_access(indexes, predicate),
+        })
+        .collect();
+    sort::validate(query.sort.as_ref())?;
+    let sort = match &query.sort {
+        None => SortRoute::InputOrder,
+        Some(sort) => {
+            let index = indexes
+                .iter()
+                .position(|index| index.can_order(&sort.path, segment_count));
+            index.map_or(SortRoute::Computed, |index| SortRoute::Indexed { index })
+        }
+    };
+    Ok(Plan {
+        terms,
+        sort,
+        program: &bindings.program,
+    })
+}
+
+fn choose_access<'a>(
+    indexes: &'a [crate::index::Index],
+    term: &'a BoundTerm<'_>,
+) -> Result<(usize, Prepared<'a>), ScanReason> {
+    let mut fallback = match term {
+        BoundTerm::Compare { .. } => ScanReason::UnindexedPath,
+        BoundTerm::Predicate(_) => ScanReason::UnindexedPath,
+        BoundTerm::Fts(_) => ScanReason::TextIndexDisabled,
+    };
+    for (id, index) in indexes.iter().enumerate() {
+        let matches = match (&index.info.target, term) {
+            (IndexTarget::Field(field), BoundTerm::Compare { path, .. }) => field == *path,
+            (IndexTarget::Field(field), BoundTerm::Predicate(p)) => field == p.path,
+            (IndexTarget::WholeRecord, BoundTerm::Fts(_)) => true,
+            _ => false,
         };
-        for (id, index) in self.indexes.iter().enumerate() {
-            let matches = match (&index.info.target, term) {
-                (IndexTarget::Field(field), BoundTerm::Compare { path, .. }) => field == *path,
-                (IndexTarget::Field(field), BoundTerm::Predicate(p)) => field == p.path,
-                (IndexTarget::WholeRecord, BoundTerm::Fts(_)) => true,
-                _ => false,
-            };
-            if matches {
-                match index.prepare(term) {
-                    Ok(prepared) => return Ok((id, prepared)),
-                    Err(reason) => fallback = reason,
-                }
+        if matches {
+            match index.prepare(term) {
+                Ok(prepared) => return Ok((id, prepared)),
+                Err(reason) => fallback = reason,
             }
         }
-        Err(fallback)
     }
+    Err(fallback)
 }

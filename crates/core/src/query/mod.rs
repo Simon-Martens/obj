@@ -151,3 +151,6 @@ mod diagnostics_tests;
 #[cfg(test)]
 #[path = "filter.test.rs"]
 mod filter_tests;
+
+#[cfg(feature = "file-ingestion")]
+mod files;
