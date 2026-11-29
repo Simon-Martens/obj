@@ -1,6 +1,7 @@
 //! Adjacent and skip-one byte pairs from the UTF-8 encoding of each Unicode-folded span.
 use std::borrow::Cow;
 
+use super::packed::{Column, Packed};
 use crate::query::text::for_each_folded;
 use crate::storage::{DictionaryBackend, GramDictionary, Slots};
 
@@ -51,10 +52,27 @@ pub(crate) fn query_keys(folded: &str) -> Vec<Gram> {
 }
 
 /// The slots containing one pair in a consecutive group of up to 64 records.
-struct GramBlock {
-    pair: u16,
-    first_slot: u32,
-    bits: u64,
+pub(super) struct GramBlock {
+    pub(super) pair: u16,
+    pub(super) first_slot: u32,
+    pub(super) bits: u64,
+}
+
+pub(super) fn set_slots(first: u32, mut bits: u64) -> impl Iterator<Item = u32> {
+    std::iter::from_fn(move || {
+        if bits == 0 {
+            return None;
+        }
+        let offset = bits.trailing_zeros();
+        bits &= bits - 1;
+        Some(first + offset)
+    })
+}
+
+impl GramBlock {
+    pub(super) fn slots(&self) -> impl Iterator<Item = u32> {
+        set_slots(self.first_slot, self.bits)
+    }
 }
 
 /// One channel accumulates record bits before publishing ordered postings.
@@ -101,11 +119,39 @@ impl Channel {
             }));
     }
 
-    fn finish(&mut self) -> Box<dyn GramDictionary> {
-        self.publish();
-        self.postings
-            .take()
-            .expect("publishing creates the dictionary")
+    fn finish(&mut self, count: u32) -> Packed {
+        let mut packed = Packed::new(count);
+        if self.postings.is_some() {
+            self.publish();
+            // Spills were merged by pair. Reuse the cleared block buffer to pack one key at a time.
+            self.postings.take().unwrap().visit(&mut |pair, slots| {
+                for slot in slots.iter() {
+                    let first_slot = slot & !63;
+                    if self
+                        .blocks
+                        .last()
+                        .is_none_or(|b| b.first_slot != first_slot)
+                    {
+                        self.blocks.push(GramBlock {
+                            pair,
+                            first_slot,
+                            bits: 0,
+                        });
+                    }
+                    self.blocks.last_mut().unwrap().bits |= 1 << (slot % 64);
+                }
+                packed.push(&self.blocks);
+                self.blocks.clear();
+            });
+        } else {
+            self.blocks.sort_unstable_by_key(|b| (b.pair, b.first_slot));
+            for group in self.blocks.chunk_by(|a, b| a.pair == b.pair) {
+                packed.push(group);
+            }
+            self.blocks.clear();
+        }
+        packed.seal();
+        packed
     }
 
     fn publish(&mut self) {
@@ -113,17 +159,7 @@ impl Channel {
             .sort_unstable_by_key(|block| (block.pair, block.first_slot));
         let entries = self.blocks.chunk_by(|a, b| a.pair == b.pair).map(|blocks| {
             // First slots increase across blocks. Within each word, consume the lowest bit first.
-            let members = blocks.iter().flat_map(|block| {
-                let mut bits = block.bits;
-                std::iter::from_fn(move || {
-                    if bits == 0 {
-                        return None;
-                    }
-                    let offset = bits.trailing_zeros();
-                    bits &= bits - 1;
-                    Some(block.first_slot + offset)
-                })
-            });
+            let members = blocks.iter().flat_map(GramBlock::slots);
             (blocks[0].pair, Slots::from_sorted(members))
         });
         if let Some(postings) = &mut self.postings {
@@ -183,16 +219,16 @@ impl BigramBuilder {
         }
         self.count = 0;
         BigramIndex {
-            adjacent: self.adjacent.finish(),
-            skip_one: self.skip_one.finish(),
+            adjacent: self.adjacent.finish(count),
+            skip_one: self.skip_one.finish(count),
         }
     }
 }
 
 /// The two posting dictionaries for a sealed segment.
 pub(crate) struct BigramIndex {
-    adjacent: Box<dyn GramDictionary>,
-    skip_one: Box<dyn GramDictionary>,
+    adjacent: Packed,
+    skip_one: Packed,
 }
 
 impl BigramIndex {
@@ -209,22 +245,14 @@ impl BigramIndex {
             };
             columns.push(slots);
         }
-        columns.sort_unstable_by_key(|slots| slots.len());
-        let mut result = Cow::Borrowed(columns[0]);
-        for slots in &columns[1..] {
-            result.to_mut().intersect(slots);
-            if result.is_empty() {
-                break;
-            }
-        }
-        result
+        Cow::Owned(Column::intersect(&mut columns))
     }
 
     pub(crate) fn visit(&self, mut emit: impl FnMut(Gram, &Slots)) {
         self.adjacent
-            .visit(&mut |pair, slots| emit(Gram::Adjacent(pair), slots));
+            .visit(|pair, slots| emit(Gram::Adjacent(pair), slots));
         self.skip_one
-            .visit(&mut |pair, slots| emit(Gram::SkipOne(pair), slots));
+            .visit(|pair, slots| emit(Gram::SkipOne(pair), slots));
     }
 }
 

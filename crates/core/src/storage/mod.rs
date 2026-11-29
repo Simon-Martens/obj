@@ -4,6 +4,7 @@ pub(crate) mod bigram;
 mod build;
 mod field;
 mod index_backend;
+mod packed;
 #[cfg(feature = "file-ingestion")]
 mod projection;
 mod text;
@@ -137,10 +138,9 @@ impl<Key: Clone + Ord + Send + Sync> Store<Key> for Memory<Key> {
     }
 }
 
-/// Point reads and inventory traversal over finalized bigram postings.
+/// Temporary accumulator for bigram channels that exceed one block batch.
 pub(crate) trait GramDictionary: Send + Sync {
     fn merge(&mut self, key: u16, slots: Slots);
-    fn posting(&self, key: u16) -> Option<&Slots>;
     fn visit(&self, emit: &mut dyn FnMut(u16, &Slots));
 }
 
@@ -154,10 +154,6 @@ impl GramDictionary for BTreeMap<u16, Slots> {
                 entry.insert(slots);
             }
         }
-    }
-
-    fn posting(&self, key: u16) -> Option<&Slots> {
-        self.get(&key)
     }
 
     fn visit(&self, emit: &mut dyn FnMut(u16, &Slots)) {
