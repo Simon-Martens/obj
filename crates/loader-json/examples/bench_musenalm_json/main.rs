@@ -45,12 +45,6 @@ struct TimedLoader {
 }
 impl FileLoader for TimedLoader {
     type Scratch = String;
-    async fn files(&self) -> Result<Vec<std::path::PathBuf>, Error> {
-        let start = Instant::now();
-        let paths = self.json.files().await?;
-        self.times.discovery.set(start.elapsed()).unwrap();
-        Ok(paths)
-    }
     fn path_order(&self) -> bool {
         true
     }

@@ -89,6 +89,17 @@ impl JsonLoader {
         FileCollection::start(self, schema, options)
     }
 
+    /// Collect a sorted list without building the collection.
+    pub async fn files(&self) -> Result<Vec<PathBuf>, Error> {
+        let (directory, extensions, recursive) = (
+            self.directory.clone(),
+            self.extensions.clone(),
+            self.recursive,
+        );
+        tokio::task::spawn_blocking(move || discovery::files(directory, &extensions, recursive))
+            .await
+            .map_err(|e| Error::Reader(format!("JSON directory worker: {e}")))?
+    }
     fn id<'a>(&self, path: &'a Path) -> Result<&'a str, Error> {
         let relative = path
             .strip_prefix(&self.directory)
@@ -108,16 +119,6 @@ fn parse(path: &Path, bytes: &[u8]) -> Result<serde_json::Value, Error> {
 impl FileLoader for JsonLoader {
     type Scratch = String;
 
-    async fn files(&self) -> Result<Vec<PathBuf>, Error> {
-        let (directory, extensions, recursive) = (
-            self.directory.clone(),
-            self.extensions.clone(),
-            self.recursive,
-        );
-        tokio::task::spawn_blocking(move || discovery::files(directory, &extensions, recursive))
-            .await
-            .map_err(|e| Error::Reader(format!("JSON directory worker: {e}")))?
-    }
     fn path_order(&self) -> bool {
         true
     }

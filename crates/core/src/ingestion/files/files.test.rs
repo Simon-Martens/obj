@@ -65,14 +65,15 @@ struct JsonLoader {
 }
 impl FileLoader for JsonLoader {
     type Scratch = String;
-    async fn files(&self) -> Result<Vec<PathBuf>, Error> {
+    async fn discover(&self, sender: Discovery) -> Result<(), Error> {
         let mut seen = std::collections::HashSet::new();
-        Ok(self
+        let paths: Vec<_> = self
             .locations
             .iter()
             .filter(|(path, _)| seen.insert(path))
             .map(|(p, _)| p.clone())
-            .collect())
+            .collect();
+        sender.ordered(paths.into_iter()).await
     }
     async fn records(
         &self,

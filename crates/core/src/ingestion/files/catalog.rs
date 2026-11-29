@@ -35,7 +35,7 @@ pub(super) struct Source {
     pub mapping: Mutex<Weak<memmap2::Mmap>>,
     pub opened: OnceLock<u64>,
     pub placed: OnceLock<Placement>,
-    pub failure: OnceLock<(u64, super::failure::FailedFile)>,
+    pub failure: OnceLock<Box<(u64, super::failure::FailedFile)>>,
 }
 impl Source {
     pub fn new(path: Arc<Path>) -> Self {
@@ -77,9 +77,78 @@ pub(super) struct Routes {
     pub ids: HashMap<Arc<str>, (usize, usize)>,
 }
 
+/// Append-only pages let a snapshot pin a million file handles by cloning page references.
+#[derive(Default, Clone)]
+pub(super) struct FileTable {
+    pages: Vec<Arc<Vec<Arc<Source>>>>,
+    len: usize,
+}
+impl FileTable {
+    const PAGE: usize = 1024;
+    pub fn len(&self) -> usize {
+        self.len
+    }
+    pub fn push(&mut self, file: Arc<Source>) {
+        if self.len.is_multiple_of(Self::PAGE) {
+            self.pages.push(Arc::new(Vec::with_capacity(Self::PAGE)))
+        }
+        Arc::make_mut(self.pages.last_mut().unwrap()).push(file);
+        self.len += 1;
+    }
+    pub fn get(&self, i: usize) -> Option<&Arc<Source>> {
+        self.pages.get(i / Self::PAGE)?.get(i % Self::PAGE)
+    }
+    pub fn bases(&self, revision: u64, path_order: bool) -> Arc<[usize]> {
+        let mut files: Vec<_> = (0..self.len)
+            .filter(|&i| self[i].placed.get().is_some_and(|p| p.revision <= revision))
+            .collect();
+        if path_order && files.len() > 1 {
+            let parent = self[files[0]].path.parent();
+            if files.iter().all(|&i| self[i].path.parent() == parent) {
+                files.sort_unstable_by(|&a, &b| {
+                    self[a].path.as_os_str().cmp(self[b].path.as_os_str())
+                });
+            } else {
+                files.sort_unstable_by(|&a, &b| self[a].path.cmp(&self[b].path));
+            }
+        }
+        let mut bases = vec![0; self.len];
+        let mut next = 0;
+        for i in files {
+            bases[i] = next;
+            next += self[i].placed.get().unwrap().count;
+        }
+        bases.into()
+    }
+}
+impl std::ops::Index<usize> for FileTable {
+    type Output = Arc<Source>;
+    fn index(&self, i: usize) -> &Self::Output {
+        self.get(i).unwrap()
+    }
+}
+impl Source {
+    pub(super) fn entry(&self, handle: usize, revision: u64) -> Option<FileEntry> {
+        let status = if let Some(f) = self.failure.get().filter(|f| f.0 <= revision) {
+            FileStatus::Failed(f.1.clone())
+        } else if let Some(p) = self.placed.get().filter(|p| p.revision <= revision) {
+            FileStatus::Indexed(p.count)
+        } else if self.opened.get().is_some_and(|&r| r <= revision) {
+            FileStatus::Parsing
+        } else {
+            return None;
+        };
+        Some(FileEntry {
+            handle,
+            path: self.path.clone(),
+            version: self.version.get().copied(),
+            status,
+        })
+    }
+}
 /// Physical segment order is independent of logical loader order.
 pub(crate) struct Sources {
-    pub(super) files: Vec<Arc<Source>>,
+    pub(super) files: FileTable,
     pub(super) chunks: Vec<Arc<Segment>>,
     pub(super) ranges: Vec<SegmentRange>,
     pub(super) mapped: bool,
@@ -107,7 +176,7 @@ pub struct FileCatalog {
     pub(super) routes: Arc<RwLock<Routes>>,
     pub(super) revision: u64,
     pub(super) path_order: bool,
-    pub(super) bases: OnceLock<Vec<usize>>,
+    pub(super) bases: OnceLock<Arc<[usize]>>,
 }
 /// Metadata for a record; ordinal is dense within this snapshot, handle survives later snapshots.
 #[derive(Debug, Clone)]
@@ -162,23 +231,9 @@ impl FileCatalog {
     }
     pub(crate) fn ordinal(&self, i: usize) -> usize {
         let f = self.sources.row(i).loc.file;
-        let bases = self.bases.get_or_init(|| {
-            let mut files: Vec<_> = (0..self.sources.files.len())
-                .filter(|&f| self.placement(f).is_some())
-                .collect();
-            if self.path_order {
-                files.sort_unstable_by(|&a, &b| {
-                    self.sources.files[a].path.cmp(&self.sources.files[b].path)
-                });
-            }
-            let mut next = 0;
-            let mut bases = vec![0; self.sources.files.len()];
-            for f in files {
-                bases[f] = next;
-                next += self.placement(f).unwrap().count;
-            }
-            bases
-        });
+        let bases = self
+            .bases
+            .get_or_init(|| self.sources.files.bases(self.revision, self.path_order));
         bases[f] + (i - self.sources.files[f].placed.get().unwrap().first)
     }
     pub(crate) fn hit(&self, i: usize) -> FileHit<'_> {

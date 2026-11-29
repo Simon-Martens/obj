@@ -36,25 +36,8 @@ pub use crate::query::file_filter::{ScanQuery, ScanResult};
 /// Callbacks can run concurrently. Each worker owns its reusable scratch.
 pub trait FileLoader: Send + Sync + 'static {
     type Scratch: Default + Send;
-    /// List source paths in ordinal order. The service opens each path and captures its metadata.
-    fn files(&self) -> impl Future<Output = Result<Vec<PathBuf>, Error>> + Send;
-    /// Emit bounded batches as discovery advances. Legacy loaders can supply ordered paths.
-    fn discover(&self, sender: Discovery) -> impl Future<Output = Result<(), Error>> + Send {
-        async move {
-            let files = self.files().await?;
-            // Small inputs can exercise all available workers.
-            let size = files.len().div_ceil(sender.workers).clamp(1, read::BATCH);
-            let mut iter = files.into_iter();
-            loop {
-                let batch: Vec<_> = iter.by_ref().take(size).collect();
-                if batch.is_empty() {
-                    break;
-                }
-                sender.send(batch).await?;
-            }
-            Ok(())
-        }
-    }
+    /// Discover sources in bounded batches. Generic loaders define input order by send order.
+    fn discover(&self, sender: Discovery) -> impl Future<Output = Result<(), Error>> + Send;
     /// Sort completed sources by path. Other loaders retain discovery order.
     fn path_order(&self) -> bool {
         false
@@ -82,6 +65,18 @@ pub struct Discovery {
     pub(super) workers: usize,
 }
 impl Discovery {
+    /// Feed an already ordered iterator, giving even a small collection concurrent readers.
+    pub async fn ordered(
+        &self,
+        files: impl ExactSizeIterator<Item = PathBuf> + Send,
+    ) -> Result<(), Error> {
+        let size = files.len().div_ceil(self.workers).clamp(1, read::BATCH);
+        let mut files = files;
+        while files.len() > 0 {
+            self.send(files.by_ref().take(size).collect()).await?;
+        }
+        Ok(())
+    }
     pub async fn send(&self, paths: Vec<PathBuf>) -> Result<(), Error> {
         self.check(&paths)?;
         self.tx.send(paths).await.map_err(|_| Error::Cancelled)
@@ -121,6 +116,11 @@ impl<L: FileLoader> FileCollection<L> {
     }
     pub fn revision(&self) -> u64 {
         self.catalog.revision
+    }
+    /// File metadata and statuses as of this snapshot, including empty and failed sources.
+    pub fn files(&self) -> impl Iterator<Item = FileEntry> + '_ {
+        let table = &self.catalog.sources.files;
+        (0..table.len()).filter_map(|i| table[i].entry(i, self.revision()))
     }
     pub fn failed_files(&self) -> &[FailedFile] {
         &self.failures
@@ -176,3 +176,7 @@ mod scan;
 #[cfg(test)]
 #[path = "files.test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "publication.test.rs"]
+mod publication_tests;

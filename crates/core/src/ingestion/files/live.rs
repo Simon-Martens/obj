@@ -49,7 +49,8 @@ pub(super) struct State {
     visible_files: usize,
     pub revision: u64,
     pub state: BuildState,
-    pub files: Vec<Arc<Source>>,
+    pub files: FileTable,
+    final_bases: Option<Arc<[usize]>>,
     pub chunks: Vec<Arc<Segment>>,
     pub ranges: Vec<SegmentRange>,
     pub failures: Vec<FailedFile>,
@@ -72,7 +73,8 @@ impl Publisher {
                 revision: 0,
                 visible_files: 0,
                 state: BuildState::Building,
-                files: vec![],
+                files: FileTable::default(),
+                final_bases: None,
                 chunks: vec![],
                 ranges: vec![],
                 failures: vec![],
@@ -131,7 +133,7 @@ impl Publisher {
         }
         s.files[file]
             .failure
-            .set((s.revision + 1, error.clone()))
+            .set(Box::new((s.revision + 1, error.clone())))
             .unwrap();
         s.failures.push(error);
         self.advance(&mut s, [file]);
@@ -193,46 +195,51 @@ impl Publisher {
         Ok(())
     }
     pub fn end(&self, status: BuildState) {
+        // Sort outside the publication lock, so the GUI can query during final ordering.
+        let bases = if status == BuildState::Complete {
+            let files = self.state.lock().unwrap().files.clone();
+            Some(files.bases(u64::MAX, self.path_order))
+        } else {
+            None
+        };
         let mut s = self.state.lock().unwrap();
         if s.state == BuildState::Building {
             s.state = status;
+            s.final_bases = bases;
             self.advance(&mut s, []);
         }
     }
     fn changes(&self, since: u64) -> FileChanges {
-        let s = self.state.lock().unwrap();
-        let start = s.changes.partition_point(|&(r, _)| r <= since);
-        let mut seen = std::collections::HashSet::new();
-        let files = s.changes[start..]
-            .iter()
-            .filter_map(|&(_, id)| {
-                if !seen.insert(id) {
-                    return None;
-                }
-                let source = &s.files[id];
-                let status = if let Some((_, e)) = source.failure.get() {
-                    FileStatus::Failed(e.clone())
-                } else if let Some(p) = source.placed.get() {
-                    FileStatus::Indexed(p.count)
-                } else {
-                    FileStatus::Parsing
-                };
-                Some(FileEntry {
-                    handle: id,
-                    path: source.path.clone(),
-                    version: source.version.get().copied(),
-                    status,
-                })
-            })
-            .collect();
+        let (revision, state, table, ids) = {
+            let s = self.state.lock().unwrap();
+            let start = s.changes.partition_point(|&(r, _)| r <= since);
+            let ids = (since != 0).then(|| {
+                s.changes[start..]
+                    .iter()
+                    .map(|&(_, id)| id)
+                    .collect::<Vec<_>>()
+            });
+            (s.revision, s.state.clone(), s.files.clone(), ids)
+        };
+        let files = if let Some(ids) = ids {
+            let mut seen = std::collections::HashSet::new();
+            ids.into_iter()
+                .filter(|id| seen.insert(*id))
+                .filter_map(|i| table[i].entry(i, revision))
+                .collect()
+        } else {
+            (0..table.len())
+                .filter_map(|i| table[i].entry(i, revision))
+                .collect()
+        };
         FileChanges {
+            revision,
+            state,
             files,
-            revision: s.revision,
-            state: s.state.clone(),
         }
     }
     pub fn snapshot<L: FileLoader>(&self, loader: Arc<L>) -> FileCollection<L> {
-        let (sources, revision, state, failures) = {
+        let (sources, revision, state, failures, bases) = {
             let s = self.state.lock().unwrap();
             (
                 Sources {
@@ -244,6 +251,7 @@ impl Publisher {
                 s.revision,
                 s.state.clone(),
                 s.failures.clone(),
+                s.final_bases.clone(),
             )
         };
         let indexes = SegmentIndexes::assemble(
@@ -264,7 +272,7 @@ impl Publisher {
                 routes: self.routes.clone(),
                 path_order: self.path_order,
                 revision,
-                bases: OnceLock::new(),
+                bases: bases.map(OnceLock::from).unwrap_or_default(),
             }),
         }
     }

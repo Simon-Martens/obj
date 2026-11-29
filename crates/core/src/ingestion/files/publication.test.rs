@@ -1,0 +1,235 @@
+//! Adversarial live schedules and multi-segment rejection; all waits are event driven.
+use super::*;
+use crate::{CaseSensitivity, Query};
+use std::{
+    fs,
+    num::NonZeroUsize,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+use tokio::sync::Notify;
+
+/// Reproducible file fixtures, also used on Windows runners.
+struct Directory(PathBuf);
+impl Directory {
+    fn new() -> Self {
+        static ID: AtomicUsize = AtomicUsize::new(0);
+        let p = std::env::temp_dir().join(format!(
+            "obj-live-{}-{}",
+            std::process::id(),
+            ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&p).unwrap();
+        Self(p)
+    }
+    fn file(&self, name: &str, data: &[u8]) -> PathBuf {
+        let p = self.0.join(name);
+        fs::write(&p, data).unwrap();
+        p
+    }
+}
+impl Drop for Directory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+/// Gates independently hold discovery open and suspend the first parser.
+#[derive(Default)]
+struct Gates {
+    parsing: Notify,
+    parser: Notify,
+    discovery: Notify,
+}
+struct Loader {
+    paths: Vec<PathBuf>,
+    gates: Option<Arc<Gates>>,
+}
+impl FileLoader for Loader {
+    type Scratch = String;
+    async fn discover(&self, tx: Discovery) -> Result<(), Error> {
+        for path in &self.paths {
+            tx.send(vec![path.clone()]).await?;
+        }
+        if let Some(g) = &self.gates {
+            g.discovery.notified().await;
+        }
+        Ok(())
+    }
+    async fn records(
+        &self,
+        input: FileInput<'_>,
+        _: &mut String,
+        mut emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+    ) -> Result<(), Error> {
+        let name = input.path.file_stem().unwrap().to_str().unwrap();
+        if name == "slow" {
+            if let Some(g) = &self.gates {
+                g.parsing.notify_one();
+                g.parser.notified().await;
+            }
+        }
+        match name {
+            "broken" | "large" => {
+                for i in 0..8193 {
+                    emit(i..i + 1, &format!("r{i}"), &"item")?;
+                }
+                if name == "broken" {
+                    return Err(Error::FileSchema("invalid last record".into()));
+                }
+            }
+            "empty" => {}
+            "dup-a" | "dup-b" => {
+                emit(0..1, name, &"first")?;
+                emit(1..2, "shared", &"second")?;
+            }
+            _ => emit(0..input.version.len, name, &"ok")?,
+        }
+        Ok(())
+    }
+    async fn scan(&self, q: ScanQuery<'_>, _: &[u8], s: &mut String) -> Result<ScanResult, Error> {
+        q.evaluate(&"ok", s)
+    }
+}
+fn opts(n: usize) -> BuildOptions {
+    BuildOptions {
+        max_workers: NonZeroUsize::new(n),
+    }
+}
+#[test]
+fn metadata_then_search_while_an_earlier_file_and_discovery_are_blocked() {
+    if opts(2).workers(2) < 2 {
+        return;
+    }
+    let d = Directory::new();
+    let gates = Arc::new(Gates::default());
+    let slow = d.file("slow", b"123");
+    let fast = d.file("fast", b"ok");
+    let mut corrupt = vec![b'x'; 8193];
+    corrupt.extend_from_slice(b"\xffStra\xc3\x9fe abZbcZaXc");
+    let broken = d.file("broken", &corrupt);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let session = FileCollection::start(
+            Loader {
+                paths: vec![slow.clone(), fast.clone(), broken.clone()],
+                gates: Some(gates.clone()),
+            },
+            Settings::default(),
+            opts(2),
+        )
+        .unwrap();
+        let mut events = session.subscribe();
+        gates.parsing.notified().await;
+        loop {
+            let p = session.progress();
+            if p.records == 1 && p.failed_files == 1 {
+                break;
+            }
+            assert_eq!(p.state, BuildState::Building);
+            events.changed().await.unwrap();
+        }
+        let changes = session.changes_since(0);
+        assert_eq!(changes.files.len(), 3);
+        let row = changes.files.iter().find(|f| *f.path == slow).unwrap();
+        assert!(matches!(row.status, FileStatus::Parsing));
+        assert_eq!(row.version.unwrap().len, 3);
+        let partial = session.snapshot();
+        assert_eq!(partial.state(), &BuildState::Building);
+        assert_eq!(partial.catalog().record_id(&fast, 0..2), Some("fast"));
+        let hit = partial.catalog().metadata("fast").unwrap();
+        assert_eq!(
+            partial
+                .execute(Query::default(), |h| {
+                    assert_eq!(h.handle, hit.handle);
+                    Ok::<_, ()>(())
+                })
+                .await
+                .unwrap()
+                .total,
+            1
+        );
+        assert_eq!(partial.failed_files()[0].kind, FailureKind::Schema);
+        assert_eq!(
+            partial
+                .search_failed("STRASSE", CaseSensitivity::Insensitive)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(
+            partial
+                .search_failed("abc", CaseSensitivity::Sensitive)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(partial.catalog().metadata("r0").is_none());
+        gates.parser.notify_one();
+        gates.discovery.notify_one();
+        let finished = session.finish().await.unwrap();
+        assert_eq!(finished.state(), &BuildState::Complete);
+        assert_eq!(finished.catalog().resolve(hit.handle).unwrap().ordinal, 1);
+        assert_eq!(partial.catalog().len(), 1);
+        assert!(partial.catalog().metadata("slow").is_none());
+        fs::write(broken, b"changed").unwrap();
+        assert!(matches!(
+            partial
+                .search_failed("STRASSE", CaseSensitivity::Insensitive)
+                .await,
+            Err(Error::StaleSource(_))
+        ));
+    })
+}
+#[test]
+fn accepted_multi_segment_file_zero_rows_duplicate_race_and_unreadable_file() {
+    let d = Directory::new();
+    let paths = vec![
+        d.file("large", &vec![b'x'; 8193]),
+        d.file("dup-a", b"aa"),
+        d.file("dup-b", b"bb"),
+        d.file("empty", b""),
+        d.0.join("missing"),
+    ];
+    tokio::runtime::Runtime::new().unwrap().block_on(async{
+        let s=FileCollection::start(Loader{paths:paths.clone(),gates:None},Settings::default(),opts(3)).unwrap();
+        let mut events=s.subscribe();
+        loop{
+            let snap=s.snapshot();
+            if snap.catalog().metadata("r0").is_some(){assert!(snap.catalog().metadata("r8192").is_some());}
+            if snap.state()!=&BuildState::Building{break}
+            events.changed().await.unwrap();
+        }
+        let changes=s.changes_since(0);
+        assert!(changes.files.iter().any(|r|matches!(r.status,FileStatus::Indexed(0))));
+        assert!(changes.files.iter().any(|r|matches!(&r.status,FileStatus::Failed(e) if e.kind==FailureKind::Open && !e.searchable())&&r.version.is_none()));
+        let col=s.finish().await.unwrap();assert_eq!(col.catalog().len(),8195);
+        let losing=col.failed_files().iter().find(|f|f.kind==FailureKind::DuplicateId).unwrap();
+        assert!(losing.message.contains("shared"));
+        assert!(col.catalog().metadata(losing.path.file_stem().unwrap().to_str().unwrap()).is_none());
+        for i in [0,4095,4096,8191,8192]{let hit=col.catalog().metadata(&format!("r{i}")).unwrap();
+            assert_eq!(hit.ordinal,i);assert_eq!(col.catalog().record_id(&paths[0],i..i+1),Some(hit.id));}
+    })
+}
+#[test]
+fn cancellation_freezes_snapshot_and_wakes_waiters() {
+    let d = Directory::new();
+    let gates = Arc::new(Gates::default());
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let session = FileCollection::start(
+            Loader {
+                paths: vec![d.file("slow", b"a")],
+                gates: Some(gates.clone()),
+            },
+            Settings::default(),
+            opts(1),
+        )
+        .unwrap();
+        gates.parsing.notified().await;
+        let mut cursor = session.subscribe();
+        let before = session.snapshot();
+        session.cancel();
+        cursor.changed().await.unwrap();
+        assert_eq!(before.state(), &BuildState::Building);
+        assert_eq!(session.snapshot().state(), &BuildState::Cancelled);
+        assert!(matches!(session.finish().await, Err(Error::Cancelled)));
+    })
+}

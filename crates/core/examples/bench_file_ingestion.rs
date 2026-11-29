@@ -48,12 +48,14 @@ struct PlainText {
 }
 impl FileLoader for PlainText {
     type Scratch = String;
-    async fn files(&self) -> Result<Vec<PathBuf>, Error> {
-        Ok(if self.packed {
-            vec![self.dir.join("packed")]
+    async fn discover(&self, sender: obj_core::ingestion::Discovery) -> Result<(), Error> {
+        if self.packed {
+            sender.send(vec![self.dir.join("packed")]).await
         } else {
-            (0..RECORDS).map(|i| self.dir.join(i.to_string())).collect()
-        })
+            sender
+                .ordered((0..RECORDS).map(|i| self.dir.join(i.to_string())))
+                .await
+        }
     }
     async fn records(
         &self,
