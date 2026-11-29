@@ -1,12 +1,12 @@
 //! Enumerate Darwin directory entries using the name and vnode type from each packed record.
-use super::Emit;
+use super::{matches_extension, sort};
 use std::{
-    ffi::{CStr, OsStr},
+    ffi::{CStr, OsStr, OsString},
     fs::OpenOptions,
     io,
     mem::{offset_of, size_of},
     os::{fd::AsRawFd, unix::ffi::OsStrExt, unix::fs::OpenOptionsExt},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 const ATTRIBUTES: u32 =
@@ -25,7 +25,33 @@ struct Entry {
     kind: u32,
 }
 
-pub(super) fn visit(dir: &Path, buffer: &mut [u8], emit: &mut Emit<'_>) -> io::Result<()> {
+type Emit<'a> = dyn FnMut(&OsStr, bool) + 'a;
+
+pub(super) fn walk(
+    root: &Path,
+    extensions: &[OsString],
+    recursive: bool,
+) -> Result<Vec<PathBuf>, (PathBuf, io::Error)> {
+    let mut buffer = vec![0; 64 * 1024];
+    let mut directories = vec![root.to_owned()];
+    let mut files = Vec::new();
+    while let Some(dir) = directories.pop() {
+        visit(&dir, &mut buffer, &mut |name, is_dir| {
+            if is_dir {
+                if recursive {
+                    directories.push(dir.join(name));
+                }
+            } else if matches_extension(Path::new(name), extensions) {
+                files.push(dir.join(name));
+            }
+        })
+        .map_err(|error| (dir, error))?;
+    }
+    sort(&mut files, recursive);
+    Ok(files)
+}
+
+fn visit(dir: &Path, buffer: &mut [u8], emit: &mut Emit<'_>) -> io::Result<()> {
     let fd = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY)
