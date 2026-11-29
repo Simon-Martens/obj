@@ -77,6 +77,14 @@ impl JsonLoader {
         schema: Settings,
         options: BuildOptions,
     ) -> Result<FileCollection<Self>, Error> {
+        #[cfg(all(feature = "macos-ready-queue", target_os = "macos"))]
+        {
+            FileCollection::build_single_record_queued(self, schema, options, |loader, src| {
+                Ok((loader.id(src.path)?.into(), parse(src.path, src.bytes)?))
+            })
+            .await
+        }
+        #[cfg(not(all(feature = "macos-ready-queue", target_os = "macos")))]
         FileCollection::build(self, schema, options).await
     }
 

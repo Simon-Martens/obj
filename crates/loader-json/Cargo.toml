@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 license = "Unlicense"
 
+[features]
+macos-ready-queue = ["obj-core/ready-queue"]
+
 [dependencies]
 obj-core = { path = "../core", features = ["file-ingestion"] }
 serde_json = { version = "=1.0.154", features = ["arbitrary_precision"] }

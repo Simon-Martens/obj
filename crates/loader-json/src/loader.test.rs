@@ -202,3 +202,56 @@ fn large_directory_lists_paths_in_order() {
     let actual = discovery::files(dir.0.clone(), &["json".into()], false).unwrap();
     assert_eq!(actual, expected);
 }
+
+#[cfg(all(feature = "macos-ready-queue", target_os = "macos"))]
+#[test]
+fn queued_batches_match_direct_indexes_across_oversized_files() {
+    let (done, finished) = std::sync::mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        let dir = Directory::new();
+        let padding = " ".repeat(256 * 1024);
+        for i in 0..400 {
+            let prefix = if matches!(i % 100, 0 | 1 | 65) {
+                &padding[..]
+            } else {
+                ""
+            };
+            dir.write(
+                &format!("{i:03}.json"),
+                &format!("{prefix}{{\"title\":\"batch test\",\"rank\":{i}}}"),
+            );
+        }
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let options = BuildOptions {
+                max_workers: std::num::NonZeroUsize::new(4),
+            };
+            let settings = Settings {
+                auto_fts: true,
+                fields: vec!["rank".parse().unwrap()],
+            };
+            let direct = FileCollection::build(dir.loader(), settings.clone(), options)
+                .await
+                .unwrap();
+            let shared = dir.loader().load(settings, options).await.unwrap();
+            assert_eq!(shared.catalog().len(), 400);
+            for i in 0..400 {
+                let id = format!("{i:03}");
+                let a = direct.catalog().metadata(&id).unwrap();
+                let b = shared.catalog().metadata(&id).unwrap();
+                assert_eq!(
+                    (a.ordinal, a.path, a.range, a.version),
+                    (b.ordinal, b.path, b.range, b.version)
+                );
+            }
+            for predicate in ["rank = 65", "\"batch\""] {
+                let query = Query::parse(predicate).unwrap();
+                assert_eq!(ids(&direct, query.clone()).await, ids(&shared, query).await);
+            }
+        });
+        done.send(()).unwrap();
+    });
+    finished
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .unwrap();
+    thread.join().unwrap();
+}

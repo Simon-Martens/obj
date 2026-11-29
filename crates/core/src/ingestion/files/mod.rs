@@ -3,6 +3,8 @@ mod build;
 mod catalog;
 mod input;
 mod read;
+#[cfg(all(feature = "ready-queue", target_os = "macos"))]
+mod ready_queue;
 mod workers;
 
 use crate::{

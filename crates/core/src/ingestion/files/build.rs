@@ -26,11 +26,21 @@ impl<L: FileLoader> FileCollection<L> {
                 settings.clone(),
             )
         };
-        let mut groups: Vec<_> = workers::run(count.div_ceil(size), workers, work)
+        let groups: Vec<_> = workers::run(count.div_ceil(size), workers, work)
             .await?
             .into_iter()
             .flatten()
             .collect();
+        Self::assemble_groups(loader, settings, options, sources, groups)
+    }
+
+    pub(super) fn assemble_groups(
+        loader: Arc<L>,
+        settings: Arc<Settings>,
+        options: BuildOptions,
+        sources: Arc<Sources>,
+        mut groups: Vec<Group>,
+    ) -> Result<Self, Error> {
         groups.sort_unstable_by_key(|g| g.index);
         let count = groups.iter().map(|g| g.rows.len()).sum();
         let mut segments = Vec::new();
@@ -58,10 +68,10 @@ impl<L: FileLoader> FileCollection<L> {
     }
 }
 /// Results of a contiguous group of files. One file may fill several index segments.
-struct Group {
-    index: usize,
-    rows: Vec<(Location, Arc<str>)>,
-    segments: Vec<SegmentIndexes>,
+pub(super) struct Group {
+    pub(super) index: usize,
+    pub(super) rows: Vec<(Location, Arc<str>)>,
+    pub(super) segments: Vec<SegmentIndexes>,
 }
 
 async fn build_worker<L: FileLoader>(
