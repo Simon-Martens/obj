@@ -13,7 +13,7 @@ build() {
     cargo build --release --locked --offline -p obj-loader-json --example profile_musenalm "$@"
     cp "$CARGO_TARGET_DIR/release/examples/profile_musenalm" "$output/$name"
 }
-for revision in 5e9a52a780 ce189675ac HEAD; do
+for revision in 5e9a52a780 ce189675ac 1f7d49ee0f; do
     tree="$scratch/$revision"
     mkdir "$tree"
     git -C "$root" archive "$revision" Cargo.toml Cargo.lock crates > "$scratch/source.tar"
@@ -26,7 +26,7 @@ for revision in 5e9a52a780 ce189675ac HEAD; do
     case "$revision" in
         5e9a52a780) build original ;;
         ce189675ac) build read-ahead --features obj-core/four-batch-readers ;;
-        HEAD)
+        1f7d49ee0f)
             feature=macos-ready-queue
             build shared --features "$feature"
             git apply "$experiment/assigned.patch"

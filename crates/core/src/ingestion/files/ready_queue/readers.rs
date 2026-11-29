@@ -52,12 +52,13 @@ impl Readers {
         })
     }
 
-    pub async fn read(
+    pub async fn read<T: Send + 'static>(
         &self,
         mut input: Input,
         sources: Arc<Sources>,
         range: Range<usize>,
-    ) -> Result<Window, Error> {
+        complete: impl FnOnce(Window) -> T + Send + 'static,
+    ) -> Result<T, Error> {
         let oversized = input.oversized();
         let slots = if oversized { self.capacity } else { 1 };
         let memory = self
@@ -74,10 +75,12 @@ impl Readers {
                 }
                 let result = input.fill(&sources, range, oversized);
                 drop(sources);
-                let _ = send.send(result.map(|()| Window {
-                    input,
-                    oversized,
-                    _memory: memory,
+                let _ = send.send(result.map(|()| {
+                    complete(Window {
+                        input,
+                        oversized,
+                        _memory: memory,
+                    })
                 }));
             }))
             .map_err(|_| Error::Reader("reader pool stopped".into()))?;
