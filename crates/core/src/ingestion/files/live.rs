@@ -61,6 +61,9 @@ pub(super) struct State {
 }
 /// Shared state owned by the session and its supervised workers.
 pub(super) struct Publisher {
+    /// Source handles whose records grew the worker's staging tail during tests.
+    #[cfg(test)]
+    pub tail_growth_files: Mutex<Vec<usize>>,
     pub state: Mutex<State>,
     pub routes: Arc<RwLock<Routes>>,
     pub notify: watch::Sender<u64>,
@@ -72,6 +75,8 @@ pub(super) struct Publisher {
 impl Publisher {
     pub fn new(settings: Settings, options: BuildOptions, mapped: bool, path_order: bool) -> Self {
         Self {
+            #[cfg(test)]
+            tail_growth_files: Mutex::default(),
             state: Mutex::new(State {
                 revision: 0,
                 visible_files: 0,

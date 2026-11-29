@@ -83,6 +83,10 @@ impl FileLoader for Loader {
                 }
             }
             "slow" => emit(0..input.version.len, "fast", &"ok")?,
+            "bad-range" => {
+                emit(0..1, "rejected-range-a", &"item")?;
+                emit(0..1, "rejected-range-b", &"item")?;
+            }
             "empty" => {}
             "dup-a" | "dup-b" => {
                 emit(0..1, name, &"first")?;
@@ -345,4 +349,77 @@ fn fatal_duplicate_source_preserves_already_published_segment() {
         assert!(snapshot.failed_files().is_empty());
         assert_eq!(session.finish().await.err().as_ref(), Some(error));
     });
+}
+
+#[test]
+fn single_worker_grows_its_staging_tail_only_for_the_first_small_file() {
+    let directory = Directory::new();
+    let paths = (0..32)
+        .map(|i| directory.file(&format!("file-{i}"), b"ok"))
+        .collect();
+    let loader = Arc::new(Loader { paths, gates: None });
+    let publisher = Arc::new(live::Publisher::new(
+        Settings::default(),
+        opts(1),
+        false,
+        false,
+    ));
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(build::run(loader.clone(), publisher.clone()))
+        .unwrap();
+    assert_eq!(publisher.snapshot(loader).catalog().len(), 32);
+    assert_eq!(publisher.tail_growth_files.lock().unwrap().as_slice(), &[0]);
+}
+
+#[test]
+fn single_worker_discards_rejected_rows_and_parts_before_its_next_file() {
+    let directory = Directory::new();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    for (name, kind) in [
+        ("broken", FailureKind::Schema),
+        ("bad-range", FailureKind::InvalidRange),
+    ] {
+        let paths = vec![
+            directory.file("before", b"ok"),
+            directory.file(name, &vec![b'x'; 8193]),
+            directory.file("empty", b""),
+            directory.file("after", b"ok"),
+        ];
+        let loader = Loader { paths, gates: None };
+        runtime.block_on(async {
+            let collection = FileCollection::build(loader, Settings::default(), opts(1))
+                .await
+                .unwrap();
+            let mut ids = Vec::new();
+            collection
+                .execute(Query::default(), |hit| {
+                    ids.push(hit.id);
+                    Ok::<_, ()>(())
+                })
+                .await
+                .unwrap();
+            assert_eq!(ids, ["before", "after"]);
+            for id in [
+                "r0",
+                "fast",
+                "r4096",
+                "r8192",
+                "rejected-range-a",
+                "rejected-range-b",
+            ] {
+                assert!(collection.catalog().metadata(id).is_empty());
+            }
+            let empty = collection
+                .files()
+                .find(|f| f.path.ends_with("empty"))
+                .unwrap();
+            assert!(matches!(empty.status, FileStatus::Indexed(0)));
+            let [failed] = collection.failed_files() else {
+                panic!("expected exactly one failure")
+            };
+            assert_eq!(failed.kind, kind);
+            assert!(failed.path.ends_with(name));
+        });
+    }
 }

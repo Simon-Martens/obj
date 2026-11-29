@@ -77,26 +77,38 @@ impl<'a> Batch<'a> {
         Ok(())
     }
 }
-/// Borrowed records are consumed during emit; full private parts may be sealed before parse returns.
-struct Staging {
+/// Worker-owned scratch for one file at a time. Commit and rollback both retain vector capacity.
+struct Staging<'a> {
+    private: Batch<'a>,
     tail: Vec<(Row, crate::storage::Projection)>,
     parts: Vec<Arc<Segment>>,
 }
-impl Staging {
+impl<'a> Staging<'a> {
+    fn new(settings: &'a Settings) -> Self {
+        Self {
+            private: Batch::new(settings),
+            tail: Vec::new(),
+            parts: Vec::new(),
+        }
+    }
+
     fn rows(&self) -> impl Iterator<Item = &Row> {
         self.parts
             .iter()
             .flat_map(|s| s.rows.iter())
             .chain(self.tail.iter().map(|r| &r.0))
     }
-    fn emit(&mut self, private: &mut Batch<'_>, row: Row, value: &dyn Record) -> Result<(), Error> {
-        self.tail
-            .push((row, private.builder.project(&mut private.index, value)?));
+    fn emit(&mut self, row: Row, value: &dyn Record) -> Result<(), Error> {
+        let projected = self
+            .private
+            .builder
+            .project(&mut self.private.index, value)?;
+        self.tail.push((row, projected));
         if self.tail.len() == RECORDS_PER_SEGMENT as usize {
             for (row, value) in self.tail.drain(..) {
-                private.add(row, value)?;
+                self.private.add(row, value)?;
             }
-            self.parts.append(&mut private.segments);
+            self.parts.append(&mut self.private.segments);
         }
         Ok(())
     }
@@ -121,6 +133,32 @@ impl Staging {
         }
         Ok((!sorted).then(|| ranges.into_iter().map(|r| r.2).collect()))
     }
+    fn commit(
+        &mut self,
+        id: usize,
+        order: Option<Box<[usize]>>,
+        batch: &mut Batch<'_>,
+        p: &Publisher,
+    ) -> Result<(), Error> {
+        let count = self.parts.len() * RECORDS_PER_SEGMENT as usize + self.tail.len();
+        if !self.parts.is_empty() || batch.rows.len() + count > RECORDS_PER_SEGMENT as usize {
+            batch.publish(p)?;
+        }
+        let spanning = !self.parts.is_empty();
+        batch.segments.append(&mut self.parts);
+        for (row, value) in self.tail.drain(..) {
+            batch.add(row, value)?;
+        }
+        batch.files.push(FileExtent {
+            file: id,
+            count,
+            range_order: order,
+        });
+        if spanning || !batch.segments.is_empty() {
+            batch.publish(p)?;
+        }
+        Ok(())
+    }
 }
 async fn parse<L: FileLoader>(
     loader: &L,
@@ -128,24 +166,23 @@ async fn parse<L: FileLoader>(
     id: usize,
     scratch: &mut L::Scratch,
     batch: &mut Batch<'_>,
-    private: &mut Batch<'_>,
+    staged: &mut Staging<'_>,
     p: &Publisher,
 ) -> Result<(), Error> {
     let path = src.path;
     let version = src.version;
     let bytes = src.bytes;
-    let mut staged = Staging {
-        parts: vec![],
-        tail: vec![],
-    };
+    debug_assert!(staged.tail.is_empty());
+    debug_assert!(staged.parts.is_empty());
     let mut callback_error = None;
     let parsed = loader
         .records(src, scratch, |range, name, value| {
+            #[cfg(test)]
+            let capacity = staged.tail.capacity();
             let result = if range.start > range.end || range.end > version.len {
                 Err(Error::InvalidRecordRange)
             } else {
                 staged.emit(
-                    private,
                     Row {
                         id: name.into(),
                         loc: Location {
@@ -157,55 +194,40 @@ async fn parse<L: FileLoader>(
                     value,
                 )
             };
+            #[cfg(test)]
+            if staged.tail.capacity() > capacity {
+                p.tail_growth_files.lock().unwrap().push(id);
+            }
             if let Err(e) = &result {
                 callback_error = Some(e.clone())
             }
             result
         })
         .await;
-    let reject = |kind, message: String| {
-        p.failed(
-            id,
-            FailedFile::new(path.into(), Some(version), kind, message, Some(bytes)),
-        );
-    };
-    if let Err(e) = callback_error.map_or(parsed, Err) {
-        if matches!(e, Error::Storage(_) | Error::Cancelled) {
-            return Err(e);
-        }
-        let kind = match e {
-            Error::FileSchema(_) => FailureKind::Schema,
-            Error::InvalidRecordRange => FailureKind::InvalidRange,
-            _ => FailureKind::Parse,
-        };
-        reject(kind, e.to_string());
-        return Ok(());
-    }
-    let order = match staged.validate() {
-        Ok(o) => o,
-        Err((k, msg)) => {
-            reject(k, msg);
-            return Ok(());
+    let validated = match callback_error.map_or(parsed, Err) {
+        Ok(()) => staged.validate(),
+        Err(e @ (Error::Storage(_) | Error::Cancelled)) => return Err(e),
+        Err(e) => {
+            let kind = match e {
+                Error::FileSchema(_) => FailureKind::Schema,
+                Error::InvalidRecordRange => FailureKind::InvalidRange,
+                _ => FailureKind::Parse,
+            };
+            Err((kind, e.to_string()))
         }
     };
-    let count = staged.parts.len() * RECORDS_PER_SEGMENT as usize + staged.tail.len();
-    if !staged.parts.is_empty() || batch.rows.len() + count > RECORDS_PER_SEGMENT as usize {
-        batch.publish(p)?;
+    match validated {
+        Ok(order) => staged.commit(id, order, batch, p),
+        Err((kind, message)) => {
+            staged.tail.clear();
+            staged.parts.clear();
+            p.failed(
+                id,
+                FailedFile::new(path.into(), Some(version), kind, message, Some(bytes)),
+            );
+            Ok(())
+        }
     }
-    let spanning = !staged.parts.is_empty();
-    batch.segments.append(&mut staged.parts);
-    for (row, value) in staged.tail {
-        batch.add(row, value)?;
-    }
-    batch.files.push(FileExtent {
-        file: id,
-        count,
-        range_order: order,
-    });
-    if spanning || !batch.segments.is_empty() {
-        batch.publish(p)?;
-    }
-    Ok(())
 }
 async fn worker<L: FileLoader>(
     loader: Arc<L>,
@@ -216,7 +238,7 @@ async fn worker<L: FileLoader>(
     let mut input = Input::default();
     let mut scratch = L::Scratch::default();
     let mut batch = Batch::new(&p.settings);
-    let mut private = Batch::new(&p.settings);
+    let mut staged = Staging::new(&p.settings);
     let mut first = true;
     loop {
         let mut paths: input::SourcesBatch = {
@@ -250,7 +272,7 @@ async fn worker<L: FileLoader>(
                     f.id,
                     &mut scratch,
                     &mut batch,
-                    &mut private,
+                    &mut staged,
                     &p,
                 )
                 .await?;
