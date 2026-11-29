@@ -79,6 +79,7 @@ dependencies = [
 name = "obj-loader-json"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "obj-core",
  "serde",
  "serde_json",
