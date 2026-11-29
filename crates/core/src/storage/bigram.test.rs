@@ -199,7 +199,7 @@ fn packed_encodings_and_intersections_match_record_sets() {
         },
         GramBlock {
             pair: 0,
-            first_slot: u32::MAX & !63,
+            first_slot: u32::MAX - 63,
             bits: 1 << 62,
         },
     ]);
