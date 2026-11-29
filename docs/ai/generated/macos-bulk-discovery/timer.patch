@@ -1,0 +1,25 @@
+--- a/crates/core/src/ingestion/files/build.rs
++++ b/crates/core/src/ingestion/files/build.rs
+@@ -9,7 +9,10 @@
+         mapped: bool,
+     ) -> Result<Self, Error> {
+         crate::collection::validate_fields(&settings.fields)?;
+-        let sources = Arc::new(Sources::new(loader.files().await?, mapped)?);
++        let start = std::time::Instant::now();
++        let paths = loader.files().await?;
++        crate::profile_probe::WALK_NS.store(start.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
++        let sources = Arc::new(Sources::new(paths, mapped)?);
+         let count = sources.files.len();
+         let workers = options.workers(count).max(1);
+         let size = count
+--- a/crates/core/src/profile_probe.rs
++++ b/crates/core/src/profile_probe.rs
+@@ -31,6 +31,8 @@
+         ]
+     }
+ }
++
++pub static WALK_NS: AtomicU64 = AtomicU64::new(0);
+
+ pub static OFFSET: AtomicUsize = AtomicUsize::new(usize::MAX);
+ pub fn sampled(i: usize) -> bool {
