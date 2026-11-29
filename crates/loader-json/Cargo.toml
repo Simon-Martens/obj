@@ -1,0 +1,14 @@
+[package]
+name = "obj-loader-json"
+version = "0.1.0"
+edition = "2024"
+license = "Unlicense"
+
+[dependencies]
+obj-core = { path = "../core", features = ["file-ingestion"] }
+serde_json = { version = "=1.0.154", features = ["arbitrary_precision"] }
+tokio = { version = "=1.54.1", features = ["rt"] }
+
+[dev-dependencies]
+serde = { version = "=1.0.229", features = ["derive"] }
+tokio = { version = "=1.54.1", features = ["rt-multi-thread"] }

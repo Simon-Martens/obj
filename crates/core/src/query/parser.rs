@@ -317,3 +317,23 @@ impl<'a> Parser<'_, 'a> {
         Ok(step)
     }
 }
+
+impl std::str::FromStr for Path {
+    type Err = Error;
+
+    /// Parse a standalone index path using the filter language's property and array selectors.
+    fn from_str(input: &str) -> Result<Self, Error> {
+        let mut parser = Parser {
+            input,
+            pos: 0,
+            parameter: &|_| None,
+        };
+        parser.space();
+        let path = parser.path()?;
+        parser.space();
+        if !parser.rest().is_empty() {
+            return Err(parser.error("unexpected text after path"));
+        }
+        Ok(path)
+    }
+}
