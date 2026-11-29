@@ -71,7 +71,7 @@ impl Reader {
         self.buffer.clear();
         let mut budget = 0u64;
         for (slot, &i) in ordinals.iter().take(BATCH).enumerate() {
-            let row = sources.rows()[i];
+            let row = sources.row(i).loc;
             let len = row.end - row.start;
             let next = budget
                 .saturating_add(len)

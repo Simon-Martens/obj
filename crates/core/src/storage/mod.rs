@@ -1,11 +1,14 @@
 //! Collection-wide index backends and the per-segment dictionaries they use.
 
-mod bigram;
+pub(crate) mod bigram;
 mod build;
 mod field;
 mod index_backend;
+mod projection;
 mod text;
 mod walk;
+#[cfg(feature = "file-ingestion")]
+pub(crate) use projection::Projection;
 
 pub(crate) use build::{SegmentBuilder, SegmentIndexes};
 pub(crate) use index_backend::{Check, IndexBackend, Prepared};

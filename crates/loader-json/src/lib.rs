@@ -80,6 +80,15 @@ impl JsonLoader {
         FileCollection::build(self, schema, options).await
     }
 
+    /// Start ingesting and inspect file metadata, failures, or revision-pinned search results.
+    pub fn start(
+        self,
+        schema: Settings,
+        options: BuildOptions,
+    ) -> Result<obj_core::ingestion::LiveBuild<Self>, Error> {
+        FileCollection::start(self, schema, options)
+    }
+
     fn id<'a>(&self, path: &'a Path) -> Result<&'a str, Error> {
         let relative = path
             .strip_prefix(&self.directory)
@@ -108,6 +117,41 @@ impl FileLoader for JsonLoader {
         tokio::task::spawn_blocking(move || discovery::files(directory, &extensions, recursive))
             .await
             .map_err(|e| Error::Reader(format!("JSON directory worker: {e}")))?
+    }
+    fn path_order(&self) -> bool {
+        true
+    }
+    async fn discover(&self, sender: obj_core::ingestion::Discovery) -> Result<(), Error> {
+        let directory = self.directory.clone();
+        let extensions = self.extensions.clone();
+        let recursive = self.recursive;
+        // The walk can block on backpressure. A dedicated thread leaves Tokio's blocking
+        // pool available for readers even on a runtime configured with one blocking thread.
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        std::thread::Builder::new()
+            .name("json-discovery".into())
+            .spawn(move || {
+                let mut batch = Vec::with_capacity(64);
+                let mut first = true;
+                let result = discovery::walk(directory, &extensions, recursive, |path| {
+                    batch.push(path);
+                    if first || batch.len() == 64 {
+                        sender
+                            .blocking_send(std::mem::replace(&mut batch, Vec::with_capacity(64)))?;
+                        first = false;
+                    }
+                    Ok(())
+                })
+                .and_then(|()| {
+                    if batch.is_empty() {
+                        Ok(())
+                    } else {
+                        sender.blocking_send(batch)
+                    }
+                });
+                let _ = tx.send(result);
+            })?;
+        rx.await.map_err(|e| Error::Storage(e.to_string()))?
     }
     async fn records(
         &self,

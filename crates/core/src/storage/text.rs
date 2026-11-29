@@ -11,7 +11,7 @@ use crate::{
 use std::{collections::BTreeSet, sync::OnceLock};
 
 /// Whole-record text postings across the collection's covered segments.
-pub(super) struct TextIndex(pub(super) Vec<BigramIndex>);
+pub(super) struct TextIndex(pub(super) Vec<std::sync::Arc<BigramIndex>>);
 
 impl TextIndex {
     pub(super) fn seal(self, covered_slots: u64) -> Index {

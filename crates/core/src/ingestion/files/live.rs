@@ -1,0 +1,354 @@
+//! Publication is serialized briefly; parsing, reads and index sealing run outside the lock.
+use super::{catalog::*, failure::FailedFile, *};
+use std::sync::{Mutex, OnceLock, RwLock};
+use tokio::sync::watch;
+
+/// Completion state at one revision. A failed or cancelled build retains its last publications.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BuildState {
+    Building,
+    Complete,
+    Failed(Error),
+    Cancelled,
+}
+/// Status of a discovered file at a particular revision.
+#[derive(Debug, Clone)]
+pub enum FileStatus {
+    Parsing,
+    Indexed(usize),
+    Failed(FailedFile),
+}
+/// One GUI file-list entry. The handle remains stable until the session is discarded.
+#[derive(Debug, Clone)]
+pub struct FileEntry {
+    pub handle: usize,
+    pub path: Arc<Path>,
+    pub version: Option<FileVersion>,
+    pub status: FileStatus,
+}
+/// Coalescible notification cursor; use changes_since to catch up without polling every file.
+#[derive(Debug, Clone)]
+pub struct FileChanges {
+    pub revision: u64,
+    pub state: BuildState,
+    pub files: Vec<FileEntry>,
+}
+
+/// Counters for GUI progress without copying catalog or file rows.
+#[derive(Debug, Clone)]
+pub struct BuildProgress {
+    pub revision: u64,
+    pub state: BuildState,
+    pub visible_files: usize,
+    pub failed_files: usize,
+    pub segments: usize,
+    pub records: usize,
+}
+/// Mutable append-only publication log guarded by the session mutex.
+pub(super) struct State {
+    visible_files: usize,
+    pub revision: u64,
+    pub state: BuildState,
+    pub files: Vec<Arc<Source>>,
+    pub chunks: Vec<Arc<Segment>>,
+    pub ranges: Vec<SegmentRange>,
+    pub failures: Vec<FailedFile>,
+    changes: Vec<(u64, usize)>,
+}
+/// Shared state owned by the session and its supervised workers.
+pub(super) struct Publisher {
+    pub state: Mutex<State>,
+    pub routes: Arc<RwLock<Routes>>,
+    pub notify: watch::Sender<u64>,
+    pub settings: Settings,
+    pub options: BuildOptions,
+    pub mapped: bool,
+    pub path_order: bool,
+}
+impl Publisher {
+    pub fn new(settings: Settings, options: BuildOptions, mapped: bool, path_order: bool) -> Self {
+        Self {
+            state: Mutex::new(State {
+                revision: 0,
+                visible_files: 0,
+                state: BuildState::Building,
+                files: vec![],
+                chunks: vec![],
+                ranges: vec![],
+                failures: vec![],
+                changes: vec![],
+            }),
+            routes: Default::default(),
+            notify: watch::channel(0).0,
+            settings,
+            options,
+            mapped,
+            path_order,
+        }
+    }
+    fn advance(&self, s: &mut State, files: impl IntoIterator<Item = usize>) {
+        s.revision += 1;
+        s.changes.extend(files.into_iter().map(|i| (s.revision, i)));
+        self.notify.send_replace(s.revision);
+    }
+    pub fn register(&self, paths: Vec<PathBuf>) -> Result<Vec<(usize, Arc<Source>)>, Error> {
+        let mut s = self.state.lock().unwrap();
+        let mut routes = self.routes.write().unwrap();
+        let mut out = Vec::with_capacity(paths.len());
+        for path in paths {
+            let path: Arc<Path> = path.into();
+            let id = s.files.len();
+            if routes.paths.contains_key(&path) {
+                return Err(Error::Reader(format!(
+                    "duplicate source path {}",
+                    path.display()
+                )));
+            }
+            routes.paths.insert(path.clone(), id);
+            let src = Arc::new(Source::new(path));
+            s.files.push(src.clone());
+            out.push((id, src));
+        }
+        Ok(out)
+    }
+    pub fn opened(&self, file: usize, source: &Source, version: FileVersion) {
+        let mut s = self.state.lock().unwrap();
+        if s.state != BuildState::Building {
+            return;
+        }
+        s.visible_files += 1;
+        source.version.set(version).unwrap();
+        source.opened.set(s.revision + 1).unwrap();
+        self.advance(&mut s, [file]);
+    }
+    pub fn failed(&self, file: usize, error: FailedFile) {
+        let mut s = self.state.lock().unwrap();
+        if s.state != BuildState::Building {
+            return;
+        }
+        if s.files[file].opened.get().is_none() {
+            s.visible_files += 1;
+        }
+        s.files[file]
+            .failure
+            .set((s.revision + 1, error.clone()))
+            .unwrap();
+        s.failures.push(error);
+        self.advance(&mut s, [file]);
+    }
+    /// Reserve all IDs together only after parsing and range validation have succeeded.
+    pub fn admit(
+        &self,
+        file: usize,
+        ids: impl Iterator<Item = Arc<str>> + Clone,
+    ) -> Result<(), String> {
+        let mut routes = self.routes.write().unwrap();
+        for id in ids.clone() {
+            if let Some(&(owner, _)) = routes.ids.get(&id) {
+                drop(routes);
+                let s = self.state.lock().unwrap();
+                return Err(format!(
+                    "duplicate record ID {id} in {}",
+                    s.files[owner].path.display()
+                ));
+            }
+        }
+        for (slot, id) in ids.enumerate() {
+            routes.ids.insert(id, (file, slot));
+        }
+        Ok(())
+    }
+    pub fn publish(
+        &self,
+        segments: Vec<Arc<Segment>>,
+        files: Vec<(usize, usize, Option<Box<[usize]>>)>,
+    ) -> Result<(), Error> {
+        let mut s = self.state.lock().unwrap();
+        if s.state != BuildState::Building {
+            return Err(Error::Cancelled);
+        }
+        let revision = s.revision + 1;
+        let mut first = s.ranges.last().map_or(0, |r| r.ordinals().end);
+        for segment in segments {
+            segmentation::append(&mut s.ranges, segment.indexes.count)?;
+            s.chunks.push(segment);
+        }
+        let mut changed = Vec::with_capacity(files.len());
+        for (id, count, range_order) in files {
+            assert!(
+                s.files[id]
+                    .placed
+                    .set(Placement {
+                        first,
+                        count,
+                        revision,
+                        range_order
+                    })
+                    .is_ok()
+            );
+            changed.push(id);
+            first += count;
+        }
+        self.advance(&mut s, changed);
+        Ok(())
+    }
+    pub fn end(&self, status: BuildState) {
+        let mut s = self.state.lock().unwrap();
+        if s.state == BuildState::Building {
+            s.state = status;
+            self.advance(&mut s, []);
+        }
+    }
+    fn changes(&self, since: u64) -> FileChanges {
+        let s = self.state.lock().unwrap();
+        let start = s.changes.partition_point(|&(r, _)| r <= since);
+        let mut seen = std::collections::HashSet::new();
+        let files = s.changes[start..]
+            .iter()
+            .filter_map(|&(_, id)| {
+                if !seen.insert(id) {
+                    return None;
+                }
+                let source = &s.files[id];
+                let status = if let Some((_, e)) = source.failure.get() {
+                    FileStatus::Failed(e.clone())
+                } else if let Some(p) = source.placed.get() {
+                    FileStatus::Indexed(p.count)
+                } else {
+                    FileStatus::Parsing
+                };
+                Some(FileEntry {
+                    handle: id,
+                    path: source.path.clone(),
+                    version: source.version.get().copied(),
+                    status,
+                })
+            })
+            .collect();
+        FileChanges {
+            files,
+            revision: s.revision,
+            state: s.state.clone(),
+        }
+    }
+    pub fn snapshot<L: FileLoader>(&self, loader: Arc<L>) -> FileCollection<L> {
+        let (sources, revision, state, failures) = {
+            let s = self.state.lock().unwrap();
+            (
+                Sources {
+                    files: s.files.clone(),
+                    chunks: s.chunks.clone(),
+                    ranges: s.ranges.clone(),
+                    mapped: self.mapped,
+                },
+                s.revision,
+                s.state.clone(),
+                s.failures.clone(),
+            )
+        };
+        let indexes = SegmentIndexes::assemble(
+            self.settings.clone(),
+            sources.chunks.iter().map(|s| s.indexes.clone()).collect(),
+            None,
+        );
+        let segments = sources.ranges.clone();
+        FileCollection {
+            workers: self.options.workers(usize::MAX).max(1),
+            loader,
+            indexes,
+            segments,
+            state,
+            failures,
+            catalog: Arc::new(FileCatalog {
+                sources: Arc::new(sources),
+                routes: self.routes.clone(),
+                path_order: self.path_order,
+                revision,
+                bases: OnceLock::new(),
+            }),
+        }
+    }
+}
+/// Live build. Drop or cancel the session to stop outstanding discovery and workers.
+pub struct LiveBuild<L: FileLoader> {
+    publisher: Arc<Publisher>,
+    loader: Arc<L>,
+    task: tokio::task::JoinHandle<()>,
+}
+impl<L: FileLoader> LiveBuild<L> {
+    pub(super) fn start(
+        loader: L,
+        settings: Settings,
+        options: BuildOptions,
+        mapped: bool,
+    ) -> Result<Self, Error> {
+        crate::collection::validate_fields(&settings.fields)?;
+        let publisher = Arc::new(Publisher::new(
+            settings,
+            options,
+            mapped,
+            loader.path_order(),
+        ));
+        let loader = Arc::new(loader);
+        let p = publisher.clone();
+        let l = loader.clone();
+        let task = tokio::spawn(async move {
+            let mut jobs = tokio::task::JoinSet::new();
+            jobs.spawn(super::build::run(l, p.clone()));
+            let result = jobs.join_next().await.unwrap();
+            p.end(match result {
+                Ok(Ok(())) => BuildState::Complete,
+                Ok(Err(e)) => BuildState::Failed(e),
+                Err(e) => BuildState::Failed(Error::Storage(e.to_string())),
+            });
+        });
+        Ok(Self {
+            loader,
+            publisher,
+            task,
+        })
+    }
+    pub fn progress(&self) -> BuildProgress {
+        let s = self.publisher.state.lock().unwrap();
+        BuildProgress {
+            revision: s.revision,
+            state: s.state.clone(),
+            visible_files: s.visible_files,
+            segments: s.chunks.len(),
+            records: s.ranges.last().map_or(0, |r| r.ordinals().end),
+            failed_files: s.failures.len(),
+        }
+    }
+    pub fn subscribe(&self) -> watch::Receiver<u64> {
+        self.publisher.notify.subscribe()
+    }
+    pub fn changes_since(&self, revision: u64) -> FileChanges {
+        self.publisher.changes(revision)
+    }
+    pub fn snapshot(&self) -> FileCollection<L> {
+        self.publisher.snapshot(self.loader.clone())
+    }
+    pub fn cancel(&self) {
+        self.publisher.end(BuildState::Cancelled);
+        self.task.abort();
+    }
+    pub async fn finish(self) -> Result<FileCollection<L>, Error> {
+        let mut rx = self.subscribe();
+        loop {
+            let status = self.publisher.state.lock().unwrap().state.clone();
+            match status {
+                BuildState::Building => {
+                    rx.changed().await.map_err(|_| Error::Cancelled)?;
+                }
+                BuildState::Complete => return Ok(self.snapshot()),
+                BuildState::Failed(e) => return Err(e),
+                BuildState::Cancelled => return Err(Error::Cancelled),
+            }
+        }
+    }
+}
+impl<L: FileLoader> Drop for LiveBuild<L> {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}

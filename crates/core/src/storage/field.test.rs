@@ -39,7 +39,7 @@ fn a_covered_storage_read_error_is_propagated() {
     let mut collection = Collection::build(&records, settings).unwrap();
     let mut backend = super::FieldIndex::new(1);
     backend.push(super::FieldSegment {
-        store: Box::new(ReadFailure),
+        store: std::sync::Arc::new(ReadFailure),
         scalar_order: true,
         explicit_values_complete: true,
     });

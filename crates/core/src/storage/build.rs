@@ -14,9 +14,10 @@ use crate::{
 };
 
 /// Sealed dictionaries in settings order, plus optional worker phase measurements.
+#[derive(Clone)]
 pub(crate) struct SegmentIndexes {
     pub(super) fields: Vec<FieldSegment>,
-    text: Option<BigramIndex>,
+    text: Option<std::sync::Arc<BigramIndex>>,
     pub(crate) count: u32,
     pub(super) field_ns: u128,
     pub(super) fts_ns: u128,
@@ -77,12 +78,31 @@ impl<'a> SegmentBuilder<'a> {
         Ok(())
     }
 
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn project(
+        &mut self,
+        scratch: &mut SegmentIndexes,
+        row: &dyn crate::Record,
+    ) -> Result<super::Projection, Error> {
+        let mut result = super::Projection::default();
+        self.routes
+            .project(scratch, &mut self.text, row, &mut result)?;
+        Ok(result)
+    }
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn apply(
+        &mut self,
+        batch: &mut SegmentIndexes,
+        row: super::Projection,
+    ) -> Result<(), Error> {
+        row.apply(batch, &mut self.text)
+    }
     pub(crate) fn finish(&mut self, mut batch: SegmentIndexes, measure: bool) -> SegmentIndexes {
         let started = measure.then(Instant::now);
         batch.text = self
             .text
             .as_mut()
-            .map(|builder| builder.finish(batch.count));
+            .map(|builder| std::sync::Arc::new(builder.finish(batch.count)));
         batch.finalization_ns = started.map_or(0, |start| start.elapsed().as_nanos());
         batch
     }

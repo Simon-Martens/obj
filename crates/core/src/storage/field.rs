@@ -10,11 +10,13 @@ use std::{
     borrow::Cow,
     collections::BTreeSet,
     ops::Bound::{self, Unbounded},
+    sync::Arc,
 };
 
 /// One worker's field dictionary and its observed ordering capability.
+#[derive(Clone)]
 pub(super) struct FieldSegment {
-    pub(super) store: Box<dyn Store<ScalarKey>>,
+    pub(super) store: Arc<dyn Store<ScalarKey>>,
     pub(super) scalar_order: bool,
     // True when explicit traversal covers every value the filter walker would expand.
     explicit_values_complete: bool,
@@ -22,10 +24,18 @@ pub(super) struct FieldSegment {
 impl FieldSegment {
     pub(super) fn new(backend: super::DictionaryBackend) -> Self {
         Self {
-            store: backend.create(),
+            store: Arc::from(backend.create()),
             scalar_order: true,
             explicit_values_complete: true,
         }
+    }
+    // Only sealed dictionaries are shared with snapshots.
+    fn writable(&mut self) -> &mut (dyn Store<ScalarKey> + 'static) {
+        Arc::get_mut(&mut self.store).expect("open segment has one owner")
+    }
+    pub(super) fn insert(&mut self, slot: u32, key: ScalarKey) -> Result<(), Error> {
+        self.writable().insert(key, slot)?;
+        Ok(())
     }
     pub(super) fn implicit_array(&mut self) {
         self.explicit_values_complete = false;
@@ -35,7 +45,7 @@ impl FieldSegment {
         self.explicit_values_complete &=
             !matches!(key, ScalarKey::NonEmptyArray | ScalarKey::EmptyArray);
         self.scalar_order = false;
-        self.store.insert(key, slot)?;
+        self.writable().insert(key, slot)?;
         Ok(())
     }
 
@@ -54,7 +64,7 @@ impl FieldSegment {
                 buffer.clear();
                 buffer.push_str(s);
                 let key = ScalarKey::String(std::mem::take(buffer));
-                if reuse && self.store.insert_existing(&key, slot)? {
+                if reuse && self.writable().insert_existing(&key, slot)? {
                     if let ScalarKey::String(s) = key {
                         *buffer = s;
                     }
@@ -67,20 +77,20 @@ impl FieldSegment {
                     text.shrink_to_fit();
                 }
                 let len = text.len();
-                if self.store.insert(ScalarKey::String(text), slot)? {
+                if self.writable().insert(ScalarKey::String(text), slot)? {
                     buffer.reserve(len);
                 }
                 return Ok(());
             }
             _ => unreachable!("expected scalar event"),
         };
-        self.store.insert(key, slot)?;
+        self.writable().insert(key, slot)?;
         Ok(())
     }
 }
 /// Ordered field postings, one dictionary per covered segment.
 pub(super) struct FieldIndex {
-    stores: Vec<Box<dyn Store<ScalarKey>>>,
+    stores: Vec<Arc<dyn Store<ScalarKey>>>,
     scalar_order: bool,
     // True when explicit traversal covers every value the filter walker would expand.
     explicit_values_complete: bool,

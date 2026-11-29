@@ -274,7 +274,7 @@ fn exact_index_and_sort_need_no_source_and_stale_scans_fail() {
 }
 
 #[test]
-fn invalid_inputs_fail_without_a_partial_catalog() {
+fn invalid_sources_are_quarantined_without_partial_records() {
     let folder = Folder::new();
     runtime().block_on(async {
         let empty = FileCollection::build(JsonLoader::default(), Settings::default(), workers(2))
@@ -290,11 +290,11 @@ fn invalid_inputs_fail_without_a_partial_catalog() {
                 3 => loader = fixture(&folder, &[ROWS[0], ROWS[0]]),
                 _ => loader.locations[0].1.end = 1,
             }
-            assert!(
-                FileCollection::build(loader, Settings::default(), workers(2))
-                    .await
-                    .is_err()
-            );
+            let collection = FileCollection::build(loader, Settings::default(), workers(2))
+                .await
+                .unwrap();
+            assert_eq!(collection.failed_files().len(), 1);
+            assert!(collection.catalog().is_empty());
         }
         let mut loader = fixture(&folder, &ROWS);
         loader.reject_scan = true;

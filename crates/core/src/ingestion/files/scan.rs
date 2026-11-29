@@ -15,7 +15,7 @@ impl<L: FileLoader> FileCollection<L> {
             return Ok(Vec::new());
         }
         let location = |i: &usize| {
-            let r = self.catalog.sources.rows()[*i];
+            let r = self.catalog.sources.row(*i).loc;
             (r.file, r.start, r.end)
         };
         if !ordinals.is_sorted_by_key(location) {

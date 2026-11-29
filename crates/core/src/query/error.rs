@@ -6,6 +6,8 @@ use crate::{NumberError, Path};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Error {
     Reader(String),
+    FileSchema(String),
+    Cancelled,
     StaleSource(std::path::PathBuf),
     FilterSyntax { offset: usize, message: String },
     InvalidPredicate(&'static str),
@@ -42,6 +44,8 @@ impl fmt::Display for Error {
             Self::StaleSource(path) => {
                 write!(formatter, "indexed file changed: {}", path.display())
             }
+            Self::Cancelled => formatter.write_str("file build cancelled"),
+            Self::FileSchema(message) => formatter.write_str(message),
             Self::Reader(message) => formatter.write_str(message),
             Self::DepthLimit => formatter.write_str("record nesting exceeds the supported depth"),
             Self::DuplicateField(path) => write!(formatter, "duplicate field path {path:?}"),

@@ -63,20 +63,23 @@ impl<L: FileLoader> FileCollection<L> {
             let mut deliver = |i| emit(self.catalog.hit(i)).map_err(ExecuteError::Callback);
             match plan.sort {
                 SortRoute::InputOrder => {
-                    for i in super::execute::input_order(&hits).skip(start).take(count) {
+                    let mut rows = super::execute::input_order(&hits).collect::<Vec<_>>();
+                    rows.sort_unstable_by_key(|&i| self.catalog.ordinal(i));
+                    for i in rows.into_iter().skip(start).take(count) {
                         deliver(i)?;
                     }
                 }
                 SortRoute::Indexed { index } => {
                     let dir = query.sort.as_ref().unwrap().direction;
-                    for (pos, i) in merge::indexed_order(&self.indexes[index], hits, dir)?
-                        .take(start + count)
-                        .enumerate()
-                    {
-                        let i = i?;
-                        if pos >= start {
-                            deliver(i)?;
-                        }
+                    for i in merge::file_page(
+                        &self.indexes[index],
+                        hits,
+                        dir,
+                        |i| self.catalog.ordinal(i),
+                        start,
+                        count,
+                    )? {
+                        deliver(i)?;
                     }
                 }
                 SortRoute::Computed => {
@@ -95,7 +98,7 @@ impl<L: FileLoader> FileCollection<L> {
                             (Some(a), Some(b)) => a.cmp(b),
                             _ => b.is_some().cmp(&a.is_some()),
                         }
-                        .then_with(|| i.cmp(j))
+                        .then_with(|| self.catalog.ordinal(*i).cmp(&self.catalog.ordinal(*j)))
                     });
                     for (_, i) in ranks.into_iter().skip(start).take(count) {
                         deliver(i)?;

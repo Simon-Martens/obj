@@ -149,3 +149,71 @@ impl PartialEq for Group<'_> {
 }
 
 impl Eq for Group<'_> {}
+
+/// Interleaved live segments can contain files from different input-order positions.
+/// Merge indexed keys as usual, resolving equal-key slots by the snapshot's logical order.
+#[cfg(feature = "file-ingestion")]
+pub(super) fn file_page(
+    index: &Index,
+    matches: Vec<SegmentHits>,
+    direction: SortDirection,
+    ordinal: impl Fn(usize) -> usize,
+    mut skip: usize,
+    mut count: usize,
+) -> Result<Vec<usize>, Error> {
+    let mut merge = Merge {
+        segments: Vec::with_capacity(matches.len()),
+        heap: BinaryHeap::new(),
+        active: None,
+        refill: None,
+        next_missing_segment: 0,
+        direction,
+    };
+    for (i, hits) in matches.into_iter().enumerate() {
+        merge.segments.push(SegmentCursor {
+            hits,
+            entries: index.ordered(i)?,
+        });
+        merge.push_group(i)?;
+    }
+    let mut result = Vec::with_capacity(count);
+    let mut group = Vec::new();
+    let mut append = |group: &mut Vec<usize>, skip: &mut usize, count: &mut usize| {
+        if *skip >= group.len() {
+            *skip -= group.len();
+            group.clear();
+            return;
+        }
+        group.sort_unstable_by_key(|&i| ordinal(i));
+        let n = (*count).min(group.len() - *skip);
+        result.extend_from_slice(&group[*skip..*skip + n]);
+        *skip = 0;
+        *count -= n;
+        group.clear();
+    };
+    while count > 0 {
+        let Some(head) = merge.heap.pop() else { break };
+        let key = head.key;
+        let mut index = head.segment_index;
+        let mut slots = head.slots;
+        loop {
+            let seg = merge.segments[index].hits.segment;
+            group.extend(slots.iter().map(|s| seg.ordinal(s)));
+            merge.push_group(index)?;
+            if !merge.heap.peek().is_some_and(|g| g.key == key) {
+                break;
+            }
+            let next = merge.heap.pop().unwrap();
+            index = next.segment_index;
+            slots = next.slots;
+        }
+        append(&mut group, &mut skip, &mut count);
+    }
+    if count > 0 {
+        for seg in merge.segments {
+            group.extend(seg.hits.slots.iter().map(|s| seg.hits.segment.ordinal(s)));
+        }
+        append(&mut group, &mut skip, &mut count);
+    }
+    Ok(result)
+}

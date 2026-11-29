@@ -9,7 +9,7 @@ const PAIR_COUNT: usize = 1 << u16::BITS;
 
 /// A byte pair and the distance between its endpoints in the folded UTF-8 stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Gram {
+pub(crate) enum Gram {
     Adjacent(u16),
     SkipOne(u16),
 }
@@ -29,7 +29,7 @@ fn pair_walker(mut emit: impl FnMut(Gram)) -> impl FnMut(u8) {
     }
 }
 
-pub(super) fn query_keys(folded: &str) -> Vec<Gram> {
+pub(crate) fn query_keys(folded: &str) -> Vec<Gram> {
     #[cfg(test)]
     tests::PREPARATIONS.set(tests::PREPARATIONS.get() + 1);
     let mut keys = Vec::new();
@@ -127,14 +127,14 @@ impl Channel {
 }
 
 /// Worker-local staging buffers retained when each segment is sealed.
-pub(super) struct BigramBuilder {
+pub(crate) struct BigramBuilder {
     adjacent: Channel,
     skip_one: Channel,
     count: u32,
 }
 
 impl BigramBuilder {
-    pub(super) fn new(backend: DictionaryBackend) -> Self {
+    pub(crate) fn new(backend: DictionaryBackend) -> Self {
         Self {
             adjacent: Channel::new(backend),
             skip_one: Channel::new(backend),
@@ -142,7 +142,7 @@ impl BigramBuilder {
         }
     }
 
-    pub(super) fn add_span(&mut self, slot: u32, span: &str) {
+    pub(crate) fn add_span(&mut self, slot: u32, span: &str) {
         assert_eq!(slot, self.count);
         let bit = 1 << (slot % WORD_BITS);
         let mut walk = pair_walker(|gram| match gram {
@@ -158,7 +158,7 @@ impl BigramBuilder {
         });
     }
 
-    pub(super) fn finish_record(&mut self, slot: u32) {
+    pub(crate) fn finish_record(&mut self, slot: u32) {
         assert_eq!(slot, self.count);
         self.count += 1;
         if self.count.is_multiple_of(WORD_BITS) {
@@ -172,7 +172,7 @@ impl BigramBuilder {
         self.skip_one.flush(first_slot);
     }
 
-    pub(super) fn finish(&mut self, count: u32) -> BigramIndex {
+    pub(crate) fn finish(&mut self, count: u32) -> BigramIndex {
         assert_eq!(self.count, count);
         if !count.is_multiple_of(WORD_BITS) {
             self.flush(count - 1);
@@ -186,13 +186,13 @@ impl BigramBuilder {
 }
 
 /// The two posting dictionaries for a sealed segment.
-pub(super) struct BigramIndex {
+pub(crate) struct BigramIndex {
     adjacent: Box<dyn GramDictionary>,
     skip_one: Box<dyn GramDictionary>,
 }
 
 impl BigramIndex {
-    pub(super) fn candidates(&self, keys: &[Gram]) -> Cow<'_, Slots> {
+    pub(crate) fn candidates(&self, keys: &[Gram]) -> Cow<'_, Slots> {
         assert!(!keys.is_empty());
         let mut columns = Vec::with_capacity(keys.len());
         for &key in keys {
@@ -216,7 +216,7 @@ impl BigramIndex {
         result
     }
 
-    pub(super) fn visit(&self, mut emit: impl FnMut(Gram, &Slots)) {
+    pub(crate) fn visit(&self, mut emit: impl FnMut(Gram, &Slots)) {
         self.adjacent
             .visit(&mut |pair, slots| emit(Gram::Adjacent(pair), slots));
         self.skip_one

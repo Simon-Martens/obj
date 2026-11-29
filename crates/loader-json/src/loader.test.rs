@@ -174,9 +174,8 @@ fn errors_name_the_file_and_duplicate_stems_fail() {
             .loader()
             .load(Settings::default(), BuildOptions::default())
             .await
-            .err()
             .unwrap();
-        assert!(error.to_string().contains("bad.json"));
+        assert!(error.failed_files()[0].message.contains("bad.json"));
         dir.write("bad.json", "{}");
         dir.write("bad.record", "[]");
         let error = dir
@@ -185,9 +184,12 @@ fn errors_name_the_file_and_duplicate_stems_fail() {
             .unwrap()
             .load(Settings::default(), BuildOptions::default())
             .await
-            .err()
             .unwrap();
-        assert!(error.to_string().contains("duplicate record ID bad"));
+        assert!(
+            error.failed_files()[0]
+                .message
+                .contains("duplicate record ID bad")
+        );
     });
 }
 

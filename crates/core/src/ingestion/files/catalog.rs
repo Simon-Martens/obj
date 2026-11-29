@@ -1,28 +1,56 @@
-//! Dense collection ordinals link exact source locations and loader IDs.
-use crate::Error;
+//! Immutable segment rows and revision-scoped views of append-only routing tables.
+use super::*;
 use std::{
     collections::HashMap,
-    ops::Range,
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock, Weak},
+    sync::{Mutex, OnceLock, RwLock, Weak},
     time::SystemTime,
 };
 
-/// File length and modification time observed on the first opened handle.
+/// Length and mtime taken from the handle used to read this file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileVersion {
     pub len: u64,
     pub modified: SystemTime,
 }
 
-/// A shared path and its pinned catalog metadata.
+/// Stable within a build, including snapshots acquired before completion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RecordHandle {
+    pub segment: usize,
+    pub slot: u32,
+}
+
+/// A file's immutable published extent in physical segment order.
+pub(super) struct Placement {
+    pub first: usize,
+    pub count: usize,
+    pub revision: u64,
+    pub range_order: Option<Box<[usize]>>,
+}
+
+/// One shared source, including metadata for failures before the first record.
 pub(super) struct Source {
     pub path: Arc<Path>,
     pub version: OnceLock<FileVersion>,
     pub mapping: Mutex<Weak<memmap2::Mmap>>,
+    pub opened: OnceLock<u64>,
+    pub placed: OnceLock<Placement>,
+    pub failure: OnceLock<(u64, super::failure::FailedFile)>,
+}
+impl Source {
+    pub fn new(path: Arc<Path>) -> Self {
+        Self {
+            path,
+            version: Default::default(),
+            mapping: Default::default(),
+            opened: Default::default(),
+            placed: Default::default(),
+            failure: Default::default(),
+        }
+    }
 }
 
-/// Compact locator in discovery order. Offsets are half-open file coordinates.
+/// Coordinates in a source file.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(super) struct Location {
     pub file: usize,
@@ -30,128 +58,143 @@ pub(super) struct Location {
     pub end: u64,
 }
 
-/// Source paths and record ranges shared by the catalog and query workers.
+/// A row lives exactly once, in the segment containing its postings.
+pub(super) struct Row {
+    pub id: Arc<str>,
+    pub loc: Location,
+}
+
+/// Sealed catalog and search dictionaries sharing one slot space.
+pub(super) struct Segment {
+    pub rows: Vec<Row>,
+    pub indexes: SegmentIndexes,
+}
+
+/// Append-only routes shared across revisions. Publication fences every lookup.
+#[derive(Default)]
+pub(super) struct Routes {
+    pub paths: HashMap<Arc<Path>, usize>,
+    pub ids: HashMap<Arc<str>, (usize, usize)>,
+}
+
+/// Physical segment order is independent of logical loader order.
 pub(crate) struct Sources {
-    paths: HashMap<Arc<Path>, usize>,
-    pub(super) files: Vec<Source>,
-    rows: Vec<Location>,
-    by_range: HashMap<Location, usize>,
+    pub(super) files: Vec<Arc<Source>>,
+    pub(super) chunks: Vec<Arc<Segment>>,
+    pub(super) ranges: Vec<SegmentRange>,
     pub(super) mapped: bool,
 }
 impl Sources {
-    pub(super) fn new(paths: Vec<PathBuf>, mapped: bool) -> Result<Self, Error> {
-        let count = paths.len();
-        let mut table = HashMap::with_capacity(count);
-        let mut files = Vec::with_capacity(count);
-        for path in paths {
-            let path: Arc<Path> = Arc::from(path);
-            if table.insert(path.clone(), files.len()).is_some() {
-                return Err(Error::Reader(format!(
-                    "duplicate source path {}",
-                    path.display()
-                )));
-            }
-            files.push(Source {
-                path,
-                version: OnceLock::new(),
-                mapping: Mutex::default(),
-            });
-        }
-        Ok(Self {
-            paths: table,
-            files,
-            rows: Vec::new(),
-            by_range: HashMap::new(),
-            mapped,
-        })
-    }
-
-    pub(super) fn rows(&self) -> &[Location] {
-        &self.rows
-    }
     pub(super) fn source(&self, i: usize) -> &Source {
         &self.files[i]
     }
+    pub(super) fn handle(&self, i: usize) -> RecordHandle {
+        let segment = self.ranges.partition_point(|s| s.ordinals().end <= i);
+        RecordHandle {
+            segment,
+            slot: (i - self.ranges[segment].ordinals().start) as u32,
+        }
+    }
+    pub(super) fn row(&self, i: usize) -> &Row {
+        let h = self.handle(i);
+        &self.chunks[h.segment].rows[h.slot as usize]
+    }
 }
 
-/// Immutable bidirectional catalog. All lookups borrow their output.
+/// Immutable record view at one published revision.
 pub struct FileCatalog {
     pub(crate) sources: Arc<Sources>,
-    ids: Vec<Arc<str>>,
-    by_id: HashMap<Arc<str>, usize>,
+    pub(super) routes: Arc<RwLock<Routes>>,
+    pub(super) revision: u64,
+    pub(super) path_order: bool,
+    pub(super) bases: OnceLock<Vec<usize>>,
 }
-
-/// A single record and its file metadata at index construction.
+/// Metadata for a record; ordinal is dense within this snapshot, handle survives later snapshots.
 #[derive(Debug, Clone)]
 pub struct FileHit<'a> {
     pub ordinal: u64,
+    pub handle: RecordHandle,
     pub id: &'a str,
     pub path: &'a Path,
     pub range: Range<u64>,
     pub version: FileVersion,
 }
-
 impl FileCatalog {
-    pub(super) fn new(
-        mut sources: Sources,
-        count: usize,
-        records: impl Iterator<Item = (Location, Arc<str>)>,
-    ) -> Result<Self, Error> {
-        let mut by_id = HashMap::with_capacity(count);
-        let mut ids = Vec::with_capacity(count);
-        sources.rows.reserve(count);
-        sources.by_range.reserve(count);
-        for (ordinal, (row, id)) in records.enumerate() {
-            if sources.by_range.insert(row, ordinal).is_some() {
-                return Err(Error::Reader(format!(
-                    "duplicate range in {}",
-                    sources.source(row.file).path.display()
-                )));
-            }
-            if by_id.insert(id.clone(), ordinal).is_some() {
-                return Err(Error::Reader(format!("duplicate record ID {id}")));
-            }
-            ids.push(id);
-            sources.rows.push(row);
-        }
-        Ok(Self {
-            sources: Arc::new(sources),
-            ids,
-            by_id,
-        })
-    }
     pub fn len(&self) -> usize {
-        self.ids.len()
+        self.sources.ranges.last().map_or(0, |s| s.ordinals().end)
     }
     pub fn is_empty(&self) -> bool {
-        self.ids.is_empty()
+        self.len() == 0
+    }
+    fn placement(&self, f: usize) -> Option<&Placement> {
+        self.sources
+            .files
+            .get(f)?
+            .placed
+            .get()
+            .filter(|p| p.revision <= self.revision)
     }
     pub fn record_id(&self, path: &Path, range: Range<u64>) -> Option<&str> {
-        let discovery = &self.sources;
-        let file = *discovery.paths.get(path)?;
-        let ordinal = *discovery.by_range.get(&Location {
-            file,
-            start: range.start,
-            end: range.end,
-        })?;
-        Some(&self.ids[ordinal])
+        let file = *self.routes.read().unwrap().paths.get(path)?;
+        let p = self.placement(file)?;
+        let key = (range.start, range.end);
+        let offset = |i: usize| p.range_order.as_ref().map_or(i, |order| order[i]);
+        let mut left = 0;
+        let mut right = p.count;
+        while left < right {
+            let mid = left + (right - left) / 2;
+            let row = self.sources.row(p.first + offset(mid));
+            match (row.loc.start, row.loc.end).cmp(&key) {
+                std::cmp::Ordering::Less => left = mid + 1,
+                std::cmp::Ordering::Greater => right = mid,
+                std::cmp::Ordering::Equal => return Some(&row.id),
+            }
+        }
+        None
     }
     pub fn metadata(&self, id: &str) -> Option<FileHit<'_>> {
-        self.by_id.get(id).map(|&i| self.hit(i))
+        let (file, offset) = *self.routes.read().unwrap().ids.get(id)?;
+        Some(self.hit(self.placement(file)?.first + offset))
+    }
+    pub fn resolve(&self, h: RecordHandle) -> Option<FileHit<'_>> {
+        let range = self.sources.ranges.get(h.segment)?;
+        (h.slot < range.count()).then(|| self.hit(range.ordinal(h.slot)))
+    }
+    pub(crate) fn ordinal(&self, i: usize) -> usize {
+        let f = self.sources.row(i).loc.file;
+        let bases = self.bases.get_or_init(|| {
+            let mut files: Vec<_> = (0..self.sources.files.len())
+                .filter(|&f| self.placement(f).is_some())
+                .collect();
+            if self.path_order {
+                files.sort_unstable_by(|&a, &b| {
+                    self.sources.files[a].path.cmp(&self.sources.files[b].path)
+                });
+            }
+            let mut next = 0;
+            let mut bases = vec![0; self.sources.files.len()];
+            for f in files {
+                bases[f] = next;
+                next += self.placement(f).unwrap().count;
+            }
+            bases
+        });
+        bases[f] + (i - self.sources.files[f].placed.get().unwrap().first)
     }
     pub(crate) fn hit(&self, i: usize) -> FileHit<'_> {
-        let row = self.sources.rows()[i];
-        let file = self.sources.source(row.file);
+        let handle = self.sources.handle(i);
+        let row = &self.sources.chunks[handle.segment].rows[handle.slot as usize];
+        let file = self.sources.source(row.loc.file);
         FileHit {
-            ordinal: i as u64,
-            id: &self.ids[i],
+            ordinal: self.ordinal(i) as u64,
+            handle,
+            id: &row.id,
             path: &file.path,
-            range: row.start..row.end,
-            version: *file.version.get().expect("published file version"),
+            range: row.loc.start..row.loc.end,
+            version: *file.version.get().unwrap(),
         }
     }
 }
-
 pub(super) fn stale(path: &Path) -> Error {
-    Error::StaleSource(PathBuf::from(path))
+    Error::StaleSource(path.into())
 }

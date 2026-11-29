@@ -1,4 +1,5 @@
 //! Route one shallow visit per logical value to every interested index.
+use super::projection::{FieldOp, Projection};
 use super::{bigram::BigramBuilder, build::SegmentIndexes};
 use crate::{Error, Event, Path, PathStep, Record, Settings, model::ScalarKey};
 use std::{collections::HashMap, ops::Range, time::Instant};
@@ -58,6 +59,28 @@ impl<'a> Routes<'a> {
         }
     }
 
+    #[cfg(feature = "file-ingestion")]
+    pub fn project(
+        &mut self,
+        batch: &mut SegmentIndexes,
+        text: &mut Option<BigramBuilder>,
+        row: &dyn Record,
+        out: &mut Projection,
+    ) -> Result<(), Error> {
+        if self.buffers.is_empty() && text.is_none() {
+            return Ok(());
+        }
+        let range = 0..usize::from(!self.buffers.is_empty());
+        self.active.truncate(1);
+        Walker {
+            routes: self,
+            batch,
+            text,
+            measure: false,
+            capture: Some(out),
+        }
+        .visit(row, range, 0)
+    }
     pub fn add(
         &mut self,
         batch: &mut SegmentIndexes,
@@ -77,6 +100,7 @@ impl<'a> Routes<'a> {
             batch,
             text,
             measure,
+            capture: None,
         }
         .visit(record, range, 0)?;
         if let Some(text) = text {
@@ -99,6 +123,7 @@ struct Walker<'a, 's> {
     batch: &'a mut SegmentIndexes,
     text: &'a mut Option<BigramBuilder>,
     measure: bool,
+    capture: Option<&'a mut Projection>,
 }
 impl Walker<'_, '_> {
     fn visit(&mut self, row: &dyn Record, active: Range<usize>, depth: usize) -> Result<(), Error> {
@@ -115,7 +140,11 @@ impl Walker<'_, '_> {
                     for i in active.clone() {
                         let prefix = &self.routes.nodes[self.routes.active[i]];
                         for &field in &prefix.through_key {
-                            self.batch.fields[field].implicit_array();
+                            if let Some(out) = &mut self.capture {
+                                out.fields.push(FieldOp::Implicit(field))
+                            } else {
+                                self.batch.fields[field].implicit_array();
+                            }
                         }
                     }
                 }
@@ -152,7 +181,11 @@ impl Walker<'_, '_> {
                         // No indexed path enters this subtree. Use the text-only walker.
                         let stamp = self.measure.then(Instant::now);
                         crate::model::record::any_span(child, depth + 1, &mut |span| {
-                            text.add_span(self.batch.count, span);
+                            if let Some(out) = &mut self.capture {
+                                out.spans.push(span.to_owned())
+                            } else {
+                                text.add_span(self.batch.count, span);
+                            }
                             false
                         })?;
                         if let Some(t) = stamp {
@@ -166,13 +199,21 @@ impl Walker<'_, '_> {
                         (&mut self.text, scalar)
                     {
                         let start = self.measure.then(Instant::now);
-                        text.add_span(self.batch.count, span);
+                        if let Some(out) = &mut self.capture {
+                            out.spans.push(span.to_owned())
+                        } else {
+                            text.add_span(self.batch.count, span);
+                        }
                         if let Some(t) = start {
                             self.batch.fts_ns += t.elapsed().as_nanos();
                         }
                     }
                     for i in active.clone() {
                         if let Some(field) = self.routes.nodes[self.routes.active[i]].target {
+                            if let Some(out) = &mut self.capture {
+                                out.scalar(field, scalar)?;
+                                continue;
+                            }
                             self.batch.fields[field].scalar(
                                 self.batch.count,
                                 scalar,
@@ -187,7 +228,11 @@ impl Walker<'_, '_> {
         if let Some(key) = container {
             for i in active {
                 if let Some(field) = self.routes.nodes[self.routes.active[i]].target {
-                    self.batch.fields[field].container(self.batch.count, key.clone())?;
+                    if let Some(out) = &mut self.capture {
+                        out.fields.push(FieldOp::Shape(field, key.clone()))
+                    } else {
+                        self.batch.fields[field].container(self.batch.count, key.clone())?;
+                    }
                 }
             }
         }

@@ -51,6 +51,15 @@ impl FileLoader for TimedLoader {
         self.times.discovery.set(start.elapsed()).unwrap();
         Ok(paths)
     }
+    fn path_order(&self) -> bool {
+        true
+    }
+    async fn discover(&self, sender: obj_core::ingestion::Discovery) -> Result<(), Error> {
+        let start = Instant::now();
+        let result = self.json.discover(sender).await;
+        self.times.discovery.set(start.elapsed()).unwrap();
+        result
+    }
     async fn records(
         &self,
         input: FileInput<'_>,
@@ -320,7 +329,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ))?;
         let elapsed = start.elapsed();
         let discover = *times.discovery.get().unwrap();
-        builds.push(json!({"collection":name,"records":col.catalog().len(),"discovery_ms":ms(discover),"ingest_index_ms":ms(elapsed-discover),"worker_decode_ms":times.decode_ns.load(Ordering::Relaxed) as f64/1e6,"worker_insert_ms":times.insert_ns.load(Ordering::Relaxed) as f64/1e6,"total_ms":ms(elapsed)}));
+        builds.push(json!({"collection":name,"records":col.catalog().len(),"discovery_ms":ms(discover),"after_discovery_ms":ms(elapsed-discover),"worker_decode_ms":times.decode_ns.load(Ordering::Relaxed) as f64/1e6,"worker_insert_ms":times.insert_ns.load(Ordering::Relaxed) as f64/1e6,"total_ms":ms(elapsed)}));
         collections.insert(name, col);
     }
     if build_only {
