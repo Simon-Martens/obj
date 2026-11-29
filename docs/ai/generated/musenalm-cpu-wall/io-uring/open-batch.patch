@@ -1,0 +1,156 @@
+diff --git a/crates/core/src/ingestion/files/input.rs b/crates/core/src/ingestion/files/input.rs
+index 5135c81..0d202d3 100644
+--- a/crates/core/src/ingestion/files/input.rs
++++ b/crates/core/src/ingestion/files/input.rs
+@@ -18,6 +18,7 @@ enum Span {
+ /// Bounded reusable input storage for one build worker.
+ #[derive(Default)]
+ pub(super) struct Input {
++    opens: super::open_batch::Opens,
+     bytes: Vec<u8>,
+     spans: Vec<Span>,
+     pending: Option<(File, FileVersion)>,
+@@ -69,12 +70,13 @@ impl Input {
+                     .map_err(|e| Error::Reader(e.to_string()))?;
+             }
+             let mut payload = 0u64;
++            let end = range.end;
+             for i in range.take(BATCH) {
+                 let source = sources.source(i);
+                 let (mut file, v) = match input.pending.take() {
+                     Some(opened) => opened,
+                     None => {
+-                        let f = File::open(&source.path)?;
++                        let f = input.opens.next(&sources, i, end)?;
+                         let v = version(&f)?;
+                         source
+                             .version
+diff --git a/crates/core/src/ingestion/files/mod.rs b/crates/core/src/ingestion/files/mod.rs
+index 2c1ed07..19b936b 100644
+--- a/crates/core/src/ingestion/files/mod.rs
++++ b/crates/core/src/ingestion/files/mod.rs
+@@ -2,6 +2,7 @@
+ mod build;
+ mod catalog;
+ mod input;
++mod open_batch;
+ mod read;
+ mod workers;
+
+diff --git a/crates/core/src/ingestion/files/open_batch.rs b/crates/core/src/ingestion/files/open_batch.rs
+new file mode 100644
+index 0000000..6fd93bd
+--- /dev/null
++++ b/crates/core/src/ingestion/files/open_batch.rs
+@@ -0,0 +1,111 @@
++//! Linux profiling experiment. One ring per blocking thread and one ordered queue per build worker.
++use super::{catalog::Sources, read::BATCH};
++use std::{
++    cell::RefCell,
++    collections::VecDeque,
++    ffi::c_void,
++    fs::File,
++    io,
++    os::{fd::FromRawFd, unix::ffi::OsStrExt},
++    ptr::NonNull,
++    sync::LazyLock,
++};
++
++#[link(name = "obj_open_batch", kind = "static")]
++#[link(name = "liburing.so.2", kind = "dylib", modifiers = "+verbatim")]
++unsafe extern "C" {
++    fn obj_ring_create(depth: u32, out: *mut *mut c_void) -> i32;
++    fn obj_ring_destroy(ring: *mut c_void);
++    fn obj_open_batch(
++        ring: *mut c_void,
++        paths: *const u8,
++        offsets: *const usize,
++        count: u32,
++        results: *mut i32,
++    );
++}
++
++/// Thread-local ring. Each synchronous batch consumes every completion before returning.
++struct Ring(NonNull<c_void>);
++impl Ring {
++    fn new(depth: usize) -> io::Result<Self> {
++        let mut ring = std::ptr::null_mut();
++        // The C constructor initializes the out pointer only on success.
++        let rc = unsafe { obj_ring_create(depth as u32, &mut ring) };
++        if rc < 0 {
++            return Err(io::Error::from_raw_os_error(-rc));
++        }
++        Ok(Self(NonNull::new(ring).expect("successful ring setup")))
++    }
++}
++impl Drop for Ring {
++    fn drop(&mut self) {
++        // No operations remain in flight when the blocking thread exits.
++        unsafe { obj_ring_destroy(self.0.as_ptr()) }
++    }
++}
++
++thread_local! { static RING: RefCell<Option<Ring>> = const { RefCell::new(None) }; }
++static DEPTH: LazyLock<usize> = LazyLock::new(|| {
++    let depth = std::env::var("PROFILE_OPEN_BATCH")
++        .map_or(16, |v| v.parse().expect("numeric PROFILE_OPEN_BATCH"));
++    assert!((1..=BATCH).contains(&depth));
++    depth
++});
++
++/// Handles and errors in discovery order for the current worker's contiguous file group.
++#[derive(Default)]
++pub(super) struct Opens {
++    paths: Vec<u8>,
++    ready: VecDeque<io::Result<File>>,
++}
++impl Opens {
++    pub fn next(&mut self, sources: &Sources, i: usize, end: usize) -> io::Result<File> {
++        if let Some(result) = self.ready.pop_front() {
++            return result;
++        }
++        let count = (*DEPTH).min(end - i);
++        let mut offsets = [0; BATCH];
++        self.paths.clear();
++        for (slot, offset) in offsets[..count].iter_mut().enumerate() {
++            let path = sources.source(i + slot).path.as_os_str().as_bytes();
++            if path.contains(&0) {
++                return Err(io::Error::new(
++                    io::ErrorKind::InvalidInput,
++                    "NUL in file path",
++                ));
++            }
++            *offset = self.paths.len();
++            self.paths.extend_from_slice(path);
++            self.paths.push(0);
++        }
++        let mut results = [-1; BATCH];
++        self.ready.reserve(count);
++        RING.with_borrow_mut(|cell| -> io::Result<()> {
++            if cell.is_none() {
++                *cell = Some(Ring::new(*DEPTH)?);
++            }
++            let ring = cell.as_ref().unwrap();
++            // All C strings remain pinned for this call. Completion slots own each successful fd.
++            unsafe {
++                obj_open_batch(
++                    ring.0.as_ptr(),
++                    self.paths.as_ptr(),
++                    offsets.as_ptr(),
++                    count as u32,
++                    results.as_mut_ptr(),
++                )
++            };
++            Ok(())
++        })?;
++        for &result in &results[..count] {
++            self.ready.push_back(if result < 0 {
++                Err(io::Error::from_raw_os_error(-result))
++            } else {
++                // Each successful ordinary OPENAT CQE transfers one distinct descriptor.
++                Ok(unsafe { File::from_raw_fd(result) })
++            });
++        }
++        self.ready.pop_front().expect("nonempty file group")
++    }
++}
