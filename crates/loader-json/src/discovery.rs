@@ -1,5 +1,5 @@
 //! Filesystem traversal runs on a blocking worker. File versions come from the opened handles.
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "macos-bulk-discovery"))]
 mod bulk;
 
 use obj_core::Error;
@@ -14,7 +14,7 @@ pub(super) fn files(
     extensions: &[OsString],
     recursive: bool,
 ) -> Result<Vec<PathBuf>, Error> {
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", feature = "macos-bulk-discovery"))]
     {
         let mut buffer = vec![0; 64 * 1024];
         match walk(&directory, extensions, recursive, |dir, emit| {

@@ -4,13 +4,16 @@ version = "0.1.0"
 edition = "2024"
 license = "Unlicense"
 
+[features]
+macos-bulk-discovery = ["dep:libc"]
+
 [dependencies]
 obj-core = { path = "../core", features = ["file-ingestion"] }
 serde_json = { version = "=1.0.154", features = ["arbitrary_precision"] }
 tokio = { version = "=1.54.1", features = ["rt"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-libc = "=0.2.191"
+libc = { version = "=0.2.191", optional = true }
 
 [dev-dependencies]
 serde = { version = "=1.0.229", features = ["derive"] }
