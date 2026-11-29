@@ -1,0 +1,10 @@
+--- a/crates/loader-json/examples/profile_musenalm.rs
++++ b/crates/loader-json/examples/profile_musenalm.rs
+@@ -35,6 +35,7 @@
+             _ => panic!("unknown mode"),
+         }
+         let now = Process::start();
++        let path = path.canonicalize()?;
+         let collection = runtime.block_on(JsonLoader::new(path)?.load(settings, options))?;
+         rows.push(json!([name, collection.catalog().len(), now.elapsed()]));
+         collections.push(collection);

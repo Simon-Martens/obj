@@ -1,0 +1,76 @@
+--- a/crates/core/src/ingestion/files/catalog.rs
++++ b/crates/core/src/ingestion/files/catalog.rs
+@@ -32,6 +32,7 @@
+
+ /// Source paths and record ranges shared by the catalog and query workers.
+ pub(crate) struct Sources {
++    directory: Option<std::fs::File>,
+     paths: HashMap<Arc<Path>, usize>,
+     pub(super) files: Vec<Source>,
+     rows: Vec<Location>,
+@@ -41,9 +42,13 @@
+ impl Sources {
+     pub(super) fn new(paths: Vec<PathBuf>, mapped: bool) -> Result<Self, Error> {
+         let count = paths.len();
++        // Every nonempty Musenalm collection is flat. Check that before using basenames.
++        let parent = paths.first().and_then(|path| path.parent()).map(Path::to_owned);
++        let directory = parent.as_ref().map(std::fs::File::open).transpose()?;
+         let mut table = HashMap::with_capacity(count);
+         let mut files = Vec::with_capacity(count);
+         for path in paths {
++            assert_eq!(path.parent(), parent.as_deref());
+             let path: Arc<Path> = Arc::from(path);
+             if table.insert(path.clone(), files.len()).is_some() {
+                 return Err(Error::Reader(format!(
+@@ -58,12 +63,32 @@
+             });
+         }
+         Ok(Self {
++            directory,
+             paths: table,
+             files,
+             rows: Vec::new(),
+             by_range: HashMap::new(),
+             mapped,
+         })
++    }
++
++    pub(super) fn open_child(&self, path: &Path) -> Result<std::fs::File, Error> {
++        use std::os::{fd::{AsRawFd, FromRawFd}, unix::ffi::OsStrExt};
++
++        let directory = self.directory.as_ref().expect("nonempty fixture collection");
++        let name = path.file_name().expect("discovered file has a basename");
++        let name = std::ffi::CString::new(name.as_bytes())
++            .map_err(|error| Error::Reader(format!("{}: {error}", path.display())))?;
++        // The directory and NUL-terminated name remain live for the syscall.
++        let fd = unsafe {
++            libc::openat(directory.as_raw_fd(), name.as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC)
++        };
++        if fd < 0 {
++            let error = std::io::Error::last_os_error();
++            return Err(Error::Reader(format!("{}: {error}", path.display())));
++        }
++        // A successful openat transfers sole ownership of this descriptor to File.
++        Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+     }
+
+     pub(super) fn rows(&self) -> &[Location] {
+@@ -97,6 +122,7 @@
+         count: usize,
+         records: impl Iterator<Item = (Location, Arc<str>)>,
+     ) -> Result<Self, Error> {
++        drop(sources.directory.take());
+         let mut by_id = HashMap::with_capacity(count);
+         let mut ids = Vec::with_capacity(count);
+         sources.rows.reserve(count);
+--- a/crates/core/src/ingestion/files/input.rs
++++ b/crates/core/src/ingestion/files/input.rs
+@@ -74,7 +74,7 @@
+                 let (mut file, v) = match input.pending.take() {
+                     Some(opened) => opened,
+                     None => {
+-                        let f = File::open(&source.path)?;
++                        let f = sources.open_child(&source.path)?;
+                         let v = version(&f)?;
+                         source
+                             .version
