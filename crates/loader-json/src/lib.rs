@@ -27,6 +27,7 @@ use std::{
 
 /// Collection source. Each matching regular file supplies one record in relative-path order.
 /// The ID is its UTF-8 relative path with the final extension removed.
+/// Files with the same stem and different accepted extensions share an ID and are indexed separately.
 pub struct JsonLoader {
     directory: PathBuf,
     recursive: bool,

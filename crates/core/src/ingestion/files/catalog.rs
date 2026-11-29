@@ -83,7 +83,22 @@ pub(super) struct Segment {
 #[derive(Default)]
 pub(super) struct Routes {
     pub paths: HashMap<Arc<Path>, usize>,
-    pub ids: HashMap<Arc<str>, (usize, usize)>,
+    /// Physical row of the first publication for each loader ID.
+    first_by_id: HashMap<Arc<str>, usize>,
+    /// Only repeated IDs need a posting list. Rows are appended in physical order.
+    additional: HashMap<usize, Vec<usize>>,
+}
+impl Routes {
+    pub(super) fn index_id(&mut self, id: &Arc<str>, row: usize) {
+        match self.first_by_id.entry(id.clone()) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(row);
+            }
+            std::collections::hash_map::Entry::Occupied(entry) => {
+                self.additional.entry(*entry.get()).or_default().push(row);
+            }
+        }
+    }
 }
 
 /// Snapshot input order and each file's first logical ordinal; only files are sorted.
@@ -235,9 +250,25 @@ impl FileCatalog {
         }
         None
     }
-    pub fn metadata(&self, id: &str) -> Option<FileHit<'_>> {
-        let (file, offset) = *self.routes.read().unwrap().ids.get(id)?;
-        Some(self.hit(self.placement(file)?.first + offset))
+    /// All published records with this loader ID, in this snapshot's logical input order.
+    pub fn metadata(&self, id: &str) -> Vec<FileHit<'_>> {
+        let limit = self.len();
+        let (first, additional) = {
+            let routes = self.routes.read().unwrap();
+            let Some(&first) = routes.first_by_id.get(id).filter(|&&row| row < limit) else {
+                return Vec::new();
+            };
+            let additional = routes.additional.get(&first).map_or_else(Vec::new, |rows| {
+                let visible = rows.partition_point(|&row| row < limit);
+                rows[..visible].to_vec()
+            });
+            (first, additional)
+        };
+        let mut hits = Vec::with_capacity(1 + additional.len());
+        hits.push(self.hit(first));
+        hits.extend(additional.into_iter().map(|row| self.hit(row)));
+        hits.sort_unstable_by_key(|hit| hit.ordinal);
+        hits
     }
     pub fn resolve(&self, h: RecordHandle) -> Option<FileHit<'_>> {
         let range = self.sources.ranges.get(h.segment)?;

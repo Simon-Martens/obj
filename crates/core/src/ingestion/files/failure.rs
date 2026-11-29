@@ -15,7 +15,6 @@ pub enum FailureKind {
     Read,
     Parse,
     Schema,
-    DuplicateId,
     InvalidRange,
 }
 

@@ -85,7 +85,11 @@ fn directory_options_control_records_order_and_identity() {
                 "z"
             ]
         );
-        let hit = all.catalog().metadata(nested.to_str().unwrap()).unwrap();
+        let [hit]: [_; 1] = all
+            .catalog()
+            .metadata(nested.to_str().unwrap())
+            .try_into()
+            .unwrap();
         assert_eq!(hit.range, 0..10);
         assert_eq!(
             all.catalog()
@@ -164,7 +168,7 @@ fn loader_schema_and_search_agree_for_indexed_and_scanned_json() {
 }
 
 #[test]
-fn errors_name_the_file_and_duplicate_stems_fail() {
+fn errors_name_the_file_and_duplicate_stems_are_searchable() {
     let dir = Directory::new();
     assert!(dir.loader().extensions(["foo*"]).is_err());
     assert!("items[*].name = 2".parse::<obj_core::Path>().is_err());
@@ -178,18 +182,18 @@ fn errors_name_the_file_and_duplicate_stems_fail() {
         assert!(error.failed_files()[0].message.contains("bad.json"));
         dir.write("bad.json", "{}");
         dir.write("bad.record", "[]");
-        let error = dir
+        let collection = dir
             .loader()
             .extensions(["json", "record"])
             .unwrap()
             .load(Settings::default(), BuildOptions::default())
             .await
             .unwrap();
-        assert!(
-            error.failed_files()[0]
-                .message
-                .contains("duplicate record ID bad")
-        );
+        assert!(collection.failed_files().is_empty());
+        assert_eq!(ids(&collection, Query::default()).await, ["bad", "bad"]);
+        let [json, record]: [_; 2] = collection.catalog().metadata("bad").try_into().unwrap();
+        assert_eq!(json.path, dir.0.join("bad.json"));
+        assert_eq!(record.path, dir.0.join("bad.record"));
     });
 }
 

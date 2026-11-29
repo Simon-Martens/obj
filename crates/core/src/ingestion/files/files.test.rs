@@ -183,7 +183,7 @@ fn file_queries_match_direct_order_counts_and_pages() {
             let files = FileCollection::build(fixture(&folder, &ROWS), settings, workers(2))
                 .await
                 .unwrap();
-            let hit = files.catalog().metadata("a").unwrap();
+            let [hit]: [_; 1] = files.catalog().metadata("a").try_into().unwrap();
             assert_eq!(
                 files.catalog().record_id(hit.path, hit.range.clone()),
                 Some("a")
@@ -269,8 +269,8 @@ fn interleaved_segments_page_in_logical_path_order() {
         let files = FileCollection::build(loader, settings, workers(1))
             .await
             .unwrap();
-        let b = files.catalog().metadata("b").unwrap();
-        let c = files.catalog().metadata("c").unwrap();
+        let [b]: [_; 1] = files.catalog().metadata("b").try_into().unwrap();
+        let [c]: [_; 1] = files.catalog().metadata("c").try_into().unwrap();
         assert_ne!(b.handle.segment, c.handle.segment);
         assert_eq!(
             files.catalog().record_id(b.path, b.range.clone()),
@@ -349,13 +349,12 @@ fn invalid_sources_are_quarantined_without_partial_records() {
             .await
             .unwrap();
         assert!(empty.catalog().is_empty());
-        for failure in 0..5 {
+        for failure in 0..4 {
             let mut loader = fixture(&folder, &ROWS);
             match failure {
                 0 => loader.locations.push(loader.locations[0].clone()),
                 1 => loader.locations[0].1.end = u64::MAX,
                 2 => loader.locations[0].1.start = u64::MAX,
-                3 => loader = fixture(&folder, &[ROWS[0], ROWS[0]]),
                 _ => loader.locations[0].1.end = 1,
             }
             let collection = FileCollection::build(loader, Settings::default(), workers(2))
@@ -379,6 +378,25 @@ fn invalid_sources_are_quarantined_without_partial_records() {
             files.execute(Query::default(), |_| Err("stop")).await,
             Err(ExecuteError::Callback("stop"))
         );
+    });
+}
+
+#[test]
+fn repeated_id_within_one_file_keeps_each_range() {
+    let folder = Folder::new();
+    runtime().block_on(async {
+        let loader = fixture(&folder, &[ROWS[0], ROWS[0]]);
+        let files = FileCollection::build(loader, Settings::default(), workers(1))
+            .await
+            .unwrap();
+        assert!(files.failed_files().is_empty());
+        let [first, second]: [_; 2] = files.catalog().metadata("a").try_into().unwrap();
+        assert_eq!((first.ordinal, second.ordinal), (0, 1));
+        assert_ne!(first.handle, second.handle);
+        assert!(first.range.end < second.range.start);
+        for hit in [first, second] {
+            assert_eq!(files.catalog().record_id(hit.path, hit.range), Some("a"));
+        }
     });
 }
 
@@ -415,10 +433,7 @@ fn unequal_file_groups_open_once_and_keep_absolute_ordinals() {
         assert_eq!(opened, paths);
         for (ordinal, (path, range)) in files.loader.locations.iter().enumerate() {
             let id = files.catalog().record_id(path, range.clone()).unwrap();
-            assert_eq!(
-                files.catalog().metadata(id).unwrap().ordinal,
-                ordinal as u64
-            );
+            assert_eq!(files.catalog().metadata(id)[0].ordinal, ordinal as u64);
         }
         let mut hits = Vec::new();
         files
@@ -522,7 +537,7 @@ fn reordered_ranges_oversized_records_and_bigram_false_positives() {
                 .await
                 .unwrap();
             assert_eq!(hits, ["large", "false"]);
-            assert_eq!(files.catalog().metadata("real").unwrap().ordinal, 0);
+            assert_eq!(files.catalog().metadata("real")[0].ordinal, 0);
         }
     });
 }

@@ -145,28 +145,6 @@ impl Publisher {
         s.failures.push(error);
         self.advance(&mut s, [file]);
     }
-    /// Reserve all IDs together only after parsing and range validation have succeeded.
-    pub fn admit(
-        &self,
-        file: usize,
-        ids: impl Iterator<Item = Arc<str>> + Clone,
-    ) -> Result<(), String> {
-        let mut routes = self.routes.write().unwrap();
-        for id in ids.clone() {
-            if let Some(&(owner, _)) = routes.ids.get(&id) {
-                drop(routes);
-                let s = self.state.lock().unwrap();
-                return Err(format!(
-                    "duplicate record ID {id} in {}",
-                    s.files[owner].path.display()
-                ));
-            }
-        }
-        for (slot, id) in ids.enumerate() {
-            routes.ids.insert(id, (file, slot));
-        }
-        Ok(())
-    }
     pub fn publish(
         &self,
         segments: Vec<Arc<Segment>>,
@@ -185,10 +163,18 @@ impl Publisher {
         .map_err(|_| Error::TooManySegments)?;
         let revision = s.revision + 1;
         let mut first = s.ranges.last().map_or(0, |r| r.ordinals().end);
+        let mut next_row = first;
+        let mut routes = self.routes.write().unwrap();
         for segment in segments {
+            assert_eq!(segment.rows.len(), segment.indexes.count as usize);
+            for row in &segment.rows {
+                routes.index_id(&row.id, next_row);
+                next_row += 1;
+            }
             segmentation::append(&mut s.ranges, segment.indexes.count)?;
             s.chunks.push(segment);
         }
+        drop(routes);
         let mut changed = Vec::with_capacity(files.len());
         for FileExtent {
             file: id,
@@ -210,6 +196,7 @@ impl Publisher {
             changed.push(id);
             first += count;
         }
+        assert_eq!(first, next_row);
         self.advance(&mut s, changed);
         Ok(())
     }

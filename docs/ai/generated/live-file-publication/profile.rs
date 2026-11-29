@@ -85,9 +85,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         let start = Instant::now();
         let hits: Vec<_> = ids
             .iter()
-            .map(|id| col.catalog().metadata(black_box(id)).unwrap())
+            .flat_map(|id| col.catalog().metadata(black_box(id)))
             .collect();
         id_ns += start.elapsed().as_nanos();
+        assert_eq!(hits.len(), ids.len());
         let start = Instant::now();
         for h in &hits {
             assert_eq!(

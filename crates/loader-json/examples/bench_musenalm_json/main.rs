@@ -243,9 +243,11 @@ async fn run(c: &Case, collections: &Collections) -> Result<Value, Box<dyn std::
         }
         if lookup {
             let id = c.filter.as_ref().unwrap().split('"').nth(1).unwrap();
-            if let Some(hit) = col.catalog().metadata(id) {
+            for hit in col.catalog().metadata(id) {
+                if total >= c.offset && total - c.offset < c.limit {
+                    emit(&hit)?;
+                }
                 total += 1;
-                emit(&hit)?;
             }
         } else if post || compound {
             let mut hits = Vec::new();

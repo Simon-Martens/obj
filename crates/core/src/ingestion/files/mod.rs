@@ -43,7 +43,7 @@ pub trait FileLoader: Send + Sync + 'static {
         false
     }
     /// Discover and lend records directly from the opened bytes. Emit absolute file ranges in
-    /// ordinal order.
+    /// ordinal order. Loader IDs may repeat within a file or across files.
     fn records(
         &self,
         input: FileInput<'_>,

@@ -70,12 +70,19 @@ impl FileLoader for Loader {
         match name {
             "broken" | "large" => {
                 for i in 0..8193 {
-                    emit(i..i + 1, &format!("r{i}"), &"item")?;
+                    if name == "broken" && i == 1 {
+                        emit(i..i + 1, "fast", &"item")?;
+                    } else if name == "large" && matches!(i, 4095 | 4096) {
+                        emit(i..i + 1, "shared", &"item")?;
+                    } else {
+                        emit(i..i + 1, &format!("r{i}"), &"item")?;
+                    }
                 }
                 if name == "broken" {
                     return Err(Error::FileSchema("invalid last record".into()));
                 }
             }
+            "slow" => emit(0..input.version.len, "fast", &"ok")?,
             "empty" => {}
             "dup-a" | "dup-b" => {
                 emit(0..1, name, &"first")?;
@@ -136,7 +143,7 @@ fn metadata_then_search_while_an_earlier_file_and_discovery_are_blocked() {
         let partial = session.snapshot();
         assert_eq!(partial.state(), &BuildState::Building);
         assert_eq!(partial.catalog().record_id(&fast, 0..2), Some("fast"));
-        let hit = partial.catalog().metadata("fast").unwrap();
+        let [hit]: [_; 1] = partial.catalog().metadata("fast").try_into().unwrap();
         assert_eq!(hit.version.created, created(&fast));
         assert_eq!(
             partial
@@ -169,7 +176,7 @@ fn metadata_then_search_while_an_earlier_file_and_discovery_are_blocked() {
                 .unwrap()
                 .is_empty()
         );
-        assert!(partial.catalog().metadata("r0").is_none());
+        assert!(partial.catalog().metadata("r0").is_empty());
         gates.parser.notify_one();
         gates.discovery.notify_one();
         let finished = session.finish().await.unwrap();
@@ -179,7 +186,11 @@ fn metadata_then_search_while_an_earlier_file_and_discovery_are_blocked() {
         assert_eq!(indexed.version, row.version);
         assert_eq!(finished.catalog().resolve(hit.handle).unwrap().ordinal, 1);
         assert_eq!(partial.catalog().len(), 1);
-        assert!(partial.catalog().metadata("slow").is_none());
+        let [earlier, later]: [_; 2] = finished.catalog().metadata("fast").try_into().unwrap();
+        assert_eq!((earlier.path, later.path), (slow.as_path(), fast.as_path()));
+        assert_eq!((earlier.ordinal, later.ordinal), (0, 1));
+        assert_eq!(later.handle, hit.handle);
+        assert_eq!(partial.catalog().metadata("fast").len(), 1);
         fs::write(broken, b"changed").unwrap();
         assert!(matches!(
             partial
@@ -199,24 +210,39 @@ fn accepted_multi_segment_file_zero_rows_duplicate_race_and_unreadable_file() {
         d.file("empty", b""),
         d.0.join("missing"),
     ];
-    tokio::runtime::Runtime::new().unwrap().block_on(async{
-        let s=FileCollection::start(Loader{paths:paths.clone(),gates:None},Settings::default(),opts(3)).unwrap();
-        let mut events=s.subscribe();
-        loop{
-            let snap=s.snapshot();
-            if snap.catalog().metadata("r0").is_some(){assert!(snap.catalog().metadata("r8192").is_some());}
-            if snap.state()!=&BuildState::Building{break}
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let loader = Loader { paths: paths.clone(), gates: None };
+        let session = FileCollection::start(loader, Settings::default(), opts(3)).unwrap();
+        let mut events = session.subscribe();
+        loop {
+            let snapshot = session.snapshot();
+            if !snapshot.catalog().metadata("r0").is_empty() {
+                assert_eq!(snapshot.catalog().metadata("r8192").len(), 1);
+            }
+            if snapshot.state() != &BuildState::Building { break }
             events.changed().await.unwrap();
         }
-        let changes=s.changes_since(0);
-        assert!(changes.files.iter().any(|r|matches!(r.status,FileStatus::Indexed(0))));
-        assert!(changes.files.iter().any(|r|matches!(&r.status,FileStatus::Failed(e) if e.kind==FailureKind::Open && !e.searchable())&&r.version.is_none()));
-        let col=s.finish().await.unwrap();assert_eq!(col.catalog().len(),8195);
-        let losing=col.failed_files().iter().find(|f|f.kind==FailureKind::DuplicateId).unwrap();
-        assert!(losing.message.contains("shared"));
-        assert!(col.catalog().metadata(losing.path.file_stem().unwrap().to_str().unwrap()).is_none());
-        for i in [0,4095,4096,8191,8192]{let hit=col.catalog().metadata(&format!("r{i}")).unwrap();
-            assert_eq!(hit.ordinal,i);assert_eq!(col.catalog().record_id(&paths[0],i..i+1),Some(hit.id));}
+        let changes = session.changes_since(0);
+        assert!(changes.files.iter().any(|r| matches!(r.status, FileStatus::Indexed(0))));
+        assert!(changes.files.iter().any(|r|
+            matches!(&r.status, FileStatus::Failed(e) if e.kind == FailureKind::Open && !e.searchable())
+            && r.version.is_none()));
+        let col = session.finish().await.unwrap();
+        assert_eq!(col.catalog().len(), 8197);
+        assert_eq!(col.failed_files().len(), 1);
+        let [left, right, a, b]: [_; 4] = col.catalog().metadata("shared").try_into().unwrap();
+        assert_ne!(left.handle.segment, right.handle.segment);
+        assert_eq!((left.ordinal, right.ordinal), (4095, 4096));
+        for hit in [left, right] {
+            assert_eq!(col.catalog().record_id(&paths[0], hit.range), Some("shared"));
+        }
+        assert_eq!((a.path, b.path), (paths[1].as_path(), paths[2].as_path()));
+        assert_ne!(a.handle, b.handle);
+        for i in [0, 8191, 8192] {
+            let [hit]: [_; 1] = col.catalog().metadata(&format!("r{i}")).try_into().unwrap();
+            assert_eq!(hit.ordinal, i);
+            assert_eq!(col.catalog().record_id(&paths[0], i..i + 1), Some(hit.id));
+        }
     })
 }
 #[test]

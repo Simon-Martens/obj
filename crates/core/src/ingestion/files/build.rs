@@ -5,7 +5,6 @@ use super::{
     live::Publisher,
     *,
 };
-use std::collections::HashSet;
 use tokio::sync::{Mutex, RwLock, mpsc};
 use tokio::task::JoinSet;
 
@@ -84,7 +83,7 @@ struct Staging {
     parts: Vec<Arc<Segment>>,
 }
 impl Staging {
-    fn rows(&self) -> impl Iterator<Item = &Row> + Clone {
+    fn rows(&self) -> impl Iterator<Item = &Row> {
         self.parts
             .iter()
             .flat_map(|s| s.rows.iter())
@@ -105,17 +104,11 @@ impl Staging {
         if self.parts.is_empty() && self.tail.len() <= 1 {
             return Ok(None);
         }
-        let mut ids = HashSet::new();
-        let mut ranges = Vec::new();
-        for (i, row) in self.rows().enumerate() {
-            if !ids.insert(&row.id) {
-                return Err((
-                    FailureKind::DuplicateId,
-                    format!("duplicate record ID {}", row.id),
-                ));
-            }
-            ranges.push((row.loc.start, row.loc.end, i));
-        }
+        let mut ranges: Vec<_> = self
+            .rows()
+            .enumerate()
+            .map(|(i, row)| (row.loc.start, row.loc.end, i))
+            .collect();
         let sorted = ranges.is_sorted();
         if !sorted {
             ranges.sort_unstable()
@@ -195,10 +188,6 @@ async fn parse<L: FileLoader>(
             return Ok(());
         }
     };
-    if let Err(msg) = p.admit(id, staged.rows().map(|r| r.id.clone())) {
-        reject(FailureKind::DuplicateId, msg);
-        return Ok(());
-    }
     let count = staged.parts.len() * RECORDS_PER_SEGMENT as usize + staged.tail.len();
     if !staged.parts.is_empty() || batch.rows.len() + count > RECORDS_PER_SEGMENT as usize {
         batch.publish(p)?;
