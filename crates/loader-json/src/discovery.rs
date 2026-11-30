@@ -1,37 +1,28 @@
 //! Filesystem traversal runs on a blocking worker. Only names and directory-entry types are needed here.
-use obj_core::Error;
-#[cfg(any(not(target_os = "macos"), test))]
-use obj_core::ingestion::{DiscoveredFile, FileVersion};
+use obj_core::{
+    Error,
+    ingestion::{DiscoveredFile, FileVersion},
+};
 use std::{
     ffi::{OsStr, OsString},
     fs, io,
     path::{Path, PathBuf},
 };
 
-#[cfg(target_os = "macos")]
-#[path = "discovery_macos.rs"]
-pub(super) mod discovery_macos;
-#[cfg(any(target_os = "macos", test))]
-#[path = "discovery_macos_parse.rs"]
-pub(super) mod discovery_macos_parse;
-
-#[cfg(any(not(target_os = "macos"), test))]
 const STAT_PARALLEL_THRESHOLD: usize = 256;
-#[cfg(any(not(target_os = "macos"), test))]
 const STAT_WORKERS_MAX: usize = 16;
 
-#[cfg(any(not(target_os = "macos"), test))]
 const _: () = {
     assert!(STAT_PARALLEL_THRESHOLD > 0);
     assert!(STAT_WORKERS_MAX > 0);
 };
 
-pub(super) fn at(path: &Path, error: io::Error) -> Error {
+fn at(path: &Path, error: io::Error) -> Error {
     Error::Reader(format!("{}: {error}", path.display()))
 }
 
 /// Match a filename's final extension case-sensitively against `extensions`.
-pub(super) fn has_matching_extension(name: &OsStr, extensions: &[OsString]) -> bool {
+fn has_matching_extension(name: &OsStr, extensions: &[OsString]) -> bool {
     Path::new(name)
         .extension()
         .is_some_and(|ext| extensions.iter().any(|e| e == ext))
@@ -78,7 +69,6 @@ pub(super) fn files(
     Ok(files)
 }
 
-#[cfg(any(not(target_os = "macos"), test))]
 fn stat_chunk(paths: &[PathBuf]) -> Result<Vec<DiscoveredFile>, Error> {
     let mut out = Vec::with_capacity(paths.len());
     for path in paths {
@@ -101,9 +91,7 @@ fn stat_chunk(paths: &[PathBuf]) -> Result<Vec<DiscoveredFile>, Error> {
     Ok(out)
 }
 
-/// Portable directory walk + parallel `fs::metadata` collection used on non-macOS platforms
-/// and as the parity reference in macOS tests.
-#[cfg(any(not(target_os = "macos"), test))]
+/// Portable directory walk + parallel `fs::metadata` collection across all platforms.
 pub(super) fn walk_metadata(
     directory: PathBuf,
     extensions: &[OsString],
@@ -141,5 +129,5 @@ pub(super) fn walk_metadata(
 }
 
 #[cfg(test)]
-#[path = "discovery_macos.test.rs"]
-mod discovery_macos_tests;
+#[path = "discovery.test.rs"]
+mod discovery_tests;

@@ -186,14 +186,7 @@ impl FileLoader for JsonLoader {
         let extensions = self.extensions.clone();
         let recursive = self.recursive;
         tokio::task::spawn_blocking(move || {
-            #[cfg(target_os = "macos")]
-            {
-                discovery::discovery_macos::walk_metadata(directory, &extensions, recursive)
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                discovery::walk_metadata(directory, &extensions, recursive)
-            }
+            discovery::walk_metadata(directory, &extensions, recursive)
         })
         .await
         .map_err(|e| Error::Reader(format!("JSON metadata worker: {e}")))?
