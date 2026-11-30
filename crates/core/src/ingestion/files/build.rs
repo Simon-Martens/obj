@@ -24,10 +24,18 @@ pub(super) async fn run<L: FileLoader>(loader: Arc<L>, p: Arc<Publisher>) -> Res
     }
     tasks.spawn(async move { loader.discover(Discovery { tx, workers }).await });
     while let Some(result) = tasks.join_next().await {
-        result.map_err(|e| Error::Storage(e.to_string()))??;
+        let outcome = result
+            .map_err(|error| Error::Storage(error.to_string()))
+            .and_then(|inner| inner);
+        if let Err(error) = outcome {
+            tasks.abort_all();
+            while tasks.join_next().await.is_some() {}
+            return Err(error);
+        }
     }
     Ok(())
 }
+
 /// A segment builder plus unpublished file placements in physical row order.
 struct Batch<'a> {
     builder: SegmentBuilder<'a>,

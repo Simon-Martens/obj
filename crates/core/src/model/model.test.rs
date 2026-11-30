@@ -182,3 +182,24 @@ fn literal_equality_bounds_reader_depth_and_validates_identical_numbers() {
     let invalid = Literal::Number("1e999999999999999999999".into());
     assert!(invalid.equals(&invalid).is_err());
 }
+
+#[test]
+fn ordered_scalar_variants_define_the_field_index_range_boundaries() {
+    use ScalarKey::*;
+
+    let keys = [
+        Null,
+        Bool(false),
+        Bool(true),
+        Number(NumberKey::parse("-1").unwrap()),
+        Number(NumberKey::parse("0").unwrap()),
+        Number(NumberKey::parse("1").unwrap()),
+        String("".into()),
+        String("a".into()),
+        EmptyArray,
+        NonEmptyArray,
+        EmptyObject,
+        NonEmptyObject,
+    ];
+    assert!(keys.windows(2).all(|pair| pair[0] < pair[1]));
+}

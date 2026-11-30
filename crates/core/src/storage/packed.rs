@@ -20,6 +20,17 @@ impl Packed {
     }
 
     pub(super) fn push(&mut self, blocks: &[GramBlock]) {
+        debug_assert!(!blocks.is_empty());
+        debug_assert!(
+            blocks
+                .iter()
+                .all(|block| block.first_slot.is_multiple_of(64))
+        );
+        debug_assert!(
+            blocks
+                .windows(2)
+                .all(|pair| pair[0].first_slot < pair[1].first_slot)
+        );
         let key = blocks[0].pair;
         let members: u64 = blocks
             .iter()

@@ -35,6 +35,7 @@ pub enum Event<'a> {
 
 /// Nested visits can enter caller-provided Serde code. Cap call depth explicitly.
 pub(crate) const DEPTH_MAX: usize = 128;
+const _: () = assert!(DEPTH_MAX > 0);
 
 pub(crate) fn select(
     record: &dyn Record,
