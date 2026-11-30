@@ -1,7 +1,7 @@
 //! Warm-cache comparison of fixed-length plain-text records, packed and one per file.
 //! cargo run --release --features file-ingestion --example bench_file_ingestion
 use obj_core::{
-    BuildOptions, Error, FileCollection, FileLoader, Query, Record, Settings,
+    BuildOptions, Error, FileCollection, FileDelivery, FileLoader, Query, Record, Settings,
     helpers::scan_bytes,
     ingestion::{FileInput, ScanQuery, ScanResult},
 };
@@ -129,24 +129,42 @@ async fn measure(
         let build_us = start.elapsed().as_micros();
         let build_allocations = ALLOCATIONS.load(Relaxed) - allocations;
         let build_bytes = bytes.swap(0, Relaxed);
-        let query = Query::parse(r#""common""#)?;
-        let start = Instant::now();
-        let allocations = ALLOCATIONS.load(Relaxed);
-        let summary = collection
-            .execute(query, |_| Ok::<_, std::convert::Infallible>(()))
-            .await?;
-        let scan_us = start.elapsed().as_micros();
-        let scan_allocations = ALLOCATIONS.load(Relaxed) - allocations;
-        let scan_bytes = bytes.load(Relaxed);
-        assert_eq!(summary.total, RECORDS as u64);
-        assert_eq!(
-            (build_bytes, scan_bytes),
-            (RECORDS * WIDTH, RECORDS * WIDTH)
-        );
-        if sample > 0 {
-            println!(
-                "{packed},{workers},{build_us},{scan_us},{build_bytes},{scan_bytes},{build_allocations},{scan_allocations}"
-            );
+        for (route, query, delivery) in [
+            ("scan", Query::parse(r#""common""#)?, FileDelivery::Locator),
+            ("scan", Query::parse(r#""common""#)?, FileDelivery::Bytes),
+            ("all", Query::default(), FileDelivery::Bytes),
+        ] {
+            let start = Instant::now();
+            let allocations = ALLOCATIONS.load(Relaxed);
+            let summary = collection
+                .execute(query, delivery, |r| {
+                    std::hint::black_box(r.payload);
+                    Ok::<_, std::convert::Infallible>(())
+                })
+                .await?;
+            let query_us = start.elapsed().as_micros();
+            let query_allocations = ALLOCATIONS.load(Relaxed) - allocations;
+            let scan_bytes = bytes.swap(0, Relaxed);
+            assert_eq!(summary.total, RECORDS as u64);
+            assert_eq!(build_bytes, RECORDS * WIDTH);
+            if route == "scan" {
+                assert_eq!(scan_bytes, build_bytes);
+                assert_eq!(summary.delivery_files_opened, 0);
+            } else {
+                assert_eq!(
+                    summary.delivery_files_opened,
+                    if packed { 1 } else { RECORDS as u64 }
+                );
+            }
+            if sample > 0 {
+                println!(
+                    "{packed},{workers},{route},{delivery:?},{build_us},{query_us},{build_bytes},{scan_bytes},{build_allocations},{query_allocations},{},{},{},{}",
+                    summary.scan_files_opened,
+                    summary.delivery_files_opened,
+                    summary.payload_bytes_reused,
+                    summary.payload_bytes_read
+                );
+            }
         }
     }
     Ok(())
@@ -157,7 +175,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .worker_threads(4)
         .build()?;
     println!(
-        "packed,workers,build_us,scan_us,build_bytes,scan_bytes,build_allocations,scan_allocations"
+        "packed,workers,route,delivery,build_us,query_us,build_bytes,scan_bytes,build_allocations,query_allocations,scan_files_opened,delivery_files_opened,payload_bytes_reused,payload_bytes_read"
     );
     for packed in [true, false] {
         for workers in [1, 4] {
