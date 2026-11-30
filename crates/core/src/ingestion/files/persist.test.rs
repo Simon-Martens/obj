@@ -1,0 +1,1459 @@
+//! Exhaustive tests for on-disk segment persistence (`save` / `open_or_build`) and zero-copy `mmap`.
+use super::*;
+use crate::{
+    CaseSensitivity, Comparison, FieldBackend, FtsBackend, Literal, Operand, PathStep, Quantifier,
+    Query, Sort, SortDirection, Term,
+    storage::{Store, bigram::BigramIndex},
+};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashSet},
+    convert::Infallible,
+    fs,
+    num::NonZeroUsize,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
+    time::SystemTime,
+};
+
+/// Private temporary directory removed on drop, even when an assertion fails.
+struct TestDir(PathBuf);
+
+impl TestDir {
+    fn new(tag: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "obj-persist-{tag}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+
+    fn write(&self, name: &str, bytes: &[u8]) -> PathBuf {
+        let path = self.path(name);
+        fs::write(&path, bytes).unwrap();
+        path
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Directory-scanning JSON/JSONL loader supporting inline records and deterministic path order.
+struct PersistJsonLoader {
+    dir: PathBuf,
+    path_order: bool,
+}
+
+impl PersistJsonLoader {
+    fn new(dir: &TestDir) -> Self {
+        Self {
+            dir: dir.0.clone(),
+            path_order: true,
+        }
+    }
+}
+
+/// Emit every non-empty JSONL record from `input` with exact byte ranges.
+fn emit_jsonl(
+    input: FileInput<'_>,
+    fallback_id: Option<&str>,
+    mut emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let mut offset = 0usize;
+    for chunk in input.bytes.split(|&byte| byte == b'\n') {
+        let start = offset as u64;
+        let end = (offset + chunk.len()) as u64;
+        offset += chunk.len() + 1;
+        if chunk.is_empty() {
+            continue;
+        }
+        let value: Value = crate::helpers::json_from_slice(chunk)
+            .map_err(|err| Error::FileSchema(err.to_string()))?;
+        let id = value["id"]
+            .as_str()
+            .or(fallback_id)
+            .ok_or_else(|| Error::FileSchema("missing string id".into()))?;
+        emit(start..end, id, &value)?;
+    }
+    Ok(())
+}
+
+impl FileLoader for PersistJsonLoader {
+    type Scratch = String;
+
+    async fn discover(&self, sender: Discovery) -> Result<(), Error> {
+        let mut paths = Vec::new();
+        for entry in fs::read_dir(&self.dir)? {
+            let path = entry?.path();
+            let ext = path.extension().and_then(|e| e.to_str());
+            if matches!(ext, Some("json" | "jsonl")) {
+                paths.push(path);
+            }
+        }
+        paths.sort();
+        sender.ordered(paths.into_iter()).await
+    }
+
+    fn path_order(&self) -> bool {
+        self.path_order
+    }
+
+    async fn records(
+        &self,
+        input: FileInput<'_>,
+        _: &mut String,
+        emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+    ) -> Result<(), Error> {
+        emit_jsonl(input, None, emit)
+    }
+
+    async fn inline_records(
+        &self,
+        id: &str,
+        input: FileInput<'_>,
+        _: &mut String,
+        emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+    ) -> Result<(), Error> {
+        emit_jsonl(input, Some(id), emit)
+    }
+
+    async fn scan(
+        &self,
+        query: ScanQuery<'_>,
+        bytes: &[u8],
+        scratch: &mut String,
+    ) -> Result<ScanResult, Error> {
+        let value: Value =
+            crate::helpers::json_from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
+        query.evaluate(&value, scratch)
+    }
+}
+
+/// Owned snapshot of one delivered `FileResult` for exact parity comparisons.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct OwnedHit {
+    ordinal: u64,
+    handle: RecordHandle,
+    id: String,
+    path: PathBuf,
+    range: Range<u64>,
+    version: FileVersion,
+    payload: Option<Vec<u8>>,
+}
+
+/// Owned snapshot of one `FileEntry` for exact `files()` parity comparisons.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct OwnedFileEntry {
+    path: PathBuf,
+    version: Option<FileVersion>,
+    status: OwnedFileStatus,
+}
+
+/// Owned mirror of `FileStatus` implementing `Eq` for exact parity assertions.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum OwnedFileStatus {
+    Parsing,
+    Indexed(usize),
+    Failed(PathBuf, Option<FileVersion>, FailureKind, String),
+}
+
+/// Saved file identity `(inode, modified)` used to prove untouched segment files are not rewritten.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct FileStamp {
+    #[cfg(unix)]
+    ino: u64,
+    modified: SystemTime,
+}
+
+/// Fixture handles and paths created for the full Milestone 4 round-trip parity test.
+struct RoundtripFixture {
+    multi_path: PathBuf,
+    multi_ranges: Vec<(String, Range<u64>)>,
+    removed_path: PathBuf,
+    removed_range: Range<u64>,
+    single_path: PathBuf,
+    single_range: Range<u64>,
+    failed_path: PathBuf,
+    deleted_handle: RecordHandle,
+    live_handles: Vec<RecordHandle>,
+}
+
+fn file_stamp(path: &Path) -> FileStamp {
+    let meta = fs::metadata(path).unwrap();
+    #[cfg(unix)]
+    let ino = std::os::unix::fs::MetadataExt::ino(&meta);
+    FileStamp {
+        #[cfg(unix)]
+        ino,
+        modified: meta.modified().unwrap(),
+    }
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(2)
+        .build()
+        .unwrap()
+}
+
+fn opts(max_workers: usize, segment_records: Option<u32>) -> BuildOptions {
+    BuildOptions {
+        max_workers: NonZeroUsize::new(max_workers),
+        segment_records,
+        ..BuildOptions::default()
+    }
+}
+
+fn field(name: &str) -> crate::Path {
+    crate::Path(vec![PathStep::Key(name.into())])
+}
+
+fn base_settings() -> Settings {
+    Settings {
+        fields: vec![field("group"), field("score")],
+        auto_fts: true,
+    }
+}
+
+fn roundtrip_settings() -> Settings {
+    Settings {
+        fields: vec![
+            field("group"),
+            field("score"),
+            field("scalar"),
+            field("val"),
+            field("empty_field"),
+        ],
+        auto_fts: true,
+    }
+}
+
+fn cmp_term(path: &str, comparison: Comparison, literal: Literal<'static>) -> Term<'static> {
+    Term::Predicate {
+        path: field(path),
+        comparison,
+        quantifier: Quantifier::Any,
+        operand: Operand::Literal(literal),
+    }
+}
+
+fn query_of(terms: Vec<Term<'static>>) -> Query<'static> {
+    Query {
+        terms,
+        ..Query::default()
+    }
+}
+
+fn make_simple_doc(id: &str, group: &str, score: i64, rank: i64, body: &str) -> String {
+    json!({
+        "id": id,
+        "group": group,
+        "score": score,
+        "rank": rank,
+        "tag": format!("tag-{group}"),
+        "body": body,
+    })
+    .to_string()
+}
+
+fn write_numbered_docs(dir: &TestDir, count: usize) -> Vec<(PathBuf, String)> {
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let id = format!("doc-{i:03}");
+        let group = if i % 2 == 0 { "alpha" } else { "beta" };
+        let body = if i % 3 == 0 {
+            format!("needle café payload {i}")
+        } else {
+            format!("haystack payload {i}")
+        };
+        let doc = make_simple_doc(&id, group, i as i64 - 50, (1000 - i) as i64, &body);
+        let path = dir.write(&format!("f{i:03}.json"), doc.as_bytes());
+        out.push((path, doc));
+    }
+    out
+}
+
+fn scalar_variant_value(index: usize) -> Value {
+    match index % 13 {
+        0 => Value::Null,
+        1 => json!(false),
+        2 => json!(true),
+        3 => json!(-42.5),
+        4 => json!(-10),
+        5 => json!(0),
+        6 => json!(0.25),
+        7 => json!(12.375),
+        8 => json!(100),
+        9 => json!(""),
+        10 => json!("café"),
+        11 => json!("日本語"),
+        _ => json!("naïve"),
+    }
+}
+
+fn mixed_variant_value(index: usize) -> Value {
+    match index % 14 {
+        10 => json!([]),
+        11 => json!([1, 2]),
+        12 => json!({}),
+        13 => json!({"k": 1}),
+        _ => scalar_variant_value(index),
+    }
+}
+
+fn make_rich_doc(index: usize, id: &str) -> String {
+    let group = match index % 3 {
+        0 => "alpha",
+        1 => "beta",
+        _ => "gamma",
+    };
+    let score = match index % 5 {
+        0 => json!(-42.5 + index as f64),
+        1 => json!(0),
+        2 => json!(12.375),
+        3 => json!(-(index as i64)),
+        _ => json!(index as i64 * 10),
+    };
+    let body = match index % 4 {
+        0 => format!("Needle Café {index} 日本語"),
+        1 => format!("quasar naïve {index}"),
+        2 => format!("zebra signal {index}"),
+        _ => format!("plain record {index}"),
+    };
+    json!({
+        "id": id,
+        "group": group,
+        "score": score,
+        "scalar": scalar_variant_value(index),
+        "val": mixed_variant_value(index),
+        "rank": (500 - index as i64),
+        "note": if index.is_multiple_of(7) { "scan_hit" } else { "scan_other" },
+        "body": body,
+    })
+    .to_string()
+}
+
+fn write_roundtrip_dataset(
+    dir: &TestDir,
+) -> (PathBuf, Vec<(String, Range<u64>)>, PathBuf, PathBuf) {
+    // 136 single-record files guarantee >= 2 full 64-record segments plus a 3rd partial segment.
+    let mut single_path = PathBuf::new();
+    for i in 0..136 {
+        let id = if i == 10 || i == 90 {
+            "dup-id".to_owned()
+        } else {
+            format!("rec-{i:03}")
+        };
+        let doc = make_rich_doc(i, &id);
+        let path = dir.write(&format!("d{i:03}.json"), doc.as_bytes());
+        if i == 5 {
+            single_path = path;
+        }
+    }
+    // Multi-record JSONL file including a duplicate ID and diverse scalar variants.
+    let mut jsonl = String::new();
+    let mut multi_ranges = Vec::new();
+    for j in 0..8 {
+        if j > 0 {
+            jsonl.push('\n');
+        }
+        let start = jsonl.len() as u64;
+        let id = if j == 3 {
+            "dup-id".to_owned()
+        } else {
+            format!("multi-{j:02}")
+        };
+        let line = make_rich_doc(140 + j, &id);
+        jsonl.push_str(&line);
+        multi_ranges.push((id, start..jsonl.len() as u64));
+    }
+    let multi_path = dir.write("m_multi.jsonl", jsonl.as_bytes());
+    let failed_path = dir.write("z_broken.json", b"{broken_failed_payload_token");
+    (multi_path, multi_ranges, single_path, failed_path)
+}
+
+async fn run_query<L: FileLoader>(
+    col: &FileCollection<L>,
+    query: Query<'static>,
+    delivery: FileDelivery,
+) -> (Vec<OwnedHit>, FileQuerySummary) {
+    let mut hits = Vec::new();
+    let summary = col
+        .execute(query, delivery, |res| {
+            hits.push(OwnedHit {
+                ordinal: res.hit.ordinal,
+                handle: res.hit.handle,
+                id: res.hit.id.to_owned(),
+                path: res.hit.path.to_path_buf(),
+                range: res.hit.range,
+                version: res.hit.version,
+                payload: res.payload.map(|b| b.to_vec()),
+            });
+            Ok::<_, Infallible>(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(summary.emitted, hits.len() as u64);
+    assert_eq!(summary.revision, col.revision());
+    (hits, summary)
+}
+
+async fn assert_query_parity<L: FileLoader>(
+    expected: &FileCollection<L>,
+    actual: &FileCollection<L>,
+    query: Query<'static>,
+) {
+    for delivery in [FileDelivery::Locator, FileDelivery::Bytes] {
+        let (exp_hits, exp_sum) = run_query(expected, query.clone(), delivery).await;
+        let (act_hits, act_sum) = run_query(actual, query.clone(), delivery).await;
+        assert_eq!(act_sum.total, exp_sum.total, "total mismatch for {query:?}");
+        assert_eq!(
+            act_sum.emitted, exp_sum.emitted,
+            "emitted mismatch for {query:?}"
+        );
+        assert_eq!(
+            act_sum.revision, exp_sum.revision,
+            "revision mismatch for {query:?}"
+        );
+        assert_eq!(act_hits, exp_hits, "hits mismatch for {query:?}");
+    }
+}
+
+fn owned_hits(hits: Vec<FileHit<'_>>) -> Vec<OwnedHit> {
+    hits.into_iter()
+        .map(|h| OwnedHit {
+            ordinal: h.ordinal,
+            handle: h.handle,
+            id: h.id.to_owned(),
+            path: h.path.to_path_buf(),
+            range: h.range,
+            version: h.version,
+            payload: None,
+        })
+        .collect()
+}
+
+fn owned_file_entries<L: FileLoader>(col: &FileCollection<L>) -> Vec<OwnedFileEntry> {
+    let mut entries: Vec<_> = col
+        .files()
+        .map(|entry| OwnedFileEntry {
+            path: entry.path.to_path_buf(),
+            version: entry.version,
+            status: match entry.status {
+                FileStatus::Parsing => OwnedFileStatus::Parsing,
+                FileStatus::Indexed(n) => OwnedFileStatus::Indexed(n),
+                FileStatus::Failed(f) => OwnedFileStatus::Failed(
+                    f.path.to_path_buf(),
+                    f.version,
+                    f.kind,
+                    f.message.to_string(),
+                ),
+            },
+        })
+        .collect();
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    entries
+}
+
+fn owned_failures(
+    failures: &[FailedFile],
+) -> Vec<(PathBuf, Option<FileVersion>, FailureKind, String)> {
+    failures
+        .iter()
+        .map(|f| {
+            (
+                f.path.to_path_buf(),
+                f.version,
+                f.kind,
+                f.message.to_string(),
+            )
+        })
+        .collect()
+}
+
+fn eq_q(path: &str, literal: Literal<'static>) -> Query<'static> {
+    query_of(vec![cmp_term(path, Comparison::Eq, literal)])
+}
+
+fn scalar_eq_queries() -> Vec<Query<'static>> {
+    let mut obj = BTreeMap::new();
+    obj.insert("k".into(), Literal::Number("1".into()));
+    let arr = vec![Literal::Number("1".into()), Literal::Number("2".into())];
+    vec![
+        eq_q("scalar", Literal::Null),
+        eq_q("scalar", Literal::Bool(false)),
+        eq_q("scalar", Literal::Bool(true)),
+        eq_q("scalar", Literal::Number("-42.5".into())),
+        eq_q("scalar", Literal::Number("0".into())),
+        eq_q("scalar", Literal::Number("0.25".into())),
+        eq_q("scalar", Literal::Number("12.375".into())),
+        eq_q("scalar", Literal::Number("100".into())),
+        eq_q("scalar", Literal::String("".into())),
+        eq_q("scalar", Literal::String("café".into())),
+        eq_q("scalar", Literal::String("日本語".into())),
+        eq_q("val", Literal::Array(vec![])),
+        eq_q("val", Literal::Array(arr)),
+        eq_q("val", Literal::Object(BTreeMap::new())),
+        eq_q("val", Literal::Object(obj)),
+    ]
+}
+
+fn range_and_fts_queries() -> Vec<Query<'static>> {
+    vec![
+        query_of(vec![cmp_term(
+            "score",
+            Comparison::Lt,
+            Literal::Number("0".into()),
+        )]),
+        query_of(vec![cmp_term(
+            "score",
+            Comparison::Le,
+            Literal::Number("12.375".into()),
+        )]),
+        query_of(vec![cmp_term(
+            "score",
+            Comparison::Gt,
+            Literal::Number("0".into()),
+        )]),
+        query_of(vec![cmp_term(
+            "score",
+            Comparison::Ge,
+            Literal::Number("100".into()),
+        )]),
+        query_of(vec![cmp_term(
+            "scalar",
+            Comparison::Ge,
+            Literal::String("café".into()),
+        )]),
+        query_of(vec![cmp_term(
+            "scalar",
+            Comparison::Lt,
+            Literal::Bool(true),
+        )]),
+        query_of(vec![Term::Fts {
+            needle: "café".into(),
+            case: CaseSensitivity::Insensitive,
+        }]),
+        query_of(vec![Term::Fts {
+            needle: "Needle".into(),
+            case: CaseSensitivity::Sensitive,
+        }]),
+        query_of(vec![
+            cmp_term("group", Comparison::Eq, Literal::String("alpha".into())),
+            Term::Fts {
+                needle: "日本語".into(),
+                case: CaseSensitivity::Sensitive,
+            },
+        ]),
+        eq_q("note", Literal::String("scan_hit".into())),
+    ]
+}
+
+fn sort_and_order_queries() -> Vec<Query<'static>> {
+    let sort_by = |name: &str, direction: SortDirection| {
+        Some(Sort {
+            path: field(name),
+            direction,
+        })
+    };
+    vec![
+        Query {
+            offset: 10,
+            limit: Some(25),
+            ..Query::default()
+        },
+        Query::default(),
+        Query {
+            terms: vec![cmp_term(
+                "group",
+                Comparison::Eq,
+                Literal::String("gamma".into()),
+            )],
+            offset: 2,
+            limit: Some(15),
+            ..Query::default()
+        },
+        // Indexed sort asc/desc on pure-scalar `score`.
+        Query {
+            sort: sort_by("score", SortDirection::Ascending),
+            ..Query::default()
+        },
+        Query {
+            sort: sort_by("score", SortDirection::Descending),
+            ..Query::default()
+        },
+        // Computed sort asc/desc on unindexed `rank`.
+        Query {
+            terms: vec![cmp_term(
+                "group",
+                Comparison::Eq,
+                Literal::String("alpha".into()),
+            )],
+            sort: sort_by("rank", SortDirection::Ascending),
+            ..Query::default()
+        },
+        Query {
+            terms: vec![cmp_term(
+                "group",
+                Comparison::Eq,
+                Literal::String("beta".into()),
+            )],
+            sort: sort_by("rank", SortDirection::Descending),
+            ..Query::default()
+        },
+    ]
+}
+
+fn assert_roundtrip_id_and_handle_parity(
+    orig: &FileCollection<PersistJsonLoader>,
+    reopened: &FileCollection<PersistJsonLoader>,
+    fixture: &RoundtripFixture,
+) {
+    assert_eq!(reopened.catalog().len(), orig.catalog().len());
+    assert_eq!(reopened.deleted_records(), orig.deleted_records());
+    assert_eq!(reopened.revision(), orig.revision());
+    for id in [
+        "rec-000", "rec-005", "rec-020", "dup-id", "multi-00", "multi-02", "missing",
+    ] {
+        assert_eq!(
+            owned_hits(reopened.catalog().metadata(id)),
+            owned_hits(orig.catalog().metadata(id))
+        );
+    }
+    assert_eq!(
+        reopened
+            .catalog()
+            .record_id(&fixture.single_path, fixture.single_range.clone()),
+        orig.catalog()
+            .record_id(&fixture.single_path, fixture.single_range.clone())
+    );
+    assert_eq!(
+        reopened
+            .catalog()
+            .record_id(&fixture.removed_path, fixture.removed_range.clone()),
+        None
+    );
+    for (_, range) in &fixture.multi_ranges {
+        assert_eq!(
+            reopened
+                .catalog()
+                .record_id(&fixture.multi_path, range.clone()),
+            orig.catalog().record_id(&fixture.multi_path, range.clone())
+        );
+    }
+    assert!(reopened.catalog().resolve(fixture.deleted_handle).is_none());
+    assert!(
+        reopened
+            .catalog()
+            .resolve(RecordHandle {
+                segment: 99,
+                slot: 0
+            })
+            .is_none()
+    );
+    for &handle in &fixture.live_handles {
+        assert_eq!(
+            reopened
+                .catalog()
+                .resolve(handle)
+                .map(|h| owned_hits(vec![h])),
+            orig.catalog().resolve(handle).map(|h| owned_hits(vec![h]))
+        );
+    }
+}
+
+async fn assert_roundtrip_files_and_failures_parity(
+    orig: &FileCollection<PersistJsonLoader>,
+    reopened: &FileCollection<PersistJsonLoader>,
+    failed_path: &Path,
+) {
+    assert_eq!(owned_file_entries(reopened), owned_file_entries(orig));
+    assert_eq!(
+        owned_failures(reopened.failed_files()),
+        owned_failures(orig.failed_files())
+    );
+    assert_eq!(reopened.failed_files().len(), 1);
+    assert_eq!(reopened.failed_files()[0].path.as_ref(), failed_path);
+    for case in [CaseSensitivity::Insensitive, CaseSensitivity::Sensitive] {
+        let exp = orig
+            .search_failed("broken_failed_payload", case)
+            .await
+            .unwrap();
+        let act = reopened
+            .search_failed("broken_failed_payload", case)
+            .await
+            .unwrap();
+        assert_eq!(owned_failures(&act), owned_failures(&exp));
+        assert_eq!(act.len(), 1);
+    }
+}
+
+fn assert_all_segments_mapped<L: FileLoader>(col: &FileCollection<L>, expect_fts: bool) {
+    assert!(!col.catalog.sources.chunks.is_empty());
+    let mut non_empty_field_seen = false;
+    let mut non_empty_fts_seen = false;
+    for seg in &col.catalog.sources.chunks {
+        for field_seg in seg.indexes.fields_slice() {
+            let Store::Flat(store) = field_seg.store_ref() else {
+                panic!("expected persisted FlatFieldStore");
+            };
+            assert!(store.is_mapped(), "FlatFieldStore must be mmap-backed");
+            if store.len() > 0 {
+                assert!(!store.as_raw_bytes().is_empty());
+                non_empty_field_seen = true;
+            }
+        }
+        match seg.indexes.text_ref() {
+            Some(text) => {
+                assert!(expect_fts);
+                assert!(text.is_mapped(), "BigramIndex must be mmap-backed");
+                let BigramIndex::Packed { adjacent, skip_one } = text else {
+                    panic!("expected persisted Packed BigramIndex");
+                };
+                assert!(adjacent.is_mapped());
+                assert!(skip_one.is_mapped());
+                if adjacent.len() > 0 && skip_one.len() > 0 {
+                    assert!(!adjacent.as_raw_bytes().is_empty());
+                    assert!(!skip_one.as_raw_bytes().is_empty());
+                    non_empty_fts_seen = true;
+                }
+            }
+            None => assert!(!expect_fts),
+        }
+    }
+    assert!(non_empty_field_seen);
+    assert_eq!(non_empty_fts_seen, expect_fts);
+}
+
+#[test]
+fn roundtrip_full_parity_all_scalar_keys_fts_tombstones_and_failures() {
+    let data = TestDir::new("rt-data");
+    let cache = TestDir::new("rt-cache");
+    let (multi_path, multi_ranges, single_path, failed_path) = write_roundtrip_dataset(&data);
+    let removed_path = data.path("d020.json");
+    let removed_range = 0..fs::metadata(&removed_path).unwrap().len();
+    let single_range = 0..fs::metadata(&single_path).unwrap().len();
+    runtime().block_on(async {
+        let mut orig = FileCollection::build(
+            PersistJsonLoader::new(&data),
+            roundtrip_settings(),
+            opts(1, Some(64)),
+        )
+        .await
+        .unwrap();
+        assert!(orig.segments.len() >= 3);
+        assert_eq!(orig.remove_file(&removed_path), Some(1));
+        let deleted_handle = orig.catalog().metadata("multi-02")[0].handle;
+        assert!(orig.delete_handle(deleted_handle));
+        let live_handles = vec![
+            orig.catalog().metadata("rec-000")[0].handle,
+            orig.catalog().metadata("dup-id")[0].handle,
+            orig.catalog().metadata("multi-00")[0].handle,
+        ];
+        orig.save(&cache.0).unwrap();
+        let (reopened, outcome) = FileCollection::open_or_build(
+            PersistJsonLoader::new(&data),
+            roundtrip_settings(),
+            opts(1, Some(64)),
+            &cache.0,
+            CacheOptions {
+                verify_segment_checksums: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome, OpenOutcome::LoadedFromCache);
+        assert!(reopened.saved_at().is_some());
+        assert_all_segments_mapped(&reopened, true);
+        let fixture = RoundtripFixture {
+            multi_path,
+            multi_ranges,
+            removed_path,
+            removed_range,
+            single_path,
+            single_range,
+            failed_path,
+            deleted_handle,
+            live_handles,
+        };
+        assert_roundtrip_id_and_handle_parity(&orig, &reopened, &fixture);
+        assert_roundtrip_files_and_failures_parity(&orig, &reopened, &fixture.failed_path).await;
+        for query in scalar_eq_queries()
+            .into_iter()
+            .chain(range_and_fts_queries())
+            .chain(sort_and_order_queries())
+        {
+            assert_query_parity(&orig, &reopened, query).await;
+        }
+    });
+}
+
+#[test]
+fn incremental_refresh_and_save_reuses_untouched_segment_files() {
+    let data = TestDir::new("inc-data");
+    let cache = TestDir::new("inc-cache");
+    let docs = write_numbered_docs(&data, 128);
+    runtime().block_on(async {
+        let mut col = FileCollection::build(
+            PersistJsonLoader::new(&data),
+            base_settings(),
+            opts(1, Some(64)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(col.segments.len(), 2);
+        col.save(&cache.0).unwrap();
+        let seg1 = cache.path("seg_00000001.idx");
+        let seg2 = cache.path("seg_00000002.idx");
+        let seg3 = cache.path("seg_00000003.idx");
+        assert!(seg1.exists() && seg2.exists() && !seg3.exists());
+        let stamp1 = file_stamp(&seg1);
+        let stamp2 = file_stamp(&seg2);
+
+        let updated = make_simple_doc("doc-010", "updated_grp", 777, 1, "fresh_delta_needle");
+        fs::write(&docs[10].0, updated.as_bytes()).unwrap();
+        let summary = col.refresh().await.unwrap();
+        assert_eq!((summary.files_unchanged, summary.files_updated), (127, 1));
+        assert_eq!(col.segments.len(), 3);
+        col.save(&cache.0).unwrap();
+
+        assert_eq!(file_stamp(&seg1), stamp1);
+        assert_eq!(file_stamp(&seg2), stamp2);
+        assert!(seg3.exists());
+
+        let (reopened, outcome) = FileCollection::open_or_build(
+            PersistJsonLoader::new(&data),
+            base_settings(),
+            opts(1, Some(64)),
+            &cache.0,
+            CacheOptions {
+                verify_segment_checksums: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome, OpenOutcome::LoadedFromCache);
+        assert_all_segments_mapped(&reopened, true);
+        let (hits, q_sum) = run_query(
+            &reopened,
+            Query::parse(r#"group = "updated_grp""#).unwrap(),
+            FileDelivery::Bytes,
+        )
+        .await;
+        assert_eq!(q_sum.total, 1);
+        assert_eq!(hits[0].id, "doc-010");
+        assert_eq!(hits[0].payload.as_deref(), Some(updated.as_bytes()));
+        assert_query_parity(&col, &reopened, Query::default()).await;
+    });
+}
+
+fn list_cache_files(dir: &Path) -> HashSet<String> {
+    fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+#[test]
+fn orphan_cleanup_after_compact_and_save() {
+    let data = TestDir::new("orph-data");
+    let cache = TestDir::new("orph-cache");
+    let docs = write_numbered_docs(&data, 192);
+    runtime().block_on(async {
+        let mut col = FileCollection::build(
+            PersistJsonLoader::new(&data),
+            base_settings(),
+            opts(1, Some(64)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(col.segments.len(), 3);
+        col.save(&cache.0).unwrap();
+        let seg1_stamp = file_stamp(&cache.path("seg_00000001.idx"));
+        cache.write("seg_00000099.idx.tmp", b"stale tmp");
+        cache.write("manifest.bin.tmp", b"stale manifest tmp");
+
+        for (path, _) in &docs[64..128] {
+            assert_eq!(col.remove_file(path), Some(1));
+        }
+        for (path, _) in &docs[128..148] {
+            assert_eq!(col.remove_file(path), Some(1));
+        }
+        let compact = col.compact(CompactPolicy::default()).await.unwrap();
+        assert_eq!(compact.segments_reused, 1);
+        assert_eq!(compact.segments_rebuilt, 1);
+        col.save(&cache.0).unwrap();
+
+        let files = list_cache_files(&cache.0);
+        assert!(!files.iter().any(|name| name.ends_with(".tmp")));
+        assert!(files.contains("seg_00000001.idx"));
+        assert!(!files.contains("seg_00000002.idx"));
+        assert!(!files.contains("seg_00000003.idx"));
+        assert!(files.contains("seg_00000004.idx"));
+        assert_eq!(file_stamp(&cache.path("seg_00000001.idx")), seg1_stamp);
+
+        let (reopened, outcome) = FileCollection::open_or_build(
+            PersistJsonLoader::new(&data),
+            base_settings(),
+            opts(1, Some(64)),
+            &cache.0,
+            CacheOptions {
+                verify_segment_checksums: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome, OpenOutcome::LoadedFromCache);
+        assert_all_segments_mapped(&reopened, true);
+        assert_query_parity(&col, &reopened, Query::default()).await;
+        assert_query_parity(&col, &reopened, Query::parse(r#""needle""#).unwrap()).await;
+    });
+}
+
+#[test]
+fn compact_shifted_file_ids_rewrites_segments_and_cleans_stale() {
+    let data = TestDir::new("shift-data");
+    let cache = TestDir::new("shift-cache");
+    let docs = write_numbered_docs(&data, 192);
+    runtime().block_on(async {
+        let mut col = FileCollection::build(
+            PersistJsonLoader::new(&data),
+            base_settings(),
+            opts(1, Some(64)),
+        )
+        .await
+        .unwrap();
+        col.save(&cache.0).unwrap();
+        // Drop every file in segment 0 so segments 1 and 2 shift file_ids during compaction.
+        for (path, _) in &docs[0..64] {
+            assert_eq!(col.remove_file(path), Some(1));
+        }
+        let compact = col.compact(CompactPolicy::default()).await.unwrap();
+        assert_eq!((compact.segments_reused, compact.segments_rebuilt), (2, 0));
+        col.save(&cache.0).unwrap();
+
+        let files = list_cache_files(&cache.0);
+        assert!(!files.contains("seg_00000001.idx"));
+        assert!(!files.contains("seg_00000002.idx"));
+        assert!(!files.contains("seg_00000003.idx"));
+        assert!(files.contains("seg_00000004.idx"));
+        assert!(files.contains("seg_00000005.idx"));
+
+        let (reopened, outcome) = FileCollection::open_or_build(
+            PersistJsonLoader::new(&data),
+            base_settings(),
+            opts(1, Some(64)),
+            &cache.0,
+            CacheOptions {
+                verify_segment_checksums: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome, OpenOutcome::LoadedFromCache);
+        assert_all_segments_mapped(&reopened, true);
+        for (i, (path, json)) in docs.iter().enumerate() {
+            let id = format!("doc-{i:03}");
+            if i < 64 {
+                assert!(reopened.catalog().metadata(&id).is_empty());
+                assert_eq!(
+                    reopened.catalog().record_id(path, 0..json.len() as u64),
+                    None
+                );
+            } else {
+                assert_eq!(
+                    reopened.catalog().record_id(path, 0..json.len() as u64),
+                    Some(id.as_str())
+                );
+                let meta = reopened.catalog().metadata(&id);
+                assert_eq!(meta.len(), 1);
+                assert_eq!(meta[0].path, path.as_path());
+            }
+        }
+        assert_query_parity(&col, &reopened, Query::default()).await;
+    });
+}
+
+async fn assert_rebuild_then_cache_hit(
+    data: &TestDir,
+    cache: &TestDir,
+    settings: Settings,
+    cache_opts: CacheOptions,
+    expected_reason: RebuildReason,
+) -> FileCollection<PersistJsonLoader> {
+    let (rebuilt, outcome) = FileCollection::open_or_build(
+        PersistJsonLoader::new(data),
+        settings.clone(),
+        opts(1, Some(64)),
+        &cache.0,
+        cache_opts,
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome, OpenOutcome::Rebuilt(expected_reason));
+    assert!(rebuilt.saved_at().is_some());
+
+    let (loaded, second) = FileCollection::open_or_build(
+        PersistJsonLoader::new(data),
+        settings,
+        opts(1, Some(64)),
+        &cache.0,
+        cache_opts,
+    )
+    .await
+    .unwrap();
+    assert_eq!(second, OpenOutcome::LoadedFromCache);
+    assert!(loaded.saved_at().is_some());
+    assert_query_parity(&rebuilt, &loaded, Query::default()).await;
+    loaded
+}
+
+#[test]
+fn fallback_missing_incompatible_version_and_schema_changed() {
+    let data = TestDir::new("fb-meta-data");
+    let cache = TestDir::new("fb-meta-cache");
+    let _docs = write_numbered_docs(&data, 80);
+    let strict = CacheOptions {
+        verify_segment_checksums: true,
+    };
+    runtime().block_on(async {
+        // 1. Empty directory -> MissingCache.
+        assert_rebuild_then_cache_hit(
+            &data,
+            &cache,
+            base_settings(),
+            strict,
+            RebuildReason::MissingCache,
+        )
+        .await;
+
+        // 2. Mutate version bytes [8..12] in manifest.bin -> IncompatibleVersion.
+        let manifest = cache.path("manifest.bin");
+        let mut bytes = fs::read(&manifest).unwrap();
+        bytes[8..12].copy_from_slice(&99u32.to_le_bytes());
+        fs::write(&manifest, &bytes).unwrap();
+        assert_rebuild_then_cache_hit(
+            &data,
+            &cache,
+            base_settings(),
+            strict,
+            RebuildReason::IncompatibleVersion,
+        )
+        .await;
+
+        // 3. Change Settings.fields -> SchemaChanged.
+        let extra_fields = Settings {
+            fields: vec![field("group"), field("score"), field("rank")],
+            auto_fts: true,
+        };
+        let loaded = assert_rebuild_then_cache_hit(
+            &data,
+            &cache,
+            extra_fields,
+            strict,
+            RebuildReason::SchemaChanged,
+        )
+        .await;
+        assert_all_segments_mapped(&loaded, true);
+
+        // 4. Change Settings.auto_fts -> SchemaChanged.
+        let no_fts = Settings {
+            fields: vec![field("group"), field("score"), field("rank")],
+            auto_fts: false,
+        };
+        let loaded_no_fts = assert_rebuild_then_cache_hit(
+            &data,
+            &cache,
+            no_fts,
+            strict,
+            RebuildReason::SchemaChanged,
+        )
+        .await;
+        assert_all_segments_mapped(&loaded_no_fts, false);
+    });
+}
+
+#[test]
+fn fallback_same_field_count_schema_change_overwrites_segments() {
+    let data = TestDir::new("fb-same-count-data");
+    let cache = TestDir::new("fb-same-count-cache");
+    let docs = write_numbered_docs(&data, 80);
+    let strict = CacheOptions {
+        verify_segment_checksums: true,
+    };
+    runtime().block_on(async {
+        assert_rebuild_then_cache_hit(
+            &data,
+            &cache,
+            base_settings(),
+            strict,
+            RebuildReason::MissingCache,
+        )
+        .await;
+
+        // Swap `score` for `rank` while keeping field_count == 2 and auto_fts == true.
+        let swapped = Settings {
+            fields: vec![field("group"), field("rank")],
+            auto_fts: true,
+        };
+        let loaded = assert_rebuild_then_cache_hit(
+            &data,
+            &cache,
+            swapped,
+            strict,
+            RebuildReason::SchemaChanged,
+        )
+        .await;
+        assert_all_segments_mapped(&loaded, true);
+        // `doc-005` has rank == 995 (1000 - 5); stale `score` segments would miss it.
+        let (hits, sum) = run_query(
+            &loaded,
+            Query::parse("rank = 995").unwrap(),
+            FileDelivery::Bytes,
+        )
+        .await;
+        assert_eq!(sum.total, 1);
+        assert_eq!(hits[0].id, "doc-005");
+        assert_eq!(hits[0].payload.as_deref(), Some(docs[5].1.as_bytes()));
+    });
+}
+
+fn flip_last_byte(path: &Path, mask: u8) {
+    let mut bytes = fs::read(path).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= mask;
+    fs::write(path, &bytes).unwrap();
+}
+
+#[test]
+fn fallback_corrupt_manifest_and_tombstones() {
+    let data = TestDir::new("fb-corrupt-meta-data");
+    let cache = TestDir::new("fb-corrupt-meta-cache");
+    let _docs = write_numbered_docs(&data, 80);
+    let strict = CacheOptions {
+        verify_segment_checksums: true,
+    };
+    runtime().block_on(async {
+        assert_rebuild_then_cache_hit(
+            &data,
+            &cache,
+            base_settings(),
+            strict,
+            RebuildReason::MissingCache,
+        )
+        .await;
+
+        // 1. Corrupt body bytes in manifest.bin -> CorruptCache.
+        flip_last_byte(&cache.path("manifest.bin"), 0xff);
+        assert_rebuild_then_cache_hit(
+            &data,
+            &cache,
+            base_settings(),
+            strict,
+            RebuildReason::CorruptCache,
+        )
+        .await;
+
+        // 2. Corrupt bytes in tombstones.bin -> CorruptCache.
+        flip_last_byte(&cache.path("tombstones.bin"), 0xff);
+        let repaired = assert_rebuild_then_cache_hit(
+            &data,
+            &cache,
+            base_settings(),
+            strict,
+            RebuildReason::CorruptCache,
+        )
+        .await;
+        assert_all_segments_mapped(&repaired, true);
+    });
+}
+
+#[test]
+fn fallback_corrupt_truncated_and_checksum_segment() {
+    let data = TestDir::new("fb-corrupt-seg-data");
+    let cache = TestDir::new("fb-corrupt-seg-cache");
+    let _docs = write_numbered_docs(&data, 80);
+    let strict = CacheOptions {
+        verify_segment_checksums: true,
+    };
+    runtime().block_on(async {
+        assert_rebuild_then_cache_hit(
+            &data,
+            &cache,
+            base_settings(),
+            strict,
+            RebuildReason::MissingCache,
+        )
+        .await;
+
+        // 1. Truncate seg_00000001.idx -> CorruptCache.
+        let seg1 = cache.path("seg_00000001.idx");
+        let s_bytes = fs::read(&seg1).unwrap();
+        fs::write(&seg1, &s_bytes[..16]).unwrap();
+        assert_rebuild_then_cache_hit(
+            &data,
+            &cache,
+            base_settings(),
+            strict,
+            RebuildReason::CorruptCache,
+        )
+        .await;
+
+        // 2. Flip a payload byte inside seg_00000001.idx with verify_segment_checksums: true.
+        flip_last_byte(&seg1, 0x01);
+        let repaired = assert_rebuild_then_cache_hit(
+            &data,
+            &cache,
+            base_settings(),
+            strict,
+            RebuildReason::CorruptCache,
+        )
+        .await;
+        assert_all_segments_mapped(&repaired, true);
+    });
+}
+
+#[test]
+fn zero_copy_mmap_verification_contrasts_in_memory_and_loaded_segments() {
+    let data = TestDir::new("mmap-data");
+    let cache = TestDir::new("mmap-cache");
+    let _docs = write_numbered_docs(&data, 96);
+    let settings = Settings {
+        fields: vec![field("group"), field("score"), field("never_present")],
+        auto_fts: true,
+    };
+    runtime().block_on(async {
+        let in_mem = FileCollection::build(
+            PersistJsonLoader::new(&data),
+            settings.clone(),
+            opts(1, Some(64)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(in_mem.segments.len(), 2);
+        for seg in &in_mem.catalog.sources.chunks {
+            for field_seg in seg.indexes.fields_slice() {
+                let Store::Flat(store) = field_seg.store_ref() else {
+                    panic!("expected FlatFieldStore on default backend");
+                };
+                assert!(!store.is_mapped());
+            }
+            assert!(!seg.indexes.text_ref().unwrap().is_mapped());
+        }
+        in_mem.save(&cache.0).unwrap();
+        let (loaded, outcome) = FileCollection::open_or_build(
+            PersistJsonLoader::new(&data),
+            settings,
+            opts(1, Some(64)),
+            &cache.0,
+            CacheOptions::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome, OpenOutcome::LoadedFromCache);
+        assert_all_segments_mapped(&loaded, true);
+        // Even the empty `never_present` field store has a zero-length Mapped slice.
+        for seg in &loaded.catalog.sources.chunks {
+            let Store::Flat(empty_store) = seg.indexes.fields_slice()[2].store_ref() else {
+                panic!("expected FlatFieldStore");
+            };
+            assert_eq!(empty_store.len(), 0);
+            assert!(empty_store.is_mapped());
+            assert!(empty_store.as_raw_bytes().is_empty());
+        }
+    });
+}
+
+#[test]
+fn btree_backend_save_converts_to_mapped_flat_and_packed() {
+    let data = TestDir::new("btree-data");
+    let cache = TestDir::new("btree-cache");
+    let _docs = write_numbered_docs(&data, 96);
+    let btree_opts = BuildOptions {
+        max_workers: NonZeroUsize::new(1),
+        segment_records: Some(64),
+        field_backend: FieldBackend::BTree,
+        fts_backend: FtsBackend::BTree,
+        ..BuildOptions::default()
+    };
+    runtime().block_on(async {
+        let orig =
+            FileCollection::build(PersistJsonLoader::new(&data), base_settings(), btree_opts)
+                .await
+                .unwrap();
+        assert_eq!(orig.segments.len(), 2);
+        for seg in &orig.catalog.sources.chunks {
+            for field_seg in seg.indexes.fields_slice() {
+                assert!(matches!(field_seg.store_ref(), Store::Memory(_)));
+            }
+            let text = seg.indexes.text_ref().unwrap();
+            assert!(matches!(text, BigramIndex::BTree { .. }));
+            assert!(!text.is_mapped());
+        }
+        orig.save(&cache.0).unwrap();
+        let (reopened, outcome) = FileCollection::open_or_build(
+            PersistJsonLoader::new(&data),
+            base_settings(),
+            btree_opts,
+            &cache.0,
+            CacheOptions {
+                verify_segment_checksums: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome, OpenOutcome::LoadedFromCache);
+        assert_all_segments_mapped(&reopened, true);
+        for query in [
+            Query::default(),
+            Query::parse(r#"group = "alpha""#).unwrap(),
+            Query::parse("score >= 0").unwrap(),
+            Query::parse(r#""needle""#).unwrap(),
+            Query {
+                sort: Some(Sort {
+                    path: field("score"),
+                    direction: SortDirection::Descending,
+                }),
+                ..Query::default()
+            },
+            Query {
+                sort: Some(Sort {
+                    path: field("rank"),
+                    direction: SortDirection::Ascending,
+                }),
+                ..Query::default()
+            },
+        ] {
+            assert_query_parity(&orig, &reopened, query).await;
+        }
+    });
+}
+
+async fn assert_reopened_inline_queries_and_refresh(
+    reopened: &mut FileCollection<PersistJsonLoader>,
+    inline_docs: &[(&str, String)],
+    disk_docs: &[(PathBuf, String)],
+) {
+    let (hits, sum) = run_query(
+        reopened,
+        Query::parse(r#"group = "mem""#).unwrap(),
+        FileDelivery::Bytes,
+    )
+    .await;
+    assert_eq!(sum.total, 2);
+    assert_eq!((sum.scan_files_opened, sum.delivery_files_opened), (0, 0));
+    assert_eq!(hits[0].id, inline_docs[0].0);
+    assert_eq!(
+        hits[0].payload.as_deref(),
+        Some(inline_docs[0].1.as_bytes())
+    );
+    assert_eq!(hits[1].id, inline_docs[1].0);
+    assert_eq!(
+        hits[1].payload.as_deref(),
+        Some(inline_docs[1].1.as_bytes())
+    );
+
+    let (fts_hits, fts_sum) = run_query(
+        reopened,
+        Query::parse(r#""inline_persist_token""#).unwrap(),
+        FileDelivery::Bytes,
+    )
+    .await;
+    assert_eq!(fts_sum.total, 2);
+    assert_eq!(fts_sum.delivery_files_opened, 0);
+    assert_eq!(fts_hits.len(), 2);
+
+    // Inline records never appear in `files()` and survive `refresh()` even when disk files change.
+    let listed: Vec<_> = reopened.files().map(|e| e.path.to_path_buf()).collect();
+    assert_eq!(listed.len(), disk_docs.len());
+    let updated_disk = make_simple_doc("doc-000", "disk_upd", 999, 1, "disk_refreshed");
+    fs::write(&disk_docs[0].0, updated_disk.as_bytes()).unwrap();
+    let refreshed = reopened.refresh().await.unwrap();
+    assert_eq!(
+        (
+            refreshed.files_unchanged,
+            refreshed.files_updated,
+            refreshed.files_removed
+        ),
+        (disk_docs.len() as u64 - 1, 1, 0)
+    );
+    let (after_hits, after_sum) = run_query(
+        reopened,
+        Query::parse(r#""inline_persist_token""#).unwrap(),
+        FileDelivery::Bytes,
+    )
+    .await;
+    assert_eq!(after_sum.total, 2);
+    assert_eq!(after_sum.delivery_files_opened, 0);
+    assert_eq!(
+        after_hits[0].payload.as_deref(),
+        Some(inline_docs[0].1.as_bytes())
+    );
+    assert_eq!(
+        after_hits[1].payload.as_deref(),
+        Some(inline_docs[1].1.as_bytes())
+    );
+}
+
+#[test]
+fn inline_add_and_add_record_persist_across_reopen_and_refresh() {
+    let data = TestDir::new("inline-data");
+    let cache = TestDir::new("inline-cache");
+    let disk_docs = write_numbered_docs(&data, 4);
+    runtime().block_on(async {
+        let mut col = FileCollection::build(
+            PersistJsonLoader::new(&data),
+            base_settings(),
+            opts(1, Some(64)),
+        )
+        .await
+        .unwrap();
+        let add_doc = make_simple_doc("in-add", "mem", 10, 1, "inline_persist_token add");
+        let rec_doc = make_simple_doc("in-rec", "mem", 20, 2, "inline_persist_token rec");
+        let del_doc = make_simple_doc("in-del", "mem", 30, 3, "inline_persist_token del");
+        let h_add = col.add(add_doc.as_bytes(), "in-add").await.unwrap()[0];
+        let rec_val: Value = serde_json::from_str(&rec_doc).unwrap();
+        let h_rec = col
+            .add_record("in-rec", rec_doc.as_bytes(), &rec_val)
+            .unwrap();
+        let h_del = col.add(del_doc.as_bytes(), "in-del").await.unwrap()[0];
+        assert!(col.delete_handle(h_del));
+        col.save(&cache.0).unwrap();
+
+        let (mut reopened, outcome) = FileCollection::open_or_build(
+            PersistJsonLoader::new(&data),
+            base_settings(),
+            opts(1, Some(64)),
+            &cache.0,
+            CacheOptions {
+                verify_segment_checksums: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome, OpenOutcome::LoadedFromCache);
+        assert_all_segments_mapped(&reopened, true);
+        assert_eq!(reopened.catalog().resolve(h_add).unwrap().id, "in-add");
+        assert_eq!(reopened.catalog().resolve(h_rec).unwrap().id, "in-rec");
+        assert!(reopened.catalog().resolve(h_del).is_none());
+        assert!(reopened.catalog().metadata("in-del").is_empty());
+        assert_query_parity(&col, &reopened, Query::default()).await;
+        assert_reopened_inline_queries_and_refresh(
+            &mut reopened,
+            &[("in-add", add_doc), ("in-rec", rec_doc)],
+            &disk_docs,
+        )
+        .await;
+    });
+}

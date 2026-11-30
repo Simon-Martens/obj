@@ -359,7 +359,6 @@ impl BigramIndex {
     }
 
     #[cfg(test)]
-    #[allow(dead_code)]
     pub(crate) fn is_mapped(&self) -> bool {
         match self {
             Self::Packed { adjacent, skip_one } => adjacent.is_mapped() && skip_one.is_mapped(),
