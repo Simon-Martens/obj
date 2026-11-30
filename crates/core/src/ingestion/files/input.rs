@@ -46,10 +46,11 @@ impl Input {
             self.bytes = Vec::new()
         }
     }
+
     pub fn read(
         &mut self,
         batch: &mut SourcesBatch,
-        p: &Publisher,
+        publisher: &Publisher,
         large: bool,
     ) -> Result<(), Error> {
         loop {
@@ -59,35 +60,18 @@ impl Input {
                 let Some((id, source)) = batch.pop_front() else {
                     break;
                 };
-                let opened = File::open(&source.path)
-                    .and_then(|f| Ok((read::version(&f).map_err(std::io::Error::other)?, f)));
-                match opened {
-                    Ok((v, f)) => {
-                        p.opened(id, &source, v)?;
-                        (id, source, f, v)
-                    }
-                    Err(e) => {
-                        p.failed(
-                            id,
-                            FailedFile::new(
-                                source.path.clone(),
-                                None,
-                                FailureKind::Open,
-                                e.to_string(),
-                                None,
-                            ),
-                        );
-                        continue;
-                    }
-                }
+                let Some(opened) = open_source(id, source, publisher)? else {
+                    continue;
+                };
+                opened
             };
-            if !p.mapped && !large && version.len > WINDOW - self.bytes.len() as u64 {
+            if !publisher.mapped && !large && version.len > WINDOW - self.bytes.len() as u64 {
                 self.pending = Some((id, source, file, version));
                 break;
             }
             let len = usize::try_from(version.len)
                 .map_err(|_| Error::Storage("file exceeds address space".into()))?;
-            let span = if p.mapped && len > 0 {
+            let span = if publisher.mapped && len > 0 {
                 // The mapped entry point requires immutable inputs for the lifetime of all reads.
                 unsafe { memmap2::MmapOptions::new().len(len).map(&file) }.map(Span::Mapping)
             } else {
@@ -104,7 +88,7 @@ impl Input {
                 Ok(span) => {
                     self.files.push(Loaded { id, source, span });
                 }
-                Err(e) => p.failed(
+                Err(e) => publisher.failed(
                     id,
                     FailedFile::new(
                         source.path.clone(),
@@ -120,5 +104,36 @@ impl Input {
             }
         }
         Ok(())
+    }
+}
+
+/// Announce the file version before any records are published from this descriptor.
+fn open_source(
+    id: usize,
+    source: Arc<Source>,
+    publisher: &Publisher,
+) -> Result<Option<Pending>, Error> {
+    let opened = File::open(&source.path).and_then(|file| {
+        let version = read::version(&file).map_err(std::io::Error::other)?;
+        Ok((file, version))
+    });
+    match opened {
+        Ok((file, version)) => {
+            publisher.opened(id, &source, version)?;
+            Ok(Some((id, source, file, version)))
+        }
+        Err(error) => {
+            publisher.failed(
+                id,
+                FailedFile::new(
+                    source.path.clone(),
+                    None,
+                    FailureKind::Open,
+                    error.to_string(),
+                    None,
+                ),
+            );
+            Ok(None)
+        }
     }
 }
