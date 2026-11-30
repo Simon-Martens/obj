@@ -12,6 +12,7 @@ use std::{
         Mutex,
         atomic::{AtomicUsize, Ordering},
     },
+    time::{Duration, SystemTime},
 };
 
 /// Private temporary directory removed on drop, even when an assertion fails.
@@ -1235,5 +1236,178 @@ fn inline_compact_packs_small_segments_with_zero_disk_opens() {
         .await;
         assert_eq!(q_sum.delivery_files_opened, 0);
         assert_eq!(hits, expected_live);
+    });
+}
+
+/// Set `path`'s modification timestamp and return the filesystem's recorded value.
+fn set_mtime(path: &Path, time: SystemTime) -> SystemTime {
+    fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+    let recorded = fs::metadata(path).unwrap().modified().unwrap();
+    assert!(path.is_file());
+    assert!(recorded >= SystemTime::UNIX_EPOCH);
+    recorded
+}
+
+async fn build_save_and_reopen(
+    data: &TestDir,
+    cache: &TestDir,
+) -> (FileCollection<CountingJsonLoader>, Arc<OpenTracker>) {
+    let (loader, _) = CountingJsonLoader::new(data, true);
+    let built = FileCollection::build(loader, delta_settings(), opts(1, Some(64)))
+        .await
+        .unwrap();
+    built.save(&cache.0).unwrap();
+
+    let (loader2, tracker) = CountingJsonLoader::new(data, true);
+    let (col, outcome) = FileCollection::open_or_build(
+        loader2,
+        delta_settings(),
+        opts(1, Some(64)),
+        &cache.0,
+        CacheOptions::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome, OpenOutcome::LoadedFromCache);
+    assert!(col.saved_at().is_some());
+    (col, tracker)
+}
+
+async fn assert_racy_edit_searchable(col: &FileCollection<CountingJsonLoader>, new_doc: &str) {
+    let (new_hits, _) = collect_query(
+        col,
+        group_and_fts_query("gamma", "after__zzzz"),
+        FileDelivery::Bytes,
+    )
+    .await;
+    assert_eq!(
+        new_hits,
+        vec![("doc-0".into(), Some(new_doc.as_bytes().to_vec()))]
+    );
+    let (old_hits, _) = collect_query(
+        col,
+        Query::parse(r#""before_aaaa""#).unwrap(),
+        FileDelivery::Locator,
+    )
+    .await;
+    assert!(old_hits.is_empty());
+}
+
+#[test]
+fn racy_edit_same_len_and_mtime_eq_saved_at_is_detected() {
+    let data = TestDir::new();
+    let cache = TestDir::new();
+    let old_doc = make_doc("doc-0", "alpha", 1, "t", 1, "before_aaaa");
+    let new_doc = make_doc("doc-0", "gamma", 1, "t", 1, "after__zzzz");
+    assert_eq!(new_doc.len(), old_doc.len());
+    let f0 = data.write("f0.json", old_doc.as_bytes());
+    let f1 = data.write(
+        "f1.json",
+        make_doc("doc-1", "alpha", 2, "t", 2, "stable_file").as_bytes(),
+    );
+    let f2 = data.write(
+        "f2.json",
+        make_doc("doc-2", "alpha", 3, "t", 3, "another_one").as_bytes(),
+    );
+    let f3 = data.write(
+        "f3.json",
+        make_doc("doc-3", "alpha", 4, "t", 4, "racy_same_b").as_bytes(),
+    );
+    let now = SystemTime::now();
+    set_mtime(&f1, now - Duration::from_secs(30));
+    set_mtime(&f2, now - Duration::from_secs(30));
+    // Placing `f0` and `f3` at `now + 5s` guarantees `mtime >= saved_at` after `save()` on every
+    // filesystem regardless of timestamp granularity, with identical `(len, mtime)` before/after.
+    let racy_mtime = set_mtime(&f0, now + Duration::from_secs(5));
+    set_mtime(&f3, racy_mtime);
+
+    runtime().block_on(async {
+        let (mut col, tracker) = build_save_and_reopen(&data, &cache).await;
+        assert!(racy_mtime >= col.saved_at().unwrap());
+
+        fs::write(&f0, new_doc.as_bytes()).unwrap();
+        assert_eq!(set_mtime(&f0, racy_mtime), racy_mtime);
+        assert_eq!(fs::metadata(&f0).unwrap().len(), old_doc.len() as u64);
+
+        tracker.reset();
+        let summary = col.refresh().await.unwrap();
+        assert_eq!(
+            (
+                summary.files_unchanged,
+                summary.files_metadata_only,
+                summary.files_updated,
+                summary.files_added,
+                summary.files_removed,
+            ),
+            (3, 0, 1, 0, 0)
+        );
+        assert_eq!(tracker.opened_paths(), vec![f0.clone()]);
+        assert_racy_edit_searchable(&col, &new_doc).await;
+    });
+}
+
+#[test]
+fn touch_without_byte_change_updates_metadata_only() {
+    let data = TestDir::new();
+    let cache = TestDir::new();
+    let docs = write_numbered_docs(&data, 5);
+    let past = SystemTime::now() - Duration::from_secs(30);
+    for (path, _) in &docs {
+        set_mtime(path, past);
+    }
+
+    runtime().block_on(async {
+        let (mut col, tracker) = build_save_and_reopen(&data, &cache).await;
+        let before = col.clone();
+        let target = &docs[2].0;
+        let old_mtime = file_entry(&before, target)
+            .unwrap()
+            .version
+            .unwrap()
+            .modified;
+        let new_mtime = set_mtime(target, past + Duration::from_secs(10));
+        assert_ne!(new_mtime, old_mtime);
+
+        tracker.reset();
+        let s1 = col.refresh().await.unwrap();
+        assert_eq!(
+            (
+                s1.files_metadata_only,
+                s1.files_unchanged,
+                s1.files_updated,
+                s1.files_added,
+                s1.files_removed,
+            ),
+            (1, 4, 0, 0, 0)
+        );
+        assert_eq!(
+            (s1.records_added, s1.records_deleted, s1.segments_added),
+            (0, 0, 0)
+        );
+        assert_eq!(col.deleted_records(), 0);
+        assert_eq!(tracker.disk_opens(), 0);
+
+        // Snapshot isolation: `before` retains the old `FileVersion.modified`.
+        assert_eq!(
+            file_entry(&before, target)
+                .unwrap()
+                .version
+                .unwrap()
+                .modified,
+            old_mtime
+        );
+        assert_eq!(
+            file_entry(&col, target).unwrap().version.unwrap().modified,
+            new_mtime
+        );
+
+        let s2 = col.refresh().await.unwrap();
+        assert_eq!((s2.files_unchanged, s2.files_metadata_only), (5, 0));
+        assert_eq!(tracker.disk_opens(), 0);
     });
 }
