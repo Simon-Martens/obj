@@ -20,6 +20,7 @@ pub(super) async fn run<L: FileLoader>(loader: Arc<L>, p: Arc<Publisher>) -> Res
             p.clone(),
             rx.clone(),
             budget.clone(),
+            true,
         ));
     }
     tasks.spawn(async move { loader.discover(Discovery { tx, workers }).await });
@@ -37,13 +38,19 @@ pub(super) async fn run<L: FileLoader>(loader: Arc<L>, p: Arc<Publisher>) -> Res
 }
 
 /// Ingest a finite list of paths into a fresh `Publisher` using the standard worker pipeline.
+/// Sizes workers by expected segment count and skips first-batch splitting so small deltas
+/// and compaction batches pack into minimal dense segments.
 pub(super) async fn run_paths<L: FileLoader>(
     loader: Arc<L>,
     p: Arc<Publisher>,
     paths: Vec<PathBuf>,
 ) -> Result<(), Error> {
     assert!(!paths.is_empty());
-    let workers = p.options.workers(paths.len()).max(1);
+    let segment_records = p.options.resolve_segment_records()? as usize;
+    let workers = p
+        .options
+        .workers(paths.len().div_ceil(segment_records))
+        .max(1);
     let (tx, rx) = mpsc::channel(workers * 2);
     let rx = Arc::new(Mutex::new(rx));
     let budget = Arc::new(RwLock::new(()));
@@ -54,6 +61,7 @@ pub(super) async fn run_paths<L: FileLoader>(
             p.clone(),
             rx.clone(),
             budget.clone(),
+            false,
         ));
     }
     tasks.spawn(async move {
@@ -329,6 +337,7 @@ async fn worker<L: FileLoader>(
     p: Arc<Publisher>,
     rx: Arc<Mutex<mpsc::Receiver<Vec<PathBuf>>>>,
     budget: Arc<RwLock<()>>,
+    publish_first: bool,
 ) -> Result<(), Error> {
     let mut input = Input::default();
     let mut scratch = L::Scratch::default();
@@ -336,7 +345,7 @@ async fn worker<L: FileLoader>(
     let mut staged = Staging::new(&p.settings, p.options);
     assert!(batch.segment_records > 0);
     assert!(batch.segment_bytes > 0);
-    let mut first = true;
+    let mut first = publish_first;
     loop {
         let mut paths: input::SourcesBatch = {
             let mut rx = rx.lock().await;

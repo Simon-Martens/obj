@@ -57,12 +57,10 @@ pub struct RefreshSummary {
     pub elapsed_ns: u128,
 }
 
-/// Active non-inline file state used when normalizing mutations or diffing metadata.
+/// Active non-inline file handle used when normalizing and applying file mutations.
 #[derive(Clone, Copy)]
 struct ActiveFile {
     id: usize,
-    version: Option<FileVersion>,
-    failed: bool,
 }
 
 /// Deduplicated and classified file paths ready for atomic delta ingestion.
@@ -247,9 +245,59 @@ pub(super) fn clone_source_for_revision(
     cloned
 }
 
-fn active_file_map(catalog: &FileCatalog) -> HashMap<PathBuf, ActiveFile> {
+/// Look up active non-inline file handles only for paths referenced by `mutation` (`O(|mutation|)`).
+fn lookup_active_paths(
+    catalog: &FileCatalog,
+    mutation: &FileMutation,
+) -> HashMap<PathBuf, ActiveFile> {
+    let routes = catalog.routes.read().unwrap();
     let table = &catalog.sources.files;
     let mut active = HashMap::new();
+    let all_paths = mutation
+        .added
+        .iter()
+        .chain(&mutation.updated)
+        .chain(&mutation.removed);
+    for path in all_paths {
+        if active.contains_key(path) {
+            continue;
+        }
+        let Some(&id) = routes.paths.get(path.as_path()) else {
+            continue;
+        };
+        if id >= table.len() || catalog.tombstones.is_file_removed(id) {
+            continue;
+        }
+        let source = &table[id];
+        if source.is_inline() {
+            continue;
+        }
+        if catalog.placement(id).is_some()
+            || source
+                .failure
+                .get()
+                .is_some_and(|f| f.0 <= catalog.source_revision)
+        {
+            active.insert(path.clone(), ActiveFile { id });
+        }
+    }
+    assert!(active.len() <= table.len());
+    active
+}
+
+/// Diff `discovered` metadata against active non-inline catalog sources without cloning unchanged paths.
+fn diff_discovered_files(
+    catalog: &FileCatalog,
+    discovered: &[DiscoveredFile],
+) -> (FileMutation, u64) {
+    let disc_map: HashMap<&Path, FileVersion> = discovered
+        .iter()
+        .map(|entry| (entry.path.as_path(), entry.version))
+        .collect();
+    let table = &catalog.sources.files;
+    let mut seen_active: HashSet<&Path> = HashSet::with_capacity(table.len());
+    let mut mutation = FileMutation::default();
+    let mut unchanged = 0u64;
     for id in 0..table.len() {
         if catalog.tombstones.is_file_removed(id) {
             continue;
@@ -258,33 +306,53 @@ fn active_file_map(catalog: &FileCatalog) -> HashMap<PathBuf, ActiveFile> {
         if source.is_inline() {
             continue;
         }
-        if let Some(placed) = catalog.placement(id) {
-            assert!(placed.revision <= catalog.source_revision);
-            active.insert(
-                source.path.to_path_buf(),
-                ActiveFile {
-                    id,
-                    version: source.version.get().copied(),
-                    failed: false,
-                },
-            );
-        } else if source
-            .failure
-            .get()
-            .is_some_and(|f| f.0 <= catalog.source_revision)
-        {
-            active.insert(
-                source.path.to_path_buf(),
-                ActiveFile {
-                    id,
-                    version: source.version.get().copied(),
-                    failed: true,
-                },
-            );
+        let is_indexed = catalog.placement(id).is_some();
+        let is_failed = !is_indexed
+            && source
+                .failure
+                .get()
+                .is_some_and(|f| f.0 <= catalog.source_revision);
+        if !is_indexed && !is_failed {
+            continue;
+        }
+        let path: &Path = &source.path;
+        seen_active.insert(path);
+        match disc_map.get(path) {
+            Some(version)
+                if is_indexed
+                    && source.version.get().is_some_and(|prev| {
+                        prev.len == version.len && prev.modified == version.modified
+                    }) =>
+            {
+                unchanged += 1;
+            }
+            Some(_) => mutation.updated.push(path.to_path_buf()),
+            None => mutation.removed.push(path.to_path_buf()),
         }
     }
-    assert!(active.len() <= table.len());
-    active
+    for entry in discovered {
+        if !seen_active.contains(entry.path.as_path()) {
+            mutation.added.push(entry.path.clone());
+        }
+    }
+    assert_eq!(
+        unchanged + mutation.updated.len() as u64 + mutation.removed.len() as u64,
+        seen_active.len() as u64
+    );
+    (mutation, unchanged)
+}
+
+/// Ensure `routes` has a unique `Arc` owner before mutating so shared snapshots remain isolated.
+fn detach_routes(routes: &mut Arc<RwLock<Routes>>) -> &mut Routes {
+    if Arc::strong_count(routes) > 1 {
+        let cloned = routes.read().unwrap().clone();
+        *routes = Arc::new(RwLock::new(cloned));
+    }
+    assert_eq!(Arc::strong_count(routes), 1);
+    Arc::get_mut(routes)
+        .expect("unique routes owner")
+        .get_mut()
+        .expect("unpoisoned routes lock")
 }
 
 fn normalize_mutation(
@@ -536,7 +604,7 @@ impl<L: FileLoader> FileCollection<L> {
     pub async fn apply_changes(&mut self, mutation: FileMutation) -> Result<RefreshSummary, Error> {
         let started = Instant::now();
         self.require_unmapped()?;
-        let active = active_file_map(&self.catalog);
+        let active = lookup_active_paths(&self.catalog, &mutation);
         let norm = normalize_mutation(mutation, &active);
         if norm.is_empty() {
             return Ok(RefreshSummary {
@@ -574,14 +642,17 @@ impl<L: FileLoader> FileCollection<L> {
         let to_tombstone: Vec<PathBuf> =
             norm.removed.iter().chain(&norm.updated).cloned().collect();
         let catalog = Arc::make_mut(&mut self.catalog);
-        let mut routes = catalog.routes.read().unwrap().clone();
         let records_deleted =
             tombstone_old_files(catalog, &mut self.failures, &to_tombstone, active);
+        let mut routes_arc = std::mem::take(&mut catalog.routes);
         let (records_added, segments_added) = match ingested {
-            Some(delta) => append_ingested_delta(catalog, &mut routes, &mut self.failures, delta)?,
+            Some(delta) => {
+                let routes = detach_routes(&mut routes_arc);
+                append_ingested_delta(catalog, routes, &mut self.failures, delta)?
+            }
             None => (0, 0),
         };
-        catalog.routes = Arc::new(RwLock::new(routes));
+        catalog.routes = routes_arc;
         catalog.bases = OnceLock::new();
         catalog.revision += 1;
         self.rebuild_indexes();
@@ -628,36 +699,7 @@ impl<L: FileLoader> FileCollection<L> {
         let started = Instant::now();
         self.require_unmapped()?;
         let discovered = self.loader.discover_metadata().await?;
-        let active = active_file_map(&self.catalog);
-        let disc_map: HashMap<&Path, FileVersion> = discovered
-            .iter()
-            .map(|entry| (entry.path.as_path(), entry.version))
-            .collect();
-        let mut mutation = FileMutation::default();
-        let mut unchanged = 0u64;
-        for (path, info) in &active {
-            match disc_map.get(path.as_path()) {
-                Some(version)
-                    if !info.failed
-                        && info.version.is_some_and(|prev| {
-                            prev.len == version.len && prev.modified == version.modified
-                        }) =>
-                {
-                    unchanged += 1;
-                }
-                Some(_) => mutation.updated.push(path.clone()),
-                None => mutation.removed.push(path.clone()),
-            }
-        }
-        for entry in &discovered {
-            if !active.contains_key(&entry.path) {
-                mutation.added.push(entry.path.clone());
-            }
-        }
-        assert_eq!(
-            unchanged + mutation.updated.len() as u64 + mutation.removed.len() as u64,
-            active.len() as u64
-        );
+        let (mutation, unchanged) = diff_discovered_files(&self.catalog, &discovered);
         let mut summary = self.apply_changes(mutation).await?;
         summary.files_unchanged = unchanged;
         summary.elapsed_ns = started.elapsed().as_nanos();
@@ -755,7 +797,8 @@ impl<L: FileLoader> FileCollection<L> {
                 .is_ok()
         );
         catalog.sources.files.push_detached(delta.source);
-        let mut routes = catalog.routes.read().unwrap().clone();
+        let mut routes_arc = std::mem::take(&mut catalog.routes);
+        let routes = detach_routes(&mut routes_arc);
         let mut handles = Vec::with_capacity(delta.count);
         for segment in delta.segments {
             let seg_idx = catalog.sources.chunks.len();
@@ -772,7 +815,7 @@ impl<L: FileLoader> FileCollection<L> {
             catalog.sources.chunks.push(segment);
             catalog.tombstones.push_segment();
         }
-        catalog.routes = Arc::new(RwLock::new(routes));
+        catalog.routes = routes_arc;
         catalog.bases = OnceLock::new();
         catalog.revision += 1;
         self.rebuild_indexes();
