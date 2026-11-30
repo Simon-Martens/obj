@@ -61,10 +61,29 @@ impl Tombstones {
     }
 
     /// Borrow all per-segment masks (used by Milestone 4 persistence).
-    #[allow(dead_code)]
     pub(crate) fn per_segment(&self) -> &[Slots] {
         assert!(self.deleted_count == 0 || !self.per_segment.is_empty());
         &self.per_segment
+    }
+
+    /// Borrow all logically removed file handles (used by Milestone 4 persistence).
+    pub(crate) fn removed_files(&self) -> &HashSet<usize> {
+        &self.removed_files
+    }
+
+    /// Reconstruct `Tombstones` from validated persisted per-segment masks and removed file IDs.
+    pub(crate) fn from_persisted(per_segment: Vec<Slots>, removed_files: HashSet<usize>) -> Self {
+        let deleted_count: u64 = per_segment.iter().map(Slots::len).sum();
+        let tombstones = Self {
+            per_segment,
+            deleted_count,
+            removed_files,
+        };
+        assert_eq!(
+            tombstones.deleted_count,
+            tombstones.per_segment.iter().map(Slots::len).sum::<u64>()
+        );
+        tombstones
     }
 
     /// Return `true` if `handle` has been tombstoned.

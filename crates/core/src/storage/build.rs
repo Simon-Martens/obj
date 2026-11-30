@@ -26,6 +26,33 @@ pub(crate) struct SegmentIndexes {
     finalization_ns: u128,
 }
 
+#[cfg(feature = "file-ingestion")]
+impl SegmentIndexes {
+    pub(crate) fn fields_slice(&self) -> &[FieldSegment] {
+        &self.fields
+    }
+
+    pub(crate) fn text_ref(&self) -> Option<&BigramIndex> {
+        self.text.as_deref()
+    }
+
+    pub(crate) fn from_persisted(
+        count: u32,
+        fields: Vec<FieldSegment>,
+        text: Option<std::sync::Arc<BigramIndex>>,
+    ) -> Self {
+        assert!(count > 0);
+        Self {
+            fields,
+            text,
+            count,
+            field_ns: 0,
+            fts_ns: 0,
+            finalization_ns: 0,
+        }
+    }
+}
+
 /// Temporary buffers shared by successive segments on one worker.
 pub(crate) struct SegmentBuilder<'a> {
     routes: super::walk::Routes<'a>,

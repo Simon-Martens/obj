@@ -1,7 +1,7 @@
 //! Adjacent and skip-one byte pairs from the UTF-8 encoding of each Unicode-folded span.
 use std::{borrow::Cow, collections::BTreeMap};
 
-use super::packed::{Column, Packed};
+use super::packed::{Column, Packed, PackedBuilder};
 use crate::FtsBackend;
 use crate::query::text::for_each_folded;
 use crate::storage::Slots;
@@ -133,7 +133,7 @@ impl Channel {
 
     fn finish(&mut self, count: u32) -> Packed {
         assert!(self.touched.is_empty());
-        let mut packed = Packed::new(count);
+        let mut packed = PackedBuilder::new(count);
         if self.postings.is_some() {
             self.publish();
             for (pair, slots) in self.postings.take().expect("published spill") {
@@ -146,10 +146,10 @@ impl Channel {
             }
             self.blocks.clear();
         }
-        packed.seal();
+        let sealed = packed.seal();
         assert!(self.blocks.is_empty());
         assert!(self.postings.is_none());
-        packed
+        sealed
     }
 
     fn finish_btree(&mut self) -> BTreeMap<u16, Slots> {
@@ -318,7 +318,7 @@ impl<'a> GramColumn<'a> {
 }
 
 /// Physical storage backing for one segment's two bigram channels.
-pub(super) enum BigramIndex {
+pub(crate) enum BigramIndex {
     /// Packed sparse LEB128 / dense bitset columns (default, mmap-ready).
     Packed { adjacent: Packed, skip_one: Packed },
     /// Legacy `BTreeMap<u16, Slots>` channels retained for perf comparisons.
@@ -326,6 +326,46 @@ pub(super) enum BigramIndex {
         adjacent: BTreeMap<u16, Slots>,
         skip_one: BTreeMap<u16, Slots>,
     },
+}
+
+#[cfg(feature = "file-ingestion")]
+impl BigramIndex {
+    /// Construct a `BigramIndex::Packed` directly from validated owned or `mmap`ped channels.
+    pub(crate) fn from_packed(adjacent: Packed, skip_one: Packed) -> Self {
+        assert_eq!(adjacent.dense_bytes(), skip_one.dense_bytes());
+        Self::Packed { adjacent, skip_one }
+    }
+
+    /// Borrow packed channels directly, or pack `BTree` channels on the fly for persistence.
+    pub(crate) fn as_packed_channels(
+        &self,
+        record_count: u32,
+    ) -> (Cow<'_, Packed>, Cow<'_, Packed>) {
+        match self {
+            Self::Packed { adjacent, skip_one } => {
+                (Cow::Borrowed(adjacent), Cow::Borrowed(skip_one))
+            }
+            Self::BTree { adjacent, skip_one } => {
+                let pack = |map: &BTreeMap<u16, Slots>| {
+                    let mut builder = PackedBuilder::new(record_count);
+                    for (&pair, slots) in map {
+                        builder.push_slots(pair, slots);
+                    }
+                    builder.seal()
+                };
+                (Cow::Owned(pack(adjacent)), Cow::Owned(pack(skip_one)))
+            }
+        }
+    }
+
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub(crate) fn is_mapped(&self) -> bool {
+        match self {
+            Self::Packed { adjacent, skip_one } => adjacent.is_mapped() && skip_one.is_mapped(),
+            Self::BTree { .. } => false,
+        }
+    }
 }
 
 fn packed_candidates<'a>(

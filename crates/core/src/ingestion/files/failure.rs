@@ -66,6 +66,27 @@ impl FailedFile {
         self.grams.is_some()
     }
 
+    pub(super) fn grams(&self) -> Option<&[Gram]> {
+        self.grams.as_deref()
+    }
+
+    pub(super) fn from_persisted(
+        path: Arc<Path>,
+        version: Option<FileVersion>,
+        kind: FailureKind,
+        message: Arc<str>,
+        grams: Option<Arc<[Gram]>>,
+    ) -> Self {
+        assert!(!path.as_os_str().is_empty());
+        Self {
+            path,
+            version,
+            kind,
+            message,
+            grams,
+        }
+    }
+
     pub(super) fn matches(
         &self,
         keys: &[Gram],

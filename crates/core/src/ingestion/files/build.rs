@@ -132,6 +132,7 @@ impl<'a> Batch<'a> {
         // Finishing consumes the current postings before the builder starts another batch.
         let index = std::mem::replace(&mut self.index, self.builder.empty_indexes());
         self.segments.push(Arc::new(Segment {
+            disk_id: 0,
             rows: std::mem::take(&mut self.rows),
             indexes: self.builder.finish(index, false),
         }));

@@ -47,11 +47,16 @@ const _: () = {
     assert!(size_of::<u64>() == 8);
 };
 
-/// Backing byte storage for flat sealed index sections.
-/// Milestone 4 adds a `Mapped` variant backed by `Arc<memmap2::Mmap>`.
+/// Contiguous byte buffer backing an immutable sealed index section,
+/// either heap-owned or zero-copy sliced from an immutable `mmap`ped segment file.
 #[derive(Clone)]
 pub(crate) enum FlatBytes {
     Owned(Arc<[u8]>),
+    #[cfg(feature = "file-ingestion")]
+    Mapped {
+        map: Arc<memmap2::Mmap>,
+        range: std::ops::Range<usize>,
+    },
 }
 
 impl FlatBytes {
@@ -59,10 +64,25 @@ impl FlatBytes {
         match self {
             Self::Owned(bytes) => {
                 assert!(bytes.len() <= isize::MAX as usize);
-                assert_eq!(bytes.as_ref().len(), bytes.len());
                 bytes
             }
+            #[cfg(feature = "file-ingestion")]
+            Self::Mapped { map, range } => {
+                assert!(range.start <= range.end && range.end <= map.len());
+                &map[range.clone()]
+            }
         }
+    }
+
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    #[cfg(all(test, feature = "file-ingestion"))]
+    #[allow(dead_code)]
+    pub(crate) fn is_mapped(&self) -> bool {
+        matches!(self, Self::Mapped { .. })
     }
 }
 
@@ -443,6 +463,91 @@ fn sparse_contains(mut payload: &[u8], target: u32) -> bool {
     false
 }
 
+#[cfg(feature = "file-ingestion")]
+fn try_decode_sparse_slots(mut rest: &[u8], limit: u32) -> Result<Slots, Error> {
+    if rest.is_empty() {
+        return Err(Error::Storage("empty sparse Slots payload".into()));
+    }
+    let mut slots = Vec::new();
+    let mut prev = 0u32;
+    let mut first = true;
+    while !rest.is_empty() {
+        let mut gap = 0u32;
+        let mut shift = 0u32;
+        loop {
+            let Some((&byte, tail)) = rest.split_first() else {
+                return Err(Error::Storage("truncated LEB128 gap in Slots".into()));
+            };
+            rest = tail;
+            if shift >= 32 {
+                return Err(Error::Storage("overflowing LEB128 gap in Slots".into()));
+            }
+            gap |= u32::from(byte & 0x7f) << shift;
+            if byte < 0x80 {
+                break;
+            }
+            shift += 7;
+        }
+        let next = prev
+            .checked_add(gap)
+            .ok_or_else(|| Error::Storage("slot overflow in persisted Slots".into()))?;
+        if (!first && next <= prev) || next >= limit {
+            return Err(Error::Storage(
+                "unsorted or out-of-range persisted slot".into(),
+            ));
+        }
+        slots.push(next);
+        prev = next;
+        first = false;
+    }
+    assert!(!slots.is_empty());
+    Ok(Slots::from_sorted(slots.into_iter()))
+}
+
+/// Checked decoder for persisted `Slots` blobs; returns `Err` instead of panicking on corruption.
+#[cfg(feature = "file-ingestion")]
+pub(crate) fn try_decode_slots(bytes: &[u8], limit: u32) -> Result<Slots, Error> {
+    if bytes.is_empty() {
+        return Err(Error::Storage("empty encoded Slots payload".into()));
+    }
+    match bytes[0] {
+        POSTING_ONE => {
+            if bytes.len() != POSTING_ONE_BYTES {
+                return Err(Error::Storage("corrupt singleton Slots length".into()));
+            }
+            let slot = u32::from_le_bytes(bytes[1..POSTING_ONE_BYTES].try_into().unwrap());
+            if slot >= limit {
+                return Err(Error::Storage("persisted slot out of segment range".into()));
+            }
+            Ok(Slots::One(slot))
+        }
+        POSTING_SPARSE => try_decode_sparse_slots(&bytes[1..], limit),
+        POSTING_DENSE => {
+            if bytes.len() < POSTING_DENSE_HEADER_BYTES {
+                return Err(Error::Storage("truncated dense Slots header".into()));
+            }
+            let count =
+                u32::from_le_bytes(bytes[1..POSTING_DENSE_HEADER_BYTES].try_into().unwrap());
+            let payload = &bytes[POSTING_DENSE_HEADER_BYTES..];
+            if !payload.len().is_multiple_of(size_of::<u64>()) || payload.is_empty() {
+                return Err(Error::Storage("corrupt dense Slots word payload".into()));
+            }
+            let words: Vec<u64> = payload
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(|w| u64::from_le_bytes(*w))
+                .collect();
+            let slots = Slots::from_words(words);
+            if slots.len() != u64::from(count) || slots.iter().any(|s| s >= limit) {
+                return Err(Error::Storage("dense Slots count or range mismatch".into()));
+            }
+            Ok(slots)
+        }
+        _ => Err(Error::Storage("unknown encoded Slots tag".into())),
+    }
+}
+
 /// Probe membership in wire-encoded posting bytes without heap allocation.
 pub(crate) fn slots_contains(bytes: &[u8], target: u32) -> bool {
     assert!(!bytes.is_empty());
@@ -495,6 +600,113 @@ impl FlatFieldStore {
         assert!(self.posting_data_start <= slice.len());
         assert_eq!(self.count == 0, slice.is_empty());
         slice
+    }
+
+    /// Section offsets `(count, key_data_start, posting_ends_start, posting_data_start)`.
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn layout(&self) -> (u32, usize, usize, usize) {
+        assert_eq!(self.key_ends_start, 0);
+        assert!(self.posting_data_start <= self.bytes.len());
+        (
+            self.count,
+            self.key_data_start,
+            self.posting_ends_start,
+            self.posting_data_start,
+        )
+    }
+
+    #[cfg(all(test, feature = "file-ingestion"))]
+    #[allow(dead_code)]
+    pub(crate) fn is_mapped(&self) -> bool {
+        self.bytes.is_mapped()
+    }
+
+    /// Reconstruct a validated `FlatFieldStore` over owned or `mmap`ped bytes without copying.
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn from_bytes(
+        bytes: FlatBytes,
+        count: u32,
+        key_data_start: usize,
+        posting_ends_start: usize,
+        posting_data_start: usize,
+    ) -> Result<Self, Error> {
+        let slice = bytes.as_slice();
+        if count == 0 {
+            if !slice.is_empty()
+                || key_data_start != 0
+                || posting_ends_start != 0
+                || posting_data_start != 0
+            {
+                return Err(Error::Storage("corrupt empty flat field store".into()));
+            }
+            return Ok(Self {
+                bytes,
+                count: 0,
+                key_ends_start: 0,
+                key_data_start: 0,
+                posting_ends_start: 0,
+                posting_data_start: 0,
+            });
+        }
+        let ends_bytes = (count as usize)
+            .checked_mul(size_of::<u32>())
+            .ok_or_else(|| Error::Storage("flat field key count overflow".into()))?;
+        let expected_posting_data = posting_ends_start
+            .checked_add(ends_bytes)
+            .ok_or_else(|| Error::Storage("flat field posting offset overflow".into()))?;
+        if key_data_start != ends_bytes
+            || key_data_start >= posting_ends_start
+            || posting_data_start != expected_posting_data
+            || posting_data_start >= slice.len()
+        {
+            return Err(Error::Storage(
+                "flat field store offsets out of bounds".into(),
+            ));
+        }
+        let last = (count as usize - 1) * size_of::<u32>();
+        let last_key_end = Self::u32_at(slice, last);
+        let last_posting_end = Self::u32_at(slice, posting_ends_start + last);
+        if last_key_end != posting_ends_start - key_data_start
+            || last_posting_end != slice.len() - posting_data_start
+        {
+            return Err(Error::Storage(
+                "flat field store section lengths mismatch".into(),
+            ));
+        }
+        Ok(Self {
+            bytes,
+            count,
+            key_ends_start: 0,
+            key_data_start,
+            posting_ends_start,
+            posting_data_start,
+        })
+    }
+
+    /// Convert an in-memory `BTreeMap` field store into an owned `FlatFieldStore` for persistence.
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn from_memory_map(map: &std::collections::BTreeMap<ScalarKey, Slots>) -> Self {
+        if map.is_empty() {
+            return Self::empty();
+        }
+        let mut key_ends = Vec::with_capacity(map.len());
+        let mut key_data = Vec::new();
+        let mut posting_ends = Vec::with_capacity(map.len());
+        let mut posting_data = Vec::new();
+        let mut slots_buf = Vec::new();
+        for (key, slots) in map {
+            encode_key(key, &mut key_data);
+            key_ends.push(u32::try_from(key_data.len()).expect("flat key data exceeds u32"));
+            slots_buf.clear();
+            slots_buf.extend(slots.iter());
+            encode_slots(&slots_buf, &mut posting_data);
+            posting_ends
+                .push(u32::try_from(posting_data.len()).expect("flat posting data exceeds u32"));
+        }
+        let store =
+            FlatFieldBuilder::pack_sections(&key_ends, &key_data, &posting_ends, &posting_data);
+        assert_eq!(store.len() as usize, map.len());
+        store
     }
 
     fn u32_at(buf: &[u8], offset: usize) -> usize {

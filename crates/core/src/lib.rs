@@ -71,6 +71,7 @@ pub use query::{
 pub use ingestion::Records;
 #[cfg(feature = "file-ingestion")]
 pub use ingestion::{
-    CompactPolicy, CompactSummary, DiscoveredFile, FileCatalog, FileCollection, FileDelivery,
-    FileLoader, FileMutation, FileQuerySummary, FileResult, RefreshSummary,
+    CacheOptions, CompactPolicy, CompactSummary, DiscoveredFile, FileCatalog, FileCollection,
+    FileDelivery, FileLoader, FileMutation, FileQuerySummary, FileResult, OpenOutcome,
+    RebuildReason, RefreshSummary,
 };

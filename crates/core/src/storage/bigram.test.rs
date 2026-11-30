@@ -134,7 +134,7 @@ fn bounded_batches_merge_overlapping_slots_and_later_words() {
 
 #[test]
 fn packed_encodings_and_intersections_match_record_sets() {
-    use super::{Column, GramBlock, Packed};
+    use super::{Column, GramBlock, PackedBuilder};
     let count: u32 = 20001;
     // Include a multi-byte first gap, slot zero, and a non-word-aligned last slot.
     let sets: Vec<Vec<u32>> = vec![
@@ -144,7 +144,7 @@ fn packed_encodings_and_intersections_match_record_sets() {
         vec![16639, count - 1],
         vec![655, 12345],
     ];
-    let mut packed = Packed::new(count);
+    let mut builder = PackedBuilder::new(count);
     for (key, set) in sets.iter().enumerate() {
         let blocks: Vec<_> = set
             .chunk_by(|a, b| a / 64 == b / 64)
@@ -154,12 +154,16 @@ fn packed_encodings_and_intersections_match_record_sets() {
                 bits: group.iter().fold(0, |word, s| word | 1 << (s % 64)),
             })
             .collect();
-        packed.push(&blocks);
-        let mut spilled = Packed::new(count);
-        spilled.push_slots(key as u16, &super::Slots::from_sorted(set.iter().copied()));
+        builder.push(&blocks);
+        let mut spilled_builder = PackedBuilder::new(count);
+        spilled_builder.push_slots(key as u16, &super::Slots::from_sorted(set.iter().copied()));
+        let spilled = spilled_builder.seal();
         let spilled_column = spilled.posting(key as u16).unwrap();
         assert!(spilled_column.slots().iter().eq(set.iter().copied()));
         assert_eq!(matches!(spilled_column, Column::Dense(_)), key < 2);
+    }
+    let packed = builder.seal();
+    for (key, set) in sets.iter().enumerate() {
         let column = packed.posting(key as u16).unwrap();
         assert_eq!(matches!(column, Column::Dense(_)), key < 2);
         assert!(column.slots().iter().eq(set.iter().copied()));
@@ -180,18 +184,19 @@ fn packed_encodings_and_intersections_match_record_sets() {
 
 #[test]
 fn packed_encoding_handles_size_ties_and_the_largest_slot() {
-    use super::{Column, GramBlock, Packed};
+    use super::{Column, GramBlock, PackedBuilder};
 
-    let mut tie = Packed::new(64);
+    let mut tie = PackedBuilder::new(64);
     tie.push(&[GramBlock {
         pair: u16::MAX,
         first_slot: 0,
         bits: 255,
     }]);
+    let tie = tie.seal();
     assert!(matches!(tie.posting(u16::MAX), Some(Column::Dense(_))));
     // In a 256-slot segment, 31 members can reach the 32-byte dense cost:
     // the gap from 29 to 255 needs two bytes.
-    let mut long_gap = Packed::new(256);
+    let mut long_gap = PackedBuilder::new(256);
     let blocks = [
         GramBlock {
             pair: 0,
@@ -205,9 +210,10 @@ fn packed_encoding_handles_size_ties_and_the_largest_slot() {
         },
     ];
     long_gap.push(&blocks);
+    let long_gap = long_gap.seal();
     assert!(matches!(long_gap.posting(0), Some(Column::Dense(_))));
     // Wide segment sizes must not require allocating a full dense column for two rare slots.
-    let mut wide = Packed::new(u32::MAX);
+    let mut wide = PackedBuilder::new(u32::MAX);
     wide.push(&[
         GramBlock {
             pair: 0,
@@ -220,6 +226,7 @@ fn packed_encoding_handles_size_ties_and_the_largest_slot() {
             bits: 1 << 62,
         },
     ]);
+    let wide = wide.seal();
     assert!(
         wide.posting(0)
             .unwrap()

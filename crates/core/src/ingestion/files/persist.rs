@@ -1,0 +1,1038 @@
+//! On-disk segment persistence (`seg_<id>.idx`, `tombstones.bin`, `manifest.bin`) and zero-copy `mmap` open.
+use std::{
+    collections::HashSet,
+    fs::{self, File},
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    sync::{Arc, OnceLock, RwLock},
+    time::SystemTime,
+};
+
+use super::{
+    BuildState, FailedFile, FileCatalog, FileCollection, FileLoader,
+    catalog::{FileTable, Location, Placement, Routes, Row, Segment, Source, Sources},
+    persist_codec::{
+        Cursor, bytes_to_path, decode_failure_kind, decode_system_time, decode_version,
+        encode_failure_kind, encode_system_time, encode_version, fnv1a_64, path_to_bytes, push_i64,
+        push_u16, push_u32, push_u64, schema_hash, write_atomic,
+    },
+    tombstones::Tombstones,
+};
+use crate::{
+    BuildOptions, Error, Settings, segmentation,
+    storage::{
+        FieldSegment, SegmentIndexes,
+        bigram::{BigramIndex, Gram},
+        flat::{FlatBytes, FlatFieldStore, encode_slots, try_decode_slots},
+        packed::Packed,
+    },
+};
+
+const SEG_MAGIC: &[u8; 8] = b"OBJSEG01";
+const TOMB_MAGIC: &[u8; 8] = b"OBJTMB01";
+const MANIFEST_MAGIC: &[u8; 8] = b"OBJMNF01";
+const FORMAT_VERSION: u32 = 1;
+
+const SEG_HEADER_BYTES: usize = 32;
+const TOMB_HEADER_BYTES: usize = 24;
+const MANIFEST_HEADER_BYTES: usize = 48;
+
+const FILE_STATUS_UNPLACED: u8 = 0;
+const FILE_STATUS_INDEXED: u8 = 1;
+const FILE_STATUS_FAILED: u8 = 2;
+const FILE_STATUS_INLINE: u8 = 3;
+
+const _: () = {
+    assert!(SEG_HEADER_BYTES == 32);
+    assert!(TOMB_HEADER_BYTES == 24);
+    assert!(MANIFEST_HEADER_BYTES == 48);
+    assert!(FORMAT_VERSION == 1);
+};
+
+/// Result describing how [`FileCollection::open_or_build`] initialized the collection.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum OpenOutcome {
+    /// Loaded directly from valid persisted segments in `cache_dir`.
+    LoadedFromCache,
+    /// Built fresh from source files and saved to `cache_dir`.
+    Rebuilt(RebuildReason),
+}
+
+/// Why [`FileCollection::open_or_build`] rebuilt instead of reusing cached segments.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RebuildReason {
+    MissingCache,
+    IncompatibleVersion,
+    SchemaChanged,
+    CorruptCache,
+}
+
+/// Persistence options for [`FileCollection::open_or_build`].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct CacheOptions {
+    /// Verify full FNV-1a checksums across all segment data blobs on open (touches all pages).
+    pub verify_segment_checksums: bool,
+}
+
+/// Parsed `manifest.bin` contents before mapping segments and loading tombstones.
+struct ParsedManifest {
+    saved_at: SystemTime,
+    revision: u64,
+    next_segment_id: u64,
+    segments: Vec<(u64, u32)>,
+    files: FileTable,
+    failures: Vec<FailedFile>,
+}
+
+/// Directory entry for one field inside a `seg_<id>.idx` file.
+struct FieldDirEntry {
+    flags: u8,
+    key_count: u32,
+    key_data_rel: u32,
+    posting_ends_rel: u32,
+    posting_data_rel: u32,
+    blob_offset: u64,
+    blob_len: u64,
+}
+
+/// Directory entry for one bigram channel inside a `seg_<id>.idx` file.
+struct FtsDirEntry {
+    key_count: u32,
+    dense_bytes: u32,
+    blob_offset: u64,
+    blob_len: u64,
+}
+
+fn segment_file_path(cache_dir: &Path, disk_id: u64) -> PathBuf {
+    assert!(disk_id > 0);
+    cache_dir.join(format!("seg_{disk_id:08}.idx"))
+}
+
+fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
+    let record_count = segment.indexes.count;
+    assert_eq!(segment.rows.len(), record_count as usize);
+    let fields = segment.indexes.fields_slice();
+    let field_count =
+        u32::try_from(fields.len()).map_err(|_| Error::Storage("too many fields".into()))?;
+    let has_fts = segment.indexes.text_ref().is_some();
+
+    let mut body = Vec::new();
+    encode_row_catalog(&segment.rows, &mut body)?;
+
+    let flat_fields: Vec<_> = fields
+        .iter()
+        .map(|f| f.store_ref().as_flat_store())
+        .collect();
+    let fts_channels = segment
+        .indexes
+        .text_ref()
+        .map(|text| text.as_packed_channels(record_count));
+
+    let field_dir_bytes = fields.len() * (1 + 4 * 4 + 8 * 2);
+    let fts_dir_bytes = if has_fts { 2 * (4 * 2 + 8 * 2) } else { 0 };
+    let mut blob_offset = (SEG_HEADER_BYTES + body.len() + field_dir_bytes + fts_dir_bytes) as u64;
+
+    for (field, store) in fields.iter().zip(&flat_fields) {
+        let (key_count, key_data_rel, posting_ends_rel, posting_data_rel) = store.layout();
+        let blob_len = store.as_raw_bytes().len() as u64;
+        body.push(field.flags_byte());
+        push_u32(&mut body, key_count);
+        push_u32(&mut body, key_data_rel as u32);
+        push_u32(&mut body, posting_ends_rel as u32);
+        push_u32(&mut body, posting_data_rel as u32);
+        push_u64(&mut body, blob_offset);
+        push_u64(&mut body, blob_len);
+        blob_offset += blob_len;
+    }
+    if let Some((adjacent, skip_one)) = &fts_channels {
+        for packed in [adjacent.as_ref(), skip_one.as_ref()] {
+            let blob_len = packed.as_raw_bytes().len() as u64;
+            push_u32(&mut body, packed.len());
+            push_u32(&mut body, packed.dense_bytes() as u32);
+            push_u64(&mut body, blob_offset);
+            push_u64(&mut body, blob_len);
+            blob_offset += blob_len;
+        }
+    }
+    for store in &flat_fields {
+        body.extend_from_slice(store.as_raw_bytes());
+    }
+    if let Some((adjacent, skip_one)) = &fts_channels {
+        body.extend_from_slice(adjacent.as_raw_bytes());
+        body.extend_from_slice(skip_one.as_raw_bytes());
+    }
+    assert_eq!(SEG_HEADER_BYTES as u64 + body.len() as u64, blob_offset);
+
+    let checksum = fnv1a_64(&body);
+    let mut out = Vec::with_capacity(SEG_HEADER_BYTES + body.len());
+    out.extend_from_slice(SEG_MAGIC);
+    push_u32(&mut out, FORMAT_VERSION);
+    push_u32(&mut out, record_count);
+    push_u32(&mut out, field_count);
+    push_u32(&mut out, u32::from(has_fts));
+    push_u64(&mut out, checksum);
+    assert_eq!(out.len(), SEG_HEADER_BYTES);
+    out.extend_from_slice(&body);
+    Ok(out)
+}
+
+fn encode_row_catalog(rows: &[Row], out: &mut Vec<u8>) -> Result<(), Error> {
+    let mut id_bytes = Vec::new();
+    let mut id_ends = Vec::with_capacity(rows.len());
+    for row in rows {
+        id_bytes.extend_from_slice(row.id.as_bytes());
+        let end = u32::try_from(id_bytes.len())
+            .map_err(|_| Error::Storage("segment row IDs exceed u32".into()))?;
+        id_ends.push(end);
+    }
+    push_u32(out, id_bytes.len() as u32);
+    for end in &id_ends {
+        push_u32(out, *end);
+    }
+    out.extend_from_slice(&id_bytes);
+    for row in rows {
+        let file_id = u32::try_from(row.loc.file)
+            .map_err(|_| Error::Storage("file ID exceeds u32".into()))?;
+        push_u32(out, file_id);
+        push_u64(out, row.loc.start);
+        push_u64(out, row.loc.end);
+    }
+    assert_eq!(id_ends.len(), rows.len());
+    Ok(())
+}
+
+fn decode_row_catalog(
+    cursor: &mut Cursor<'_>,
+    record_count: usize,
+    file_count: usize,
+) -> Result<Vec<Row>, Error> {
+    let id_bytes_len = cursor.read_u32()? as usize;
+    let mut id_ends = Vec::with_capacity(record_count);
+    for _ in 0..record_count {
+        id_ends.push(cursor.read_u32()? as usize);
+    }
+    let id_bytes = cursor.read_bytes(id_bytes_len)?;
+    let mut rows = Vec::with_capacity(record_count);
+    let mut prev = 0usize;
+    for end in id_ends {
+        if end < prev || end > id_bytes_len {
+            return Err(Error::Storage("corrupt row ID offsets in segment".into()));
+        }
+        let id = std::str::from_utf8(&id_bytes[prev..end])
+            .map_err(|_| Error::Storage("invalid UTF-8 row ID in segment".into()))?;
+        prev = end;
+        let file = cursor.read_u32()? as usize;
+        let start = cursor.read_u64()?;
+        let end_off = cursor.read_u64()?;
+        if file >= file_count || start > end_off {
+            return Err(Error::Storage("corrupt row location in segment".into()));
+        }
+        rows.push(Row {
+            id: Arc::from(id),
+            loc: Location {
+                file,
+                start,
+                end: end_off,
+            },
+        });
+    }
+    assert_eq!(rows.len(), record_count);
+    Ok(rows)
+}
+
+fn map_range(map: &Arc<memmap2::Mmap>, offset: u64, len: u64) -> Result<FlatBytes, Error> {
+    let start =
+        usize::try_from(offset).map_err(|_| Error::Storage("blob offset overflow".into()))?;
+    let size = usize::try_from(len).map_err(|_| Error::Storage("blob len overflow".into()))?;
+    let end = start
+        .checked_add(size)
+        .ok_or_else(|| Error::Storage("blob range overflow".into()))?;
+    if end > map.len() {
+        return Err(Error::Storage("segment blob exceeds mapped file".into()));
+    }
+    Ok(FlatBytes::Mapped {
+        map: map.clone(),
+        range: start..end,
+    })
+}
+
+fn read_segment_directories(
+    cursor: &mut Cursor<'_>,
+    field_count: usize,
+    has_fts: bool,
+) -> Result<(Vec<FieldDirEntry>, Option<[FtsDirEntry; 2]>), Error> {
+    let mut field_dirs = Vec::with_capacity(field_count);
+    for _ in 0..field_count {
+        field_dirs.push(FieldDirEntry {
+            flags: cursor.read_u8()?,
+            key_count: cursor.read_u32()?,
+            key_data_rel: cursor.read_u32()?,
+            posting_ends_rel: cursor.read_u32()?,
+            posting_data_rel: cursor.read_u32()?,
+            blob_offset: cursor.read_u64()?,
+            blob_len: cursor.read_u64()?,
+        });
+    }
+    let fts_dirs = if has_fts {
+        let mut channels = Vec::with_capacity(2);
+        for _ in 0..2 {
+            channels.push(FtsDirEntry {
+                key_count: cursor.read_u32()?,
+                dense_bytes: cursor.read_u32()?,
+                blob_offset: cursor.read_u64()?,
+                blob_len: cursor.read_u64()?,
+            });
+        }
+        Some(channels.try_into().ok().unwrap())
+    } else {
+        None
+    };
+    assert_eq!(field_dirs.len(), field_count);
+    Ok((field_dirs, fts_dirs))
+}
+
+fn build_mapped_indexes(
+    map: &Arc<memmap2::Mmap>,
+    record_count: u32,
+    field_dirs: Vec<FieldDirEntry>,
+    fts_dirs: Option<[FtsDirEntry; 2]>,
+) -> Result<SegmentIndexes, Error> {
+    let mut fields = Vec::with_capacity(field_dirs.len());
+    for entry in field_dirs {
+        if entry.flags > 0b111 {
+            return Err(Error::Storage("invalid persisted field flags".into()));
+        }
+        let bytes = map_range(map, entry.blob_offset, entry.blob_len)?;
+        let store = FlatFieldStore::from_bytes(
+            bytes,
+            entry.key_count,
+            entry.key_data_rel as usize,
+            entry.posting_ends_rel as usize,
+            entry.posting_data_rel as usize,
+        )?;
+        fields.push(FieldSegment::from_persisted(store, entry.flags));
+    }
+    let text = match fts_dirs {
+        Some([adj, skip]) => {
+            let expected_dense = record_count.div_ceil(64) as usize * 8;
+            if adj.dense_bytes as usize != expected_dense
+                || skip.dense_bytes as usize != expected_dense
+            {
+                return Err(Error::Storage("persisted FTS dense_bytes mismatch".into()));
+            }
+            let adjacent = Packed::from_bytes(
+                map_range(map, adj.blob_offset, adj.blob_len)?,
+                adj.key_count,
+                adj.dense_bytes as usize,
+            )?;
+            let skip_one = Packed::from_bytes(
+                map_range(map, skip.blob_offset, skip.blob_len)?,
+                skip.key_count,
+                skip.dense_bytes as usize,
+            )?;
+            Some(Arc::new(BigramIndex::from_packed(adjacent, skip_one)))
+        }
+        None => None,
+    };
+    let indexes = SegmentIndexes::from_persisted(record_count, fields, text);
+    assert_eq!(indexes.count, record_count);
+    Ok(indexes)
+}
+
+fn open_mapped_segment(
+    path: &Path,
+    disk_id: u64,
+    expected_count: u32,
+    settings: &Settings,
+    file_count: usize,
+    verify_checksum: bool,
+) -> Result<Arc<Segment>, Error> {
+    let file = File::open(path)?;
+    if file.metadata()?.len() < SEG_HEADER_BYTES as u64 {
+        return Err(Error::Storage("segment file shorter than header".into()));
+    }
+    // SAFETY: `seg_<id>.idx` files are written via atomic temp-file rename by `obj`
+    // and remain immutable for the lifetime of the mapping.
+    let map = Arc::new(unsafe { memmap2::MmapOptions::new().map(&file)? });
+    let mut cursor = Cursor::new(&map, 0);
+    if cursor.read_bytes(8)? != SEG_MAGIC || cursor.read_u32()? != FORMAT_VERSION {
+        return Err(Error::Storage("invalid segment magic or version".into()));
+    }
+    let record_count = cursor.read_u32()?;
+    let field_count = cursor.read_u32()?;
+    let flags = cursor.read_u32()?;
+    let stored_checksum = cursor.read_u64()?;
+    let has_fts = (flags & 1) != 0;
+    if record_count != expected_count
+        || record_count == 0
+        || field_count as usize != settings.fields.len()
+        || has_fts != settings.auto_fts
+    {
+        return Err(Error::Storage("segment header mismatch".into()));
+    }
+    if verify_checksum && fnv1a_64(&map[SEG_HEADER_BYTES..]) != stored_checksum {
+        return Err(Error::Storage("segment checksum mismatch".into()));
+    }
+    let rows = decode_row_catalog(&mut cursor, record_count as usize, file_count)?;
+    let (field_dirs, fts_dirs) =
+        read_segment_directories(&mut cursor, field_count as usize, has_fts)?;
+    let indexes = build_mapped_indexes(&map, record_count, field_dirs, fts_dirs)?;
+    assert_eq!(rows.len(), indexes.count as usize);
+    Ok(Arc::new(Segment {
+        disk_id,
+        rows,
+        indexes,
+    }))
+}
+
+fn serialize_tombstones(tombstones: &Tombstones) -> Result<Vec<u8>, Error> {
+    let segment_count = u32::try_from(tombstones.segment_count())
+        .map_err(|_| Error::Storage("segment count exceeds u32".into()))?;
+    let mut body = Vec::new();
+    let mut removed: Vec<u32> = tombstones
+        .removed_files()
+        .iter()
+        .map(|&id| u32::try_from(id).map_err(|_| Error::Storage("file ID exceeds u32".into())))
+        .collect::<Result<Vec<_>, _>>()?;
+    removed.sort_unstable();
+    push_u32(&mut body, removed.len() as u32);
+    for id in removed {
+        push_u32(&mut body, id);
+    }
+    let mut slots_buf = Vec::new();
+    let mut encoded = Vec::new();
+    for mask in tombstones.per_segment() {
+        if mask.is_empty() {
+            push_u32(&mut body, 0);
+            continue;
+        }
+        slots_buf.clear();
+        slots_buf.extend(mask.iter());
+        encoded.clear();
+        encode_slots(&slots_buf, &mut encoded);
+        push_u32(&mut body, encoded.len() as u32);
+        body.extend_from_slice(&encoded);
+    }
+    let checksum = fnv1a_64(&body);
+    let mut out = Vec::with_capacity(TOMB_HEADER_BYTES + body.len());
+    out.extend_from_slice(TOMB_MAGIC);
+    push_u32(&mut out, FORMAT_VERSION);
+    push_u32(&mut out, segment_count);
+    push_u64(&mut out, checksum);
+    assert_eq!(out.len(), TOMB_HEADER_BYTES);
+    out.extend_from_slice(&body);
+    Ok(out)
+}
+
+fn load_tombstones(
+    path: &Path,
+    segment_counts: &[u32],
+    file_count: usize,
+) -> Result<Tombstones, Error> {
+    let bytes = fs::read(path)?;
+    if bytes.len() < TOMB_HEADER_BYTES {
+        return Err(Error::Storage("tombstones.bin shorter than header".into()));
+    }
+    let mut cursor = Cursor::new(&bytes, 0);
+    if cursor.read_bytes(8)? != TOMB_MAGIC || cursor.read_u32()? != FORMAT_VERSION {
+        return Err(Error::Storage("invalid tombstones magic or version".into()));
+    }
+    let seg_count = cursor.read_u32()? as usize;
+    let stored_checksum = cursor.read_u64()?;
+    if seg_count != segment_counts.len() || fnv1a_64(&bytes[TOMB_HEADER_BYTES..]) != stored_checksum
+    {
+        return Err(Error::Storage(
+            "tombstones count or checksum mismatch".into(),
+        ));
+    }
+    let removed_len = cursor.read_u32()? as usize;
+    let mut removed_files = HashSet::with_capacity(removed_len);
+    for _ in 0..removed_len {
+        let id = cursor.read_u32()? as usize;
+        if id >= file_count {
+            return Err(Error::Storage("removed file ID out of bounds".into()));
+        }
+        removed_files.insert(id);
+    }
+    let mut per_segment = Vec::with_capacity(seg_count);
+    for &limit in segment_counts {
+        let encoded_len = cursor.read_u32()? as usize;
+        if encoded_len == 0 {
+            per_segment.push(crate::storage::Slots::default());
+        } else {
+            let slice = cursor.read_bytes(encoded_len)?;
+            per_segment.push(try_decode_slots(slice, limit)?);
+        }
+    }
+    if cursor.remaining() != 0 {
+        return Err(Error::Storage("trailing bytes in tombstones.bin".into()));
+    }
+    assert_eq!(per_segment.len(), segment_counts.len());
+    Ok(Tombstones::from_persisted(per_segment, removed_files))
+}
+
+fn encode_manifest_files(catalog: &FileCatalog, out: &mut Vec<u8>) -> Result<(), Error> {
+    let table = &catalog.sources.files;
+    push_u32(out, table.len() as u32);
+    let mut path_bytes = Vec::new();
+    let mut path_ends = Vec::with_capacity(table.len());
+    for i in 0..table.len() {
+        let raw = path_to_bytes(&table[i].path)?;
+        path_bytes.extend_from_slice(&raw);
+        let end = u32::try_from(path_bytes.len())
+            .map_err(|_| Error::Storage("manifest path arena exceeds u32".into()))?;
+        path_ends.push(end);
+    }
+    push_u32(out, path_bytes.len() as u32);
+    for end in &path_ends {
+        push_u32(out, *end);
+    }
+    out.extend_from_slice(&path_bytes);
+    for i in 0..table.len() {
+        encode_manifest_source(catalog, i, out)?;
+    }
+    assert_eq!(path_ends.len(), table.len());
+    Ok(())
+}
+
+fn encode_manifest_source(
+    catalog: &FileCatalog,
+    id: usize,
+    out: &mut Vec<u8>,
+) -> Result<(), Error> {
+    let source = &catalog.sources.files[id];
+    let placement = source
+        .placed
+        .get()
+        .filter(|p| p.revision <= catalog.source_revision);
+    let failed = source
+        .failure
+        .get()
+        .is_some_and(|f| f.0 <= catalog.source_revision);
+    let status = if source.is_inline() && placement.is_some() {
+        FILE_STATUS_INLINE
+    } else if placement.is_some() {
+        FILE_STATUS_INDEXED
+    } else if failed {
+        FILE_STATUS_FAILED
+    } else {
+        FILE_STATUS_UNPLACED
+    };
+    out.push(status);
+    encode_version(source.version.get().copied(), out);
+    if let Some(p) = placement {
+        push_u64(out, p.first as u64);
+        push_u64(out, p.count as u64);
+        push_u64(out, p.revision);
+        match &p.range_order {
+            None => out.push(0),
+            Some(order) => {
+                out.push(1);
+                assert_eq!(order.len(), p.count);
+                for &idx in order {
+                    push_u32(out, idx as u32);
+                }
+            }
+        }
+    }
+    if status == FILE_STATUS_INLINE {
+        let bytes = source.inline_bytes.as_ref().expect("inline source bytes");
+        push_u32(out, bytes.len() as u32);
+        out.extend_from_slice(bytes);
+    }
+    Ok(())
+}
+
+fn encode_failed_files(failures: &[FailedFile], out: &mut Vec<u8>) -> Result<(), Error> {
+    push_u32(out, failures.len() as u32);
+    for f in failures {
+        let path_raw = path_to_bytes(&f.path)?;
+        push_u32(out, path_raw.len() as u32);
+        out.extend_from_slice(&path_raw);
+        encode_version(f.version, out);
+        out.push(encode_failure_kind(f.kind));
+        push_u32(out, f.message.len() as u32);
+        out.extend_from_slice(f.message.as_bytes());
+        match f.grams() {
+            None => out.push(0),
+            Some(grams) => {
+                out.push(1);
+                push_u32(out, grams.len() as u32);
+                for &gram in grams {
+                    match gram {
+                        Gram::Adjacent(pair) => {
+                            out.push(0);
+                            push_u16(out, pair);
+                        }
+                        Gram::SkipOne(pair) => {
+                            out.push(1);
+                            push_u16(out, pair);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(out.len() >= 4);
+    Ok(())
+}
+
+fn serialize_manifest(
+    catalog: &FileCatalog,
+    settings: &Settings,
+    failures: &[FailedFile],
+    saved_at: SystemTime,
+) -> Result<Vec<u8>, Error> {
+    let mut body = Vec::new();
+    push_u64(&mut body, catalog.revision);
+    push_u64(&mut body, catalog.next_segment_id);
+    push_u32(&mut body, catalog.sources.chunks.len() as u32);
+    for seg in &catalog.sources.chunks {
+        assert!(seg.disk_id > 0);
+        push_u64(&mut body, seg.disk_id);
+        push_u32(&mut body, seg.indexes.count);
+    }
+    encode_manifest_files(catalog, &mut body)?;
+    encode_failed_files(failures, &mut body)?;
+
+    let flags = u32::from(catalog.path_order) | (u32::from(settings.auto_fts) << 1);
+    let hash = schema_hash(settings, catalog.path_order);
+    let (saved_secs, saved_nanos) = encode_system_time(saved_at);
+    let checksum = fnv1a_64(&body);
+    let mut out = Vec::with_capacity(MANIFEST_HEADER_BYTES + body.len());
+    out.extend_from_slice(MANIFEST_MAGIC);
+    push_u32(&mut out, FORMAT_VERSION);
+    push_u32(&mut out, flags);
+    push_u64(&mut out, hash);
+    push_i64(&mut out, saved_secs);
+    push_u32(&mut out, saved_nanos);
+    push_u32(&mut out, 0);
+    push_u64(&mut out, checksum);
+    assert_eq!(out.len(), MANIFEST_HEADER_BYTES);
+    out.extend_from_slice(&body);
+    Ok(out)
+}
+
+fn decode_manifest_files(
+    cursor: &mut Cursor<'_>,
+    revision: u64,
+    failures: &[FailedFile],
+) -> Result<FileTable, Error> {
+    let file_count = cursor.read_u32()? as usize;
+    let path_bytes_len = cursor.read_u32()? as usize;
+    let mut path_ends = Vec::with_capacity(file_count);
+    for _ in 0..file_count {
+        path_ends.push(cursor.read_u32()? as usize);
+    }
+    let path_bytes = cursor.read_bytes(path_bytes_len)?;
+    let mut paths = Vec::with_capacity(file_count);
+    let mut prev = 0usize;
+    for end in path_ends {
+        if end < prev || end > path_bytes_len {
+            return Err(Error::Storage("corrupt path offsets in manifest".into()));
+        }
+        paths.push(Arc::<Path>::from(bytes_to_path(&path_bytes[prev..end])?));
+        prev = end;
+    }
+    let mut table = FileTable::default();
+    for path in paths {
+        let source = decode_manifest_source(cursor, path, revision, failures)?;
+        table.push(source);
+    }
+    assert_eq!(table.len(), file_count);
+    Ok(table)
+}
+
+fn decode_manifest_source(
+    cursor: &mut Cursor<'_>,
+    path: Arc<Path>,
+    revision: u64,
+    failures: &[FailedFile],
+) -> Result<Source, Error> {
+    let status = cursor.read_u8()?;
+    let version = decode_version(cursor)?;
+    let placement = if status == FILE_STATUS_INDEXED || status == FILE_STATUS_INLINE {
+        let first = cursor.read_u64()? as usize;
+        let count = cursor.read_u64()? as usize;
+        let placement_rev = cursor.read_u64()?;
+        let range_order = match cursor.read_u8()? {
+            0 => None,
+            1 => {
+                let mut order = Vec::with_capacity(count);
+                for _ in 0..count {
+                    order.push(cursor.read_u32()? as usize);
+                }
+                Some(order.into_boxed_slice())
+            }
+            _ => {
+                return Err(Error::Storage(
+                    "invalid range_order flag in manifest".into(),
+                ));
+            }
+        };
+        Some(Placement {
+            first,
+            count,
+            revision: placement_rev.min(revision),
+            range_order,
+        })
+    } else {
+        None
+    };
+    let source = if status == FILE_STATUS_INLINE {
+        let len = cursor.read_u32()? as usize;
+        let bytes = Arc::<[u8]>::from(cursor.read_bytes(len)?);
+        Source::new_inline(path, bytes)
+    } else if status <= FILE_STATUS_FAILED {
+        Source::new(path)
+    } else {
+        return Err(Error::Storage("invalid file status tag in manifest".into()));
+    };
+    if let Some(v) = version {
+        assert!(source.version.set(v).is_ok());
+    }
+    if let Some(p) = placement {
+        assert!(source.opened.set(p.revision).is_ok());
+        assert!(source.placed.set(p).is_ok());
+    } else if status == FILE_STATUS_FAILED
+        && let Some(failed) = failures.iter().find(|f| f.path == source.path)
+    {
+        assert!(
+            source
+                .failure
+                .set(Box::new((revision, failed.clone())))
+                .is_ok()
+        );
+    }
+    Ok(source)
+}
+
+fn decode_failed_files(cursor: &mut Cursor<'_>) -> Result<Vec<FailedFile>, Error> {
+    let count = cursor.read_u32()? as usize;
+    let mut failures = Vec::with_capacity(count);
+    for _ in 0..count {
+        let path_len = cursor.read_u32()? as usize;
+        let path: Arc<Path> = bytes_to_path(cursor.read_bytes(path_len)?)?.into();
+        let version = decode_version(cursor)?;
+        let kind = decode_failure_kind(cursor.read_u8()?)?;
+        let message: Arc<str> = cursor.read_str()?.into();
+        let grams = match cursor.read_u8()? {
+            0 => None,
+            1 => {
+                let gram_count = cursor.read_u32()? as usize;
+                let mut list = Vec::with_capacity(gram_count);
+                for _ in 0..gram_count {
+                    let tag = cursor.read_u8()?;
+                    let pair = cursor.read_u16()?;
+                    list.push(match tag {
+                        0 => Gram::Adjacent(pair),
+                        1 => Gram::SkipOne(pair),
+                        _ => return Err(Error::Storage("invalid Gram tag in manifest".into())),
+                    });
+                }
+                Some(Arc::from(list))
+            }
+            _ => return Err(Error::Storage("invalid grams flag in manifest".into())),
+        };
+        failures.push(FailedFile::from_persisted(
+            path, version, kind, message, grams,
+        ));
+    }
+    assert_eq!(failures.len(), count);
+    Ok(failures)
+}
+
+fn parse_manifest(
+    path: &Path,
+    settings: &Settings,
+    path_order: bool,
+) -> Result<ParsedManifest, RebuildReason> {
+    let bytes = match fs::read(path) {
+        Ok(b) => b,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Err(RebuildReason::MissingCache),
+        Err(_) => return Err(RebuildReason::CorruptCache),
+    };
+    if bytes.len() < MANIFEST_HEADER_BYTES {
+        return Err(RebuildReason::CorruptCache);
+    }
+    let mut cursor = Cursor::new(&bytes, 0);
+    if cursor
+        .read_bytes(8)
+        .map_err(|_| RebuildReason::CorruptCache)?
+        != MANIFEST_MAGIC
+    {
+        return Err(RebuildReason::CorruptCache);
+    }
+    let version = cursor.read_u32().map_err(|_| RebuildReason::CorruptCache)?;
+    if version != FORMAT_VERSION {
+        return Err(RebuildReason::IncompatibleVersion);
+    }
+    let flags = cursor.read_u32().map_err(|_| RebuildReason::CorruptCache)?;
+    let stored_hash = cursor.read_u64().map_err(|_| RebuildReason::CorruptCache)?;
+    let saved_secs = cursor.read_i64().map_err(|_| RebuildReason::CorruptCache)?;
+    let saved_nanos = cursor.read_u32().map_err(|_| RebuildReason::CorruptCache)?;
+    let reserved = cursor.read_u32().map_err(|_| RebuildReason::CorruptCache)?;
+    let stored_checksum = cursor.read_u64().map_err(|_| RebuildReason::CorruptCache)?;
+    assert_eq!(cursor.position(), MANIFEST_HEADER_BYTES);
+    if reserved != 0 || fnv1a_64(&bytes[MANIFEST_HEADER_BYTES..]) != stored_checksum {
+        return Err(RebuildReason::CorruptCache);
+    }
+    let expected_flags = u32::from(path_order) | (u32::from(settings.auto_fts) << 1);
+    if flags != expected_flags || stored_hash != schema_hash(settings, path_order) {
+        return Err(RebuildReason::SchemaChanged);
+    }
+    let saved_at =
+        decode_system_time(saved_secs, saved_nanos).map_err(|_| RebuildReason::CorruptCache)?;
+    parse_manifest_body(&mut cursor, saved_at).map_err(|_| RebuildReason::CorruptCache)
+}
+
+fn parse_manifest_body(
+    cursor: &mut Cursor<'_>,
+    saved_at: SystemTime,
+) -> Result<ParsedManifest, Error> {
+    let revision = cursor.read_u64()?;
+    let next_segment_id = cursor.read_u64()?;
+    let seg_count = cursor.read_u32()? as usize;
+    let mut segments = Vec::with_capacity(seg_count);
+    for _ in 0..seg_count {
+        let disk_id = cursor.read_u64()?;
+        let count = cursor.read_u32()?;
+        if disk_id == 0 || disk_id >= next_segment_id || count == 0 {
+            return Err(Error::Storage("corrupt segment entry in manifest".into()));
+        }
+        segments.push((disk_id, count));
+    }
+    let files_start = cursor.position();
+    // Skip files first? Instead decode files with empty failures, then attach failed files cleanly!
+    let mut files = decode_manifest_files(cursor, revision, &[])?;
+    let failures = decode_failed_files(cursor)?;
+    if cursor.remaining() != 0 {
+        return Err(Error::Storage("trailing bytes in manifest.bin".into()));
+    }
+    attach_failed_entries(&mut files, &failures, revision);
+    assert!(cursor.position() >= files_start);
+    Ok(ParsedManifest {
+        saved_at,
+        revision,
+        next_segment_id,
+        segments,
+        files,
+        failures,
+    })
+}
+
+fn attach_failed_entries(files: &mut FileTable, failures: &[FailedFile], revision: u64) {
+    if failures.is_empty() {
+        return;
+    }
+    for i in 0..files.len() {
+        let source = &files[i];
+        if source.placed.get().is_none()
+            && !source.is_inline()
+            && let Some(failed) = failures.iter().find(|f| f.path == source.path)
+        {
+            let _ = source.failure.set(Box::new((revision, failed.clone())));
+        }
+    }
+    assert!(!failures.is_empty());
+}
+
+fn cleanup_orphaned_segments(cache_dir: &Path, live_ids: &HashSet<u64>) -> Result<(), Error> {
+    for entry in fs::read_dir(cache_dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if name.ends_with(".tmp") {
+            let _ = fs::remove_file(entry.path());
+            continue;
+        }
+        if let Some(rest) = name.strip_prefix("seg_")
+            && let Some(stem) = rest.strip_suffix(".idx")
+            && let Ok(id) = stem.parse::<u64>()
+            && !live_ids.contains(&id)
+        {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    assert!(cache_dir.is_dir());
+    Ok(())
+}
+
+/// Opened segment chunks, ranges, and populated ID/path routes loaded from `cache_dir`.
+struct MappedSegments {
+    chunks: Vec<Arc<Segment>>,
+    ranges: Vec<segmentation::SegmentRange>,
+    routes: Routes,
+}
+
+fn map_manifest_segments(
+    manifest: &ParsedManifest,
+    tombstones: &Tombstones,
+    settings: &Settings,
+    cache_dir: &Path,
+    verify_checksums: bool,
+) -> Result<MappedSegments, RebuildReason> {
+    let mut chunks = Vec::with_capacity(manifest.segments.len());
+    let mut ranges = Vec::with_capacity(manifest.segments.len());
+    let mut routes = Routes::default();
+    for i in 0..manifest.files.len() {
+        let source = &manifest.files[i];
+        if !source.is_inline() && !tombstones.is_file_removed(i) {
+            routes.paths.insert(source.path.clone(), i);
+        }
+    }
+    for &(disk_id, count) in &manifest.segments {
+        let seg_path = segment_file_path(cache_dir, disk_id);
+        let segment = open_mapped_segment(
+            &seg_path,
+            disk_id,
+            count,
+            settings,
+            manifest.files.len(),
+            verify_checksums,
+        )
+        .map_err(|_| RebuildReason::CorruptCache)?;
+        let seg_base = ranges
+            .last()
+            .map_or(0, |r: &segmentation::SegmentRange| r.ordinals().end);
+        for (physical, row) in (seg_base..).zip(&segment.rows) {
+            routes.index_id(&row.id, physical);
+        }
+        segmentation::append(&mut ranges, count).map_err(|_| RebuildReason::CorruptCache)?;
+        chunks.push(segment);
+    }
+    assert_eq!(chunks.len(), manifest.segments.len());
+    Ok(MappedSegments {
+        chunks,
+        ranges,
+        routes,
+    })
+}
+
+fn open_from_cache<L: FileLoader>(
+    loader: Arc<L>,
+    settings: &Settings,
+    options: BuildOptions,
+    cache_dir: &Path,
+    cache_options: CacheOptions,
+) -> Result<FileCollection<L>, RebuildReason> {
+    let path_order = loader.path_order();
+    let manifest = parse_manifest(&cache_dir.join("manifest.bin"), settings, path_order)?;
+    let segment_counts: Vec<u32> = manifest.segments.iter().map(|&(_, c)| c).collect();
+    let tombstones = load_tombstones(
+        &cache_dir.join("tombstones.bin"),
+        &segment_counts,
+        manifest.files.len(),
+    )
+    .map_err(|_| RebuildReason::CorruptCache)?;
+    let mapped = map_manifest_segments(
+        &manifest,
+        &tombstones,
+        settings,
+        cache_dir,
+        cache_options.verify_segment_checksums,
+    )?;
+    let indexes = SegmentIndexes::assemble(
+        settings.clone(),
+        mapped.chunks.iter().map(|s| s.indexes.clone()).collect(),
+        None,
+    );
+    let segments = mapped.ranges.clone();
+    assert_eq!(segments.len(), tombstones.segment_count());
+    Ok(FileCollection {
+        loader,
+        settings: settings.clone(),
+        options,
+        indexes,
+        segments,
+        workers: options.workers(usize::MAX).max(1),
+        state: BuildState::Complete,
+        failures: manifest.failures,
+        catalog: Arc::new(FileCatalog {
+            sources: Sources {
+                files: manifest.files,
+                chunks: mapped.chunks,
+                ranges: mapped.ranges,
+                mapped: false,
+            },
+            routes: Arc::new(RwLock::new(mapped.routes)),
+            revision: manifest.revision,
+            source_revision: manifest.revision,
+            next_segment_id: manifest.next_segment_id,
+            saved_at: Some(manifest.saved_at),
+            path_order,
+            bases: OnceLock::new(),
+            tombstones,
+        }),
+    })
+}
+
+impl<L: FileLoader> FileCollection<L> {
+    fn write_cache(&self, cache_dir: &Path) -> Result<SystemTime, Error> {
+        fs::create_dir_all(cache_dir)?;
+        let saved_at = SystemTime::now();
+        let mut live_ids = HashSet::with_capacity(self.catalog.sources.chunks.len());
+        for segment in &self.catalog.sources.chunks {
+            assert!(segment.disk_id > 0);
+            live_ids.insert(segment.disk_id);
+            let path = segment_file_path(cache_dir, segment.disk_id);
+            if !path.exists() {
+                let bytes = serialize_segment(segment)?;
+                write_atomic(&path, &bytes, false)?;
+            }
+        }
+        let tomb_bytes = serialize_tombstones(&self.catalog.tombstones)?;
+        write_atomic(&cache_dir.join("tombstones.bin"), &tomb_bytes, true)?;
+        let manifest_bytes =
+            serialize_manifest(&self.catalog, &self.settings, &self.failures, saved_at)?;
+        write_atomic(&cache_dir.join("manifest.bin"), &manifest_bytes, true)?;
+        cleanup_orphaned_segments(cache_dir, &live_ids)?;
+        Ok(saved_at)
+    }
+
+    /// Persist any unsaved sealed segments, tombstones, and manifest into `cache_dir`.
+    /// Existing immutable segment files are reused without rewriting.
+    pub fn save(&self, cache_dir: impl AsRef<Path>) -> Result<(), Error> {
+        let dir = cache_dir.as_ref();
+        assert!(!dir.as_os_str().is_empty());
+        let _saved_at = self.write_cache(dir)?;
+        assert!(dir.join("manifest.bin").exists());
+        Ok(())
+    }
+
+    /// Open a persisted collection from `cache_dir` via zero-copy `mmap`, or build fresh and save
+    /// if the cache is missing, incompatible, or corrupt.
+    pub async fn open_or_build(
+        loader: L,
+        settings: Settings,
+        options: BuildOptions,
+        cache_dir: impl AsRef<Path>,
+        cache_options: CacheOptions,
+    ) -> Result<(Self, OpenOutcome), Error> {
+        crate::collection::validate_fields(&settings.fields)?;
+        let _ = options.resolve_segment_records()?;
+        let _ = options.resolve_segment_bytes()?;
+        let dir = cache_dir.as_ref();
+        let loader = Arc::new(loader);
+        match open_from_cache(loader.clone(), &settings, options, dir, cache_options) {
+            Ok(col) => Ok((col, OpenOutcome::LoadedFromCache)),
+            Err(reason) => {
+                let loader = Arc::try_unwrap(loader)
+                    .ok()
+                    .expect("unique loader on rebuild");
+                let mut col = Self::build(loader, settings, options).await?;
+                let saved_at = col.write_cache(dir)?;
+                Arc::make_mut(&mut col.catalog).saved_at = Some(saved_at);
+                assert_eq!(col.saved_at(), Some(saved_at));
+                Ok((col, OpenOutcome::Rebuilt(reason)))
+            }
+        }
+    }
+
+    /// Timestamp recorded when this collection was last saved (used by Milestone 5 racy-edit checks).
+    pub fn saved_at(&self) -> Option<SystemTime> {
+        self.catalog.saved_at
+    }
+}

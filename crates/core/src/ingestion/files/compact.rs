@@ -73,6 +73,7 @@ struct CompactedState {
     routes: Routes,
     failures: Vec<FailedFile>,
     revision: u64,
+    next_segment_id: u64,
 }
 
 fn classify_segments(
@@ -247,7 +248,20 @@ fn append_clean_segments(
                 state.files.push(src);
             }
         }
-        let remapped = clone_segment_with_file_map(old_seg, |id| file_map[&id]);
+        // Preserve existing `disk_id` only when every row's file ID is unchanged so saved `.idx`
+        // files remain exact; assign a fresh `disk_id` if file IDs shifted.
+        let file_ids_unchanged = old_seg
+            .rows
+            .iter()
+            .all(|row| file_map[&row.loc.file] == row.loc.file);
+        let disk_id = if file_ids_unchanged && old_seg.disk_id > 0 {
+            old_seg.disk_id
+        } else {
+            let id = state.next_segment_id;
+            state.next_segment_id += 1;
+            id
+        };
+        let remapped = clone_segment_with_file_map(old_seg, disk_id, |id| file_map[&id]);
         for (physical, row) in (seg_base..).zip(&remapped.rows) {
             state.routes.index_id(&row.id, physical);
         }
@@ -305,7 +319,9 @@ fn append_rebuilt_disk_delta(
     }
     let rebuilt = u32::try_from(delta.chunks.len()).map_err(|_| Error::TooManySegments)?;
     for chunk in &delta.chunks {
-        let remapped = clone_segment_with_file_map(chunk, |id| id + base_file);
+        let disk_id = state.next_segment_id;
+        state.next_segment_id += 1;
+        let remapped = clone_segment_with_file_map(chunk, disk_id, |id| id + base_file);
         let seg_idx = state.chunks.len();
         let seg_base = state.ranges.last().map_or(0, |r| r.ordinals().end);
         for (physical, row) in (seg_base..).zip(&remapped.rows) {
@@ -447,6 +463,7 @@ async fn rebuild_inline_sources<L: FileLoader>(
             if index.count == segment_records || builder.staging_bytes() >= segment_bytes {
                 let finished = std::mem::replace(&mut index, builder.empty_indexes());
                 segments.push(Arc::new(Segment {
+                    disk_id: 0,
                     rows: std::mem::take(&mut batch_rows),
                     indexes: builder.finish(finished, false),
                 }));
@@ -464,6 +481,7 @@ async fn rebuild_inline_sources<L: FileLoader>(
     }
     if !batch_rows.is_empty() {
         segments.push(Arc::new(Segment {
+            disk_id: 0,
             rows: batch_rows,
             indexes: builder.finish(index, false),
         }));
@@ -503,7 +521,9 @@ fn append_rebuilt_inline_batch(
     }
     let rebuilt = u32::try_from(delta.segments.len()).map_err(|_| Error::TooManySegments)?;
     for segment in delta.segments {
-        let remapped = clone_segment_with_file_map(&segment, |id| id + base_file);
+        let disk_id = state.next_segment_id;
+        state.next_segment_id += 1;
+        let remapped = clone_segment_with_file_map(&segment, disk_id, |id| id + base_file);
         let seg_idx = state.chunks.len();
         let seg_base = state.ranges.last().map_or(0, |r| r.ordinals().end);
         for (physical, row) in (seg_base..).zip(&remapped.rows) {
@@ -641,6 +661,7 @@ impl<L: FileLoader> FileCollection<L> {
             routes: Routes::default(),
             failures: Vec::new(),
             revision: new_revision,
+            next_segment_id: self.catalog.next_segment_id,
         };
         let (segments_reused, copied_clean) =
             append_clean_segments(&self.catalog, dirty, &mut state)?;
@@ -667,6 +688,8 @@ impl<L: FileLoader> FileCollection<L> {
             routes: Arc::new(RwLock::new(state.routes)),
             revision: new_revision,
             source_revision: new_revision,
+            next_segment_id: state.next_segment_id,
+            saved_at: self.catalog.saved_at,
             path_order: self.catalog.path_order,
             bases: OnceLock::new(),
             tombstones: state.tombstones,

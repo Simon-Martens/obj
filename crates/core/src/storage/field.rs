@@ -15,7 +15,7 @@ use std::{
 
 /// One worker's field dictionary and its observed ordering capability.
 #[derive(Clone)]
-pub(super) struct FieldSegment {
+pub(crate) struct FieldSegment {
     pub(super) store: Arc<Store<ScalarKey>>,
     pub(super) scalar_order: bool,
     // Key traversal through an ancestor array can reach values skipped by the index.
@@ -25,6 +25,32 @@ pub(super) struct FieldSegment {
 }
 
 impl FieldSegment {
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn flags_byte(&self) -> u8 {
+        let flags = u8::from(self.scalar_order)
+            | (u8::from(self.has_implicit_array) << 1)
+            | (u8::from(self.has_terminal_array) << 2);
+        assert!(flags <= 0b111);
+        flags
+    }
+
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn from_persisted(store: super::flat::FlatFieldStore, flags: u8) -> Self {
+        assert!(flags <= 0b111);
+        let segment = Self {
+            store: Arc::new(Store::Flat(store)),
+            scalar_order: (flags & 1) != 0,
+            has_implicit_array: (flags & 2) != 0,
+            has_terminal_array: (flags & 4) != 0,
+        };
+        assert_eq!(segment.flags_byte(), flags);
+        segment
+    }
+
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn store_ref(&self) -> &Store<ScalarKey> {
+        &self.store
+    }
     pub(super) fn new(backend: super::DictionaryBackend) -> Self {
         Self {
             store: backend.create(),

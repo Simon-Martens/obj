@@ -5,12 +5,14 @@ pub(crate) mod bigram;
 mod build;
 mod field;
 pub(crate) mod flat;
-mod packed;
+pub(crate) mod packed;
 #[cfg(feature = "file-ingestion")]
 mod projection;
 mod slots;
 mod text;
 mod walk;
+#[cfg(feature = "file-ingestion")]
+pub(crate) use field::FieldSegment;
 #[cfg(feature = "file-ingestion")]
 pub(crate) use projection::Projection;
 
@@ -192,6 +194,23 @@ impl Store<ScalarKey> {
             Self::Sorted(inner) => inner.insert_existing(key, slot),
             #[cfg(test)]
             Self::Failing(_) => unreachable!("failing test store is read-only"),
+        }
+    }
+
+    /// Borrow the flat field store directly, or convert an in-memory `BTreeMap` store on save.
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn as_flat_store(&self) -> Cow<'_, flat::FlatFieldStore> {
+        match self {
+            Self::Flat(store) => Cow::Borrowed(store),
+            Self::Memory(inner) => Cow::Owned(flat::FlatFieldStore::from_memory_map(&inner.0)),
+            #[cfg(test)]
+            Self::Counting { inner, .. } => {
+                Cow::Owned(flat::FlatFieldStore::from_memory_map(&inner.0))
+            }
+            #[cfg(test)]
+            Self::Sorted(_) | Self::Failing(_) => {
+                unreachable!("test-only store backend cannot be persisted")
+            }
         }
     }
 

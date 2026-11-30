@@ -135,6 +135,8 @@ pub(super) struct Row {
 
 /// Sealed catalog and search dictionaries sharing one slot space.
 pub(super) struct Segment {
+    /// Stable monotonic segment file ID (`seg_{disk_id:08}.idx`), `0` only while unpublished.
+    pub disk_id: u64,
     pub rows: Vec<Row>,
     pub indexes: SegmentIndexes,
 }
@@ -318,6 +320,10 @@ pub struct FileCatalog {
     pub(super) revision: u64,
     /// Immutable publication fence into shared `FileTable` source entries.
     pub(super) source_revision: u64,
+    /// Next monotonic segment file ID (`seg_<id>.idx`) to assign on publication or compaction.
+    pub(super) next_segment_id: u64,
+    /// Wall clock recorded when this collection was last persisted (Milestone 4/5).
+    pub(super) saved_at: Option<SystemTime>,
     pub(super) path_order: bool,
     pub(super) bases: OnceLock<Arc<FileOrder>>,
     pub(crate) tombstones: tombstones::Tombstones,

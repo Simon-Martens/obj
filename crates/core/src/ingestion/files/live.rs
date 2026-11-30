@@ -51,6 +51,7 @@ pub struct BuildProgress {
 pub(super) struct State {
     visible_files: usize,
     pub revision: u64,
+    pub next_segment_id: u64,
     pub state: BuildState,
     pub files: FileTable,
     final_bases: Option<Arc<FileOrder>>,
@@ -79,6 +80,7 @@ impl Publisher {
             tail_growth_files: Mutex::default(),
             state: Mutex::new(State {
                 revision: 0,
+                next_segment_id: 1,
                 visible_files: 0,
                 state: BuildState::Building,
                 files: FileTable::default(),
@@ -170,12 +172,18 @@ impl Publisher {
         let mut first = s.ranges.last().map_or(0, |r| r.ordinals().end);
         let mut next_row = first;
         let mut routes = self.routes.write().unwrap();
-        for segment in segments {
+        for mut segment in segments {
             assert_eq!(segment.rows.len(), segment.indexes.count as usize);
             for row in &segment.rows {
                 routes.index_id(&row.id, next_row);
                 next_row += 1;
             }
+            let disk_id = s.next_segment_id;
+            s.next_segment_id += 1;
+            Arc::get_mut(&mut segment)
+                .expect("freshly sealed segment has one owner")
+                .disk_id = disk_id;
+            assert!(segment.disk_id > 0);
             segmentation::append(&mut s.ranges, segment.indexes.count)?;
             s.chunks.push(segment);
         }
@@ -250,7 +258,7 @@ impl Publisher {
         }
     }
     pub fn snapshot<L: FileLoader>(&self, loader: Arc<L>) -> FileCollection<L> {
-        let (sources, revision, state, failures, bases) = {
+        let (sources, revision, next_segment_id, state, failures, bases) = {
             let s = self.state.lock().unwrap();
             (
                 Sources {
@@ -260,6 +268,7 @@ impl Publisher {
                     mapped: self.mapped,
                 },
                 s.revision,
+                s.next_segment_id,
                 s.state.clone(),
                 s.failures.clone(),
                 s.final_bases.clone(),
@@ -287,6 +296,8 @@ impl Publisher {
                 path_order: self.path_order,
                 revision,
                 source_revision: revision,
+                next_segment_id,
+                saved_at: None,
                 bases: bases.map(OnceLock::from).unwrap_or_default(),
                 tombstones,
             }),

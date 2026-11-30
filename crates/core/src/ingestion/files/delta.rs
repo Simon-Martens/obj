@@ -186,6 +186,7 @@ pub(super) async fn ingest_paths_into_delta<L: FileLoader>(
 
 pub(super) fn clone_segment_with_file_map(
     segment: &Segment,
+    disk_id: u64,
     map_file: impl Fn(usize) -> usize,
 ) -> Arc<Segment> {
     assert_eq!(segment.rows.len(), segment.indexes.count as usize);
@@ -203,6 +204,7 @@ pub(super) fn clone_segment_with_file_map(
         .collect::<Vec<_>>();
     assert_eq!(rows.len(), segment.rows.len());
     Arc::new(Segment {
+        disk_id,
         rows,
         indexes: segment.indexes.clone(),
     })
@@ -437,7 +439,10 @@ fn append_ingested_delta(
     let mut records_added = 0u64;
     let segments_added = u32::try_from(delta.chunks.len()).map_err(|_| Error::TooManySegments)?;
     for chunk in &delta.chunks {
-        let remapped = clone_segment_with_file_map(chunk, |id| id + base_file_id);
+        let disk_id = catalog.next_segment_id;
+        catalog.next_segment_id += 1;
+        assert!(disk_id > 0);
+        let remapped = clone_segment_with_file_map(chunk, disk_id, |id| id + base_file_id);
         for (physical, row) in (catalog.physical_len()..).zip(&remapped.rows) {
             routes.index_id(&row.id, physical);
         }
@@ -475,6 +480,7 @@ fn build_inline_segments(
         if index.count == segment_records || builder.staging_bytes() >= segment_bytes {
             let finished = std::mem::replace(&mut index, builder.empty_indexes());
             segments.push(Arc::new(Segment {
+                disk_id: 0,
                 rows: std::mem::take(&mut batch_rows),
                 indexes: builder.finish(finished, false),
             }));
@@ -482,6 +488,7 @@ fn build_inline_segments(
     }
     if !batch_rows.is_empty() {
         segments.push(Arc::new(Segment {
+            disk_id: 0,
             rows: batch_rows,
             indexes: builder.finish(index, false),
         }));
@@ -757,6 +764,7 @@ impl<L: FileLoader> FileCollection<L> {
         let mut index = builder.start();
         builder.add(&mut index, record, false)?;
         let segment = Arc::new(Segment {
+            disk_id: 0,
             rows: vec![Row {
                 id,
                 loc: Location {
@@ -800,7 +808,13 @@ impl<L: FileLoader> FileCollection<L> {
         let mut routes_arc = std::mem::take(&mut catalog.routes);
         let routes = detach_routes(&mut routes_arc);
         let mut handles = Vec::with_capacity(delta.count);
-        for segment in delta.segments {
+        for mut segment in delta.segments {
+            let disk_id = catalog.next_segment_id;
+            catalog.next_segment_id += 1;
+            Arc::get_mut(&mut segment)
+                .expect("fresh inline segment has one owner")
+                .disk_id = disk_id;
+            assert!(segment.disk_id > 0);
             let seg_idx = catalog.sources.chunks.len();
             for (physical, (slot, row)) in
                 (catalog.physical_len()..).zip(segment.rows.iter().enumerate())
