@@ -398,30 +398,13 @@ async fn run(
     }))
 }
 
-/// The query suite probes whole-array shape in addition to the fixture's declared indexes.
-fn add_empty_array_index(collection: &str, settings: &mut obj_core::Settings) -> Result<(), Error> {
-    let path = match collection {
-        "entries" => "places",
-        "contents" => "contributors",
-        _ => return Ok(()),
-    }
-    .parse()?;
-    if !settings.fields.contains(&path) {
-        settings.fields.push(path);
-    }
-    Ok(())
-}
-
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (build_only, client_read, scan_comparison) = benchmark_options()?;
     let started = Instant::now();
     let runtime = tokio::runtime::Builder::new_multi_thread().build()?;
     let cases = benchmark_cases(scan_comparison)?;
     let counts: Value = serde_json::from_str(include_str!("counts.json"))?;
-    let mut schemas = fixture::schemas()?;
-    for (name, _, settings) in &mut schemas {
-        add_empty_array_index(name, settings)?;
-    }
+    let schemas = fixture::schemas()?;
     let setup_ms = ms(started.elapsed());
     let mut collections = Collections::new();
     let mut builds = Vec::new();
@@ -481,9 +464,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn validate_sample(case: &Case, sample: &mut Value, counts: &Value) {
-    if matches!(case.id.as_str(), "Q113" | "Q117") {
-        assert_eq!(sample["scan_candidates"].as_u64(), Some(0), "{}", case.id);
-    }
     sample["expected"] = counts["counts"][&case.id].clone();
     sample["page_size_ok"] = json!(
         sample["emitted"].as_u64()

@@ -192,22 +192,14 @@ impl<'a> Predicate<'a> {
     ) -> Result<Option<bool>, Error> {
         let mut result = self.quantifier == Quantifier::All;
         let mut right_selection = None;
-        let mut nested_array_pair = false;
         let left_selection = select(row, left, true, &mut |left, left_header, left_scope| {
             let state = select(row, right, true, &mut |right, right_header, right_scope| {
                 let left_header = left_header.expect("flattened left field");
                 let right_header = right_header.expect("flattened right field");
-                if paired && (left_scope > 0 || right_scope > 0) {
+                if left_scope > 0 && right_scope > 0
+                    || paired && (left_scope > 0 || right_scope > 0)
+                {
                     return Err(ambiguous());
-                }
-                if left_scope > 0 && right_scope > 0 {
-                    // A single nested array on each side is one structural operand per field.
-                    if nested_array_pair
-                        || !matches!((left_header, right_header), (Event::Array, Event::Array))
-                    {
-                        return Err(ambiguous());
-                    }
-                    nested_array_pair = true;
                 }
                 let matched =
                     compare_fields(left, left_header, right, right_header, self.comparison)?;
@@ -221,9 +213,7 @@ impl<'a> Predicate<'a> {
             Some(state) => state,
             None => select(row, right, true, &mut |_, _, _| Ok(()))?,
         };
-        let single_pair =
-            nested_array_pair && left_selection.count == 1 && right_selection.count == 1;
-        if left_selection.multi && right_selection.multi && !single_pair
+        if left_selection.multi && right_selection.multi
             || paired && (left_selection.multi || right_selection.multi)
         {
             return Err(ambiguous());

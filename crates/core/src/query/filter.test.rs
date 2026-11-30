@@ -534,18 +534,46 @@ fn field_equality_and_inequality_compare_containers_symmetrically() {
         json!({"a":{},"b":{}}),
         json!({"a":{"x":1},"b":null}),
         json!({"a":{"x":1},"b":5}),
-        json!({"a":[[1,2]],"b":[[1.0,2e0]]}),
-        json!({"a":[[1,2]],"b":[[2,1]]}),
+        json!({"a":{"n":[1,2]},"b":{"n":[1.0,2e0]}}),
+        json!({"a":{"n":[1,2]},"b":{"n":[2,1]}}),
+        json!({"a":[[1,2]],"b":null}),
+        json!({"a":[[1,2]],"b":{"x":1}}),
     ];
     check(
         &rows,
         &[
             ("a = b", &[0, 2, 5]),
             ("b = a", &[0, 2, 5]),
-            ("a != b", &[1, 3, 6]),
-            ("b != a", &[1, 3, 6]),
+            ("a != b", &[1, 3, 6, 7]),
+            ("b != a", &[1, 3, 6, 7]),
         ],
     );
+}
+
+#[test]
+fn independently_multivalued_fields_are_ambiguous_even_with_one_inner_array() {
+    for (row, left, right) in [
+        (json!({"a":[[1,2]],"b":[[1.0,2e0]]}), "a", "b"),
+        (json!({"a":[{"x":[[1]]}],"b":[{"y":[[1]]}]}), "a.x", "b.y"),
+        (json!({"a":[],"b":[]}), "a", "b"),
+    ] {
+        let rows = [row];
+        let collection = scan(&rows);
+        for (first, second) in [(left, right), (right, left)] {
+            for operator in ["=", "!="] {
+                let source = format!("{first} {operator} {second}");
+                let query = Query::parse(&source).unwrap();
+                let result = collection.execute(&query, |_| Ok::<_, Infallible>(()));
+                assert!(
+                    matches!(
+                        result,
+                        Err(crate::ExecuteError::Query(Error::InvalidPredicate(_)))
+                    ),
+                    "{source}: {result:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -620,6 +648,10 @@ fn field_comparisons_are_symmetric_across_all_six_value_kinds() {
     let mut unequal = Vec::new();
     for (left_kind, left) in values.iter().enumerate() {
         for (right_kind, right) in values.iter().enumerate() {
+            // Two terminal arrays have independent scopes, covered by the ambiguity test.
+            if left.is_array() && right.is_array() {
+                continue;
+            }
             let ordinal = rows.len() as u64;
             if left_kind == right_kind {
                 equal.push(ordinal);
