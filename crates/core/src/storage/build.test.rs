@@ -44,8 +44,8 @@ fn serial_and_parallel_workers_seal_identical_postings_in_segment_order() {
         };
         let grams = |text: &BigramIndex| {
             let mut pairs = BTreeMap::new();
-            text.visit(|key, slots| {
-                pairs.insert(key, slots.iter().collect::<Vec<_>>());
+            text.visit(|key, column| {
+                pairs.insert(key, column.slots().iter().collect::<Vec<_>>());
             });
             pairs
         };

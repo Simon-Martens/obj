@@ -21,32 +21,68 @@ impl Packed {
 
     pub(super) fn push(&mut self, blocks: &[GramBlock]) {
         let key = blocks[0].pair;
-        debug_assert!(self.keys.last().is_none_or(|&last| last < key));
-        let start = self.data.len();
-        let members: u64 = blocks.iter().map(|b| u64::from(b.bits.count_ones())).sum();
-        if members < self.dense_bytes as u64 {
-            let mut previous = 0;
-            for slot in blocks.iter().flat_map(GramBlock::slots) {
-                let mut gap = slot - previous;
-                previous = slot;
-                while gap >= 128 {
-                    self.data.push((gap as u8) | 128);
-                    gap >>= 7;
-                }
-                self.data.push(gap as u8);
-                if self.data.len() - start >= self.dense_bytes {
-                    break;
-                }
-            }
-        }
-        if self.data.len() == start || self.data.len() - start >= self.dense_bytes {
-            self.data.truncate(start);
-            self.data.resize(start + self.dense_bytes, 0);
+        let members: u64 = blocks
+            .iter()
+            .map(|block| u64::from(block.bits.count_ones()))
+            .sum();
+        if !self.push_sparse(members, blocks.iter().flat_map(GramBlock::slots)) {
+            let bytes = self.dense_column();
             for block in blocks {
-                let offset = start + (block.first_slot / 64) as usize * 8;
-                self.data[offset..offset + 8].copy_from_slice(&block.bits.to_le_bytes());
+                let offset = (block.first_slot / 64) as usize * 8;
+                bytes[offset..offset + 8].copy_from_slice(&block.bits.to_le_bytes());
             }
         }
+        self.finish_column(key);
+    }
+
+    pub(super) fn push_slots(&mut self, key: u16, slots: &Slots) {
+        if !self.push_sparse(slots.len(), slots.iter()) {
+            let bytes = self.dense_column();
+            if let Slots::Dense { words, .. } = slots {
+                assert!(words.len() <= bytes.len() / 8);
+                for (target, word) in bytes.as_chunks_mut::<8>().0.iter_mut().zip(words) {
+                    target.copy_from_slice(&word.to_le_bytes());
+                }
+            } else {
+                for slot in slots.iter() {
+                    bytes[(slot / 8) as usize] |= 1 << (slot % 8);
+                }
+            }
+        }
+        self.finish_column(key);
+    }
+
+    fn push_sparse(&mut self, members: u64, slots: impl Iterator<Item = u32>) -> bool {
+        assert!(members > 0);
+        if members >= self.dense_bytes as u64 {
+            return false;
+        }
+        let start = self.data.len();
+        let mut previous = 0;
+        for slot in slots {
+            let mut gap = slot - previous;
+            previous = slot;
+            while gap >= 128 {
+                self.data.push((gap as u8) | 128);
+                gap >>= 7;
+            }
+            self.data.push(gap as u8);
+            if self.data.len() - start >= self.dense_bytes {
+                self.data.truncate(start);
+                return false;
+            }
+        }
+        true
+    }
+
+    fn dense_column(&mut self) -> &mut [u8] {
+        let start = self.data.len();
+        self.data.resize(start + self.dense_bytes, 0);
+        &mut self.data[start..]
+    }
+
+    fn finish_column(&mut self, key: u16) {
+        debug_assert!(self.keys.last().is_none_or(|&last| last < key));
         self.keys.push(key);
         self.ends.push(self.data.len());
     }
@@ -71,10 +107,10 @@ impl Packed {
         Some(self.column(self.keys.binary_search(&key).ok()?))
     }
 
-    /// Inventory reports portable Roaring size as before. Decode one column at a time.
-    pub(super) fn visit(&self, mut emit: impl FnMut(u16, &Slots)) {
+    /// Visit stored column bytes without materializing their postings.
+    pub(super) fn visit(&self, mut emit: impl FnMut(u16, Column<'_>)) {
         for (i, &key) in self.keys.iter().enumerate() {
-            emit(key, &self.column(i).slots());
+            emit(key, self.column(i));
         }
     }
 }
@@ -120,7 +156,15 @@ impl Column<'_> {
         }
     }
 
-    fn length(self) -> usize {
+    pub(super) fn members(self) -> u64 {
+        match self {
+            Self::Dense(bytes) => words(bytes).map(|word| u64::from(word.count_ones())).sum(),
+            // Only the last byte of each LEB128 gap has a clear high bit.
+            Self::Sparse(bytes) => bytes.iter().filter(|&&byte| byte < 128).count() as u64,
+        }
+    }
+
+    pub(super) fn length(self) -> usize {
         match self {
             Self::Dense(bytes) | Self::Sparse(bytes) => bytes.len(),
         }

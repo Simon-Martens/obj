@@ -38,7 +38,7 @@ impl<'a> SegmentBuilder<'a> {
             routes: super::walk::Routes::new(settings),
             field_count: settings.fields.len(),
             backend,
-            text: settings.auto_fts.then(|| BigramBuilder::new(backend)),
+            text: settings.auto_fts.then(BigramBuilder::new),
         }
     }
 

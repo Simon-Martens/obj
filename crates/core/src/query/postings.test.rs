@@ -110,6 +110,60 @@ fn ranges_are_bounded_to_the_literal_type_and_keep_exact_decimals() {
 }
 
 #[test]
+fn scalar_ranges_use_exact_postings_without_terminal_arrays() {
+    use crate::diagnostics::AccessRoute;
+
+    let records = [json!({}), json!(null), json!(0), json!(1), json!("2")];
+    let root = Path::default();
+    let indexed = Collection::build(
+        &records,
+        Settings {
+            auto_fts: false,
+            fields: vec![root.clone()],
+        },
+    )
+    .unwrap();
+    let query = Query {
+        terms: vec![compare(root, Comparison::Ge, json!(1))],
+        ..Query::default()
+    };
+    assert_eq!(
+        indexed.explain(&query).unwrap().terms[0].route,
+        AccessRoute::Exact { index: 0 }
+    );
+    assert_eq!(run(&indexed, &query).1, [3]);
+}
+
+#[test]
+fn empty_array_queries_use_exact_field_postings_across_segments() {
+    use crate::diagnostics::AccessRoute;
+
+    let records = [
+        json!({"places": [], "contributors": ["a"]}),
+        json!({"places": ["b"], "contributors": []}),
+        json!({}),
+    ];
+    let fields = [path("places"), path("contributors")];
+    let settings = Settings {
+        fields: fields.to_vec(),
+        auto_fts: false,
+    };
+    let indexed =
+        Collection::build_segmented(&records, settings, 1, DictionaryBackend::Memory).unwrap();
+    for (index, field) in fields.into_iter().enumerate() {
+        let query = Query {
+            terms: vec![compare(field, Comparison::Eq, json!([]))],
+            ..Query::default()
+        };
+        assert_eq!(
+            indexed.explain(&query).unwrap().terms[0].route,
+            AccessRoute::Exact { index }
+        );
+        assert_eq!(run(&indexed, &query).1, [index as u64]);
+    }
+}
+
+#[test]
 fn ordered_merge_preserves_ties_and_missing_across_segments() {
     let records = [
         json!({"v":3}),
@@ -172,10 +226,11 @@ fn a_container_in_an_excluded_record_allows_computed_order() {
     .unwrap();
     assert!(!indexed.indexes().next().unwrap().scalar_order);
     let query = Query {
-        terms: vec![Term::Compare {
+        terms: vec![Term::Predicate {
             path: path("v"),
             comparison: Comparison::Ge,
-            literal: 1.into(),
+            quantifier: crate::Quantifier::Any,
+            operand: crate::Operand::Literal(1.into()),
         }],
         sort: Some(Sort {
             path: path("v"),

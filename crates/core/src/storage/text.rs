@@ -49,13 +49,14 @@ impl IndexBackend for TextIndex {
             check: Some(Box::new(|row, scratch| needle.matches(row, scratch))),
         })
     }
+
     fn tally(&self, inventory: &mut IndexInventory) -> Result<(), Error> {
         let mut keys = BTreeSet::new();
         for segment in &self.0 {
-            segment.visit(|key, slots| {
+            segment.visit(|key, column| {
                 keys.insert(key);
-                inventory.posting_memberships += slots.len();
-                inventory.payload_bytes += size_of::<u16>() as u64 + slots.serialized_bytes();
+                inventory.posting_memberships += column.members();
+                inventory.payload_bytes += size_of::<u16>() as u64 + column.length() as u64;
             });
         }
         inventory.distinct_keys = keys.len() as u64;

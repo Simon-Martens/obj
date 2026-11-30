@@ -111,9 +111,8 @@ struct Order {
 }
 type Collections = BTreeMap<String, FileCollection<TimedLoader>>;
 
-/// Translate the manifest's fixed syntax. For adapter cases, the native portion narrows candidates.
-fn prepare(c: &Case) -> Result<(Query<'static>, bool), Error> {
-    let (filter, post) = match c.id.as_str() {
+fn manifest_filter(case: &Case) -> (Option<&str>, bool) {
+    match case.id.as_str() {
         "Q034" | "Q047" => (None, false),
         "Q063" | "Q064" | "Q067" | "Q070" | "Q072" | "Q077" | "Q109" | "Q111" | "Q119" | "Q124"
         | "Q125" => (None, true),
@@ -149,25 +148,22 @@ fn prepare(c: &Case) -> Result<(Query<'static>, bool), Error> {
         "Q123" => (Some("media[0] != null || media[0] = null"), false),
         "Q149" => (Some("entries[2] != null || entries[2] = null"), true),
         "Q150" => (
-            Some(
-                r#"(edit_state = "Edited" || edit_state = "Review") && year >= 1800 && (places[0] != null || places[0] = null)"#,
-            ),
+            Some(concat!(
+                r#"(edit_state = "Edited" || edit_state = "Review") && year >= 1800 && "#,
+                "(places[0] != null || places[0] = null)",
+            )),
             true,
         ),
-        _ => (c.filter.as_deref(), false),
-    };
+        _ => (case.filter.as_deref(), false),
+    }
+}
+
+/// Translate the manifest's fixed syntax. For adapter cases, the native portion narrows candidates.
+fn prepare(c: &Case) -> Result<(Query<'static>, bool), Error> {
+    let (filter, post) = manifest_filter(c);
     let mut query = filter.map(Query::parse).transpose()?.unwrap_or_default();
-    if c.id == "Q113" || c.id == "Q117" {
-        let path = if c.id == "Q113" {
-            "places"
-        } else {
-            "contributors"
-        };
-        query.terms.push(Term::Compare {
-            path: path.parse()?,
-            comparison: obj_core::Comparison::Eq,
-            literal: obj_core::Literal::Array(Vec::new()),
-        });
+    if let Some(predicate) = empty_array_predicate(c)? {
+        query.terms.push(predicate);
     }
     if let Some(text) = &c.fts {
         if let Some(path) = c.fts_fields.first() {
@@ -194,6 +190,20 @@ fn prepare(c: &Case) -> Result<(Query<'static>, bool), Error> {
         });
     }
     Ok((query, post))
+}
+
+fn empty_array_predicate(case: &Case) -> Result<Option<Term<'static>>, Error> {
+    let field = match case.id.as_str() {
+        "Q113" => "places",
+        "Q117" => "contributors",
+        _ => return Ok(None),
+    };
+    Ok(Some(Term::Predicate {
+        path: field.parse()?,
+        comparison: obj_core::Comparison::Eq,
+        quantifier: obj_core::Quantifier::Any,
+        operand: obj_core::Operand::Literal(obj_core::Literal::Array(Vec::new())),
+    }))
 }
 
 fn deliver(c: &Case, hit: &FileHit<'_>, payload: Option<&[u8]>) -> Result<(), Error> {
@@ -338,30 +348,30 @@ async fn run(
     }))
 }
 
+/// The query suite probes whole-array shape in addition to the fixture's declared indexes.
+fn add_empty_array_index(collection: &str, settings: &mut obj_core::Settings) -> Result<(), Error> {
+    let path = match collection {
+        "entries" => "places",
+        "contents" => "contributors",
+        _ => return Ok(()),
+    }
+    .parse()?;
+    if !settings.fields.contains(&path) {
+        settings.fields.push(path);
+    }
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = std::env::args_os().skip(1);
-    let (build_only, client_read, scan_comparison) = match (args.next(), args.next()) {
-        (None, None) => (false, false, false),
-        (Some(arg), None) if arg == "--build-only" => (true, false, false),
-        (Some(arg), None) if arg == "--scan-client" => (false, true, true),
-        (Some(arg), None) if arg == "--scan-bytes" => (false, false, true),
-        _ => {
-            return Err(
-                "usage: bench_musenalm_json [--build-only|--scan-client|--scan-bytes]".into(),
-            );
-        }
-    };
+    let (build_only, client_read, scan_comparison) = benchmark_options()?;
     let started = Instant::now();
     let runtime = tokio::runtime::Builder::new_multi_thread().build()?;
-    let mut cases: Vec<Case> = serde_json::from_str(include_str!("queries.json"))?;
-    if scan_comparison {
-        cases.retain(|c| matches!(c.id.as_str(), "Q005" | "Q011" | "Q023" | "Q025" | "Q141"));
-        for c in &mut cases {
-            c.return_mode = "bytes".into();
-        }
-    }
+    let cases = benchmark_cases(scan_comparison)?;
     let counts: Value = serde_json::from_str(include_str!("counts.json"))?;
-    let schemas = fixture::schemas()?;
+    let mut schemas = fixture::schemas()?;
+    for (name, _, settings) in &mut schemas {
+        add_empty_array_index(name, settings)?;
+    }
     let setup_ms = ms(started.elapsed());
     let mut collections = Collections::new();
     let mut builds = Vec::new();
@@ -381,7 +391,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ))?;
         let elapsed = start.elapsed();
         let discover = *times.discovery.get().unwrap();
-        builds.push(json!({"collection":name,"records":col.catalog().len(),"discovery_ms":ms(discover),"after_discovery_ms":ms(elapsed-discover),"worker_decode_ms":times.decode_ns.load(Ordering::Relaxed) as f64/1e6,"worker_insert_ms":times.insert_ns.load(Ordering::Relaxed) as f64/1e6,"total_ms":ms(elapsed)}));
+        builds.push(json!({
+            "collection": name, "records": col.catalog().len(), "discovery_ms": ms(discover),
+            "after_discovery_ms": ms(elapsed - discover),
+            "worker_decode_ms": times.decode_ns.load(Ordering::Relaxed) as f64 / 1e6,
+            "worker_insert_ms": times.insert_ns.load(Ordering::Relaxed) as f64 / 1e6,
+            "total_ms": ms(elapsed),
+        }));
         collections.insert(name, col);
     }
     if build_only {
@@ -399,27 +415,61 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map_err(|e| std::io::Error::other(format!("{}: {e}", c.id)))?;
         // Queries run sequentially and all scan workers have joined before counters are reset.
         sample["scan_worker_ms"] = json!(scans.worker_ns.swap(0, Ordering::Relaxed) as f64 / 1e6);
-        sample["expected"] = counts["counts"][&c.id].clone();
-        sample["page_size_ok"] = json!(
-            sample["emitted"].as_u64()
-                == Some(
-                    sample["total"]
-                        .as_u64()
-                        .unwrap()
-                        .saturating_sub(c.offset)
-                        .min(c.limit)
-                )
-        );
-        sample["count_ok"] = json!(sample["total"] == sample["expected"]);
+        validate_sample(c, &mut sample, &counts);
         results.push(sample);
     }
     let query_pass_ms = ms(query_start.elapsed());
     let total_ms = ms(started.elapsed());
     println!(
         "{}",
-        serde_json::to_string_pretty(
-            &json!({"setup_ms":setup_ms,"query_pass_ms":query_pass_ms,"total_ms":total_ms,"builds":builds,"queries":results})
-        )?
+        serde_json::to_string_pretty(&json!({
+            "setup_ms":setup_ms, "query_pass_ms":query_pass_ms, "total_ms":total_ms,
+            "builds":builds, "queries":results
+        }))?
     );
     Ok(())
+}
+
+fn validate_sample(case: &Case, sample: &mut Value, counts: &Value) {
+    if matches!(case.id.as_str(), "Q113" | "Q117") {
+        assert_eq!(sample["scan_candidates"].as_u64(), Some(0), "{}", case.id);
+    }
+    sample["expected"] = counts["counts"][&case.id].clone();
+    sample["page_size_ok"] = json!(
+        sample["emitted"].as_u64()
+            == Some(
+                sample["total"]
+                    .as_u64()
+                    .unwrap()
+                    .saturating_sub(case.offset)
+                    .min(case.limit)
+            )
+    );
+    sample["count_ok"] = json!(sample["total"] == sample["expected"]);
+}
+
+fn benchmark_options() -> Result<(bool, bool, bool), Box<dyn std::error::Error>> {
+    let mut args = std::env::args_os().skip(1);
+    Ok(match (args.next(), args.next()) {
+        (None, None) => (false, false, false),
+        (Some(arg), None) if arg == "--build-only" => (true, false, false),
+        (Some(arg), None) if arg == "--scan-client" => (false, true, true),
+        (Some(arg), None) if arg == "--scan-bytes" => (false, false, true),
+        _ => {
+            return Err(
+                "usage: bench_musenalm_json [--build-only|--scan-client|--scan-bytes]".into(),
+            );
+        }
+    })
+}
+
+fn benchmark_cases(scan_comparison: bool) -> Result<Vec<Case>, serde_json::Error> {
+    let mut cases: Vec<Case> = serde_json::from_str(include_str!("queries.json"))?;
+    if scan_comparison {
+        cases.retain(|c| matches!(c.id.as_str(), "Q005" | "Q011" | "Q023" | "Q025" | "Q141"));
+        for c in &mut cases {
+            c.return_mode = "bytes".into();
+        }
+    }
+    Ok(cases)
 }

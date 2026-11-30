@@ -127,7 +127,7 @@ impl<'a> Predicate<'a> {
                 select(row, &self.path.0, flatten, &mut |selected, _| {
                     self.combine(
                         &mut result,
-                        selected_matches(selected, self.comparison, value, true)?,
+                        selected_matches(selected, self.comparison, value)?,
                     );
                     Ok(())
                 })?
@@ -238,7 +238,7 @@ fn compare_fields(a: &dyn Record, b: &dyn Record, op: Comparison) -> Result<bool
             }
             _ => return Ok(()),
         };
-        result = selected_matches(a, op, &value, true)?;
+        result = selected_matches(a, op, &value)?;
         // Field inequality is symmetric when precisely one field is null.
         if op == Comparison::Ne && !matches!(value, BoundValue::Null) {
             a.read(&mut |e| {

@@ -25,10 +25,11 @@ pub(super) fn path(key: &str) -> Path {
 }
 
 pub(super) fn compare(path: Path, comparison: Comparison, literal: Value) -> Term<'static> {
-    Term::Compare {
+    Term::Predicate {
         path,
         comparison,
-        literal: crate::Literal::from_record(&literal).unwrap(),
+        quantifier: crate::Quantifier::Any,
+        operand: crate::Operand::Literal(crate::Literal::from_record(&literal).unwrap()),
     }
 }
 
@@ -101,13 +102,23 @@ fn comparisons_distinguish_missing_empty_and_present_values() {
                 &collection,
                 vec![compare(path("a"), Comparison::Eq, value.clone())]
             ),
-            vec![ordinal],
+            if value.is_null() {
+                vec![1, 6]
+            } else {
+                vec![ordinal]
+            },
         );
         assert_eq!(
             matching(&collection, vec![compare(path("a"), Comparison::Ne, value)]),
-            (1..records.len() as u64)
-                .filter(|index| *index != ordinal)
-                .collect::<Vec<_>>(),
+            match ordinal {
+                1 => vec![2, 3, 5, 7, 8, 9],
+                2 => vec![3],
+                3 => vec![2],
+                8 | 9 => Vec::new(),
+                _ => (1..records.len() as u64)
+                    .filter(|&other| other != ordinal)
+                    .collect(),
+            },
         );
     }
     let each = Path(vec![PathStep::Key("a".into()), PathStep::Each]);
@@ -291,7 +302,7 @@ fn validates_every_term_and_sort_before_delivering_a_page() {
     assert_eq!(run(&collection, &query).1, [0]);
     query.terms = vec![
         compare(path("a"), Comparison::Gt, json!(3)),
-        compare(path("a"), Comparison::Ge, json!(true)),
+        compare(path("a"), Comparison::Ge, json!(null)),
     ];
     assert_eq!(
         collection.execute(&query, reject_emission),
@@ -357,9 +368,13 @@ fn out_of_range_resident_number_can_be_compared_to_other_types() {
     let collection = scan(&records);
     for literal in [json!(null), json!(false), json!("1"), json!([]), json!({})] {
         let eq = compare(Path::default(), Comparison::Eq, literal.clone());
+        let matches_ne = literal.is_null() || literal.is_array() || literal.is_object();
         let ne = compare(Path::default(), Comparison::Ne, literal);
         assert!(matching(&collection, vec![eq]).is_empty());
-        assert_eq!(matching(&collection, vec![ne]), [0]);
+        assert_eq!(
+            matching(&collection, vec![ne]).len(),
+            usize::from(matches_ne)
+        );
     }
 
     let numeric_query = Query {

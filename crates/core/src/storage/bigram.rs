@@ -1,9 +1,9 @@
 //! Adjacent and skip-one byte pairs from the UTF-8 encoding of each Unicode-folded span.
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::BTreeMap};
 
 use super::packed::{Column, Packed};
 use crate::query::text::for_each_folded;
-use crate::storage::{DictionaryBackend, GramDictionary, Slots};
+use crate::storage::Slots;
 
 const WORD_BITS: u32 = u64::BITS;
 const PAIR_COUNT: usize = 1 << u16::BITS;
@@ -80,20 +80,18 @@ struct Channel {
     words: Box<[u64]>,
     touched: Vec<u16>,
     blocks: Vec<GramBlock>,
-    backend: DictionaryBackend,
-    postings: Option<Box<dyn GramDictionary>>,
+    postings: Option<BTreeMap<u16, Slots>>,
 }
 
 // A complete 64-record word always fits in one batch, even if every byte pair occurs.
 const BLOCKS_MAX: usize = 2 * PAIR_COUNT;
 
 impl Channel {
-    fn new(backend: DictionaryBackend) -> Self {
+    fn new() -> Self {
         Self {
             words: vec![0; PAIR_COUNT].into_boxed_slice(),
             touched: Vec::new(),
             blocks: Vec::new(),
-            backend,
             postings: None,
         }
     }
@@ -123,26 +121,9 @@ impl Channel {
         let mut packed = Packed::new(count);
         if self.postings.is_some() {
             self.publish();
-            // Spills were merged by pair. Reuse the cleared block buffer to pack one key at a time.
-            self.postings.take().unwrap().visit(&mut |pair, slots| {
-                for slot in slots.iter() {
-                    let first_slot = slot & !63;
-                    if self
-                        .blocks
-                        .last()
-                        .is_none_or(|b| b.first_slot != first_slot)
-                    {
-                        self.blocks.push(GramBlock {
-                            pair,
-                            first_slot,
-                            bits: 0,
-                        });
-                    }
-                    self.blocks.last_mut().unwrap().bits |= 1 << (slot % 64);
-                }
-                packed.push(&self.blocks);
-                self.blocks.clear();
-            });
+            for (pair, slots) in self.postings.take().expect("published spill") {
+                packed.push_slots(pair, &slots);
+            }
         } else {
             self.blocks.sort_unstable_by_key(|b| (b.pair, b.first_slot));
             for group in self.blocks.chunk_by(|a, b| a.pair == b.pair) {
@@ -164,10 +145,13 @@ impl Channel {
         });
         if let Some(postings) = &mut self.postings {
             for (pair, slots) in entries {
-                postings.merge(pair, slots);
+                postings
+                    .entry(pair)
+                    .and_modify(|existing| existing.union(&slots))
+                    .or_insert(slots);
             }
         } else {
-            self.postings = Some(self.backend.gram_dictionary(entries));
+            self.postings = Some(entries.collect());
         }
         self.blocks.clear();
     }
@@ -181,10 +165,10 @@ pub(crate) struct BigramBuilder {
 }
 
 impl BigramBuilder {
-    pub(crate) fn new(backend: DictionaryBackend) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
-            adjacent: Channel::new(backend),
-            skip_one: Channel::new(backend),
+            adjacent: Channel::new(),
+            skip_one: Channel::new(),
             count: 0,
         }
     }
@@ -248,11 +232,11 @@ impl BigramIndex {
         Cow::Owned(Column::intersect(&mut columns, input))
     }
 
-    pub(crate) fn visit(&self, mut emit: impl FnMut(Gram, &Slots)) {
+    pub(super) fn visit(&self, mut emit: impl FnMut(Gram, Column<'_>)) {
         self.adjacent
-            .visit(|pair, slots| emit(Gram::Adjacent(pair), slots));
+            .visit(|pair, column| emit(Gram::Adjacent(pair), column));
         self.skip_one
-            .visit(|pair, slots| emit(Gram::SkipOne(pair), slots));
+            .visit(|pair, column| emit(Gram::SkipOne(pair), column));
     }
 }
 

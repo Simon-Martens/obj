@@ -41,14 +41,16 @@ fn a_covered_storage_read_error_is_propagated() {
     backend.push(super::FieldSegment {
         store: std::sync::Arc::new(ReadFailure),
         scalar_order: true,
-        explicit_values_complete: true,
+        has_implicit_array: false,
+        has_terminal_array: false,
     });
     collection.indexes[0] = backend.seal(root.clone(), 1);
     let query = Query {
-        terms: vec![Term::Compare {
+        terms: vec![Term::Predicate {
             path: root,
             comparison: Comparison::Eq,
-            literal: 1.into(),
+            quantifier: crate::Quantifier::Any,
+            operand: crate::Operand::Literal(1.into()),
         }],
         ..Query::default()
     };

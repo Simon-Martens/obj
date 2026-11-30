@@ -60,7 +60,9 @@ impl fmt::Display for Error {
             Self::TooManySegments => formatter.write_str("segment count exceeds u32"),
             Self::Storage(message) => write!(formatter, "index storage error: {message}"),
             Self::EmptyNeedle => formatter.write_str("text search requires a nonempty needle"),
-            Self::InvalidRangeLiteral => formatter.write_str("ranges compare numbers or strings"),
+            Self::InvalidRangeLiteral => {
+                formatter.write_str("ranges compare booleans, numbers or strings")
+            }
             Self::WildcardSort => formatter.write_str("sort paths require a single selected value"),
             Self::ContainerSortKey { ordinal } => {
                 write!(

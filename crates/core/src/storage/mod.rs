@@ -16,7 +16,7 @@ pub(crate) use projection::Projection;
 pub(crate) use build::{SegmentBuilder, SegmentIndexes};
 pub(crate) use index_backend::{Check, IndexBackend, Prepared};
 
-use std::{borrow::Cow, collections::BTreeMap, io, ops::Bound};
+use std::{borrow::Cow, collections::BTreeMap, io, ops::Bound, sync::Arc};
 
 pub(crate) use slots::{SlotIter, Slots};
 
@@ -80,31 +80,6 @@ impl<Key: Clone + Ord + Send + Sync> Store<Key> for Memory<Key> {
     }
 }
 
-/// Temporary accumulator for bigram channels that exceed one block batch.
-pub(crate) trait GramDictionary: Send + Sync {
-    fn merge(&mut self, key: u16, slots: Slots);
-    fn visit(&self, emit: &mut dyn FnMut(u16, &Slots));
-}
-
-impl GramDictionary for BTreeMap<u16, Slots> {
-    fn merge(&mut self, key: u16, slots: Slots) {
-        match self.entry(key) {
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                entry.get_mut().union(&slots)
-            }
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(slots);
-            }
-        }
-    }
-
-    fn visit(&self, emit: &mut dyn FnMut(u16, &Slots)) {
-        for (&key, slots) in self {
-            emit(key, slots);
-        }
-    }
-}
-
 /// Select the physical read and write implementation at construction.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum DictionaryBackend {
@@ -114,23 +89,11 @@ pub(crate) enum DictionaryBackend {
 }
 
 impl DictionaryBackend {
-    /// Build the dictionary directly from the first ordered batch.
-    pub(crate) fn gram_dictionary(
-        self,
-        entries: impl Iterator<Item = (u16, Slots)>,
-    ) -> Box<dyn GramDictionary> {
+    pub(crate) fn create<Key: Clone + Ord + Send + Sync + 'static>(self) -> Arc<dyn Store<Key>> {
         match self {
-            Self::Memory => Box::new(entries.collect::<BTreeMap<_, _>>()),
+            Self::Memory => Arc::new(Memory(BTreeMap::new())),
             #[cfg(test)]
-            Self::Sorted => Box::new(tests::Sorted(entries.collect())),
-        }
-    }
-
-    pub(crate) fn create<Key: Clone + Ord + Send + Sync + 'static>(self) -> Box<dyn Store<Key>> {
-        match self {
-            Self::Memory => Box::new(Memory(BTreeMap::new())),
-            #[cfg(test)]
-            Self::Sorted => Box::new(tests::Sorted(Vec::new())),
+            Self::Sorted => Arc::new(tests::Sorted(Vec::new())),
         }
     }
 }
