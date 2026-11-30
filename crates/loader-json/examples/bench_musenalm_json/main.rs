@@ -1,13 +1,15 @@
 //! Full file-backed run of the prototype's 150 Musenalm requests.
 //! Pass `--build-only` to measure discovery and ingestion without running queries.
 //! Pass `--delete-bench` to measure file tombstoning and compare 0% vs 10% tombstoned queries.
+//! Pass `--refresh-bench` to measure no-op refresh, delta updates, and segment compaction.
 //! Compare five scanned pages with `--scan-bytes` (native) and `--scan-client` (client reads).
 mod adapter;
 #[path = "../musenalm/fixture.rs"]
 mod fixture;
 use obj_core::{
-    BuildOptions, CaseSensitivity, Error, FieldBackend, FileCollection, FileDelivery, FileLoader,
-    FileQuerySummary, FtsBackend, Query, Record, Sort, SortDirection, Term,
+    BuildOptions, CaseSensitivity, CompactPolicy, CompactSummary, Error, FieldBackend,
+    FileCollection, FileDelivery, FileLoader, FileMutation, FileQuerySummary, FtsBackend, Query,
+    Record, RefreshSummary, Settings, Sort, SortDirection, Term,
     ingestion::{FileHit, FileInput, FileStatus, ScanQuery, ScanResult},
 };
 use obj_loader_json::JsonLoader;
@@ -25,12 +27,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Wall time in discovery and cumulative worker time on the build path.
+/// Wall time in discovery, cumulative worker time, and file-open counts on the build/refresh path.
 #[derive(Default)]
 struct BuildTimes {
     discovery: OnceLock<Duration>,
     decode_ns: AtomicU64,
     insert_ns: AtomicU64,
+    records_opens: AtomicU64,
 }
 
 /// Concurrent loader verification across the collections touched by one request.
@@ -53,7 +56,8 @@ impl FileLoader for TimedLoader {
     async fn discover(&self, sender: obj_core::ingestion::Discovery) -> Result<(), Error> {
         let start = Instant::now();
         let result = self.json.discover(sender).await;
-        self.times.discovery.set(start.elapsed()).unwrap();
+        // Ignore Err on subsequent refresh() discovery calls so initial build time stays recorded.
+        let _ = self.times.discovery.set(start.elapsed());
         result
     }
     async fn records(
@@ -62,6 +66,7 @@ impl FileLoader for TimedLoader {
         scratch: &mut String,
         mut emit: impl FnMut(std::ops::Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
+        self.times.records_opens.fetch_add(1, Ordering::Relaxed);
         let start = Instant::now();
         self.json
             .records(input, scratch, |range, id, row| {
@@ -112,6 +117,14 @@ struct Order {
     descending: bool,
 }
 type Collections = BTreeMap<String, FileCollection<TimedLoader>>;
+type BuildTimesMap = BTreeMap<String, Arc<BuildTimes>>;
+
+/// Built Musenalm collections together with per-collection loader timings and build telemetry.
+struct BuiltCollections {
+    collections: Collections,
+    times: BuildTimesMap,
+    builds: Vec<Value>,
+}
 
 /// Translate the fixed manifest's native filter, leaving adapter predicates to the callback.
 fn manifest_filter(c: &Case, post: bool) -> Option<&str> {
@@ -400,17 +413,15 @@ async fn run(
     }))
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let options = benchmark_options()?;
-    let started = Instant::now();
-    let runtime = tokio::runtime::Builder::new_multi_thread().build()?;
-    let cases = benchmark_cases(options.scan_comparison)?;
-    let counts: Value = serde_json::from_str(include_str!("counts.json"))?;
-    let schemas = fixture::schemas()?;
-    let setup_ms = ms(started.elapsed());
+fn build_collections(
+    runtime: &tokio::runtime::Runtime,
+    schemas: Vec<(String, PathBuf, Settings)>,
+    build: BuildOptions,
+    scans: &Arc<ScanTimes>,
+) -> Result<BuiltCollections, Box<dyn std::error::Error>> {
     let mut collections = Collections::new();
+    let mut times_map = BuildTimesMap::new();
     let mut builds = Vec::new();
-    let scans = Arc::new(ScanTimes::default());
     for (name, path, settings) in schemas {
         let start = Instant::now();
         let times = Arc::new(BuildTimes::default());
@@ -419,7 +430,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             times: times.clone(),
             scans: scans.clone(),
         };
-        let col = runtime.block_on(FileCollection::build(loader, settings, options.build))?;
+        let col = runtime.block_on(FileCollection::build(loader, settings, build))?;
         let elapsed = start.elapsed();
         let discover = *times.discovery.get().unwrap();
         builds.push(json!({
@@ -429,23 +440,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "worker_insert_ms": times.insert_ns.load(Ordering::Relaxed) as f64 / 1e6,
             "total_ms": ms(elapsed),
         }));
+        times_map.insert(name.clone(), times);
         collections.insert(name, col);
     }
+    Ok(BuiltCollections {
+        collections,
+        times: times_map,
+        builds,
+    })
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let options = benchmark_options()?;
+    let started = Instant::now();
+    let runtime = tokio::runtime::Builder::new_multi_thread().build()?;
+    let cases = benchmark_cases(options.scan_comparison)?;
+    let counts: Value = serde_json::from_str(include_str!("counts.json"))?;
+    let schemas = fixture::schemas()?;
+    let setup_ms = ms(started.elapsed());
+    let scans = Arc::new(ScanTimes::default());
+    let mut built = build_collections(&runtime, schemas, options.build, &scans)?;
     if options.build_only {
         println!(
             "{}",
-            json!({"setup_ms":setup_ms, "builds":builds, "total_ms":ms(started.elapsed())})
+            json!({"setup_ms":setup_ms, "builds":built.builds, "total_ms":ms(started.elapsed())})
         );
         return Ok(());
     }
     if options.delete_bench {
-        return run_delete_bench(&runtime, &cases, &mut collections, &scans);
+        return run_delete_bench(&runtime, &cases, &mut built.collections, &scans);
+    }
+    if options.refresh_bench {
+        return run_refresh_bench(&runtime, &mut built.collections, &built.times);
     }
     let query_start = Instant::now();
     let mut results = Vec::new();
     for c in &cases {
         let mut sample = runtime
-            .block_on(run(c, &collections, options.client_read))
+            .block_on(run(c, &built.collections, options.client_read))
             .map_err(|e| std::io::Error::other(format!("{}: {e}", c.id)))?;
         // Queries run sequentially and all scan workers have joined before counters are reset.
         sample["scan_worker_ms"] = json!(scans.worker_ns.swap(0, Ordering::Relaxed) as f64 / 1e6);
@@ -458,7 +490,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "{}",
         serde_json::to_string_pretty(&json!({
             "setup_ms":setup_ms, "query_pass_ms":query_pass_ms, "total_ms":total_ms,
-            "builds":builds, "queries":results
+            "builds":built.builds, "queries":results
         }))?
     );
     Ok(())
@@ -681,10 +713,205 @@ fn run_delete_bench(
     Ok(())
 }
 
+const REFRESH_UPDATE_FILES: usize = 10;
+const COMPACT_OPENS_MAX: u64 = 10_000;
+
+/// Timings, file counts, and file-open total from no-op `refresh()` across all collections.
+struct NoopRefreshRun {
+    total_ms: f64,
+    contents_ms: f64,
+    files_unchanged: u64,
+    records_opens: u64,
+}
+
+/// Timings, summary, and file-open count from applying one 10-file update delta.
+struct UpdateDeltaRun {
+    elapsed_ms: f64,
+    opens: u64,
+    summary: RefreshSummary,
+}
+
+/// Timings, summary, and file-open count from compacting fragmented delta segments.
+struct CompactRun {
+    elapsed_ms: f64,
+    opens: u64,
+    summary: CompactSummary,
+}
+
+fn bench_noop_refresh(
+    runtime: &tokio::runtime::Runtime,
+    collections: &mut Collections,
+    times: &BuildTimesMap,
+    baseline_records: u64,
+) -> Result<NoopRefreshRun, Box<dyn std::error::Error>> {
+    for counter in times.values() {
+        counter.records_opens.store(0, Ordering::Relaxed);
+    }
+    let started = Instant::now();
+    let mut contents_ms = None;
+    let mut files_unchanged = 0u64;
+    let mut files_added = 0u64;
+    let mut files_updated = 0u64;
+    let mut files_removed = 0u64;
+    for (name, col) in collections.iter_mut() {
+        let col_started = Instant::now();
+        let summary = runtime.block_on(col.refresh())?;
+        let elapsed_ms = ms(col_started.elapsed());
+        if name == "contents" {
+            contents_ms = Some(elapsed_ms);
+        }
+        files_unchanged += summary.files_unchanged;
+        files_added += summary.files_added;
+        files_updated += summary.files_updated;
+        files_removed += summary.files_removed;
+    }
+    let total_ms = ms(started.elapsed());
+    let contents_ms = contents_ms.ok_or("missing contents collection for --refresh-bench")?;
+    let records_opens: u64 = times
+        .values()
+        .map(|counter| counter.records_opens.load(Ordering::Relaxed))
+        .sum();
+    assert_eq!(records_opens, 0, "no-op refresh must not open any files");
+    assert_eq!(files_added, 0, "no-op refresh must add 0 files");
+    assert_eq!(files_updated, 0, "no-op refresh must update 0 files");
+    assert_eq!(files_removed, 0, "no-op refresh must remove 0 files");
+    assert_eq!(
+        files_unchanged, baseline_records,
+        "no-op refresh must match baseline file count"
+    );
+    Ok(NoopRefreshRun {
+        total_ms,
+        contents_ms,
+        files_unchanged,
+        records_opens,
+    })
+}
+
+fn bench_update_10_files(
+    runtime: &tokio::runtime::Runtime,
+    contents: &FileCollection<TimedLoader>,
+    contents_times: &BuildTimes,
+    paths_10: &[PathBuf],
+) -> Result<UpdateDeltaRun, Box<dyn std::error::Error>> {
+    assert_eq!(paths_10.len(), REFRESH_UPDATE_FILES);
+    let mut contents_10 = contents.clone();
+    contents_times.records_opens.store(0, Ordering::Relaxed);
+    let started = Instant::now();
+    let summary = runtime.block_on(contents_10.apply_changes(FileMutation {
+        updated: paths_10.to_vec(),
+        ..Default::default()
+    }))?;
+    let elapsed_ms = ms(started.elapsed());
+    let opens = contents_times.records_opens.load(Ordering::Relaxed);
+    let expected = REFRESH_UPDATE_FILES as u64;
+    assert_eq!(summary.files_updated, expected);
+    assert_eq!(summary.records_added, expected);
+    assert_eq!(summary.records_deleted, expected);
+    assert!(summary.segments_added >= 1);
+    assert_eq!(opens, expected);
+    drop(contents_10);
+    Ok(UpdateDeltaRun {
+        elapsed_ms,
+        opens,
+        summary,
+    })
+}
+
+fn bench_compact_after_deltas(
+    runtime: &tokio::runtime::Runtime,
+    contents: &FileCollection<TimedLoader>,
+    contents_times: &BuildTimes,
+    paths_10: &[PathBuf],
+) -> Result<CompactRun, Box<dyn std::error::Error>> {
+    assert_eq!(paths_10.len(), REFRESH_UPDATE_FILES);
+    let mut contents_compact = contents.clone();
+    // Seed a 10-record delta segment first, then overwrite each path sequentially so that
+    // the seeded delta segment becomes 100% tombstoned (live == 0) while 10 1-record delta
+    // segments exceed CompactPolicy::default().max_small_segments (8).
+    runtime.block_on(contents_compact.apply_changes(FileMutation {
+        updated: paths_10.to_vec(),
+        ..Default::default()
+    }))?;
+    for path in paths_10 {
+        runtime.block_on(contents_compact.apply_changes(FileMutation {
+            updated: vec![path.clone()],
+            ..Default::default()
+        }))?;
+    }
+    contents_times.records_opens.store(0, Ordering::Relaxed);
+    let started = Instant::now();
+    let summary = runtime.block_on(contents_compact.compact(CompactPolicy::default()))?;
+    let elapsed_ms = ms(started.elapsed());
+    let opens = contents_times.records_opens.load(Ordering::Relaxed);
+    assert!(summary.segments_reused > 0);
+    assert!(summary.segments_rebuilt >= 1);
+    assert!(summary.tombstones_reclaimed >= REFRESH_UPDATE_FILES as u64);
+    assert!(summary.segments_after < summary.segments_before);
+    assert!(
+        opens < COMPACT_OPENS_MAX,
+        "compact reopened {opens} files (expected < {COMPACT_OPENS_MAX})"
+    );
+    Ok(CompactRun {
+        elapsed_ms,
+        opens,
+        summary,
+    })
+}
+
+fn run_refresh_bench(
+    runtime: &tokio::runtime::Runtime,
+    collections: &mut Collections,
+    times: &BuildTimesMap,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let baseline_records: u64 = collections.values().map(|c| c.catalog().len() as u64).sum();
+    let noop = bench_noop_refresh(runtime, collections, times, baseline_records)?;
+    let contents = collections
+        .get("contents")
+        .ok_or("missing contents collection for --refresh-bench")?;
+    let contents_times = times
+        .get("contents")
+        .ok_or("missing contents timings for --refresh-bench")?;
+    let paths_10: Vec<PathBuf> = indexed_file_paths(contents)
+        .into_iter()
+        .take(REFRESH_UPDATE_FILES)
+        .collect();
+    assert_eq!(
+        paths_10.len(),
+        REFRESH_UPDATE_FILES,
+        "expected at least {REFRESH_UPDATE_FILES} indexed files in contents"
+    );
+    let update = bench_update_10_files(runtime, contents, contents_times, &paths_10)?;
+    let compact = bench_compact_after_deltas(runtime, contents, contents_times, &paths_10)?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({
+            "baseline_records": baseline_records,
+            "refresh_noop_ms": noop.total_ms,
+            "refresh_noop_contents_ms": noop.contents_ms,
+            "refresh_noop_files_unchanged": noop.files_unchanged,
+            "refresh_noop_opens": noop.records_opens,
+            "update_10_files_ms": update.elapsed_ms,
+            "update_10_opens": update.opens,
+            "update_10_records_added": update.summary.records_added,
+            "update_10_records_deleted": update.summary.records_deleted,
+            "update_10_segments_added": update.summary.segments_added,
+            "compact_ms": compact.elapsed_ms,
+            "compact_opens": compact.opens,
+            "compact_segments_before": compact.summary.segments_before,
+            "compact_segments_after": compact.summary.segments_after,
+            "compact_segments_reused": compact.summary.segments_reused,
+            "compact_segments_rebuilt": compact.summary.segments_rebuilt,
+            "compact_tombstones_reclaimed": compact.summary.tombstones_reclaimed,
+        }))?
+    );
+    Ok(())
+}
+
 /// Command-line benchmark mode and index build options.
 struct BenchOptions {
     build_only: bool,
     delete_bench: bool,
+    refresh_bench: bool,
     client_read: bool,
     scan_comparison: bool,
     build: BuildOptions,
@@ -694,6 +921,7 @@ fn benchmark_options() -> Result<BenchOptions, Box<dyn std::error::Error>> {
     let mut opts = BenchOptions {
         build_only: false,
         delete_bench: false,
+        refresh_bench: false,
         client_read: false,
         scan_comparison: false,
         build: BuildOptions::default(),
@@ -703,6 +931,7 @@ fn benchmark_options() -> Result<BenchOptions, Box<dyn std::error::Error>> {
         match arg.as_str() {
             "--build-only" => opts.build_only = true,
             "--delete-bench" => opts.delete_bench = true,
+            "--refresh-bench" => opts.refresh_bench = true,
             "--scan-client" => {
                 opts.client_read = true;
                 opts.scan_comparison = true;
@@ -718,7 +947,7 @@ fn benchmark_options() -> Result<BenchOptions, Box<dyn std::error::Error>> {
             }
             _ => {
                 return Err(concat!(
-                    "usage: bench_musenalm_json [--build-only|--delete-bench|--scan-client|--scan-bytes] ",
+                    "usage: bench_musenalm_json [--build-only|--delete-bench|--refresh-bench|--scan-client|--scan-bytes] ",
                     "[--field-backend flat|btree] [--fts-backend packed|btree] ",
                     "[--segment-records N] [--segment-bytes N]",
                 )
@@ -731,6 +960,13 @@ fn benchmark_options() -> Result<BenchOptions, Box<dyn std::error::Error>> {
             "--delete-bench cannot be combined with --build-only, --scan-client, or --scan-bytes"
                 .into(),
         );
+    }
+    if opts.refresh_bench && (opts.build_only || opts.scan_comparison || opts.delete_bench) {
+        return Err(concat!(
+            "--refresh-bench cannot be combined with --build-only, ",
+            "--delete-bench, --scan-client, or --scan-bytes",
+        )
+        .into());
     }
     Ok(opts)
 }
