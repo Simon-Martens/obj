@@ -32,6 +32,8 @@ const SEG_MAGIC: &[u8; 8] = b"OBJSEG01";
 const TOMB_MAGIC: &[u8; 8] = b"OBJTMB01";
 const MANIFEST_MAGIC: &[u8; 8] = b"OBJMNF01";
 const FORMAT_VERSION: u32 = 1;
+/// Manifest format v2 adds per-file optional 64-bit `content_hash` for 2-tier `refresh()`.
+const MANIFEST_FORMAT_VERSION: u32 = 2;
 
 const SEG_HEADER_BYTES: usize = 32;
 const TOMB_HEADER_BYTES: usize = 24;
@@ -47,6 +49,7 @@ const _: () = {
     assert!(TOMB_HEADER_BYTES == 24);
     assert!(MANIFEST_HEADER_BYTES == 48);
     assert!(FORMAT_VERSION == 1);
+    assert!(MANIFEST_FORMAT_VERSION == 2);
 };
 
 /// Result describing how [`FileCollection::open_or_build`] initialized the collection.
@@ -520,6 +523,13 @@ fn encode_manifest_source(
     };
     out.push(status);
     encode_version(source.version.get().copied(), out);
+    match source.content_hash.get().copied() {
+        None => out.push(0),
+        Some(hash) => {
+            out.push(1);
+            push_u64(out, hash);
+        }
+    }
     if let Some(p) = placement {
         push_u64(out, p.first as u64);
         push_u64(out, p.count as u64);
@@ -601,7 +611,7 @@ fn serialize_manifest(
     let checksum = fnv1a_64(&body);
     let mut out = Vec::with_capacity(MANIFEST_HEADER_BYTES + body.len());
     out.extend_from_slice(MANIFEST_MAGIC);
-    push_u32(&mut out, FORMAT_VERSION);
+    push_u32(&mut out, MANIFEST_FORMAT_VERSION);
     push_u32(&mut out, flags);
     push_u64(&mut out, hash);
     push_i64(&mut out, saved_secs);
@@ -643,6 +653,17 @@ fn decode_manifest_files(
     Ok(table)
 }
 
+fn decode_optional_hash(cursor: &mut Cursor<'_>) -> Result<Option<u64>, Error> {
+    let tag = cursor.read_u8()?;
+    match tag {
+        0 => Ok(None),
+        1 => Ok(Some(cursor.read_u64()?)),
+        _ => Err(Error::Storage(
+            "invalid content_hash flag in manifest".into(),
+        )),
+    }
+}
+
 fn decode_manifest_source(
     cursor: &mut Cursor<'_>,
     path: Arc<Path>,
@@ -651,6 +672,7 @@ fn decode_manifest_source(
 ) -> Result<Source, Error> {
     let status = cursor.read_u8()?;
     let version = decode_version(cursor)?;
+    let content_hash = decode_optional_hash(cursor)?;
     let placement = if status == FILE_STATUS_INDEXED || status == FILE_STATUS_INLINE {
         let first = cursor.read_u64()? as usize;
         let count = cursor.read_u64()? as usize;
@@ -690,6 +712,9 @@ fn decode_manifest_source(
     };
     if let Some(v) = version {
         assert!(source.version.set(v).is_ok());
+    }
+    if let Some(h) = content_hash {
+        assert!(source.content_hash.set(h).is_ok());
     }
     if let Some(p) = placement {
         assert!(source.opened.set(p.revision).is_ok());
@@ -764,7 +789,7 @@ fn parse_manifest(
         return Err(RebuildReason::CorruptCache);
     }
     let version = cursor.read_u32().map_err(|_| RebuildReason::CorruptCache)?;
-    if version != FORMAT_VERSION {
+    if version != MANIFEST_FORMAT_VERSION {
         return Err(RebuildReason::IncompatibleVersion);
     }
     let flags = cursor.read_u32().map_err(|_| RebuildReason::CorruptCache)?;

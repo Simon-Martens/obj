@@ -238,6 +238,7 @@ impl<'a> Staging<'a> {
     fn commit(
         &mut self,
         id: usize,
+        content_hash: u64,
         order: Option<Box<[usize]>>,
         batch: &mut Batch<'_>,
         p: &Publisher,
@@ -258,6 +259,7 @@ impl<'a> Staging<'a> {
             file: id,
             count,
             range_order: order,
+            content_hash: Some(content_hash),
         });
         if spanning || !batch.segments.is_empty() {
             batch.publish(p)?;
@@ -269,6 +271,7 @@ async fn parse<L: FileLoader>(
     loader: &L,
     src: FileInput<'_>,
     id: usize,
+    content_hash: u64,
     scratch: &mut L::Scratch,
     batch: &mut Batch<'_>,
     staged: &mut Staging<'_>,
@@ -322,7 +325,7 @@ async fn parse<L: FileLoader>(
         }
     };
     match validated {
-        Ok(order) => staged.commit(id, order, batch, p),
+        Ok(order) => staged.commit(id, content_hash, order, batch, p),
         Err((kind, message)) => {
             staged.clear();
             p.failed(
@@ -377,6 +380,7 @@ async fn worker<L: FileLoader>(
                     &*loader,
                     input.record(f),
                     f.id,
+                    f.content_hash,
                     &mut scratch,
                     &mut batch,
                     &mut staged,

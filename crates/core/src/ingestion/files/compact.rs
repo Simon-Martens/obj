@@ -294,6 +294,12 @@ fn clone_clean_source(source: &Source, new_first: usize, revision: u64) -> Sourc
             .copied()
             .map(OnceLock::from)
             .unwrap_or_default(),
+        content_hash: source
+            .content_hash
+            .get()
+            .copied()
+            .map(OnceLock::from)
+            .unwrap_or_default(),
         mapping: Default::default(),
         opened: OnceLock::from(revision),
         placed: placed.unwrap_or_default(),

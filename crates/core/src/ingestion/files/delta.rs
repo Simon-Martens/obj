@@ -14,6 +14,7 @@ use super::{
     build::run_paths,
     catalog::{FileTable, Location, Placement, Routes, Row, Segment, Source},
     live::Publisher,
+    persist_codec::content_hash_64,
 };
 use crate::{
     BuildOptions, Error, Record, Settings, segmentation,
@@ -50,6 +51,8 @@ pub struct RefreshSummary {
     pub files_updated: u64,
     pub files_removed: u64,
     pub files_unchanged: u64,
+    /// Files whose `mtime` changed without changing bytes (metadata updated, zero re-indexing).
+    pub files_metadata_only: u64,
     pub files_failed: u64,
     pub records_added: u64,
     pub records_deleted: u64,
@@ -237,6 +240,12 @@ pub(super) fn clone_source_for_revision(
             .copied()
             .map(OnceLock::from)
             .unwrap_or_default(),
+        content_hash: source
+            .content_hash
+            .get()
+            .copied()
+            .map(OnceLock::from)
+            .unwrap_or_default(),
         mapping: Default::default(),
         opened: opened.unwrap_or_default(),
         placed: placed.unwrap_or_default(),
@@ -287,18 +296,77 @@ fn lookup_active_paths(
     active
 }
 
-/// Diff `discovered` metadata against active non-inline catalog sources without cloning unchanged paths.
+/// Indexed file whose length matches the catalog but requires a 2-tier content-hash check
+/// because its `mtime` changed (e.g. `touch`) or falls in the racy-edit window (`mtime >= saved_at`).
+struct HashCandidate {
+    id: usize,
+    path: PathBuf,
+    version: FileVersion,
+    expected_hash: u64,
+    mtime_changed: bool,
+}
+
+/// Outcome of verifying `HashCandidate` bytes on disk before deciding whether to re-index.
+#[derive(Default)]
+struct VerifiedCandidates {
+    metadata_only: Vec<(usize, FileVersion)>,
+    racy_unchanged: u64,
+    updated: Vec<PathBuf>,
+    removed: Vec<PathBuf>,
+}
+
+/// Classify one active file against discovered metadata, routing racy/touched same-length files
+/// to 2-tier hash verification without opening clean files.
+fn classify_active_file(
+    id: usize,
+    source: &Source,
+    is_indexed: bool,
+    disc: Option<FileVersion>,
+    saved_at: Option<SystemTime>,
+    mutation: &mut FileMutation,
+    candidates: &mut Vec<HashCandidate>,
+) -> bool {
+    let Some(version) = disc else {
+        mutation.removed.push(source.path.to_path_buf());
+        return false;
+    };
+    let prev = source.version.get().copied();
+    if is_indexed && prev.is_some_and(|p| p.len == version.len) {
+        let prev = prev.unwrap();
+        let mtime_changed = prev.modified != version.modified;
+        let is_racy = saved_at.is_some_and(|t| version.modified >= t);
+        if !mtime_changed && !is_racy {
+            return true;
+        }
+        if let Some(&expected_hash) = source.content_hash.get() {
+            candidates.push(HashCandidate {
+                id,
+                path: source.path.to_path_buf(),
+                version,
+                expected_hash,
+                mtime_changed,
+            });
+            return false;
+        }
+    }
+    mutation.updated.push(source.path.to_path_buf());
+    false
+}
+
+/// Diff `discovered` metadata against active non-inline catalog sources without opening clean files.
 fn diff_discovered_files(
     catalog: &FileCatalog,
     discovered: &[DiscoveredFile],
-) -> (FileMutation, u64) {
+) -> (FileMutation, Vec<HashCandidate>, u64) {
     let disc_map: HashMap<&Path, FileVersion> = discovered
         .iter()
         .map(|entry| (entry.path.as_path(), entry.version))
         .collect();
     let table = &catalog.sources.files;
+    let saved_at = catalog.saved_at;
     let mut seen_active: HashSet<&Path> = HashSet::with_capacity(table.len());
     let mut mutation = FileMutation::default();
+    let mut candidates = Vec::new();
     let mut unchanged = 0u64;
     for id in 0..table.len() {
         if catalog.tombstones.is_file_removed(id) {
@@ -319,17 +387,16 @@ fn diff_discovered_files(
         }
         let path: &Path = &source.path;
         seen_active.insert(path);
-        match disc_map.get(path) {
-            Some(version)
-                if is_indexed
-                    && source.version.get().is_some_and(|prev| {
-                        prev.len == version.len && prev.modified == version.modified
-                    }) =>
-            {
-                unchanged += 1;
-            }
-            Some(_) => mutation.updated.push(path.to_path_buf()),
-            None => mutation.removed.push(path.to_path_buf()),
+        if classify_active_file(
+            id,
+            source,
+            is_indexed,
+            disc_map.get(path).copied(),
+            saved_at,
+            &mut mutation,
+            &mut candidates,
+        ) {
+            unchanged += 1;
         }
     }
     for entry in discovered {
@@ -338,10 +405,45 @@ fn diff_discovered_files(
         }
     }
     assert_eq!(
-        unchanged + mutation.updated.len() as u64 + mutation.removed.len() as u64,
+        unchanged
+            + candidates.len() as u64
+            + mutation.updated.len() as u64
+            + mutation.removed.len() as u64,
         seen_active.len() as u64
     );
-    (mutation, unchanged)
+    (mutation, candidates, unchanged)
+}
+
+/// Read only dirty-candidate or racy-edit files and compare their 64-bit content fingerprint.
+fn verify_hash_candidates(candidates: Vec<HashCandidate>) -> VerifiedCandidates {
+    let total = candidates.len();
+    let mut out = VerifiedCandidates::default();
+    for cand in candidates {
+        match std::fs::read(&cand.path) {
+            Ok(bytes)
+                if bytes.len() as u64 == cand.version.len
+                    && content_hash_64(&bytes) == cand.expected_hash =>
+            {
+                if cand.mtime_changed {
+                    out.metadata_only.push((cand.id, cand.version));
+                } else {
+                    out.racy_unchanged += 1;
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                out.removed.push(cand.path);
+            }
+            Ok(_) | Err(_) => out.updated.push(cand.path),
+        }
+    }
+    assert_eq!(
+        out.metadata_only.len()
+            + out.racy_unchanged as usize
+            + out.updated.len()
+            + out.removed.len(),
+        total
+    );
+    out
 }
 
 /// Ensure `routes` has a unique `Arc` owner before mutating so shared snapshots remain isolated.
@@ -662,6 +764,7 @@ impl<L: FileLoader> FileCollection<L> {
         catalog.routes = routes_arc;
         catalog.bases = OnceLock::new();
         catalog.revision += 1;
+        catalog.saved_at = Some(SystemTime::now());
         self.rebuild_indexes();
         assert_eq!(self.segments.len(), self.catalog.sources.chunks.len());
         Ok(RefreshSummary {
@@ -669,6 +772,7 @@ impl<L: FileLoader> FileCollection<L> {
             files_updated: norm.updated.len() as u64,
             files_removed: norm.removed.len() as u64,
             files_unchanged: 0,
+            files_metadata_only: 0,
             files_failed,
             records_added,
             records_deleted,
@@ -699,17 +803,44 @@ impl<L: FileLoader> FileCollection<L> {
         .await
     }
 
-    /// Walk the loader's sources via `discover_metadata`, diff `(len, modified)` against the catalog,
-    /// and call `apply_changes` only for added, modified, or removed files.
-    /// Never calls `File::open()` on unchanged files.
+    /// Walk the loader's sources via `discover_metadata`, diff `(len, modified)` against the catalog
+    /// with racy-edit (`mtime >= saved_at`) and 2-tier content-hash verification, and call
+    /// `apply_changes` only for genuinely added, modified, or removed files.
+    /// Never calls `File::open()` on clean unchanged files.
     pub async fn refresh(&mut self) -> Result<RefreshSummary, Error> {
         let started = Instant::now();
+        let refresh_wall = SystemTime::now();
         self.require_unmapped()?;
         let discovered = self.loader.discover_metadata().await?;
-        let (mutation, unchanged) = diff_discovered_files(&self.catalog, &discovered);
+        let (mut mutation, candidates, unchanged) =
+            diff_discovered_files(&self.catalog, &discovered);
+        let verified = if candidates.is_empty() {
+            VerifiedCandidates::default()
+        } else {
+            tokio::task::spawn_blocking(move || verify_hash_candidates(candidates))
+                .await
+                .map_err(|e| Error::Storage(e.to_string()))?
+        };
+        let metadata_only = verified.metadata_only.len() as u64;
+        if !verified.metadata_only.is_empty() || verified.racy_unchanged > 0 {
+            let catalog = Arc::make_mut(&mut self.catalog);
+            if !verified.metadata_only.is_empty() {
+                catalog
+                    .sources
+                    .files
+                    .update_versions(&verified.metadata_only);
+            }
+            if catalog.saved_at.is_none_or(|prev| refresh_wall > prev) {
+                catalog.saved_at = Some(refresh_wall);
+            }
+        }
+        mutation.updated.extend(verified.updated);
+        mutation.removed.extend(verified.removed);
         let mut summary = self.apply_changes(mutation).await?;
-        summary.files_unchanged = unchanged;
+        summary.files_unchanged = unchanged + verified.racy_unchanged;
+        summary.files_metadata_only = metadata_only;
         summary.elapsed_ns = started.elapsed().as_nanos();
+        assert!(summary.files_unchanged >= unchanged);
         Ok(summary)
     }
 

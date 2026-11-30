@@ -1,5 +1,5 @@
 //! Open and announce sources on the blocking pool, then borrow reusable bytes during parsing.
-use super::{live::Publisher, read::WINDOW, *};
+use super::{live::Publisher, persist_codec::content_hash_64, read::WINDOW, *};
 use std::{collections::VecDeque, fs::File, io::Read};
 
 pub(super) type SourcesBatch = VecDeque<(usize, Arc<Path>)>;
@@ -13,6 +13,7 @@ pub(super) struct Loaded {
     pub id: usize,
     path: Arc<Path>,
     version: FileVersion,
+    pub content_hash: u64,
     span: Span,
 }
 /// A worker retains normal allocations and a handle that crosses a window boundary.
@@ -87,10 +88,16 @@ impl Input {
             };
             match span {
                 Ok(span) => {
+                    let slice = match &span {
+                        Span::Buffer(r) => &self.bytes[r.clone()],
+                        Span::Mapping(m) => &m[..],
+                    };
+                    let content_hash = content_hash_64(slice);
                     self.files.push(Loaded {
                         id,
                         path,
                         version,
+                        content_hash,
                         span,
                     });
                 }

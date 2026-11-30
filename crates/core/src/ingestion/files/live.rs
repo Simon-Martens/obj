@@ -1,6 +1,9 @@
 //! Publication is serialized briefly; parsing, reads and index sealing run outside the lock.
 use super::{catalog::*, failure::FailedFile, *};
-use std::sync::{Mutex, OnceLock, RwLock};
+use std::{
+    sync::{Mutex, OnceLock, RwLock},
+    time::SystemTime,
+};
 use tokio::sync::watch;
 
 /// Completion state at one revision. A failed or cancelled build retains its last publications.
@@ -53,6 +56,7 @@ pub(super) struct State {
     pub revision: u64,
     pub next_segment_id: u64,
     pub state: BuildState,
+    pub completed_at: Option<SystemTime>,
     pub files: FileTable,
     final_bases: Option<Arc<FileOrder>>,
     pub chunks: Vec<Arc<Segment>>,
@@ -83,6 +87,7 @@ impl Publisher {
                 next_segment_id: 1,
                 visible_files: 0,
                 state: BuildState::Building,
+                completed_at: None,
                 files: FileTable::default(),
                 final_bases: None,
                 chunks: vec![],
@@ -193,8 +198,12 @@ impl Publisher {
             file: id,
             count,
             range_order,
+            content_hash,
         } in files
         {
+            if let Some(hash) = content_hash {
+                let _ = s.files[id].content_hash.set(hash);
+            }
             assert!(
                 s.files[id]
                     .placed
@@ -221,9 +230,11 @@ impl Publisher {
         } else {
             None
         };
+        let completed_at = (status == BuildState::Complete).then(SystemTime::now);
         let mut s = self.state.lock().unwrap();
         if s.state == BuildState::Building {
             s.state = status;
+            s.completed_at = completed_at;
             s.final_bases = bases;
             self.advance(&mut s, []);
         }
@@ -258,7 +269,7 @@ impl Publisher {
         }
     }
     pub fn snapshot<L: FileLoader>(&self, loader: Arc<L>) -> FileCollection<L> {
-        let (sources, revision, next_segment_id, state, failures, bases) = {
+        let (sources, revision, next_segment_id, state, completed_at, failures, bases) = {
             let s = self.state.lock().unwrap();
             (
                 Sources {
@@ -270,6 +281,7 @@ impl Publisher {
                 s.revision,
                 s.next_segment_id,
                 s.state.clone(),
+                s.completed_at,
                 s.failures.clone(),
                 s.final_bases.clone(),
             )
@@ -297,7 +309,7 @@ impl Publisher {
                 revision,
                 source_revision: revision,
                 next_segment_id,
-                saved_at: None,
+                saved_at: completed_at,
                 bases: bases.map(OnceLock::from).unwrap_or_default(),
                 tombstones,
             }),

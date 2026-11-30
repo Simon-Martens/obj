@@ -18,7 +18,7 @@ mod scan;
 use obj_core::{
     BuildOptions, Error, FileCollection, FileLoader, Record, Settings,
     helpers::json_from_slice,
-    ingestion::{FileInput, ScanQuery, ScanResult},
+    ingestion::{DiscoveredFile, FileInput, ScanQuery, ScanResult},
 };
 use std::{
     ffi::OsString,
@@ -177,6 +177,25 @@ impl FileLoader for JsonLoader {
             })?;
         rx.await.map_err(|e| Error::Storage(e.to_string()))?
     }
+
+    async fn discover_metadata(&self) -> Result<Vec<DiscoveredFile>, Error> {
+        let directory = self.directory.clone();
+        let extensions = self.extensions.clone();
+        let recursive = self.recursive;
+        tokio::task::spawn_blocking(move || {
+            #[cfg(target_os = "macos")]
+            {
+                discovery::discovery_macos::walk_metadata(directory, &extensions, recursive)
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                discovery::walk_metadata(directory, &extensions, recursive)
+            }
+        })
+        .await
+        .map_err(|e| Error::Reader(format!("JSON metadata worker: {e}")))?
+    }
+
     async fn records(
         &self,
         input: FileInput<'_>,

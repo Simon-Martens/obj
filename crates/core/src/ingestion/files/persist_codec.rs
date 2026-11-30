@@ -11,11 +11,17 @@ use crate::{Error, PathStep, Settings};
 
 const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+const HASH_LANE_M1: u64 = 0x9e37_79b1_85eb_ca87;
+const HASH_LANE_M2: u64 = 0xc2b2_ae3d_27d4_eb4f;
+const HASH_LANE_M3: u64 = 0x1656_67b1_9e37_79f9;
+const HASH_LANE_M4: u64 = 0x85eb_ca77_c2b2_ae63;
 const NANOS_PER_SEC: u32 = 1_000_000_000;
 
 const _: () = {
     assert!(FNV_OFFSET_BASIS != 0);
     assert!(FNV_PRIME != 0);
+    assert!(HASH_LANE_M1 & 1 == 1);
+    assert!(HASH_LANE_M2 & 1 == 1);
     assert!(NANOS_PER_SEC == 1_000_000_000);
 };
 
@@ -28,6 +34,69 @@ pub(super) fn fnv1a_64(bytes: &[u8]) -> u64 {
     }
     assert!(bytes.is_empty() || hash != FNV_OFFSET_BASIS || bytes.len() > 1);
     hash
+}
+
+fn mix64(mut x: u64) -> u64 {
+    x ^= x >> 33;
+    x = x.wrapping_mul(HASH_LANE_M2);
+    x ^= x >> 29;
+    x = x.wrapping_mul(HASH_LANE_M3);
+    x ^ (x >> 32)
+}
+
+/// Fast deterministic 64-bit content fingerprint using 4 parallel 64-bit lanes.
+/// Used by 2-tier `refresh()` verification to skip re-indexing touched-but-identical files.
+pub(super) fn content_hash_64(bytes: &[u8]) -> u64 {
+    let mut v1 = FNV_OFFSET_BASIS.wrapping_add(HASH_LANE_M1);
+    let mut v2 = FNV_OFFSET_BASIS.wrapping_add(HASH_LANE_M2);
+    let mut v3 = FNV_OFFSET_BASIS.wrapping_add(HASH_LANE_M3);
+    let mut v4 = FNV_OFFSET_BASIS.wrapping_add(HASH_LANE_M4);
+    let mut chunks = bytes.chunks_exact(32);
+    for chunk in chunks.by_ref() {
+        let w0 = u64::from_le_bytes(chunk[0..8].try_into().unwrap());
+        let w1 = u64::from_le_bytes(chunk[8..16].try_into().unwrap());
+        let w2 = u64::from_le_bytes(chunk[16..24].try_into().unwrap());
+        let w3 = u64::from_le_bytes(chunk[24..32].try_into().unwrap());
+        v1 = v1
+            .wrapping_add(w0.wrapping_mul(HASH_LANE_M2))
+            .rotate_left(31)
+            .wrapping_mul(HASH_LANE_M1);
+        v2 = v2
+            .wrapping_add(w1.wrapping_mul(HASH_LANE_M2))
+            .rotate_left(31)
+            .wrapping_mul(HASH_LANE_M1);
+        v3 = v3
+            .wrapping_add(w2.wrapping_mul(HASH_LANE_M2))
+            .rotate_left(31)
+            .wrapping_mul(HASH_LANE_M1);
+        v4 = v4
+            .wrapping_add(w3.wrapping_mul(HASH_LANE_M2))
+            .rotate_left(31)
+            .wrapping_mul(HASH_LANE_M1);
+    }
+    let mut acc = v1
+        .rotate_left(1)
+        .wrapping_add(v2.rotate_left(7))
+        .wrapping_add(v3.rotate_left(12))
+        .wrapping_add(v4.rotate_left(18))
+        .wrapping_add(bytes.len() as u64);
+    let mut tail = chunks.remainder().chunks_exact(8);
+    for word in tail.by_ref() {
+        let w = u64::from_le_bytes(word.try_into().unwrap());
+        acc ^= mix64(w.wrapping_mul(HASH_LANE_M2));
+        acc = acc
+            .rotate_left(27)
+            .wrapping_mul(HASH_LANE_M1)
+            .wrapping_add(HASH_LANE_M4);
+    }
+    for &b in tail.remainder() {
+        acc ^= u64::from(b).wrapping_mul(FNV_PRIME);
+        acc = acc.rotate_left(11).wrapping_mul(HASH_LANE_M1);
+    }
+    let out = mix64(acc);
+    assert!(tail.remainder().len() < 8);
+    assert!(chunks.remainder().len() < 32);
+    out
 }
 
 /// Deterministic 64-bit hash over `Settings.fields`, `Settings.auto_fts`, and `path_order`.

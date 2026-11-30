@@ -27,6 +27,8 @@ pub(super) struct FileExtent {
     pub file: usize,
     pub count: usize,
     pub range_order: Option<Box<[usize]>>,
+    /// Deterministic 64-bit content fingerprint captured while reading the source bytes.
+    pub content_hash: Option<u64>,
 }
 
 /// A file's immutable published extent in physical segment order.
@@ -44,6 +46,8 @@ pub(super) struct Source {
     pub path: Arc<Path>,
     pub inline_bytes: Option<Arc<[u8]>>,
     pub version: OnceLock<FileVersion>,
+    /// 64-bit content fingerprint captured during ingestion for 2-tier `refresh()` verification.
+    pub content_hash: OnceLock<u64>,
     pub mapping: Mutex<Weak<memmap2::Mmap>>,
     pub opened: OnceLock<u64>,
     pub placed: OnceLock<Placement>,
@@ -55,6 +59,7 @@ impl Source {
             path,
             inline_bytes: None,
             version: Default::default(),
+            content_hash: Default::default(),
             mapping: Default::default(),
             opened: Default::default(),
             placed: Default::default(),
@@ -69,6 +74,7 @@ impl Source {
             path,
             inline_bytes: Some(bytes),
             version: Default::default(),
+            content_hash: Default::default(),
             mapping: Default::default(),
             opened: Default::default(),
             placed: Default::default(),
@@ -89,6 +95,12 @@ impl Source {
             inline_bytes: self.inline_bytes.clone(),
             version: self
                 .version
+                .get()
+                .copied()
+                .map(OnceLock::from)
+                .unwrap_or_default(),
+            content_hash: self
+                .content_hash
                 .get()
                 .copied()
                 .map(OnceLock::from)
@@ -114,6 +126,15 @@ impl Source {
                 .unwrap_or_default(),
         };
         assert_eq!(cloned.is_inline(), self.is_inline());
+        assert_eq!(cloned.path, self.path);
+        cloned
+    }
+
+    /// Clone this source with a refreshed `FileVersion` (preserving `content_hash` and placement).
+    pub fn clone_with_version(&self, version: FileVersion) -> Self {
+        let mut cloned = self.clone_snapshot();
+        cloned.version = OnceLock::from(version);
+        assert_eq!(cloned.version.get().copied(), Some(version));
         assert_eq!(cloned.path, self.path);
         cloned
     }
@@ -233,6 +254,39 @@ impl FileTable {
         fresh.resize_with(Self::PAGE, OnceLock::new);
         assert_eq!(fresh.len(), Self::PAGE);
         *last = fresh.into();
+    }
+
+    /// Snapshot-safely replace recorded `FileVersion` metadata for the given file IDs.
+    /// Affected pages are copy-on-written so previously cloned snapshots keep their old versions.
+    pub fn update_versions(&mut self, updates: &[(usize, FileVersion)]) {
+        if updates.is_empty() {
+            return;
+        }
+        let mut by_page: HashMap<usize, Vec<(usize, FileVersion)>> = HashMap::new();
+        for &(id, version) in updates {
+            assert!(id < self.len);
+            by_page
+                .entry(id / Self::PAGE)
+                .or_default()
+                .push((id % Self::PAGE, version));
+        }
+        for (page_idx, page_updates) in by_page {
+            let existing = &self.pages[page_idx];
+            let mut fresh = Vec::with_capacity(Self::PAGE);
+            for slot in existing.iter() {
+                let cell = OnceLock::new();
+                if let Some(source) = slot.get() {
+                    assert!(cell.set(source.clone_snapshot()).is_ok());
+                }
+                fresh.push(cell);
+            }
+            for (slot_idx, version) in page_updates {
+                let old = existing[slot_idx].get().expect("initialized source slot");
+                fresh[slot_idx] = OnceLock::from(old.clone_with_version(version));
+            }
+            assert_eq!(fresh.len(), Self::PAGE);
+            self.pages[page_idx] = fresh.into();
+        }
     }
 
     pub fn get(&self, i: usize) -> Option<&Source> {
