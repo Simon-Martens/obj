@@ -2,14 +2,17 @@
 //! Pass `--build-only` to measure discovery and ingestion without running queries.
 //! Pass `--delete-bench` to measure file tombstoning and compare 0% vs 10% tombstoned queries.
 //! Pass `--refresh-bench` to measure no-op refresh, delta updates, and segment compaction.
+//! Pass `--save-cache <dir>` to build all collections and persist their segments to disk.
+//! Pass `--open-cache <dir>` to mmap-open all collections from disk and run the 150 queries.
+//! Pass `--persist-incremental-bench <dir>` to measure cached open, 10-file update, delta save, and reopen.
 //! Compare five scanned pages with `--scan-bytes` (native) and `--scan-client` (client reads).
 mod adapter;
 #[path = "../musenalm/fixture.rs"]
 mod fixture;
 use obj_core::{
-    BuildOptions, CaseSensitivity, CompactPolicy, CompactSummary, Error, FieldBackend,
-    FileCollection, FileDelivery, FileLoader, FileMutation, FileQuerySummary, FtsBackend, Query,
-    Record, RefreshSummary, Settings, Sort, SortDirection, Term,
+    BuildOptions, CacheOptions, CaseSensitivity, CompactPolicy, CompactSummary, Error,
+    FieldBackend, FileCollection, FileDelivery, FileLoader, FileMutation, FileQuerySummary,
+    FtsBackend, OpenOutcome, Query, Record, RefreshSummary, Settings, Sort, SortDirection, Term,
     ingestion::{FileHit, FileInput, FileStatus, ScanQuery, ScanResult},
 };
 use obj_loader_json::JsonLoader;
@@ -19,7 +22,7 @@ use std::{
     collections::BTreeMap,
     fs,
     hint::black_box,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, OnceLock,
         atomic::{AtomicU64, Ordering},
@@ -459,6 +462,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let schemas = fixture::schemas()?;
     let setup_ms = ms(started.elapsed());
     let scans = Arc::new(ScanTimes::default());
+    if let Some(persist) = options.persist {
+        let pass = OpenPass {
+            cases: &cases,
+            counts: &counts,
+            started,
+            setup_ms,
+        };
+        return run_persist_mode(persist, &runtime, schemas, options.build, &scans, &pass);
+    }
     let mut built = build_collections(&runtime, schemas, options.build, &scans)?;
     if options.build_only {
         println!(
@@ -907,6 +919,345 @@ fn run_refresh_bench(
     Ok(())
 }
 
+const EXPECTED_COLLECTIONS: usize = 7;
+const CONTENTS_EXPECTED_RECORDS: usize = 133_948;
+
+/// Persistence benchmark mode and target cache directory selected on the command line.
+enum PersistMode {
+    SaveCache(PathBuf),
+    OpenCache(PathBuf),
+    IncrementalBench(PathBuf),
+}
+
+/// Total byte size and immutable segment file count inside one collection cache directory.
+struct CacheDirStats {
+    cache_bytes: u64,
+    segment_files: u64,
+}
+
+/// Cached collection opened via mmap together with its loader timing counters and open latency.
+struct OpenedCollection {
+    collection: FileCollection<TimedLoader>,
+    times: Arc<BuildTimes>,
+    open_ms: f64,
+}
+
+/// Shared query and wall-clock context for `--open-cache` execution and reporting.
+struct OpenPass<'a> {
+    cases: &'a [Case],
+    counts: &'a Value,
+    started: Instant,
+    setup_ms: f64,
+}
+
+fn is_segment_file(name: &str) -> bool {
+    name.starts_with("seg_") && name.ends_with(".idx")
+}
+
+fn measure_cache_dir(dir: &Path) -> Result<CacheDirStats, std::io::Error> {
+    if !dir.is_dir() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("missing cache directory: {}", dir.display()),
+        ));
+    }
+    let mut cache_bytes = 0u64;
+    let mut segment_files = 0u64;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let meta = entry.metadata()?;
+        if !meta.is_file() {
+            continue;
+        }
+        cache_bytes += meta.len();
+        if entry.file_name().to_str().is_some_and(is_segment_file) {
+            segment_files += 1;
+        }
+    }
+    assert!(
+        cache_bytes > 0,
+        "cache directory {} has no persisted files",
+        dir.display()
+    );
+    Ok(CacheDirStats {
+        cache_bytes,
+        segment_files,
+    })
+}
+
+fn open_cached_collection(
+    runtime: &tokio::runtime::Runtime,
+    path: PathBuf,
+    settings: Settings,
+    build: BuildOptions,
+    scans: &Arc<ScanTimes>,
+    sub_dir: &Path,
+) -> Result<OpenedCollection, Box<dyn std::error::Error>> {
+    if !sub_dir.is_dir() {
+        return Err(format!("missing cache directory: {}", sub_dir.display()).into());
+    }
+    let times = Arc::new(BuildTimes::default());
+    let loader = TimedLoader {
+        json: JsonLoader::new(path)?,
+        times: times.clone(),
+        scans: scans.clone(),
+    };
+    let started = Instant::now();
+    let (collection, outcome) = runtime.block_on(FileCollection::open_or_build(
+        loader,
+        settings,
+        build,
+        sub_dir,
+        CacheOptions::default(),
+    ))?;
+    let open_ms = ms(started.elapsed());
+    assert_eq!(
+        outcome,
+        OpenOutcome::LoadedFromCache,
+        "expected LoadedFromCache from {}, got {outcome:?}",
+        sub_dir.display()
+    );
+    assert!(
+        collection.saved_at().is_some(),
+        "cached collection at {} must record saved_at",
+        sub_dir.display()
+    );
+    Ok(OpenedCollection {
+        collection,
+        times,
+        open_ms,
+    })
+}
+
+fn count_matched_totals(cases: &[Case], totals: &[u64], counts: &Value) -> u64 {
+    assert_eq!(cases.len(), totals.len());
+    let mut matched = 0u64;
+    for (case, &total) in cases.iter().zip(totals) {
+        if counts["counts"][&case.id].as_u64() == Some(total) {
+            matched += 1;
+        }
+    }
+    assert!(matched <= cases.len() as u64);
+    matched
+}
+
+fn run_persist_mode(
+    mode: PersistMode,
+    runtime: &tokio::runtime::Runtime,
+    schemas: Vec<(String, PathBuf, Settings)>,
+    build: BuildOptions,
+    scans: &Arc<ScanTimes>,
+    pass: &OpenPass<'_>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    assert_eq!(schemas.len(), EXPECTED_COLLECTIONS);
+    match mode {
+        PersistMode::SaveCache(dir) => run_save_cache(runtime, schemas, build, scans, &dir),
+        PersistMode::OpenCache(dir) => run_open_cache(runtime, schemas, build, scans, pass, &dir),
+        PersistMode::IncrementalBench(dir) => {
+            run_persist_incremental_bench(runtime, schemas, build, scans, &dir)
+        }
+    }
+}
+
+fn run_save_cache(
+    runtime: &tokio::runtime::Runtime,
+    schemas: Vec<(String, PathBuf, Settings)>,
+    build: BuildOptions,
+    scans: &Arc<ScanTimes>,
+    cache_dir: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    assert!(!cache_dir.as_os_str().is_empty());
+    let build_started = Instant::now();
+    let built = build_collections(runtime, schemas, build, scans)?;
+    let build_ms = ms(build_started.elapsed());
+    assert_eq!(built.collections.len(), EXPECTED_COLLECTIONS);
+
+    let mut save_timings = Vec::with_capacity(built.collections.len());
+    let save_started = Instant::now();
+    for (name, col) in &built.collections {
+        let sub_dir = cache_dir.join(name);
+        let col_started = Instant::now();
+        col.save(&sub_dir)?;
+        save_timings.push((
+            name.as_str(),
+            col.catalog().len(),
+            ms(col_started.elapsed()),
+        ));
+    }
+    let save_total_ms = ms(save_started.elapsed());
+
+    let mut total_cache_bytes = 0u64;
+    let mut total_segment_files = 0u64;
+    let mut collections = Vec::with_capacity(save_timings.len());
+    for (name, records, save_ms) in save_timings {
+        let stats = measure_cache_dir(&cache_dir.join(name))?;
+        total_cache_bytes += stats.cache_bytes;
+        total_segment_files += stats.segment_files;
+        collections.push(json!({
+            "collection": name,
+            "records": records,
+            "save_ms": save_ms,
+            "cache_bytes": stats.cache_bytes,
+            "segment_files": stats.segment_files,
+        }));
+    }
+    assert!(total_cache_bytes > 0);
+    assert!(total_segment_files >= EXPECTED_COLLECTIONS as u64);
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({
+            "build_ms": build_ms,
+            "save_total_ms": save_total_ms,
+            "total_cache_bytes": total_cache_bytes,
+            "total_segment_files": total_segment_files,
+            "collections": collections,
+        }))?
+    );
+    Ok(())
+}
+
+fn run_open_cache(
+    runtime: &tokio::runtime::Runtime,
+    schemas: Vec<(String, PathBuf, Settings)>,
+    build: BuildOptions,
+    scans: &Arc<ScanTimes>,
+    pass: &OpenPass<'_>,
+    cache_dir: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    assert_eq!(schemas.len(), EXPECTED_COLLECTIONS);
+    let mut collections = Collections::new();
+    let mut opens = Vec::with_capacity(schemas.len());
+    let open_started = Instant::now();
+    for (name, path, settings) in schemas {
+        let sub_dir = cache_dir.join(&name);
+        let opened = open_cached_collection(runtime, path, settings, build, scans, &sub_dir)?;
+        opens.push(json!({
+            "collection": name,
+            "records": opened.collection.catalog().len(),
+            "open_ms": opened.open_ms,
+        }));
+        collections.insert(name, opened.collection);
+    }
+    let open_total_ms = ms(open_started.elapsed());
+    assert_eq!(collections.len(), EXPECTED_COLLECTIONS);
+
+    let query = run_query_pass(runtime, pass.cases, &collections, scans)?;
+    let counts_matched = count_matched_totals(pass.cases, &query.totals, pass.counts);
+    let total_ms = ms(pass.started.elapsed());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({
+            "setup_ms": pass.setup_ms,
+            "open_total_ms": open_total_ms,
+            "query_pass_ms": query.pass_ms,
+            "indexed_20q_ms": query.indexed_20q_ms,
+            "fts_29q_ms": query.fts_29q_ms,
+            "total_ms": total_ms,
+            "all_page_sizes_ok": query.all_page_sizes_ok,
+            "counts_matched": counts_matched,
+            "opens": opens,
+        }))?
+    );
+    assert!(
+        query.all_page_sizes_ok,
+        "cached query pass page_size_ok failed on {}",
+        query.first_bad_page.as_deref().unwrap_or("unknown")
+    );
+    Ok(())
+}
+
+fn apply_update_10_in_place(
+    runtime: &tokio::runtime::Runtime,
+    contents: &mut FileCollection<TimedLoader>,
+    times: &BuildTimes,
+) -> Result<UpdateDeltaRun, Box<dyn std::error::Error>> {
+    let paths_10: Vec<PathBuf> = indexed_file_paths(contents)
+        .into_iter()
+        .take(REFRESH_UPDATE_FILES)
+        .collect();
+    assert_eq!(
+        paths_10.len(),
+        REFRESH_UPDATE_FILES,
+        "expected at least {REFRESH_UPDATE_FILES} indexed files in contents"
+    );
+    times.records_opens.store(0, Ordering::Relaxed);
+    let started = Instant::now();
+    let summary = runtime.block_on(contents.apply_changes(FileMutation {
+        updated: paths_10,
+        ..Default::default()
+    }))?;
+    let elapsed_ms = ms(started.elapsed());
+    let opens = times.records_opens.load(Ordering::Relaxed);
+    let expected = REFRESH_UPDATE_FILES as u64;
+    assert_eq!(opens, expected);
+    assert_eq!(summary.records_added, expected);
+    assert!(summary.segments_added >= 1);
+    Ok(UpdateDeltaRun {
+        elapsed_ms,
+        opens,
+        summary,
+    })
+}
+
+fn run_persist_incremental_bench(
+    runtime: &tokio::runtime::Runtime,
+    schemas: Vec<(String, PathBuf, Settings)>,
+    build: BuildOptions,
+    scans: &Arc<ScanTimes>,
+    cache_dir: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (_, path, settings) = schemas
+        .into_iter()
+        .find(|(name, _, _)| name == "contents")
+        .ok_or("missing contents collection for --persist-incremental-bench")?;
+    let sub_dir = cache_dir.join("contents");
+    let segments_before = measure_cache_dir(&sub_dir)?.segment_files;
+    let mut opened = open_cached_collection(
+        runtime,
+        path.clone(),
+        settings.clone(),
+        build,
+        scans,
+        &sub_dir,
+    )?;
+    let open_ms = opened.open_ms;
+    let update = apply_update_10_in_place(runtime, &mut opened.collection, &opened.times)?;
+
+    let save_started = Instant::now();
+    opened.collection.save(&sub_dir)?;
+    let save_delta_ms = ms(save_started.elapsed());
+    let segments_after = measure_cache_dir(&sub_dir)?.segment_files;
+    assert_eq!(
+        segments_after,
+        segments_before + u64::from(update.summary.segments_added),
+        "expected seg_*.idx count to increase by summary.segments_added"
+    );
+    drop(opened);
+
+    let reopened = open_cached_collection(runtime, path, settings, build, scans, &sub_dir)?;
+    let reopen_ms = reopened.open_ms;
+    assert_eq!(
+        reopened.collection.catalog().len(),
+        CONTENTS_EXPECTED_RECORDS,
+        "reopened contents catalog length mismatch"
+    );
+    let total_incremental_ms = open_ms + update.elapsed_ms + save_delta_ms + reopen_ms;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({
+            "open_ms": open_ms,
+            "update_10_ms": update.elapsed_ms,
+            "update_10_opens": update.opens,
+            "save_delta_ms": save_delta_ms,
+            "reopen_ms": reopen_ms,
+            "total_incremental_ms": total_incremental_ms,
+            "segments_before": segments_before,
+            "segments_after": segments_after,
+        }))?
+    );
+    Ok(())
+}
+
 /// Command-line benchmark mode and index build options.
 struct BenchOptions {
     build_only: bool,
@@ -914,6 +1265,7 @@ struct BenchOptions {
     refresh_bench: bool,
     client_read: bool,
     scan_comparison: bool,
+    persist: Option<PersistMode>,
     build: BuildOptions,
 }
 
@@ -924,6 +1276,7 @@ fn benchmark_options() -> Result<BenchOptions, Box<dyn std::error::Error>> {
         refresh_bench: false,
         client_read: false,
         scan_comparison: false,
+        persist: None,
         build: BuildOptions::default(),
     };
     let mut args = std::env::args().skip(1);
@@ -937,6 +1290,18 @@ fn benchmark_options() -> Result<BenchOptions, Box<dyn std::error::Error>> {
                 opts.scan_comparison = true;
             }
             "--scan-bytes" => opts.scan_comparison = true,
+            "--save-cache" => {
+                let dir = parse_path_arg("--save-cache", args.next())?;
+                set_persist_mode(&mut opts.persist, PersistMode::SaveCache(dir))?;
+            }
+            "--open-cache" => {
+                let dir = parse_path_arg("--open-cache", args.next())?;
+                set_persist_mode(&mut opts.persist, PersistMode::OpenCache(dir))?;
+            }
+            "--persist-incremental-bench" => {
+                let dir = parse_path_arg("--persist-incremental-bench", args.next())?;
+                set_persist_mode(&mut opts.persist, PersistMode::IncrementalBench(dir))?;
+            }
             "--field-backend" => opts.build.field_backend = parse_field_backend(args.next())?,
             "--fts-backend" => opts.build.fts_backend = parse_fts_backend(args.next())?,
             "--segment-records" => {
@@ -945,16 +1310,52 @@ fn benchmark_options() -> Result<BenchOptions, Box<dyn std::error::Error>> {
             "--segment-bytes" => {
                 opts.build.segment_bytes = Some(parse_int_arg("--segment-bytes", args.next())?);
             }
-            _ => {
-                return Err(concat!(
-                    "usage: bench_musenalm_json [--build-only|--delete-bench|--refresh-bench|--scan-client|--scan-bytes] ",
-                    "[--field-backend flat|btree] [--fts-backend packed|btree] ",
-                    "[--segment-records N] [--segment-bytes N]",
-                )
-                .into());
-            }
+            _ => return Err(usage_error()),
         }
     }
+    validate_options(&opts)?;
+    Ok(opts)
+}
+
+fn usage_error() -> Box<dyn std::error::Error> {
+    concat!(
+        "usage: bench_musenalm_json [--build-only|--delete-bench|--refresh-bench|--scan-client|",
+        "--scan-bytes|--save-cache DIR|--open-cache DIR|--persist-incremental-bench DIR] ",
+        "[--field-backend flat|btree] [--fts-backend packed|btree] ",
+        "[--segment-records N] [--segment-bytes N]",
+    )
+    .into()
+}
+
+fn set_persist_mode(
+    slot: &mut Option<PersistMode>,
+    mode: PersistMode,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if slot.is_some() {
+        return Err(
+            "--save-cache, --open-cache, and --persist-incremental-bench are mutually exclusive"
+                .into(),
+        );
+    }
+    *slot = Some(mode);
+    assert!(slot.is_some());
+    Ok(())
+}
+
+fn parse_path_arg(
+    flag: &str,
+    value: Option<String>,
+) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let raw = value.ok_or_else(|| format!("missing directory for {flag}"))?;
+    if raw.is_empty() {
+        return Err(format!("empty directory for {flag}").into());
+    }
+    let path = PathBuf::from(raw);
+    assert!(!path.as_os_str().is_empty());
+    Ok(path)
+}
+
+fn validate_options(opts: &BenchOptions) -> Result<(), Box<dyn std::error::Error>> {
     if opts.delete_bench && (opts.build_only || opts.scan_comparison) {
         return Err(
             "--delete-bench cannot be combined with --build-only, --scan-client, or --scan-bytes"
@@ -968,7 +1369,16 @@ fn benchmark_options() -> Result<BenchOptions, Box<dyn std::error::Error>> {
         )
         .into());
     }
-    Ok(opts)
+    if opts.persist.is_some()
+        && (opts.build_only || opts.scan_comparison || opts.delete_bench || opts.refresh_bench)
+    {
+        return Err(concat!(
+            "--save-cache, --open-cache, and --persist-incremental-bench cannot be combined ",
+            "with --build-only, --delete-bench, --refresh-bench, --scan-client, or --scan-bytes",
+        )
+        .into());
+    }
+    Ok(())
 }
 
 fn parse_field_backend(value: Option<String>) -> Result<FieldBackend, Box<dyn std::error::Error>> {
