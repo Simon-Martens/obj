@@ -193,7 +193,6 @@ impl Walker<'_, '_> {
                 }
                 scalar => {
                     self.index_scalar(active.clone(), scalar)?;
-                    return Ok(Break(()));
                 }
             }
             Ok(Continue(()))

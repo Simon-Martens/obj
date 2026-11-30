@@ -89,12 +89,17 @@ pub(crate) fn any_span(
     }
     let mut found = false;
     record.read(&mut |event| {
-        found = match event {
-            Event::Text(span) | Event::Number(span) => visit(span),
-            Event::Field(_, child) | Event::Element(child) => any_span(child, depth + 1, visit)?,
-            _ => false,
-        };
-        Ok(if found { Break(()) } else { Continue(()) })
+        match event {
+            Event::Text(span) | Event::Number(span) => found = visit(span),
+            Event::Field(_, child) | Event::Element(child)
+                if any_span(child, depth + 1, visit)? =>
+            {
+                found = true;
+                return Ok(Break(()));
+            }
+            _ => {}
+        }
+        Ok(Continue(()))
     })?;
     Ok(found)
 }

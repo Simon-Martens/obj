@@ -9,20 +9,26 @@ use serde::{Serialize, Serializer, ser::*};
 
 /// Keeps the original visitor error while Serde drives the reader.
 #[derive(Debug)]
-enum AdapterError {
-    Stop,
-    Message(String),
-    Record(Error),
+struct AdapterError(Option<Box<Error>>);
+
+const _: () = assert!(size_of::<AdapterError>() == size_of::<usize>());
+
+impl AdapterError {
+    // A normal early stop carries no error payload.
+    const STOP: Self = Self(None);
+
+    fn message(message: impl Into<String>) -> Self {
+        Self::from(Error::Reader(message.into()))
+    }
 }
 
 type AdapterResult<T = ()> = Result<T, AdapterError>;
 
 impl fmt::Display for AdapterError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Stop => f.write_str("visitor stopped"),
-            Self::Message(message) => f.write_str(message),
-            Self::Record(error) => error.fmt(f),
+        match &self.0 {
+            None => f.write_str("visitor stopped"),
+            Some(error) => error.fmt(f),
         }
     }
 }
@@ -31,36 +37,40 @@ impl std::error::Error for AdapterError {}
 
 impl serde::ser::Error for AdapterError {
     fn custom<T: fmt::Display>(message: T) -> Self {
-        Self::Message(message.to_string())
+        Self::message(message.to_string())
     }
 }
 
 impl From<Error> for AdapterError {
+    #[cold]
     fn from(error: Error) -> Self {
-        Self::Record(error)
+        Self(Some(Box::new(error)))
     }
 }
 
+#[inline]
 fn send(emit: &mut Visitor<'_>, event: Event<'_>) -> AdapterResult {
     visitor_result(emit(event)?)
 }
 
+#[inline]
 fn visitor_result(flow: ControlFlow<()>) -> AdapterResult {
     match flow {
         Continue(()) => Ok(()),
-        Break(()) => Err(AdapterError::Stop),
+        Break(()) => Err(AdapterError::STOP),
     }
 }
 
+#[inline]
 fn finish_read(result: AdapterResult) -> Result<(), Error> {
     match result {
-        Ok(()) | Err(AdapterError::Stop) => Ok(()),
-        Err(AdapterError::Record(error)) => Err(error),
-        Err(AdapterError::Message(message)) => Err(Error::Reader(message)),
+        Ok(()) | Err(AdapterError(None)) => Ok(()),
+        Err(AdapterError(Some(error))) => Err(*error),
     }
 }
 
 impl<T: Serialize + ?Sized> Record for T {
+    #[inline]
     fn read(&self, emit: &mut Visitor<'_>) -> Result<(), Error> {
         finish_read(self.serialize(Reader {
             root: self,
@@ -75,6 +85,7 @@ impl<T: Serialize + ?Sized> Record for T {
 struct Variant<'a, T: ?Sized>(&'a T);
 
 impl<T: Serialize + ?Sized> Record for Variant<'_, T> {
+    #[inline]
     fn read(&self, emit: &mut Visitor<'_>) -> Result<(), Error> {
         finish_read(self.0.serialize(Reader {
             root: self.0,
@@ -152,7 +163,7 @@ impl<'a, 'v, T: Serialize + ?Sized> Reader<'a, 'v, T> {
 
     fn float(self, value: impl fmt::Debug, finite: bool) -> AdapterResult {
         if !finite {
-            return Err(AdapterError::Message("non-finite numeric value".into()));
+            return Err(AdapterError::message("non-finite numeric value"));
         }
         self.number(format_args!("{value:?}"))
     }
@@ -322,6 +333,7 @@ sequence!(SerializeTuple, serialize_element);
 sequence!(SerializeTupleStruct, serialize_field);
 sequence!(SerializeTupleVariant, serialize_field);
 
+#[inline]
 fn map_key<T: Serialize + ?Sized>(
     key: &T,
     mut emit: impl FnMut(&str) -> Result<ControlFlow<()>, Error>,
@@ -339,7 +351,7 @@ fn map_key<T: Serialize + ?Sized>(
             }
         };
         flow = emit(name)?;
-        Ok(Break(()))
+        Ok(Continue(()))
     })?;
     visitor_result(flow)
 }
@@ -359,7 +371,7 @@ impl SerializeMap for Compound<'_, '_> {
         let k = self
             .pending
             .take()
-            .ok_or_else(|| AdapterError::Message("map value without key".into()))?;
+            .ok_or_else(|| AdapterError::message("map value without key"))?;
         send(self.emit, Event::Field(&k, &v))
     }
 
@@ -373,7 +385,7 @@ impl SerializeMap for Compound<'_, '_> {
 
     fn end(self) -> AdapterResult {
         if self.pending.is_some() {
-            return Err(AdapterError::Message("map key without value".into()));
+            return Err(AdapterError::message("map key without value"));
         }
         Ok(())
     }
@@ -390,7 +402,7 @@ impl SerializeStruct for Compound<'_, '_> {
                     return Err(Error::Reader("invalid decimal token".into()));
                 };
                 flow = (self.emit)(Event::Number(number))?;
-                Ok(Break(()))
+                Ok(Continue(()))
             })?;
             return visitor_result(flow);
         }

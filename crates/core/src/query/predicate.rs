@@ -409,7 +409,7 @@ fn visit_leaf(
         scalar => {
             state.count += 1;
             emit(row, Some(scalar), scope)?;
-            Ok(Break(()))
+            Ok(Continue(()))
         }
     })?;
     if let Some(header) = container

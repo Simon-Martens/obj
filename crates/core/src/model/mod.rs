@@ -48,8 +48,8 @@ impl ScalarKey {
                 Event::Field(_, _) => Self::NonEmptyObject,
             });
             Ok(match event {
-                Event::Array | Event::Object => Continue(()),
-                _ => Break(()),
+                Event::Element(_) | Event::Field(_, _) => Break(()),
+                _ => Continue(()),
             })
         })?;
         key.ok_or_else(|| Error::Reader("record emitted no value".into()))
