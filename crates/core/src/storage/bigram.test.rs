@@ -2,12 +2,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use unicode_casefold::{Locale, UnicodeCaseFold, Variant};
 
-use super::{BigramBuilder, Gram};
-use crate::storage::DictionaryBackend;
+use super::{BigramBuilder, BigramIndex, Gram, Slots, query_keys};
+use crate::{FtsBackend, storage::DictionaryBackend};
 
-#[test]
-fn bulk_postings_match_folded_utf8_windows_across_word_boundaries() {
-    let mut builder = BigramBuilder::new();
+fn assert_bulk_postings_match(backend: FtsBackend) {
+    let mut builder = BigramBuilder::with_backend(backend);
     for count in [0, 1, 63, 64, 65, 3, 127, 128, 129] {
         let mut expected = BTreeMap::<Gram, BTreeSet<u32>>::new();
         for slot in 0..count {
@@ -41,10 +40,21 @@ fn bulk_postings_match_folded_utf8_windows_across_word_boundaries() {
             }
         }
         let index = builder.finish(count);
+        assert_eq!(
+            matches!(index, BigramIndex::BTree { .. }),
+            backend == FtsBackend::BTree
+        );
         index.visit(|key, column| {
             assert!(column.slots().iter().eq(expected.remove(&key).unwrap()));
         });
         assert!(expected.is_empty());
+    }
+}
+
+#[test]
+fn bulk_postings_match_folded_utf8_windows_across_word_boundaries() {
+    for backend in [FtsBackend::Packed, FtsBackend::BTree] {
+        assert_bulk_postings_match(backend);
     }
 }
 
@@ -292,4 +302,361 @@ fn text_probes_restrict_dense_sparse_and_missing_pairs_to_field_slots() {
             assert!(actual.iter().eq(expected.iter()));
         }
     }
+}
+
+fn build_pair(records: &[Vec<String>]) -> (BigramIndex, BigramIndex) {
+    let mut packed = BigramBuilder::with_backend(FtsBackend::Packed);
+    let mut btree = BigramBuilder::with_backend(FtsBackend::BTree);
+    for (slot, spans) in records.iter().enumerate() {
+        let slot = slot as u32;
+        for span in spans {
+            packed.add_span(slot, span);
+            btree.add_span(slot, span);
+        }
+        packed.finish_record(slot);
+        btree.finish_record(slot);
+    }
+    let count = records.len() as u32;
+    (packed.finish(count), btree.finish(count))
+}
+
+fn fold_needle(raw: &str) -> Vec<Gram> {
+    let folded: String = raw
+        .case_fold_with(Variant::Full, Locale::NonTurkic)
+        .collect();
+    query_keys(&folded)
+}
+
+#[test]
+fn packed_and_btree_match_on_unicode_and_generated_queries() {
+    let unicode = [
+        "Straße",
+        "STRASSE",
+        "München 1808",
+        "Σς ﬃ",
+        "𝄞𐐀🙂",
+        "a",
+        "",
+        "straße café",
+    ];
+    let mut random = 19u32;
+    let mut records: Vec<Vec<String>> = unicode.iter().map(|s| vec![(*s).to_string()]).collect();
+    for i in 0..320 {
+        let mut bytes = Vec::with_capacity(12);
+        for _ in 0..12 {
+            random = random.wrapping_mul(1664525).wrapping_add(1013904223);
+            bytes.push(b'a' + ((random >> 24) % 10) as u8);
+        }
+        let mut spans = vec![String::from_utf8(bytes).unwrap()];
+        if i % 17 == 0 {
+            spans.push("Straße".to_string());
+        }
+        if i % 29 == 0 {
+            spans.push("München".to_string());
+        }
+        records.push(spans);
+    }
+    let (packed, btree) = build_pair(&records);
+    let needles = [
+        "ss", "Straße", "strasse", "STRASSE", "münchen", "σς", "ffi", "𝄞", "🙂", "café", "ab",
+        "abc", "abcd", "zzzz",
+    ];
+    for needle in needles {
+        let keys = fold_needle(needle);
+        assert!(!keys.is_empty());
+        let p = packed.candidates(&keys, None);
+        let b = btree.candidates(&keys, None);
+        assert!(p.iter().eq(b.iter()), "mismatch for needle {needle}");
+        let first = keys[0];
+        // Single-gram probes exercise `Cow::Borrowed` on the BTree backend.
+        let p_one = packed.candidates(&[first], None);
+        let b_one = btree.candidates(&[first], None);
+        if !b_one.is_empty() {
+            assert!(matches!(b_one, std::borrow::Cow::Borrowed(_)));
+        }
+        assert!(p_one.iter().eq(b_one.iter()));
+        let p_dup = packed.candidates(&[first, first], None);
+        let b_dup = btree.candidates(&[first, first], None);
+        assert!(p_dup.iter().eq(b_dup.iter()));
+    }
+}
+
+#[test]
+fn packed_and_btree_match_on_empty_segments_and_missing_grams() {
+    let empty_records: Vec<Vec<String>> = Vec::new();
+    let short_records: Vec<Vec<String>> = vec![vec!["".into()], vec!["x".into()], vec!["y".into()]];
+    let normal_records: Vec<Vec<String>> = vec![vec!["Straße".into()], vec!["alpha".into()]];
+    let missing_keys = [
+        vec![Gram::Adjacent(0xffff)],
+        vec![Gram::SkipOne(0xffff)],
+        vec![
+            Gram::Adjacent(u16::from_be_bytes(*b"st")),
+            Gram::SkipOne(0xffff),
+        ],
+    ];
+    let inputs = [
+        None,
+        Some(Slots::default()),
+        Some(Slots::One(0)),
+        Some(Slots::from_sorted([0, 1].into_iter())),
+    ];
+    for records in [&empty_records, &short_records, &normal_records] {
+        let (packed, btree) = build_pair(records);
+        if records.len() != normal_records.len() {
+            let mut visited = 0usize;
+            packed.visit(|_, _| visited += 1);
+            btree.visit(|_, _| visited += 1);
+            assert_eq!(visited, 0);
+        }
+        for keys in &missing_keys {
+            for input in &inputs {
+                let p = packed.candidates(keys, input.as_ref());
+                let b = btree.candidates(keys, input.as_ref());
+                assert!(p.is_empty());
+                assert!(b.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn packed_and_btree_match_with_one_sparse_and_dense_inputs() {
+    let records: Vec<Vec<String>> = (0..4096)
+        .map(|i| {
+            let mut spans = vec!["common".to_string()];
+            if i % 7 == 0 {
+                spans.push("medium".to_string());
+            }
+            if i % 113 == 0 {
+                spans.push("rare".to_string());
+            }
+            if i == 777 {
+                spans.push("unique".to_string());
+            }
+            spans
+        })
+        .collect();
+    let (packed, btree) = build_pair(&records);
+    let empty = Slots::default();
+    let one_hit = Slots::One(777);
+    let one_miss = Slots::One(1);
+    let sparse_tiny = Slots::from_sorted([0, 777].into_iter());
+    let sparse_mid = Slots::from_sorted((0..4096).step_by(199));
+    let dense_half = Slots::from_sorted((0..4096).step_by(2));
+    let dense_all = Slots::all(4096);
+    assert!(matches!(one_hit, Slots::One(_)));
+    assert!(matches!(sparse_tiny, Slots::Sparse(_)));
+    assert!(matches!(sparse_mid, Slots::Sparse(_)));
+    assert!(matches!(dense_half, Slots::Dense { .. }));
+    assert!(matches!(dense_all, Slots::Dense { .. }));
+    let inputs = [
+        &empty,
+        &one_hit,
+        &one_miss,
+        &sparse_tiny,
+        &sparse_mid,
+        &dense_half,
+        &dense_all,
+    ];
+    for needle in [
+        "co",
+        "common",
+        "medium",
+        "rare",
+        "unique",
+        "common rare",
+        "qq",
+    ] {
+        let keys = fold_needle(needle);
+        for input in inputs {
+            let p = packed.candidates(&keys, Some(input));
+            let b = btree.candidates(&keys, Some(input));
+            let mut oracle = packed.candidates(&keys, None).into_owned();
+            oracle.intersect(input);
+            assert!(p.iter().eq(oracle.iter()));
+            assert!(b.iter().eq(oracle.iter()));
+        }
+    }
+}
+
+fn fill_spilled_channel(channel: &mut super::Channel) -> (usize, usize) {
+    use super::{BLOCKS_MAX, PAIR_COUNT};
+    for pair in 0..u16::MAX {
+        channel.add(pair, 1);
+    }
+    channel.add(0, 3);
+    channel.flush(0);
+    let pairs = PAIR_COUNT / 2;
+    let words = 2 * BLOCKS_MAX / pairs + 1;
+    for word in 1..=words {
+        for pair in 0..pairs as u16 {
+            channel.add(pair, 1);
+        }
+        if word == words {
+            channel.add(u16::MAX, 1);
+        }
+        channel.flush(word as u32 * 64);
+        assert!(channel.blocks.len() <= BLOCKS_MAX);
+    }
+    assert!(channel.postings.is_some());
+    (pairs, words)
+}
+
+#[test]
+fn spilled_channel_btree_matches_packed_and_reuses_buffers() {
+    use super::Channel;
+    let mut packed_ch = Channel::new();
+    let mut btree_ch = Channel::new();
+    let (_, words) = fill_spilled_channel(&mut packed_ch);
+    let _ = fill_spilled_channel(&mut btree_ch);
+    let btree_cap_before = btree_ch.blocks.capacity();
+    assert!(btree_cap_before > 0);
+    let packed = packed_ch.finish(words as u32 * 64 + 1);
+    let btree = btree_ch.finish_btree();
+    assert!(btree_ch.blocks.is_empty());
+    assert!(btree_ch.blocks.capacity() >= btree_cap_before);
+    assert_eq!(btree.len(), usize::from(u16::MAX) + 1);
+    for pair in 0..=u16::MAX {
+        let p_slots = packed.posting(pair).unwrap().slots();
+        let b_slots = btree.get(&pair).unwrap();
+        assert!(p_slots.iter().eq(b_slots.iter()));
+    }
+}
+
+fn trigger_builder_spill(builder: &mut BigramBuilder) -> u32 {
+    // Feed both channels through the `BLOCKS_MAX` spill path while keeping `count` word-aligned.
+    let (_, words) = fill_spilled_channel(&mut builder.adjacent);
+    let (_, skip_words) = fill_spilled_channel(&mut builder.skip_one);
+    assert_eq!(words, skip_words);
+    let count = (words as u32 + 1) * 64;
+    builder.count = count;
+    count
+}
+
+#[test]
+fn bigram_builder_reset_reuses_buffers_across_spilled_segments() {
+    for backend in [FtsBackend::Packed, FtsBackend::BTree] {
+        let mut builder = BigramBuilder::with_backend(backend);
+        let spilled_count = trigger_builder_spill(&mut builder);
+        let adj_cap = builder.adjacent.blocks.capacity();
+        let skip_cap = builder.skip_one.blocks.capacity();
+        assert!(adj_cap > 0);
+        assert!(skip_cap > 0);
+        let spilled = builder.finish(spilled_count);
+        assert!(!spilled.candidates(&[Gram::Adjacent(0)], None).is_empty());
+        assert!(builder.adjacent.blocks.capacity() >= adj_cap);
+        assert!(builder.skip_one.blocks.capacity() >= skip_cap);
+
+        // Simulate an aborted mid-segment write, then reset and seal a clean segment.
+        builder.reset();
+        builder.add_span(0, "aborted_stale");
+        builder.finish_record(0);
+        builder.reset();
+        assert!(builder.adjacent.blocks.capacity() >= adj_cap);
+        assert!(builder.skip_one.blocks.capacity() >= skip_cap);
+
+        builder.add_span(0, "Straße");
+        builder.finish_record(0);
+        builder.add_span(1, "clean");
+        builder.finish_record(1);
+        let fresh = builder.finish(2);
+        assert_eq!(
+            matches!(fresh, BigramIndex::BTree { .. }),
+            backend == FtsBackend::BTree
+        );
+        assert!(
+            fresh
+                .candidates(&fold_needle("aborted_stale"), None)
+                .is_empty()
+        );
+        assert_eq!(
+            fresh
+                .candidates(&fold_needle("strasse"), None)
+                .iter()
+                .collect::<Vec<_>>(),
+            vec![0]
+        );
+        assert_eq!(
+            fresh
+                .candidates(&fold_needle("clean"), None)
+                .iter()
+                .collect::<Vec<_>>(),
+            vec![1]
+        );
+    }
+}
+
+fn empty_text_inventory(segments: u32, slots: u64) -> crate::diagnostics::IndexInventory {
+    use crate::{
+        diagnostics::IndexInventory,
+        index::{IndexInfo, IndexTarget},
+    };
+    IndexInventory {
+        info: IndexInfo {
+            target: IndexTarget::WholeRecord,
+            equality: false,
+            range: false,
+            literal_text: true,
+            scalar_order: false,
+            covered_segments: segments,
+            covered_slots: slots,
+        },
+        distinct_keys: 0,
+        posting_memberships: 0,
+        payload_bytes: 0,
+    }
+}
+
+#[test]
+fn packed_and_btree_visit_and_tally_parity() {
+    use crate::storage::text::TextIndex;
+    use std::sync::Arc;
+
+    let seg_inputs: Vec<Vec<Vec<String>>> = vec![
+        vec![
+            vec!["Straße".into()],
+            vec!["München".into()],
+            vec!["STRASSE".into()],
+        ],
+        vec![],
+        (0..200)
+            .map(|i| {
+                vec![if i % 2 == 0 {
+                    "common".into()
+                } else {
+                    format!("row{i}")
+                }]
+            })
+            .collect(),
+    ];
+    let mut packed_segs = Vec::new();
+    let mut btree_segs = Vec::new();
+    for records in &seg_inputs {
+        let (p, b) = build_pair(records);
+        let mut p_map = BTreeMap::new();
+        let mut b_map = BTreeMap::new();
+        p.visit(|k, col| {
+            assert!(col.payload_bytes() > 0);
+            p_map.insert(k, (col.members(), col.slots().iter().collect::<Vec<_>>()));
+        });
+        b.visit(|k, col| {
+            assert!(col.payload_bytes() > 0);
+            b_map.insert(k, (col.members(), col.slots().iter().collect::<Vec<_>>()));
+        });
+        assert_eq!(p_map, b_map);
+        packed_segs.push(Arc::new(p));
+        btree_segs.push(Arc::new(b));
+    }
+    let mut packed_inv = empty_text_inventory(seg_inputs.len() as u32, 203);
+    let mut btree_inv = empty_text_inventory(seg_inputs.len() as u32, 203);
+    TextIndex(packed_segs).tally(&mut packed_inv).unwrap();
+    TextIndex(btree_segs).tally(&mut btree_inv).unwrap();
+    assert_eq!(packed_inv.distinct_keys, btree_inv.distinct_keys);
+    assert_eq!(
+        packed_inv.posting_memberships,
+        btree_inv.posting_memberships
+    );
+    assert!(packed_inv.distinct_keys > 0);
+    assert!(packed_inv.payload_bytes > 0);
+    assert!(btree_inv.payload_bytes > 0);
 }

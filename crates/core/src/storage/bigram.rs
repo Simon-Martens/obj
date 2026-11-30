@@ -2,11 +2,20 @@
 use std::{borrow::Cow, collections::BTreeMap};
 
 use super::packed::{Column, Packed};
+use crate::FtsBackend;
 use crate::query::text::for_each_folded;
 use crate::storage::Slots;
 
 const WORD_BITS: u32 = u64::BITS;
 const PAIR_COUNT: usize = 1 << u16::BITS;
+// A complete 64-record word always fits in one batch, even if every byte pair occurs.
+const BLOCKS_MAX: usize = 2 * PAIR_COUNT;
+
+const _: () = {
+    assert!(WORD_BITS == 64);
+    assert!(PAIR_COUNT == 65_536);
+    assert!(BLOCKS_MAX >= PAIR_COUNT);
+};
 
 /// A byte pair and the distance between its endpoints in the folded UTF-8 stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -83,9 +92,6 @@ struct Channel {
     postings: Option<BTreeMap<u16, Slots>>,
 }
 
-// A complete 64-record word always fits in one batch, even if every byte pair occurs.
-const BLOCKS_MAX: usize = 2 * PAIR_COUNT;
-
 impl Channel {
     fn new() -> Self {
         Self {
@@ -126,6 +132,7 @@ impl Channel {
     }
 
     fn finish(&mut self, count: u32) -> Packed {
+        assert!(self.touched.is_empty());
         let mut packed = Packed::new(count);
         if self.postings.is_some() {
             self.publish();
@@ -140,7 +147,22 @@ impl Channel {
             self.blocks.clear();
         }
         packed.seal();
+        assert!(self.blocks.is_empty());
+        assert!(self.postings.is_none());
         packed
+    }
+
+    fn finish_btree(&mut self) -> BTreeMap<u16, Slots> {
+        assert!(self.touched.is_empty());
+        if !self.blocks.is_empty() {
+            // Reuses `publish` so spilled and unspilled blocks merge cleanly while keeping
+            // `self.blocks` capacity warm for subsequent segments.
+            self.publish();
+        }
+        let postings = self.postings.take().unwrap_or_default();
+        assert!(self.blocks.is_empty());
+        assert!(self.postings.is_none());
+        postings
     }
 
     fn publish(&mut self) {
@@ -169,16 +191,25 @@ impl Channel {
 pub(crate) struct BigramBuilder {
     adjacent: Channel,
     skip_one: Channel,
+    backend: FtsBackend,
     count: u32,
 }
 
 impl BigramBuilder {
     pub(crate) fn new() -> Self {
-        Self {
+        Self::with_backend(FtsBackend::Packed)
+    }
+
+    pub(crate) fn with_backend(backend: FtsBackend) -> Self {
+        let builder = Self {
             adjacent: Channel::new(),
             skip_one: Channel::new(),
+            backend,
             count: 0,
-        }
+        };
+        assert_eq!(builder.count, 0);
+        assert_eq!(builder.backend, backend);
+        builder
     }
 
     pub(crate) fn reset(&mut self) {
@@ -210,47 +241,213 @@ impl BigramBuilder {
         self.skip_one.flush(first_slot);
     }
 
-    pub(crate) fn finish(&mut self, count: u32) -> BigramIndex {
+    pub(super) fn finish(&mut self, count: u32) -> BigramIndex {
         assert_eq!(self.count, count);
         if !count.is_multiple_of(WORD_BITS) {
             self.flush(count - 1);
         }
         self.count = 0;
-        BigramIndex {
-            adjacent: self.adjacent.finish(count),
-            skip_one: self.skip_one.finish(count),
-        }
+        let index = match self.backend {
+            FtsBackend::Packed => BigramIndex::Packed {
+                adjacent: self.adjacent.finish(count),
+                skip_one: self.skip_one.finish(count),
+            },
+            FtsBackend::BTree => BigramIndex::BTree {
+                adjacent: self.adjacent.finish_btree(),
+                skip_one: self.skip_one.finish_btree(),
+            },
+        };
+        assert_eq!(self.count, 0);
+        assert!(self.adjacent.blocks.is_empty());
+        assert!(self.skip_one.blocks.is_empty());
+        index
     }
 }
 
-/// The two posting dictionaries for a sealed segment.
-pub(crate) struct BigramIndex {
-    adjacent: Packed,
-    skip_one: Packed,
+/// Borrowed posting entry yielded when inspecting either bigram backend.
+#[derive(Clone, Copy)]
+pub(super) enum GramColumn<'a> {
+    /// Packed sparse LEB128 or dense bitset column.
+    Packed(Column<'a>),
+    /// In-memory `Slots` posting from the `BTreeMap` backend.
+    BTree(&'a Slots),
+}
+
+impl<'a> GramColumn<'a> {
+    #[cfg(test)]
+    pub(super) fn slots(self) -> Cow<'a, Slots> {
+        let slots = match self {
+            Self::Packed(column) => Cow::Owned(column.slots()),
+            Self::BTree(slots) => Cow::Borrowed(slots),
+        };
+        assert!(!slots.is_empty());
+        assert_eq!(slots.len(), self.members());
+        slots
+    }
+
+    pub(super) fn members(self) -> u64 {
+        let count = match self {
+            Self::Packed(column) => {
+                assert!(column.length() > 0);
+                column.members()
+            }
+            Self::BTree(slots) => {
+                assert!(slots.payload_bytes() > 0);
+                slots.len()
+            }
+        };
+        assert!(count > 0);
+        count
+    }
+
+    pub(super) fn payload_bytes(self) -> u64 {
+        let bytes = match self {
+            Self::Packed(column) => {
+                assert!(column.length() > 0);
+                column.length() as u64
+            }
+            Self::BTree(slots) => {
+                assert!(!slots.is_empty());
+                slots.payload_bytes()
+            }
+        };
+        assert!(bytes > 0);
+        bytes
+    }
+}
+
+/// Physical storage backing for one segment's two bigram channels.
+pub(super) enum BigramIndex {
+    /// Packed sparse LEB128 / dense bitset columns (default, mmap-ready).
+    Packed { adjacent: Packed, skip_one: Packed },
+    /// Legacy `BTreeMap<u16, Slots>` channels retained for perf comparisons.
+    BTree {
+        adjacent: BTreeMap<u16, Slots>,
+        skip_one: BTreeMap<u16, Slots>,
+    },
+}
+
+fn packed_candidates<'a>(
+    adjacent: &'a Packed,
+    skip_one: &'a Packed,
+    keys: &[Gram],
+    input: Option<&Slots>,
+) -> Cow<'a, Slots> {
+    assert!(!keys.is_empty());
+    let mut columns = Vec::with_capacity(keys.len());
+    for &key in keys {
+        let slots = match key {
+            Gram::Adjacent(pair) => adjacent.posting(pair),
+            Gram::SkipOne(pair) => skip_one.posting(pair),
+        };
+        let Some(slots) = slots else {
+            return Cow::Owned(Slots::default());
+        };
+        columns.push(slots);
+    }
+    assert_eq!(columns.len(), keys.len());
+    Cow::Owned(Column::intersect(&mut columns, input))
+}
+
+fn btree_posting<'a>(
+    adjacent: &'a BTreeMap<u16, Slots>,
+    skip_one: &'a BTreeMap<u16, Slots>,
+    key: Gram,
+) -> Option<&'a Slots> {
+    let posting = match key {
+        Gram::Adjacent(pair) => adjacent.get(&pair),
+        Gram::SkipOne(pair) => skip_one.get(&pair),
+    };
+    if let Some(slots) = posting {
+        assert!(!slots.is_empty());
+    }
+    posting
+}
+
+fn intersect_slots(sets: &mut [&Slots]) -> Slots {
+    assert!(sets.len() >= 2);
+    // Sorting ascending ensures the smallest set (including `input`) drives the intersection.
+    sets.sort_unstable_by_key(|slots| slots.len());
+    let mut result = sets[0].intersected_with(sets[1]);
+    for &next in &sets[2..] {
+        if result.is_empty() {
+            break;
+        }
+        result.intersect(next);
+    }
+    assert!(result.len() <= sets[0].len());
+    result
+}
+
+fn btree_candidates<'a>(
+    adjacent: &'a BTreeMap<u16, Slots>,
+    skip_one: &'a BTreeMap<u16, Slots>,
+    keys: &[Gram],
+    input: Option<&Slots>,
+) -> Cow<'a, Slots> {
+    assert!(!keys.is_empty());
+    if input.is_some_and(Slots::is_empty) {
+        return Cow::Owned(Slots::default());
+    }
+    if keys.len() == 1 && input.is_none() {
+        return match btree_posting(adjacent, skip_one, keys[0]) {
+            Some(posting) => Cow::Borrowed(posting),
+            None => Cow::Owned(Slots::default()),
+        };
+    }
+    let expected = keys.len() + usize::from(input.is_some());
+    let mut sets: Vec<&Slots> = Vec::with_capacity(expected);
+    if let Some(input) = input {
+        sets.push(input);
+    }
+    for &key in keys {
+        let Some(posting) = btree_posting(adjacent, skip_one, key) else {
+            return Cow::Owned(Slots::default());
+        };
+        sets.push(posting);
+    }
+    assert_eq!(sets.len(), expected);
+    Cow::Owned(intersect_slots(&mut sets))
 }
 
 impl BigramIndex {
-    pub(crate) fn candidates(&self, keys: &[Gram], input: Option<&Slots>) -> Cow<'_, Slots> {
+    pub(super) fn candidates(&self, keys: &[Gram], input: Option<&Slots>) -> Cow<'_, Slots> {
         assert!(!keys.is_empty());
-        let mut columns = Vec::with_capacity(keys.len());
-        for &key in keys {
-            let slots = match key {
-                Gram::Adjacent(pair) => self.adjacent.posting(pair),
-                Gram::SkipOne(pair) => self.skip_one.posting(pair),
-            };
-            let Some(slots) = slots else {
-                return Cow::Owned(Slots::default());
-            };
-            columns.push(slots);
+        let result = match self {
+            Self::Packed { adjacent, skip_one } => {
+                packed_candidates(adjacent, skip_one, keys, input)
+            }
+            Self::BTree { adjacent, skip_one } => btree_candidates(adjacent, skip_one, keys, input),
+        };
+        if let Some(input) = input {
+            assert!(result.len() <= input.len());
         }
-        Cow::Owned(Column::intersect(&mut columns, input))
+        result
     }
 
-    pub(super) fn visit(&self, mut emit: impl FnMut(Gram, Column<'_>)) {
-        self.adjacent
-            .visit(|pair, column| emit(Gram::Adjacent(pair), column));
-        self.skip_one
-            .visit(|pair, column| emit(Gram::SkipOne(pair), column));
+    pub(super) fn visit(&self, mut emit: impl FnMut(Gram, GramColumn<'_>)) {
+        match self {
+            Self::Packed { adjacent, skip_one } => {
+                adjacent.visit(|pair, column| {
+                    assert!(column.length() > 0);
+                    emit(Gram::Adjacent(pair), GramColumn::Packed(column));
+                });
+                skip_one.visit(|pair, column| {
+                    assert!(column.length() > 0);
+                    emit(Gram::SkipOne(pair), GramColumn::Packed(column));
+                });
+            }
+            Self::BTree { adjacent, skip_one } => {
+                for (&pair, slots) in adjacent {
+                    assert!(!slots.is_empty());
+                    emit(Gram::Adjacent(pair), GramColumn::BTree(slots));
+                }
+                for (&pair, slots) in skip_one {
+                    assert!(!slots.is_empty());
+                    emit(Gram::SkipOne(pair), GramColumn::BTree(slots));
+                }
+            }
+        }
     }
 }
 
