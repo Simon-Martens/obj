@@ -143,11 +143,9 @@ impl<L: FileLoader> FileCollection<L> {
         let page = match route {
             SortRoute::InputOrder if total as usize >= self.catalog.len().div_ceil(8) => self
                 .catalog
-                .input_records()
-                .filter(|&ordinal| {
-                    let handle = self.catalog.sources.handle(ordinal);
-                    hits[handle.segment].slots.contains(handle.slot)
-                })
+                .input_record_handles()
+                .filter(|&(_, handle)| hits[handle.segment].slots.contains(handle.slot))
+                .map(|(physical, _)| physical)
                 .skip(start)
                 .take(count)
                 .collect(),
@@ -194,17 +192,17 @@ impl<L: FileLoader> FileCollection<L> {
         assert!(start + count <= verified.len());
         let mut ranks = verified
             .into_iter()
-            .map(|(i, key)| Ok((key?, i)))
+            .map(|(physical, key)| Ok((key?, self.catalog.ordinal(physical), physical)))
             .collect::<Result<Vec<_>, Error>>()?;
-        ranks.sort_unstable_by(|(a, i), (b, j)| {
-            scan::compare_keys(a.as_ref(), b.as_ref(), descending)
-                .then_with(|| self.catalog.ordinal(*i).cmp(&self.catalog.ordinal(*j)))
+        ranks.sort_unstable_by(|(left, left_order, _), (right, right_order, _)| {
+            scan::compare_keys(left.as_ref(), right.as_ref(), descending)
+                .then_with(|| left_order.cmp(right_order))
         });
         Ok(ranks
             .into_iter()
             .skip(start)
             .take(count)
-            .map(|(_, i)| i)
+            .map(|(_, _, physical)| physical)
             .collect())
     }
 }

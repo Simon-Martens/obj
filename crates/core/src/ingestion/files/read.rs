@@ -227,7 +227,7 @@ impl Reader {
             }
         }
         let count = self.jobs.len();
-        let large = budget > WINDOW;
+        let large = !sources.mapped && budget > WINDOW;
         // Reserve once before reading any payload, so growing the batch never moves file bytes.
         if !large && !sources.mapped {
             self.buffer.reserve(budget as usize);
@@ -335,7 +335,9 @@ impl Reader {
             )));
         }
         if let Some(map) = map {
-            self.maps.push(map.clone());
+            if self.maps.last().is_none_or(|last| !Arc::ptr_eq(last, map)) {
+                self.maps.push(map.clone());
+            }
         } else {
             let length = usize::try_from(end - row.start)
                 .map_err(|_| Error::Reader("range exceeds address space".into()))?;

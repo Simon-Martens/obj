@@ -525,3 +525,112 @@ fn parsed_operator_depth_agrees_with_the_planner() {
     scan(&[]).explain(&at_limit).unwrap();
     assert!(parse_filter(&format!("!({filter})")).is_err());
 }
+
+#[test]
+fn field_equality_and_inequality_compare_containers_symmetrically() {
+    let rows = [
+        json!({"a":{"x":1},"b":{"x":1.0}}),
+        json!({"a":{"x":1},"b":{"x":2}}),
+        json!({"a":{},"b":{}}),
+        json!({"a":{"x":1},"b":null}),
+        json!({"a":{"x":1},"b":5}),
+        json!({"a":[[1,2]],"b":[[1.0,2e0]]}),
+        json!({"a":[[1,2]],"b":[[2,1]]}),
+    ];
+    check(
+        &rows,
+        &[
+            ("a = b", &[0, 2, 5]),
+            ("b = a", &[0, 2, 5]),
+            ("a != b", &[1, 3, 6]),
+            ("b != a", &[1, 3, 6]),
+        ],
+    );
+}
+
+#[test]
+fn scalar_predicates_read_each_operand_once() {
+    use crate::{Event, Record, Visitor};
+    use std::cell::Cell;
+
+    /// Observe each shallow read of an individual borrowed scalar.
+    struct Counted<'a> {
+        event: Event<'a>,
+        reads: Cell<usize>,
+    }
+
+    impl Record for Counted<'_> {
+        fn read(&self, emit: &mut Visitor<'_>) -> Result<(), Error> {
+            self.reads.set(self.reads.get() + 1);
+            emit(self.event)
+        }
+    }
+
+    /// Give each operand its own counter so repeated reads cannot hide behind a total.
+    struct Row<'a>(&'a [Counted<'a>; 3]);
+
+    impl Record for Row<'_> {
+        fn read(&self, emit: &mut Visitor<'_>) -> Result<(), Error> {
+            emit(Event::Object)?;
+            for (name, child) in ["year", "title", "other"].into_iter().zip(self.0) {
+                emit(Event::Field(name, child))?;
+            }
+            Ok(())
+        }
+    }
+
+    for (source, expected) in [
+        ("year >= 1800", [1, 0, 0]),
+        ("title ~ 'Fa%st'", [0, 1, 0]),
+        ("year != other", [1, 0, 1]),
+    ] {
+        let children = [
+            Event::Number("1808"),
+            Event::Text("Faust"),
+            Event::Number("1810"),
+        ]
+        .map(|event| Counted {
+            event,
+            reads: Cell::new(0),
+        });
+        let term = parse_filter(source).unwrap();
+        let predicate = super::term::BoundTerm::bind(&term).unwrap();
+        assert!(
+            predicate
+                .matches(&Row(&children), &mut String::new())
+                .unwrap()
+        );
+        assert_eq!(children.map(|child| child.reads.get()), expected);
+    }
+}
+
+#[test]
+fn field_comparisons_are_symmetric_across_all_six_value_kinds() {
+    // Terminal arrays flatten once, leaving the inner empty array as the selected operand.
+    let values = [
+        Value::Null,
+        json!(true),
+        json!(1),
+        json!("1"),
+        json!([[]]),
+        json!({}),
+    ];
+    let mut rows = Vec::new();
+    let mut equal = Vec::new();
+    let mut unequal = Vec::new();
+    for (left_kind, left) in values.iter().enumerate() {
+        for (right_kind, right) in values.iter().enumerate() {
+            let ordinal = rows.len() as u64;
+            if left_kind == right_kind {
+                equal.push(ordinal);
+            } else if left.is_null() || right.is_null() {
+                unequal.push(ordinal);
+            }
+            rows.push(json!({"left":left, "right":right}));
+        }
+    }
+    check(
+        &rows,
+        &[("left = right", &equal), ("left != right", &unequal)],
+    );
+}

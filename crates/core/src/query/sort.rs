@@ -53,37 +53,30 @@ pub(super) fn validate(sort: Option<&Sort>) -> Result<(), Error> {
     }
 }
 
-pub(super) fn computed_order<'a, R, I: Iterator<Item = usize> + 'a>(
-    records: Records<'a, R>,
-    matches: impl Fn() -> I + 'a,
-    sort: &'a Sort,
-    mut remaining: usize,
-) -> Result<impl Iterator<Item = Result<usize, Error>> + 'a, Error> {
-    assert!(remaining > 0);
-    let mut ranks = Vec::new();
-    let fill = move |ranks: &mut Vec<Rank>, after: Option<&Rank>, size| {
-        fill_window(ranks, after, size, records, matches(), sort)
+pub(super) fn computed_order<R>(
+    records: Records<'_, R>,
+    matches: impl Iterator<Item = usize>,
+    sort: &Sort,
+    end: usize,
+) -> Result<impl Iterator<Item = Result<usize, Error>>, Error> {
+    assert!(end > 0);
+    let compare = |left: &Rank, right: &Rank| compare(left, right, records, sort);
+    let mut keys = matches.map(|ordinal| rank(ordinal, &records.view(ordinal), sort));
+    let mut ranks = if end <= WINDOW_MAX {
+        top_ranks(&mut keys, end, &compare)?
+    } else {
+        // Repeated passes over all matches cost more than retaining their bounded keys.
+        let mut ranks: Vec<_> = keys.collect::<Result<_, _>>()?;
+        heapify(&mut ranks, &compare)?;
+        ranks
     };
-    fill(&mut ranks, None, remaining.min(WINDOW_MAX))?;
-    let mut after = None;
-    Ok(std::iter::from_fn(move || {
-        if remaining == 0 {
-            return None;
-        }
-        if ranks.is_empty()
-            && let Err(e) = fill(&mut ranks, after.as_ref(), remaining.min(WINDOW_MAX))
-        {
-            remaining = 0;
-            return Some(Err(e));
-        }
-        let rank = ranks.pop().expect("remaining ordinals have a next rank");
-        let ordinal = rank.ordinal;
-        if ranks.is_empty() {
-            after = Some(rank);
-        }
-        remaining -= 1;
-        Some(Ok(ordinal))
-    }))
+    assert!(end <= ranks.len());
+    for last in (1..ranks.len()).rev() {
+        ranks.swap(0, last);
+        sift_down(&mut ranks[..last], 0, &compare)?;
+    }
+    ranks.truncate(end);
+    Ok(ranks.into_iter().map(|rank| Ok(rank.ordinal)))
 }
 
 fn rank(ordinal: usize, record: &dyn Record, sort: &Sort) -> Result<Rank, Error> {
@@ -151,59 +144,50 @@ fn compare<R>(a: &Rank, b: &Rank, records: Records<'_, R>, sort: &Sort) -> Resul
     Ok(directed.then_with(|| a.ordinal.cmp(&b.ordinal)))
 }
 
-/// Keep the next window in a max heap so comparing reader-provided keys can fail.
-fn fill_window<R>(
-    ranks: &mut Vec<Rank>,
-    after: Option<&Rank>,
-    size: usize,
-    records: Records<'_, R>,
-    matches: impl Iterator<Item = usize>,
-    sort: &Sort,
-) -> Result<(), Error> {
-    assert!(ranks.is_empty());
-    assert!(size <= WINDOW_MAX);
-    let cmp = |a: &Rank, b: &Rank| compare(a, b, records, sort);
-    for ordinal in matches {
-        let item = rank(ordinal, &records.view(ordinal), sort)?;
-        if let Some(last) = after
-            && !cmp(&item, last)?.is_gt()
-        {
-            continue;
-        }
-        if ranks.len() < size {
-            ranks.push(item);
-            let mut i = ranks.len() - 1;
-            while i > 0 {
-                let parent = (i - 1) / 2;
-                if !cmp(&ranks[i], &ranks[parent])?.is_gt() {
-                    break;
-                }
-                ranks.swap(i, parent);
-                i = parent;
-            }
-        } else if cmp(&item, &ranks[0])?.is_lt() {
+/// Retain the smallest page prefix in a max heap while validating every key.
+fn top_ranks(
+    keys: &mut impl Iterator<Item = Result<Rank, Error>>,
+    end: usize,
+    compare: &impl Fn(&Rank, &Rank) -> Result<Ordering, Error>,
+) -> Result<Vec<Rank>, Error> {
+    assert!((1..=WINDOW_MAX).contains(&end));
+    let mut ranks = Vec::with_capacity(end);
+    for item in keys.take(end) {
+        ranks.push(item?);
+    }
+    assert_eq!(ranks.len(), end);
+    heapify(&mut ranks, compare)?;
+    for item in keys {
+        let item = item?;
+        if compare(&item, &ranks[0])?.is_lt() {
             ranks[0] = item;
-            sift_down(ranks, &cmp)?;
+            sift_down(&mut ranks, 0, compare)?;
         }
     }
-    for end in (1..ranks.len()).rev() {
-        ranks.swap(0, end);
-        sift_down(&mut ranks[..end], &cmp)?;
+    Ok(ranks)
+}
+
+fn heapify(
+    ranks: &mut [Rank],
+    compare: &impl Fn(&Rank, &Rank) -> Result<Ordering, Error>,
+) -> Result<(), Error> {
+    for root in (0..ranks.len() / 2).rev() {
+        sift_down(ranks, root, compare)?;
     }
-    ranks.reverse();
     Ok(())
 }
+
 fn sift_down(
     heap: &mut [Rank],
-    cmp: &impl Fn(&Rank, &Rank) -> Result<Ordering, Error>,
+    mut parent: usize,
+    compare: &impl Fn(&Rank, &Rank) -> Result<Ordering, Error>,
 ) -> Result<(), Error> {
-    let mut parent = 0;
     while parent * 2 + 1 < heap.len() {
         let mut child = parent * 2 + 1;
-        if child + 1 < heap.len() && cmp(&heap[child + 1], &heap[child])?.is_gt() {
+        if child + 1 < heap.len() && compare(&heap[child + 1], &heap[child])?.is_gt() {
             child += 1;
         }
-        if !cmp(&heap[child], &heap[parent])?.is_gt() {
+        if !compare(&heap[child], &heap[parent])?.is_gt() {
             break;
         }
         heap.swap(parent, child);

@@ -1,5 +1,5 @@
 //! Schema-free prototype comparisons over borrowed record occurrences.
-use super::term::{BoundValue, selected_matches};
+use super::term::BoundValue;
 use crate::{Comparison, Error, Event, Literal, Operand, Path, PathStep, Quantifier, Record};
 
 /// Ordered literal fragments of a substring pattern. Only unescaped % is special.
@@ -128,11 +128,16 @@ impl<'a> Predicate<'a> {
         let state = match &self.right {
             Right::Literal(value) => {
                 let flatten = !matches!(value, BoundValue::Container(_));
-                select(row, &self.path.0, flatten, &mut |selected, _| {
-                    self.combine(
-                        &mut result,
-                        selected_matches(selected, self.comparison, value, true)?,
-                    );
+                select(row, &self.path.0, flatten, &mut |selected, header, _| {
+                    let matched = match value {
+                        BoundValue::Container(literal) => {
+                            literal.equals(selected)? == (self.comparison == Comparison::Eq)
+                        }
+                        _ => {
+                            event_matches(header.expect("flattened value"), self.comparison, value)?
+                        }
+                    };
+                    self.combine(&mut result, matched);
                     Ok(())
                 })?
             }
@@ -161,7 +166,7 @@ impl<'a> Predicate<'a> {
         }
         let mut result = self.quantifier == Quantifier::All;
         let mut pairs = 0;
-        let state = select(row, &self.path.0[..shared], false, &mut |item, depth| {
+        let state = select(row, &self.path.0[..shared], false, &mut |item, _, depth| {
             if depth != wildcards {
                 return Err(ambiguous());
             }
@@ -186,35 +191,52 @@ impl<'a> Predicate<'a> {
         paired: bool,
     ) -> Result<Option<bool>, Error> {
         let mut result = self.quantifier == Quantifier::All;
-        let mut rhs = None;
-        let lhs = select(row, left, true, &mut |a, left_scope| {
-            let state = select(row, right, true, &mut |b, right_scope| {
-                if left_scope > 0 && right_scope > 0
-                    || paired && (left_scope > 0 || right_scope > 0)
-                {
+        let mut right_selection = None;
+        let mut nested_array_pair = false;
+        let left_selection = select(row, left, true, &mut |left, left_header, left_scope| {
+            let state = select(row, right, true, &mut |right, right_header, right_scope| {
+                let left_header = left_header.expect("flattened left field");
+                let right_header = right_header.expect("flattened right field");
+                if paired && (left_scope > 0 || right_scope > 0) {
                     return Err(ambiguous());
                 }
-                self.combine(&mut result, compare_fields(a, b, self.comparison)?);
+                if left_scope > 0 && right_scope > 0 {
+                    // A single nested array on each side is one structural operand per field.
+                    if nested_array_pair
+                        || !matches!((left_header, right_header), (Event::Array, Event::Array))
+                    {
+                        return Err(ambiguous());
+                    }
+                    nested_array_pair = true;
+                }
+                let matched =
+                    compare_fields(left, left_header, right, right_header, self.comparison)?;
+                self.combine(&mut result, matched);
                 Ok(())
             })?;
-            rhs = Some(state);
+            right_selection = Some(state);
             Ok(())
         })?;
-        let rhs = match rhs {
-            Some(s) => s,
-            None => select(row, right, true, &mut |_, _| Ok(()))?,
+        let right_selection = match right_selection {
+            Some(state) => state,
+            None => select(row, right, true, &mut |_, _, _| Ok(()))?,
         };
-        if lhs.multi && rhs.multi || paired && (lhs.multi || rhs.multi) {
+        let single_pair =
+            nested_array_pair && left_selection.count == 1 && right_selection.count == 1;
+        if left_selection.multi && right_selection.multi && !single_pair
+            || paired && (left_selection.multi || right_selection.multi)
+        {
             return Err(ambiguous());
         }
-        if !lhs.present && !rhs.present {
+        if !left_selection.present && !right_selection.present {
             return Ok(None);
         }
         Ok(Some(
-            lhs.present
-                && rhs.present
+            left_selection.present
+                && right_selection.present
                 && result
-                && (!self.comparison.is_contains() || lhs.count > 0 && rhs.count > 0),
+                && (!self.comparison.is_contains()
+                    || left_selection.count > 0 && right_selection.count > 0),
         ))
     }
 }
@@ -225,34 +247,58 @@ fn ambiguous() -> Error {
     )
 }
 
-fn compare_fields(a: &dyn Record, b: &dyn Record, op: Comparison) -> Result<bool, Error> {
-    let mut result = false;
-    b.read(&mut |event| {
-        let value = match event {
-            Event::Null => BoundValue::Null,
-            Event::Bool(v) => BoundValue::Bool(v),
-            Event::Number(n) => BoundValue::Number(crate::model::NumberKey::parse(n)?),
-            Event::Text(s) if op.is_contains() => BoundValue::Pattern(Pattern::new(s)),
-            Event::Text(s) => BoundValue::Text(s),
-            Event::Array | Event::Object if op == Comparison::Ne => {
-                return a.read(&mut |event| {
-                    result |= matches!(event, Event::Null);
-                    Ok(())
-                });
-            }
-            _ => return Ok(()),
-        };
-        result = selected_matches(a, op, &value, true)?;
-        // Field inequality is symmetric when precisely one field is null.
-        if op == Comparison::Ne && !matches!(value, BoundValue::Null) {
-            a.read(&mut |e| {
-                result |= matches!(e, Event::Null);
-                Ok(())
-            })?;
+/// Evaluate a scalar predicate directly while its reader-provided span is borrowed.
+fn event_matches(
+    header: Event<'_>,
+    comparison: Comparison,
+    value: &BoundValue<'_>,
+) -> Result<bool, Error> {
+    let order = match (header, value) {
+        (Event::Text(text), BoundValue::Pattern(pattern)) => {
+            return Ok(pattern.matches(text) == (comparison == Comparison::Contains));
         }
-        Ok(())
-    })?;
-    Ok(result)
+        (Event::Number(number), BoundValue::Number(right)) => {
+            crate::model::NumberKey::parse(number)?.cmp(right)
+        }
+        (Event::Text(text), BoundValue::Text(right)) => text.cmp(right),
+        (Event::Bool(boolean), BoundValue::Bool(right)) => boolean.cmp(right),
+        (Event::Null, BoundValue::Null) if !comparison.is_range() => std::cmp::Ordering::Equal,
+        (_, BoundValue::Null) => return Ok(comparison == Comparison::Ne),
+        _ => return Ok(false),
+    };
+    Ok(!comparison.is_contains() && comparison.matches_order(order))
+}
+
+fn compare_fields(
+    left: &dyn Record,
+    left_header: Event<'_>,
+    right: &dyn Record,
+    right_header: Event<'_>,
+    comparison: Comparison,
+) -> Result<bool, Error> {
+    if comparison == Comparison::Ne && matches!(left_header, Event::Null) {
+        return Ok(!matches!(right_header, Event::Null));
+    }
+    let value = match right_header {
+        Event::Null => BoundValue::Null,
+        Event::Bool(value) => BoundValue::Bool(value),
+        Event::Number(number) => BoundValue::Number(crate::model::NumberKey::parse(number)?),
+        Event::Text(text) if comparison.is_contains() => BoundValue::Pattern(Pattern::new(text)),
+        Event::Text(text) => BoundValue::Text(text),
+        Event::Array | Event::Object => {
+            let comparable = matches!(
+                (left_header, right_header),
+                (Event::Array, Event::Array) | (Event::Object, Event::Object)
+            );
+            if comparable && matches!(comparison, Comparison::Eq | Comparison::Ne) {
+                let equal = Literal::from_record(right)?.equals(left)?;
+                return Ok(equal == (comparison == Comparison::Eq));
+            }
+            return Ok(false);
+        }
+        _ => unreachable!("selection emits value headers"),
+    };
+    event_matches(left_header, comparison, &value)
 }
 
 /// Empty array selections are present, even though they emit no values.
@@ -264,7 +310,8 @@ struct Selection {
     multi: bool,
     count: usize,
 }
-type Visit<'a> = dyn FnMut(&dyn Record, usize) -> Result<(), Error> + 'a;
+
+type Visit<'a> = dyn FnMut(&dyn Record, Option<Event<'_>>, usize) -> Result<(), Error> + 'a;
 
 fn select(
     row: &dyn Record,
@@ -292,27 +339,10 @@ fn walk(
     let Some((step, rest)) = path.split_first() else {
         state.present = true;
         if flatten {
-            let mut array = false;
-            row.read(&mut |e| {
-                match e {
-                    Event::Array => {
-                        array = true;
-                        state.multi = true;
-                    }
-                    Event::Element(child) => {
-                        state.count += 1;
-                        emit(child, scope + 1)?;
-                    }
-                    _ => {}
-                }
-                Ok(())
-            })?;
-            if array {
-                return Ok(());
-            }
+            return visit_leaf(row, scope, true, state, emit);
         }
         state.count += 1;
-        return emit(row, scope);
+        return emit(row, None, scope);
     };
     let mut array = false;
     let mut count = 0;
@@ -347,6 +377,46 @@ fn walk(
     if array && count == 0 && !matches!(step, PathStep::Index(_)) {
         state.present = true;
         state.empty_scope = true;
+    }
+    Ok(())
+}
+
+/// Flatten at most one array level. Delay container callbacks until their read has ended,
+/// so a structural comparison can visit the same reader's contents.
+fn visit_leaf(
+    row: &dyn Record,
+    scope: usize,
+    flatten: bool,
+    state: &mut Selection,
+    emit: &mut Visit<'_>,
+) -> Result<(), Error> {
+    let mut container = None;
+    let mut seen = false;
+    row.read(&mut |event| {
+        match event {
+            Event::Element(child) if flatten && matches!(container, Some(Event::Array)) => {
+                visit_leaf(child, scope + 1, false, state, emit)?;
+            }
+            _ if seen => {}
+            Event::Array => {
+                container = Some(Event::Array);
+                state.multi |= flatten;
+            }
+            Event::Object => container = Some(Event::Object),
+            Event::Element(_) | Event::Field(_, _) => {}
+            scalar => {
+                state.count += 1;
+                emit(row, Some(scalar), scope)?;
+            }
+        }
+        seen = true;
+        Ok(())
+    })?;
+    if let Some(header) = container
+        && !(flatten && matches!(header, Event::Array))
+    {
+        state.count += 1;
+        emit(row, Some(header), scope)?;
     }
     Ok(())
 }

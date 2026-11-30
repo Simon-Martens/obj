@@ -459,3 +459,47 @@ fn limited_sort_validates_late_keys_before_delivering_any_hit() {
         }
     }
 }
+
+#[test]
+fn large_computed_pages_extract_each_numeric_key_once() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let reads: Vec<_> = (0..5000).map(|_| AtomicUsize::new(0)).collect();
+    let reader = |counter: &AtomicUsize, emit: &mut crate::Visitor<'_>| {
+        counter.fetch_add(1, Ordering::Relaxed);
+        emit(crate::Event::Number("42"))
+    };
+    let records = crate::Records::with_reader(&reads, &reader);
+    let collection = Collection::build(
+        records,
+        Settings {
+            fields: vec![],
+            auto_fts: false,
+        },
+    )
+    .unwrap();
+    for counter in &reads {
+        counter.store(0, Ordering::Relaxed);
+    }
+    let query = Query {
+        sort: Some(Sort {
+            path: Path(vec![]),
+            direction: SortDirection::Descending,
+        }),
+        ..Query::default()
+    };
+    let mut next = 0;
+    collection
+        .execute(&query, |hit| {
+            assert_eq!(hit.ordinal, next);
+            next += 1;
+            Ok::<_, Infallible>(())
+        })
+        .unwrap();
+    assert_eq!(next, reads.len() as u64);
+    assert!(
+        reads
+            .iter()
+            .all(|counter| counter.load(Ordering::Relaxed) == 1)
+    );
+}

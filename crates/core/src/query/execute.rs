@@ -85,7 +85,7 @@ impl<'a, R> Collection<'a, R> {
                 let end = page.end as usize;
                 assert!(end > 0);
                 let ordinals =
-                    sort::computed_order(self.records, || input_order(&matches), sort, end)?;
+                    sort::computed_order(self.records, input_order(&matches), sort, end)?;
                 self.emit_page(page, total, ordinals, emit)
             }
         }
@@ -224,7 +224,9 @@ impl<'a, R> Collection<'a, R> {
         ordinals: impl Iterator<Item = Result<usize, Error>>,
         mut emit: impl FnMut(Hit<'a, R>) -> Result<(), E>,
     ) -> Result<QuerySummary, ExecuteError<E>> {
-        assert!(!page.is_empty());
+        if page.is_empty() {
+            return Ok(QuerySummary { total, emitted: 0 });
+        }
         let mut emitted = 0;
         for (index, ordinal) in ordinals.take(page.end as usize).enumerate() {
             let ordinal = ordinal?;

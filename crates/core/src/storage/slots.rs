@@ -152,7 +152,34 @@ impl Slots {
             }
         }
     }
+    /// Compute a new posting without allocating for disjoint sparse inputs.
+    pub(crate) fn intersected_with(&self, other: &Self) -> Self {
+        let (smaller, larger) = if self.len() <= other.len() {
+            (self, other)
+        } else {
+            (other, self)
+        };
+        match smaller {
+            Self::One(slot) if larger.contains(*slot) => Self::One(*slot),
+            Self::One(_) => Self::default(),
+            Self::Sparse(ids) => {
+                Self::from_sorted(ids.iter().copied().filter(|&slot| larger.contains(slot)))
+            }
+            Self::Dense { .. } => {
+                let mut result = smaller.clone();
+                result.intersect(larger);
+                result
+            }
+        }
+    }
+
     pub(crate) fn intersect(&mut self, other: &Self) {
+        if let Self::One(slot) = *self {
+            if !other.contains(slot) {
+                *self = Self::default();
+            }
+            return;
+        }
         match other {
             Self::One(s) => {
                 *self = if self.contains(*s) {

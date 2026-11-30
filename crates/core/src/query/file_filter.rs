@@ -38,6 +38,9 @@ fn conjunction_input(terms: &[Evidence]) -> Option<Cow<'_, Slots>> {
     });
     let mut input = Cow::Borrowed(sets.next()?);
     for s in sets {
+        if input.is_empty() {
+            break;
+        }
         input.to_mut().intersect(s);
     }
     Some(input)
@@ -152,40 +155,9 @@ impl FileFilter {
             .program
             .iter()
             .all(|i| matches!(i, super::plan::Instruction::Leaf(_)));
-        let mut evidence = Vec::with_capacity(segments);
-        for s in 0..segments {
-            let mut terms = Vec::with_capacity(plan.terms.len());
-            let mut prefix = 0;
-            for term in &plan.terms {
-                let proof = match &term.access {
-                    Ok((i, prepared)) if s < indexes[*i].info.covered_segments as usize => {
-                        let input = if positive_conjunction
-                            && matches!(term.predicate, BoundTerm::Fts(_))
-                        {
-                            conjunction_input(&terms[prefix..])
-                        } else {
-                            None
-                        };
-                        let slots = (prepared.lookup)(s, input.as_deref())?
-                            .ok_or_else(|| Error::Storage("missing covered segment".into()))?
-                            .into_owned();
-                        if input.is_some() {
-                            // This leaf is a necessary condition itself. Use its result to
-                            // seed the next conjunction instead of revisiting the whole prefix.
-                            prefix = terms.len();
-                        }
-                        if prepared.check.is_some() {
-                            Evidence::Candidates(slots)
-                        } else {
-                            Evidence::Exact(slots)
-                        }
-                    }
-                    _ => Evidence::Scan,
-                };
-                terms.push(proof);
-            }
-            evidence.push(terms);
-        }
+        let evidence = (0..segments)
+            .map(|segment| segment_evidence(plan, indexes, segment, positive_conjunction))
+            .collect::<Result<_, _>>()?;
         let finders = plan
             .terms
             .iter()
@@ -207,6 +179,50 @@ impl FileFilter {
     pub fn bounds(&self, s: usize, count: u32) -> (Slots, Slots) {
         self.expr.bounds(&self.evidence[s], count)
     }
+}
+
+/// Once a necessary term excludes a segment, every row in that conjunction is decided.
+fn segment_evidence(
+    plan: &Plan<'_>,
+    indexes: &[Index],
+    segment: usize,
+    positive_conjunction: bool,
+) -> Result<Vec<Evidence>, Error> {
+    let mut terms = Vec::with_capacity(plan.terms.len());
+    let mut prefix = 0;
+    for term in &plan.terms {
+        let proof = match &term.access {
+            Ok((index, prepared)) if segment < indexes[*index].info.covered_segments as usize => {
+                let input = if positive_conjunction && matches!(term.predicate, BoundTerm::Fts(_)) {
+                    conjunction_input(&terms[prefix..])
+                } else {
+                    None
+                };
+                if input.as_deref().is_some_and(Slots::is_empty) {
+                    break;
+                }
+                let slots = (prepared.lookup)(segment, input.as_deref())?
+                    .ok_or_else(|| Error::Storage("missing covered segment".into()))?
+                    .into_owned();
+                if positive_conjunction && slots.is_empty() {
+                    break;
+                }
+                if input.is_some() {
+                    // This result includes the prefix used as input to the text index.
+                    prefix = terms.len();
+                }
+                if prepared.check.is_some() {
+                    Evidence::Candidates(slots)
+                } else {
+                    Evidence::Exact(slots)
+                }
+            }
+            _ => Evidence::Scan,
+        };
+        terms.push(proof);
+    }
+    terms.resize_with(plan.terms.len(), || Evidence::Exact(Slots::default()));
+    Ok(terms)
 }
 
 /// All residual predicates and the optional sort for one borrowed candidate.
