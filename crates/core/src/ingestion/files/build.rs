@@ -270,13 +270,13 @@ impl<'a> Staging<'a> {
 async fn parse<L: FileLoader>(
     loader: &L,
     src: FileInput<'_>,
-    id: usize,
-    content_hash: u64,
+    file: (usize, u64),
     scratch: &mut L::Scratch,
     batch: &mut Batch<'_>,
     staged: &mut Staging<'_>,
     p: &Publisher,
 ) -> Result<(), Error> {
+    let (id, content_hash) = file;
     let path = src.path;
     let version = src.version;
     let bytes = src.bytes;
@@ -379,8 +379,7 @@ async fn worker<L: FileLoader>(
                 parse(
                     &*loader,
                     input.record(f),
-                    f.id,
-                    f.content_hash,
+                    (f.id, f.content_hash),
                     &mut scratch,
                     &mut batch,
                     &mut staged,

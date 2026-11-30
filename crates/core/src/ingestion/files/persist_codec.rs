@@ -51,8 +51,8 @@ pub(super) fn content_hash_64(bytes: &[u8]) -> u64 {
     let mut v2 = FNV_OFFSET_BASIS.wrapping_add(HASH_LANE_M2);
     let mut v3 = FNV_OFFSET_BASIS.wrapping_add(HASH_LANE_M3);
     let mut v4 = FNV_OFFSET_BASIS.wrapping_add(HASH_LANE_M4);
-    let mut chunks = bytes.chunks_exact(32);
-    for chunk in chunks.by_ref() {
+    let (chunks, rem32) = bytes.as_chunks::<32>();
+    for chunk in chunks {
         let w0 = u64::from_le_bytes(chunk[0..8].try_into().unwrap());
         let w1 = u64::from_le_bytes(chunk[8..16].try_into().unwrap());
         let w2 = u64::from_le_bytes(chunk[16..24].try_into().unwrap());
@@ -80,22 +80,22 @@ pub(super) fn content_hash_64(bytes: &[u8]) -> u64 {
         .wrapping_add(v3.rotate_left(12))
         .wrapping_add(v4.rotate_left(18))
         .wrapping_add(bytes.len() as u64);
-    let mut tail = chunks.remainder().chunks_exact(8);
-    for word in tail.by_ref() {
-        let w = u64::from_le_bytes(word.try_into().unwrap());
+    let (words, rem8) = rem32.as_chunks::<8>();
+    for word in words {
+        let w = u64::from_le_bytes(*word);
         acc ^= mix64(w.wrapping_mul(HASH_LANE_M2));
         acc = acc
             .rotate_left(27)
             .wrapping_mul(HASH_LANE_M1)
             .wrapping_add(HASH_LANE_M4);
     }
-    for &b in tail.remainder() {
+    for &b in rem8 {
         acc ^= u64::from(b).wrapping_mul(FNV_PRIME);
         acc = acc.rotate_left(11).wrapping_mul(HASH_LANE_M1);
     }
     let out = mix64(acc);
-    assert!(tail.remainder().len() < 8);
-    assert!(chunks.remainder().len() < 32);
+    assert!(rem8.len() < 8);
+    assert!(rem32.len() < 32);
     out
 }
 
