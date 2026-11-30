@@ -7,22 +7,26 @@ pub(crate) struct Pattern(Vec<String>);
 
 impl Pattern {
     pub(super) fn new(pattern: &str) -> Self {
-        let mut parts = vec![String::new()];
+        let mut parts = Vec::new();
+        let mut fragment = String::new();
         let mut chars = pattern.chars().peekable();
         while let Some(ch) = chars.next() {
             if ch == '%' {
-                parts.push(String::new());
+                if !fragment.is_empty() {
+                    parts.push(std::mem::take(&mut fragment));
+                }
+            } else if ch == '\\' && matches!(chars.peek(), Some('%' | '\\')) {
+                fragment.push(chars.next().expect("peeked escaped character"));
             } else {
-                let ch = if ch == '\\' && chars.peek() == Some(&'%') {
-                    chars.next().unwrap()
-                } else {
-                    ch
-                };
-                parts.last_mut().unwrap().push(ch);
+                fragment.push(ch);
             }
+        }
+        if !fragment.is_empty() {
+            parts.push(fragment);
         }
         Self(parts)
     }
+
     pub(super) fn matches(&self, mut text: &str) -> bool {
         self.0.iter().all(|part| {
             if let Some((_, rest)) = text.split_once(part.as_str()) {

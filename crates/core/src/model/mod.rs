@@ -10,6 +10,7 @@ pub use record::{Event, Record, Visitor};
 #[cfg(any(feature = "file-ingestion", test))]
 use crate::Error;
 
+pub(crate) use number::COEFFICIENT_DIGITS_MAX;
 pub use number::{NumberError, NumberKey};
 pub use path::{Path, PathStep};
 

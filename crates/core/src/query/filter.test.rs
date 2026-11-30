@@ -473,3 +473,55 @@ fn empty_nested_scopes_and_null_field_operands_agree_in_both_directions() {
     );
     assert!(serde_json::from_value::<Query>(json!({"filter":"typo"})).is_err());
 }
+
+#[test]
+fn quoted_patterns_preserve_backslashes_and_wildcard_boundaries() {
+    let rows = ["a%b", "axb", r"a\xb", r"a\b", r"a\%b", r"a\\xb", ""]
+        .map(|title| json!({ "title": title }));
+    check(
+        &rows,
+        &[
+            (r"title ~ '\%'", &[0, 4]),
+            (r"title ~ 'a\\%b'", &[2, 3, 4, 5]),
+            (r"title ~ 'a\\\%b'", &[4]),
+            (r"title ~ 'a\\\\%b'", &[5]),
+            (r"title ~ 'a\\b'", &[3]),
+            ("title ~ '%%'", &[0, 1, 2, 3, 4, 5, 6]),
+            ("title ~ '%a%'", &[0, 1, 2, 3, 4, 5]),
+        ],
+    );
+    for source in [r#"title = "100\%""#, r#""100\%""#] {
+        assert!(matches!(
+            parse_filter(source),
+            Err(Error::FilterSyntax { message, .. }) if message == "unknown string escape"
+        ));
+    }
+}
+
+#[test]
+fn size_operands_and_root_paths_respect_token_boundaries() {
+    for token in ["+10KB", "01KB", "--1B", "++1B", "-+1B"] {
+        assert!(parse_filter(&format!("v = {token}")).is_err(), "{token}");
+    }
+    let bound = crate::model::COEFFICIENT_DIGITS_MAX;
+    assert!(parse_filter(&format!("v = 1.{}B", "0".repeat(bound - 1))).is_ok());
+    assert!(parse_filter(&format!("v = 1.{}B", "0".repeat(bound))).is_err());
+    assert!(matches!(
+        parse_filter("@rootfoo = 1"),
+        Err(Error::FilterSyntax { message, .. }) if message == "expected JSON record path"
+    ));
+    for source in ["@root=1", "@root.a=1", "@root[0]=1", "@root// comment\n=1"] {
+        assert!(parse_filter(source).is_ok(), "{source}");
+    }
+}
+
+#[test]
+fn parsed_operator_depth_agrees_with_the_planner() {
+    let mut filter = "'x'".to_owned();
+    for _ in 0..super::FILTER_DEPTH_MAX / 2 {
+        filter = format!("'x' || 'y' && ({filter})");
+    }
+    let at_limit = Query::parse(&filter).unwrap();
+    scan(&[]).explain(&at_limit).unwrap();
+    assert!(parse_filter(&format!("!({filter})")).is_err());
+}

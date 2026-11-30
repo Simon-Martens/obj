@@ -122,3 +122,33 @@ fn overlapping_fields_and_text_read_each_value_once() {
             .is_some()
     );
 }
+
+#[test]
+fn restarting_a_failed_segment_discards_all_partial_text_postings() {
+    use crate::Literal;
+    use crate::storage::bigram::query_keys;
+
+    let settings = Settings {
+        fields: vec![Path::default()],
+        auto_fts: true,
+    };
+    let mut builder = SegmentBuilder::new(&settings, DictionaryBackend::Memory);
+    // Fill a whole 64-row block and leave another word partially populated.
+    let mut failed = vec![Literal::from("stale"); 65];
+    failed.push(Literal::Number("1e999999999999999999999".into()));
+    assert!(builder.build(Records::from(&failed), false).is_err());
+
+    let rows = [Literal::from("new")];
+    let sealed = builder.build(Records::from(&rows), false).unwrap();
+    let index = sealed.text.unwrap();
+    for key in query_keys("stale") {
+        assert!(index.candidates(&[key], None).is_empty());
+    }
+    assert_eq!(
+        index
+            .candidates(&query_keys("new"), None)
+            .iter()
+            .collect::<Vec<_>>(),
+        [0]
+    );
+}

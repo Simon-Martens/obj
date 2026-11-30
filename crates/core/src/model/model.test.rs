@@ -119,3 +119,66 @@ fn decimal_reports_resource_limits_without_approximation() {
 fn number_key(token: &str) -> Result<NumberKey, NumberError> {
     NumberKey::parse(token)
 }
+
+#[test]
+fn literal_equality_requires_one_header_before_children() {
+    use crate::{Error, Event, Literal, Record, Visitor};
+
+    /// A shallow stream whose events can intentionally violate the reader contract.
+    struct Events<'a>(&'a [Event<'a>]);
+
+    impl Record for Events<'_> {
+        fn read(&self, emit: &mut Visitor<'_>) -> Result<(), Error> {
+            self.0.iter().copied().try_for_each(emit)
+        }
+    }
+
+    for literal in [
+        Literal::Null,
+        false.into(),
+        "".into(),
+        0.into(),
+        Literal::Array(vec![]),
+        Literal::Object(Default::default()),
+    ] {
+        assert_eq!(literal.equals(&Events(&[])), Ok(false));
+    }
+    let one = Literal::from(1);
+    let array = Literal::Array(vec![one.clone()]);
+    let object = Literal::Object([("x".into(), one.clone())].into());
+    for (literal, events) in [
+        (&Literal::Null, vec![Event::Null, Event::Null]),
+        (&array, vec![Event::Element(&one)]),
+        (&object, vec![Event::Field("x", &one)]),
+        (
+            &array,
+            vec![Event::Array, Event::Array, Event::Element(&one)],
+        ),
+        (
+            &object,
+            vec![
+                Event::Object,
+                Event::Field("x", &one),
+                Event::Field("x", &one),
+            ],
+        ),
+    ] {
+        assert_eq!(literal.equals(&Events(&events)), Ok(false));
+    }
+}
+
+#[test]
+fn literal_equality_bounds_reader_depth_and_validates_identical_numbers() {
+    use crate::{Error, Literal};
+
+    let mut nested = Literal::Null;
+    for _ in 0..super::record::DEPTH_MAX {
+        nested = Literal::Array(vec![nested]);
+    }
+    assert_eq!(nested.equals(&nested), Ok(true));
+    let too_deep = Literal::Array(vec![nested]);
+    assert_eq!(too_deep.equals(&too_deep), Err(Error::DepthLimit));
+
+    let invalid = Literal::Number("1e999999999999999999999".into());
+    assert!(invalid.equals(&invalid).is_err());
+}

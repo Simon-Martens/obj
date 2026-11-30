@@ -98,6 +98,14 @@ impl Channel {
         }
     }
 
+    fn reset(&mut self) {
+        for pair in self.touched.drain(..) {
+            self.words[usize::from(pair)] = 0;
+        }
+        self.blocks.clear();
+        self.postings = None;
+    }
+
     #[inline]
     fn add(&mut self, pair: u16, bit: u64) {
         let word = &mut self.words[usize::from(pair)];
@@ -187,6 +195,12 @@ impl BigramBuilder {
             skip_one: Channel::new(backend),
             count: 0,
         }
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.adjacent.reset();
+        self.skip_one.reset();
+        self.count = 0;
     }
 
     pub(crate) fn add_span(&mut self, slot: u32, span: &str) {
