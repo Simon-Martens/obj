@@ -76,9 +76,10 @@ fn overlapping_fields_and_text_read_each_value_once() {
     impl Record for Once<'_> {
         fn read(&self, emit: &mut Visitor<'_>) -> Result<(), Error> {
             assert!(!self.0.replace(true), "value read twice");
-            emit(self.1)?;
-            if let Some(child) = self.2 {
-                emit(child)?;
+            if emit(self.1)?.is_continue()
+                && let Some(child) = self.2
+            {
+                return emit(child).map(|_| ());
             }
             Ok(())
         }

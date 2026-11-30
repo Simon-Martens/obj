@@ -2,6 +2,7 @@
 //! lifetime of each field, so references never escape a visitor call.
 use std::fmt;
 use std::io::{Cursor, Write};
+use std::ops::ControlFlow::{self, Break, Continue};
 
 use crate::{Error, Event, Record, Visitor};
 use serde::{Serialize, Serializer, ser::*};
@@ -9,6 +10,7 @@ use serde::{Serialize, Serializer, ser::*};
 /// Keeps the original visitor error while Serde drives the reader.
 #[derive(Debug)]
 enum AdapterError {
+    Stop,
     Message(String),
     Record(Error),
 }
@@ -18,6 +20,7 @@ type AdapterResult<T = ()> = Result<T, AdapterError>;
 impl fmt::Display for AdapterError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Stop => f.write_str("visitor stopped"),
             Self::Message(message) => f.write_str(message),
             Self::Record(error) => error.fmt(f),
         }
@@ -38,38 +41,46 @@ impl From<Error> for AdapterError {
     }
 }
 
-impl From<AdapterError> for Error {
-    fn from(error: AdapterError) -> Self {
-        match error {
-            AdapterError::Message(message) => Self::Reader(message),
-            AdapterError::Record(error) => error,
-        }
+fn send(emit: &mut Visitor<'_>, event: Event<'_>) -> AdapterResult {
+    visitor_result(emit(event)?)
+}
+
+fn visitor_result(flow: ControlFlow<()>) -> AdapterResult {
+    match flow {
+        Continue(()) => Ok(()),
+        Break(()) => Err(AdapterError::Stop),
+    }
+}
+
+fn finish_read(result: AdapterResult) -> Result<(), Error> {
+    match result {
+        Ok(()) | Err(AdapterError::Stop) => Ok(()),
+        Err(AdapterError::Record(error)) => Err(error),
+        Err(AdapterError::Message(message)) => Err(Error::Reader(message)),
     }
 }
 
 impl<T: Serialize + ?Sized> Record for T {
     fn read(&self, emit: &mut Visitor<'_>) -> Result<(), Error> {
-        self.serialize(Reader {
+        finish_read(self.serialize(Reader {
             root: self,
             emit,
             variant_body: false,
-        })
-        .map_err(Error::from)
+        }))
     }
 }
 
 /// Serde describes enum payloads through multiple callbacks. Replay only the
 /// selected variant's body when a consumer descends into that field.
 struct Variant<'a, T: ?Sized>(&'a T);
+
 impl<T: Serialize + ?Sized> Record for Variant<'_, T> {
     fn read(&self, emit: &mut Visitor<'_>) -> Result<(), Error> {
-        self.0
-            .serialize(Reader {
-                root: self.0,
-                emit,
-                variant_body: true,
-            })
-            .map_err(Error::from)
+        finish_read(self.0.serialize(Reader {
+            root: self.0,
+            emit,
+            variant_body: true,
+        }))
     }
 }
 
@@ -105,25 +116,27 @@ macro_rules! integers {
 
 impl<'a, 'v, T: Serialize + ?Sized> Reader<'a, 'v, T> {
     fn compound(self, event: Event<'_>, mode: Mode) -> AdapterResult<Compound<'a, 'v>> {
-        (self.emit)(event)?;
+        send(self.emit, event)?;
         Ok(Compound {
             emit: self.emit,
             pending: None,
             mode,
         })
     }
+
     fn variant(self, name: &str, body: Event<'_>) -> AdapterResult<Compound<'a, 'v>> {
         if self.variant_body {
             return self.compound(body, Mode::Children);
         }
-        (self.emit)(Event::Object)?;
-        (self.emit)(Event::Field(name, &Variant(self.root)))?;
+        send(self.emit, Event::Object)?;
+        send(self.emit, Event::Field(name, &Variant(self.root)))?;
         Ok(Compound {
             emit: self.emit,
             pending: None,
             mode: Mode::Skip,
         })
     }
+
     fn number(self, value: fmt::Arguments<'_>) -> AdapterResult {
         // Decimal integers through u128/i128 and shortest round-trip float
         // spellings all fit in this stack buffer.
@@ -131,10 +144,10 @@ impl<'a, 'v, T: Serialize + ?Sized> Reader<'a, 'v, T> {
         let mut out = Cursor::new(&mut bytes[..]);
         out.write_fmt(value).map_err(Error::from)?;
         let len = out.position() as usize;
-        (self.emit)(Event::Number(
-            std::str::from_utf8(&bytes[..len]).expect("number is ASCII"),
-        ))
-        .map_err(AdapterError::Record)
+        send(
+            self.emit,
+            Event::Number(std::str::from_utf8(&bytes[..len]).expect("number is ASCII")),
+        )
     }
 
     fn float(self, value: impl fmt::Debug, finite: bool) -> AdapterResult {
@@ -155,51 +168,71 @@ impl<'a, 'v, T: Serialize + ?Sized> Serializer for Reader<'a, 'v, T> {
     type SerializeMap = Compound<'a, 'v>;
     type SerializeStruct = Compound<'a, 'v>;
     type SerializeStructVariant = Compound<'a, 'v>;
-    integers!(serialize_i8:i8,serialize_i16:i16,serialize_i32:i32,serialize_i64:i64,serialize_i128:i128,serialize_u8:u8,serialize_u16:u16,serialize_u32:u32,serialize_u64:u64,serialize_u128:u128);
+    integers!(
+        serialize_i8:i8, serialize_i16:i16, serialize_i32:i32, serialize_i64:i64,
+        serialize_i128:i128, serialize_u8:u8, serialize_u16:u16, serialize_u32:u32,
+        serialize_u64:u64, serialize_u128:u128
+    );
     fn serialize_f32(self, v: f32) -> AdapterResult {
         self.float(v, v.is_finite())
     }
+
     fn serialize_f64(self, v: f64) -> AdapterResult {
         self.float(v, v.is_finite())
     }
+
     fn serialize_bool(self, v: bool) -> AdapterResult {
-        (self.emit)(Event::Bool(v)).map_err(AdapterError::Record)
+        send(self.emit, Event::Bool(v))
     }
+
     fn serialize_str(self, v: &str) -> AdapterResult {
-        (self.emit)(Event::Text(v)).map_err(AdapterError::Record)
+        send(self.emit, Event::Text(v))
     }
+
     fn serialize_char(self, v: char) -> AdapterResult {
         self.serialize_str(v.encode_utf8(&mut [0; 4]))
     }
+
     fn serialize_bytes(self, v: &[u8]) -> AdapterResult {
-        (self.emit)(Event::Array)?;
+        send(self.emit, Event::Array)?;
         for byte in v {
-            (self.emit)(Event::Element(byte))?;
+            send(self.emit, Event::Element(byte))?;
         }
         Ok(())
     }
+
     fn serialize_unit(self) -> AdapterResult {
-        (self.emit)(Event::Null).map_err(AdapterError::Record)
+        send(self.emit, Event::Null)
     }
+
     fn serialize_unit_struct(self, _: &'static str) -> AdapterResult {
         self.serialize_unit()
     }
+
     fn serialize_none(self) -> AdapterResult {
         self.serialize_unit()
     }
+
     fn serialize_some<U: Serialize + ?Sized>(self, v: &U) -> AdapterResult {
-        v.read(self.emit).map_err(AdapterError::Record)
+        v.serialize(Reader {
+            root: v,
+            emit: self.emit,
+            variant_body: false,
+        })
     }
+
     fn serialize_newtype_struct<U: Serialize + ?Sized>(
         self,
         _: &'static str,
-        v: &U,
+        value: &U,
     ) -> AdapterResult {
-        v.read(self.emit).map_err(AdapterError::Record)
+        self.serialize_some(value)
     }
+
     fn serialize_unit_variant(self, _: &'static str, _: u32, v: &'static str) -> AdapterResult {
         self.serialize_str(v)
     }
+
     fn serialize_newtype_variant<U: Serialize + ?Sized>(
         self,
         _: &'static str,
@@ -207,15 +240,18 @@ impl<'a, 'v, T: Serialize + ?Sized> Serializer for Reader<'a, 'v, T> {
         k: &'static str,
         v: &U,
     ) -> AdapterResult {
-        (self.emit)(Event::Object)?;
-        (self.emit)(Event::Field(k, &v)).map_err(AdapterError::Record)
+        send(self.emit, Event::Object)?;
+        send(self.emit, Event::Field(k, &v))
     }
+
     fn serialize_seq(self, _: Option<usize>) -> AdapterResult<Self::SerializeSeq> {
         self.compound(Event::Array, Mode::Children)
     }
+
     fn serialize_tuple(self, _: usize) -> AdapterResult<Self::SerializeTuple> {
         self.serialize_seq(None)
     }
+
     fn serialize_tuple_struct(
         self,
         _: &'static str,
@@ -223,6 +259,7 @@ impl<'a, 'v, T: Serialize + ?Sized> Serializer for Reader<'a, 'v, T> {
     ) -> AdapterResult<Self::SerializeTupleStruct> {
         self.serialize_seq(None)
     }
+
     fn serialize_tuple_variant(
         self,
         _: &'static str,
@@ -232,9 +269,11 @@ impl<'a, 'v, T: Serialize + ?Sized> Serializer for Reader<'a, 'v, T> {
     ) -> AdapterResult<Self::SerializeTupleVariant> {
         self.variant(k, Event::Array)
     }
+
     fn serialize_map(self, _: Option<usize>) -> AdapterResult<Self::SerializeMap> {
         self.compound(Event::Object, Mode::Children)
     }
+
     fn serialize_struct(
         self,
         name: &'static str,
@@ -249,6 +288,7 @@ impl<'a, 'v, T: Serialize + ?Sized> Serializer for Reader<'a, 'v, T> {
         }
         self.serialize_map(None)
     }
+
     fn serialize_struct_variant(
         self,
         _: &'static str,
@@ -267,7 +307,7 @@ macro_rules! sequence {
             type Error = AdapterError;
             fn $method<T: Serialize + ?Sized>(&mut self, v: &T) -> AdapterResult {
                 if self.mode == Mode::Children {
-                    (self.emit)(Event::Element(&v))?;
+                    send(self.emit, Event::Element(&v))?;
                 }
                 Ok(())
             }
@@ -284,40 +324,53 @@ sequence!(SerializeTupleVariant, serialize_field);
 
 fn map_key<T: Serialize + ?Sized>(
     key: &T,
-    mut emit: impl FnMut(&str) -> Result<(), Error>,
-) -> Result<(), Error> {
-    key.read(&mut |v| match v {
-        Event::Text(s) | Event::Number(s) => emit(s),
-        Event::Bool(b) => emit(if b { "true" } else { "false" }),
-        _ => Err(Error::Reader(
-            "map key must be scalar text, boolean or number".into(),
-        )),
-    })
+    mut emit: impl FnMut(&str) -> Result<ControlFlow<()>, Error>,
+) -> AdapterResult {
+    let mut flow = Continue(());
+    key.read(&mut |event| {
+        let name = match event {
+            Event::Text(text) | Event::Number(text) => text,
+            Event::Bool(true) => "true",
+            Event::Bool(false) => "false",
+            _ => {
+                return Err(Error::Reader(
+                    "map key must be scalar text, boolean or number".into(),
+                ));
+            }
+        };
+        flow = emit(name)?;
+        Ok(Break(()))
+    })?;
+    visitor_result(flow)
 }
+
 impl SerializeMap for Compound<'_, '_> {
     type Ok = ();
     type Error = AdapterError;
-    fn serialize_key<T: Serialize + ?Sized>(&mut self, k: &T) -> AdapterResult {
-        map_key(k, |s| {
-            self.pending = Some(s.to_owned());
-            Ok(())
+
+    fn serialize_key<T: Serialize + ?Sized>(&mut self, key: &T) -> AdapterResult {
+        map_key(key, |name| {
+            self.pending = Some(name.to_owned());
+            Ok(Continue(()))
         })
-        .map_err(AdapterError::Record)
     }
+
     fn serialize_value<T: Serialize + ?Sized>(&mut self, v: &T) -> AdapterResult {
         let k = self
             .pending
             .take()
             .ok_or_else(|| AdapterError::Message("map value without key".into()))?;
-        (self.emit)(Event::Field(&k, &v)).map_err(AdapterError::Record)
+        send(self.emit, Event::Field(&k, &v))
     }
+
     fn serialize_entry<K: Serialize + ?Sized, V: Serialize + ?Sized>(
         &mut self,
         k: &K,
         v: &V,
     ) -> AdapterResult {
-        map_key(k, |key| (self.emit)(Event::Field(key, &v))).map_err(AdapterError::Record)
+        map_key(k, |name| (self.emit)(Event::Field(name, &v)))
     }
+
     fn end(self) -> AdapterResult {
         if self.pending.is_some() {
             return Err(AdapterError::Message("map key without value".into()));
@@ -331,28 +384,34 @@ impl SerializeStruct for Compound<'_, '_> {
     type Error = AdapterError;
     fn serialize_field<T: Serialize + ?Sized>(&mut self, k: &'static str, v: &T) -> AdapterResult {
         if self.mode == Mode::Decimal {
-            return v
-                .read(&mut |event| match event {
-                    Event::Text(n) => (self.emit)(Event::Number(n)),
-                    _ => Err(Error::Reader("invalid decimal token".into())),
-                })
-                .map_err(AdapterError::Record);
+            let mut flow = Continue(());
+            v.read(&mut |event| {
+                let Event::Text(number) = event else {
+                    return Err(Error::Reader("invalid decimal token".into()));
+                };
+                flow = (self.emit)(Event::Number(number))?;
+                Ok(Break(()))
+            })?;
+            return visitor_result(flow);
         }
-        (self.emit)(Event::Field(k, &v)).map_err(AdapterError::Record)
+        send(self.emit, Event::Field(k, &v))
     }
+
     fn end(self) -> AdapterResult {
         Ok(())
     }
 }
+
 impl SerializeStructVariant for Compound<'_, '_> {
     type Ok = ();
     type Error = AdapterError;
     fn serialize_field<T: Serialize + ?Sized>(&mut self, k: &'static str, v: &T) -> AdapterResult {
         if self.mode == Mode::Children {
-            (self.emit)(Event::Field(k, &v))?;
+            send(self.emit, Event::Field(k, &v))?;
         }
         Ok(())
     }
+
     fn end(self) -> AdapterResult {
         Ok(())
     }

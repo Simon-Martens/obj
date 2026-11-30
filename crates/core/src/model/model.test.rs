@@ -129,7 +129,12 @@ fn literal_equality_requires_one_header_before_children() {
 
     impl Record for Events<'_> {
         fn read(&self, emit: &mut Visitor<'_>) -> Result<(), Error> {
-            self.0.iter().copied().try_for_each(emit)
+            for &event in self.0 {
+                if emit(event)?.is_break() {
+                    break;
+                }
+            }
+            Ok(())
         }
     }
 

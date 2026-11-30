@@ -482,7 +482,7 @@ fn large_computed_pages_extract_each_numeric_key_once() {
     let reads: Vec<_> = (0..5000).map(|_| AtomicUsize::new(0)).collect();
     let reader = |counter: &AtomicUsize, emit: &mut crate::Visitor<'_>| {
         counter.fetch_add(1, Ordering::Relaxed);
-        emit(crate::Event::Number("42"))
+        emit(crate::Event::Number("42")).map(|_| ())
     };
     let records = crate::Records::with_reader(&reads, &reader);
     let collection = Collection::build(

@@ -590,7 +590,7 @@ fn scalar_predicates_read_each_operand_once() {
     impl Record for Counted<'_> {
         fn read(&self, emit: &mut Visitor<'_>) -> Result<(), Error> {
             self.reads.set(self.reads.get() + 1);
-            emit(self.event)
+            emit(self.event).map(|_| ())
         }
     }
 
@@ -599,9 +599,13 @@ fn scalar_predicates_read_each_operand_once() {
 
     impl Record for Row<'_> {
         fn read(&self, emit: &mut Visitor<'_>) -> Result<(), Error> {
-            emit(Event::Object)?;
+            if emit(Event::Object)?.is_break() {
+                return Ok(());
+            }
             for (name, child) in ["year", "title", "other"].into_iter().zip(self.0) {
-                emit(Event::Field(name, child))?;
+                if emit(Event::Field(name, child))?.is_break() {
+                    break;
+                }
             }
             Ok(())
         }

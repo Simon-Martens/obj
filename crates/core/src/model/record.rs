@@ -1,9 +1,11 @@
 //! Shallow value visits. Children are borrowed only for the duration of the callback.
 use crate::{Error, PathStep};
+use std::ops::ControlFlow::{self, Break, Continue};
 
 /// Emit one scalar, or an Array/Object marker followed by its elements/fields in order.
 /// Object field names must be unique. Emit decoded Unicode text and valid
-/// decimal number tokens. Return visitor errors to the caller. Readers must
+/// decimal number tokens. On `Ok(ControlFlow::Break(()))`, stop emitting events for this
+/// read and return `Ok(())`. Return visitor errors to the caller. Readers must
 /// keep values logically immutable for the entire collection lifetime. Traversal supports
 /// up to 128 levels below the root.
 ///
@@ -18,7 +20,8 @@ pub trait Record {
     fn read(&self, emit: &mut Visitor<'_>) -> Result<(), Error>;
 }
 
-pub type Visitor<'a> = dyn FnMut(Event<'_>) -> Result<(), Error> + 'a;
+/// Requests the next event or ends this shallow read.
+pub type Visitor<'a> = dyn FnMut(Event<'_>) -> Result<ControlFlow<()>, Error> + 'a;
 
 /// A scalar value or a borrowed child. Decimal text retains its source spelling.
 #[derive(Clone, Copy)]
@@ -49,24 +52,28 @@ pub(crate) fn select(
         return emit(record);
     };
     let mut position = 0u64;
-    record.read(&mut |event| match (step, event) {
-        (PathStep::Key(key), Event::Field(name, child)) if key == name => {
-            select(child, rest, implicit_array, emit)
-        }
-        (PathStep::Key(_), Event::Array) => {
-            *implicit_array = true;
-            Ok(())
-        }
-        (PathStep::Index(index), Event::Element(child)) => {
-            position += 1;
-            if position == u64::from(*index) + 1 {
-                select(child, rest, implicit_array, emit)
-            } else {
-                Ok(())
+    record.read(&mut |event| {
+        match (step, event) {
+            (PathStep::Key(key), Event::Field(name, child)) if key == name => {
+                select(child, rest, implicit_array, emit)?;
+                return Ok(Break(()));
             }
+            (PathStep::Key(_), Event::Array) => {
+                *implicit_array = true;
+                return Ok(Break(()));
+            }
+            (PathStep::Index(index), Event::Element(child)) => {
+                position += 1;
+                if position == u64::from(*index) + 1 {
+                    select(child, rest, implicit_array, emit)?;
+                    return Ok(Break(()));
+                }
+            }
+            (PathStep::Each, Event::Element(child)) => select(child, rest, implicit_array, emit)?,
+            (PathStep::Each | PathStep::Index(_), Event::Object) => return Ok(Break(())),
+            _ => {}
         }
-        (PathStep::Each, Event::Element(child)) => select(child, rest, implicit_array, emit),
-        _ => Ok(()),
+        Ok(Continue(()))
     })
 }
 
@@ -81,20 +88,16 @@ pub(crate) fn any_span(
     }
     let mut found = false;
     record.read(&mut |event| {
-        if !found {
-            found = match event {
-                Event::Text(span) | Event::Number(span) => visit(span),
-                Event::Field(_, child) | Event::Element(child) => {
-                    any_span(child, depth + 1, visit)?
-                }
-                _ => false,
-            };
-        }
-        Ok(())
+        found = match event {
+            Event::Text(span) | Event::Number(span) => visit(span),
+            Event::Field(_, child) | Event::Element(child) => any_span(child, depth + 1, visit)?,
+            _ => false,
+        };
+        Ok(if found { Break(()) } else { Continue(()) })
     })?;
     Ok(found)
 }
 
 #[cfg(test)]
 #[path = "record.test.rs"]
-mod tests;
+pub(crate) mod tests;
