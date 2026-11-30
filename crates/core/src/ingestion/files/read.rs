@@ -147,6 +147,22 @@ pub(super) fn verify_version(
     }
 }
 
+/// Recheck the open descriptor on a short read, which can indicate concurrent truncation.
+pub(super) fn read_exact(
+    file: &mut File,
+    buffer: &mut [u8],
+    path: &Path,
+    expected: Option<&FileVersion>,
+) -> Result<(), Error> {
+    if let Err(error) = file.read_exact(buffer) {
+        if error.kind() == std::io::ErrorKind::UnexpectedEof {
+            verify_version(file, path, expected)?;
+        }
+        return Err(error.into());
+    }
+    Ok(())
+}
+
 impl Reader {
     pub(crate) fn take_files_opened(&mut self) -> u64 {
         std::mem::take(&mut self.files_opened)
@@ -345,11 +361,16 @@ impl Reader {
             self.buffer
                 .try_reserve(length)
                 .map_err(|e| Error::Reader(e.to_string()))?;
-            self.buffer.resize(start + length, 0);
             if !fresh || row.start != 0 {
                 file.seek(SeekFrom::Start(row.start))?;
             }
-            file.read_exact(&mut self.buffer[start..])?;
+            self.buffer.resize(start + length, 0);
+            if let Err(error) =
+                read_exact(file, &mut self.buffer[start..], &source.path, Some(known))
+            {
+                self.buffer.truncate(start);
+                return Err(error);
+            }
         }
         Ok(())
     }

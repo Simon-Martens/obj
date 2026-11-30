@@ -13,6 +13,7 @@ pub(crate) mod term;
 pub(crate) mod text;
 
 pub(super) const FILTER_DEPTH_MAX: usize = 64;
+const _: () = assert!(FILTER_DEPTH_MAX > 0);
 
 use crate::Literal;
 

@@ -99,6 +99,8 @@ impl NumberKey {
 
 impl Ord for NumberKey {
     fn cmp(&self, other: &Self) -> Ordering {
+        debug_assert!(!(self.negative && self.coefficient.is_empty()));
+        debug_assert!(!(other.negative && other.coefficient.is_empty()));
         if self.negative != other.negative {
             return other.negative.cmp(&self.negative);
         }

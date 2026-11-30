@@ -6,7 +6,7 @@ use crate::{
     query::text::fold_into,
     storage::bigram::{Gram, folded_pairs, query_keys},
 };
-use std::{fs::File, io::Read, path::Path, sync::Arc};
+use std::{fs::File, path::Path, sync::Arc};
 
 /// The reason a source did not contribute normal records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +27,7 @@ pub struct FailedFile {
     pub message: Arc<str>,
     grams: Option<Arc<[Gram]>>,
 }
+
 impl FailedFile {
     pub(super) fn new(
         path: Arc<Path>,
@@ -60,9 +61,11 @@ impl FailedFile {
             grams,
         }
     }
+
     pub fn searchable(&self) -> bool {
         self.grams.is_some()
     }
+
     pub(super) fn matches(
         &self,
         keys: &[Gram],
@@ -77,9 +80,15 @@ impl FailedFile {
             return Ok(false);
         }
         let mut file = File::open(&self.path)?;
-        read::verify_version(&file, &self.path, self.version.as_ref())?;
+        let length = read::verify_version(&file, &self.path, self.version.as_ref())?;
+        let length = usize::try_from(length)
+            .map_err(|_| Error::Storage("file exceeds address space".into()))?;
         bytes.clear();
-        file.read_to_end(bytes)?;
+        bytes
+            .try_reserve(length)
+            .map_err(|error| Error::Storage(error.to_string()))?;
+        bytes.resize(length, 0);
+        read::read_exact(&mut file, bytes, &self.path, self.version.as_ref())?;
         for chunk in bytes.utf8_chunks() {
             if scan_bytes(finder, chunk.valid().as_bytes(), scratch)? {
                 return Ok(true);
@@ -88,6 +97,7 @@ impl FailedFile {
         Ok(false)
     }
 }
+
 /// Query failed files using their raw contents, including keys and invalid JSON syntax.
 pub(super) fn search(
     files: &[FailedFile],
@@ -103,6 +113,13 @@ pub(super) fn search(
     for file in files {
         if file.matches(&keys, &finder, &mut scratch, &mut bytes)? {
             hits.push(file.clone());
+        }
+        // A single oversized failure must not retain its peak allocation for later files.
+        if bytes.capacity() > read::WINDOW as usize {
+            bytes = Vec::new();
+        }
+        if scratch.capacity() > read::WINDOW as usize {
+            scratch = String::new();
         }
     }
     Ok(hits)
