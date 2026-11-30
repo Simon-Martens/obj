@@ -140,3 +140,17 @@ cargo run --release -p obj-loader-json --example bench_musenalm_json
 ```
 
 For the baseline focused benchmark, use the same example source at the main revision. The live-heap probe follows the method in the [packed-bigram benchmark](pack-bigram-postings.md). The Amazon Reviews fixture contained one million files, with field indexes on `rating` and `helpful_vote` and automatic full-text indexing enabled. Temporary Amazon, heap and identity-tracing drivers, raw output, and isolated build measurements are in `target/compare/` in the integration worktree.
+
+### Lines of code at merge
+
+Compared the pre-merge main revision `15bf9e8ba2` with the tested branch revision `6f7a306801`. Both workspace crates are included.
+
+| Rust source | Before | After | Added | Removed | Net |
+|---|---:|---:|---:|---:|---:|
+| Production libraries | 6,903 | 7,205 | 406 | 104 | +302 |
+| Examples and benchmarks | 2,366 | 2,494 | 128 | 0 | +128 |
+| Total | 9,269 | 9,699 | 534 | 104 | +430 |
+
+Counted physical lines containing Rust code. The count excludes blank lines, comments, test files and inline test-only declarations or statements. A line containing code and a comment counts once. A Rust syntax-tree pass removed the excluded syntax from both Git trees before a per-file line comparison. All 128 added example lines belong to the new intersection benchmark.
+
+The local archive for the raw comparison runs and validation logs after merge is `target/adaptive-slot-intersections-archive/` in the main checkout.
