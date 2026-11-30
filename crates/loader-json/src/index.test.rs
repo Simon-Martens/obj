@@ -653,3 +653,73 @@ fn json_index_clone_isolates_snapshot_during_refresh() {
         assert_eq!(new_v2.len(), 1);
     });
 }
+
+#[test]
+fn json_loader_parent_dir_path_roundtrips_save_open_refresh_and_mutations() {
+    let ws = Workspace::new("dotdot-paths");
+    let p0 = ws.write("data/a.json", r#"{"group":"v1","n":1,"body":"alpha"}"#);
+    let _p1 = ws.write("data/b.json", r#"{"group":"v1","n":2,"body":"beta"}"#);
+    fs::create_dir_all(ws.path("data/nested")).unwrap();
+    let dotdot_dir = ws.path("data/nested").join("..");
+    let cache_dir = ws.path("cache");
+    let index_dir = ws.path("my.index");
+    let settings = Settings {
+        fields: vec![field("group"), field("n")],
+        auto_fts: true,
+    };
+
+    let loader = JsonLoader::new(&dotdot_dir).unwrap();
+    assert!(
+        !obj_core::IndexLoader::source_dir(&loader)
+            .to_string_lossy()
+            .contains("..")
+    );
+
+    runtime().block_on(async {
+        let built = FileCollection::build(loader, settings.clone(), BuildOptions::default())
+            .await
+            .unwrap();
+        built.save(&cache_dir).unwrap();
+
+        let mut reopened = FileCollection::open(
+            JsonLoader::new(&dotdot_dir).unwrap(),
+            settings.clone(),
+            BuildOptions::default(),
+            &cache_dir,
+            CacheOptions::default(),
+        )
+        .unwrap();
+        let noop = reopened.refresh().await.unwrap();
+        assert_eq!(noop.files_unchanged, 2);
+        assert_eq!(noop.files_added, 0);
+        assert_eq!(noop.files_updated, 0);
+        assert_eq!(noop.files_removed, 0);
+
+        fs::write(&p0, r#"{"group":"v2","n":1,"body":"gamma"}"#).unwrap();
+        let dotdot_p0 = dotdot_dir.join("a.json");
+        let upd = reopened.update_file(&dotdot_p0).await.unwrap();
+        assert_eq!(upd.files_updated, 1);
+        assert_eq!(reopened.remove_file(&dotdot_p0), Some(1));
+
+        let mut idx = JsonIndex::new();
+        idx.build_collection(
+            "docs",
+            JsonLoader::new(&dotdot_dir).unwrap(),
+            settings,
+            BuildOptions::default(),
+        )
+        .await
+        .unwrap();
+        idx.save(&index_dir).unwrap();
+        let mut reopened_idx =
+            JsonIndex::open(&index_dir, BuildOptions::default(), CacheOptions::default()).unwrap();
+        let idx_noop = reopened_idx
+            .collection_mut("docs")
+            .unwrap()
+            .refresh()
+            .await
+            .unwrap();
+        assert_eq!(idx_noop.files_unchanged, 2);
+        assert_eq!(idx_noop.files_updated, 0);
+    });
+}

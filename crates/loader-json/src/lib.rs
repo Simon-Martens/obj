@@ -24,8 +24,9 @@ use obj_core::{
     ingestion::{DiscoveredFile, FileInput, ScanQuery, ScanResult},
 };
 use std::{
+    borrow::Cow,
     ffi::OsString,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 /// Collection source. Each matching regular file supplies one record in relative-path order.
@@ -40,8 +41,10 @@ pub struct JsonLoader {
 impl JsonLoader {
     /// Discover immediate children with the case-sensitive extension `.json`.
     pub fn new(directory: impl AsRef<Path>) -> Result<Self, Error> {
+        let directory = normalize_lexical(&std::path::absolute(directory)?);
+        assert!(directory.is_absolute());
         Ok(Self {
-            directory: std::path::absolute(directory)?,
+            directory,
             recursive: false,
             extensions: vec!["json".into()],
         })
@@ -126,16 +129,58 @@ impl JsonLoader {
             .await
             .map_err(|e| Error::Reader(format!("JSON directory worker: {e}")))?
     }
-    fn id<'a>(&self, path: &'a Path) -> Result<&'a str, Error> {
-        let relative = path
-            .strip_prefix(&self.directory)
+    fn strip_stem<'a>(&self, path: &'a Path) -> Option<&'a str> {
+        path.strip_prefix(&self.directory)
             .ok()
-            .and_then(Path::to_str);
-        relative
+            .and_then(Path::to_str)
             .and_then(|name| name.rsplit_once('.'))
             .map(|(stem, _)| stem)
+    }
+
+    fn id<'a>(&self, path: &'a Path) -> Result<Cow<'a, str>, Error> {
+        if let Some(stem) = self.strip_stem(path) {
+            return Ok(Cow::Borrowed(stem));
+        }
+        let normalized = normalize_lexical(&std::path::absolute(path)?);
+        self.strip_stem(&normalized)
+            .map(|stem| Cow::Owned(stem.to_owned()))
             .ok_or_else(|| Error::Reader(format!("invalid JSON record path {}", path.display())))
     }
+}
+
+/// Lexically collapse `.` and `..` components without touching the filesystem or following symlinks.
+/// Required because `std::path::absolute` preserves `..`, while persisted manifests normalize them.
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    let mut has_root = false;
+    let mut normal_depth = 0usize;
+    for comp in path.components() {
+        match comp {
+            Component::Prefix(prefix) => out.push(prefix.as_os_str()),
+            Component::RootDir => {
+                out.push(comp.as_os_str());
+                has_root = true;
+            }
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if normal_depth > 0 {
+                    assert!(out.pop());
+                    normal_depth -= 1;
+                } else if !has_root {
+                    out.push(comp.as_os_str());
+                }
+            }
+            Component::Normal(part) => {
+                out.push(part);
+                normal_depth += 1;
+            }
+        }
+    }
+    if out.as_os_str().is_empty() {
+        out.push(".");
+    }
+    assert!(!out.as_os_str().is_empty());
+    out
 }
 
 fn parse(path: &Path, bytes: &[u8]) -> Result<serde_json::Value, Error> {
@@ -199,7 +244,8 @@ impl FileLoader for JsonLoader {
         mut emit: impl FnMut(std::ops::Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         let row = parse(input.path, input.bytes)?;
-        emit(0..input.version.len, self.id(input.path)?, &row)
+        let id = self.id(input.path)?;
+        emit(0..input.version.len, id.as_ref(), &row)
     }
 
     async fn inline_records(

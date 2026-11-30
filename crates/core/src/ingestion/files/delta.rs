@@ -1,5 +1,6 @@
 //! Incremental file updates, file-less in-memory record addition, and metadata-diff `refresh()`.
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, OnceLock, RwLock},
@@ -15,6 +16,7 @@ use super::{
     catalog::{FileTable, Location, Placement, Routes, Row, Segment, Source},
     live::Publisher,
     persist_codec::content_hash_64,
+    relpath::{canonical_key, needs_lexical_cleanup, normalize_lexical},
 };
 use crate::{
     BuildOptions, Error, Record, Settings, segmentation,
@@ -273,7 +275,11 @@ fn lookup_active_paths(
         if active.contains_key(path) {
             continue;
         }
-        let Some(&id) = routes.paths.get(path.as_path()) else {
+        let Some(&id) = routes.paths.get(path.as_path()).or_else(|| {
+            needs_lexical_cleanup(path)
+                .then(|| normalize_lexical(path))
+                .and_then(|norm| routes.paths.get(norm.as_path()))
+        }) else {
             continue;
         };
         if id >= table.len() || catalog.tombstones.is_file_removed(id) {
@@ -358,13 +364,13 @@ fn diff_discovered_files(
     catalog: &FileCatalog,
     discovered: &[DiscoveredFile],
 ) -> (FileMutation, Vec<HashCandidate>, u64) {
-    let disc_map: HashMap<&Path, FileVersion> = discovered
+    let disc_map: HashMap<Cow<'_, Path>, FileVersion> = discovered
         .iter()
-        .map(|entry| (entry.path.as_path(), entry.version))
+        .map(|entry| (canonical_key(entry.path.as_path()), entry.version))
         .collect();
     let table = &catalog.sources.files;
     let saved_at = catalog.saved_at;
-    let mut seen_active: HashSet<&Path> = HashSet::with_capacity(table.len());
+    let mut seen_active: HashSet<Cow<'_, Path>> = HashSet::with_capacity(table.len());
     let mut mutation = FileMutation::default();
     let mut candidates = Vec::new();
     let mut unchanged = 0u64;
@@ -385,13 +391,14 @@ fn diff_discovered_files(
         if !is_indexed && !is_failed {
             continue;
         }
-        let path: &Path = &source.path;
-        seen_active.insert(path);
+        let key = canonical_key(&source.path);
+        let disc = disc_map.get(&key).copied();
+        seen_active.insert(key);
         if classify_active_file(
             id,
             source,
             is_indexed,
-            disc_map.get(path).copied(),
+            disc,
             saved_at,
             &mut mutation,
             &mut candidates,
@@ -400,7 +407,7 @@ fn diff_discovered_files(
         }
     }
     for entry in discovered {
-        if !seen_active.contains(entry.path.as_path()) {
+        if !seen_active.contains(&canonical_key(entry.path.as_path())) {
             mutation.added.push(entry.path.clone());
         }
     }
@@ -505,9 +512,10 @@ fn tombstone_old_files(
     active: &HashMap<PathBuf, ActiveFile>,
 ) -> u64 {
     let mut deleted = 0u64;
-    let removed_set: HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
+    let mut removed_paths: HashSet<Arc<Path>> = HashSet::with_capacity(paths.len());
     for path in paths {
         let info = active[path];
+        removed_paths.insert(catalog.sources.files[info.id].path.clone());
         if let Some(placed) = catalog.placement(info.id) {
             let range = placed.first..placed.first + placed.count;
             deleted += catalog
@@ -516,8 +524,8 @@ fn tombstone_old_files(
         }
         assert!(catalog.tombstones.mark_file_removed(info.id));
     }
-    if !removed_set.is_empty() {
-        failures.retain(|f| !removed_set.contains(f.path.as_ref()));
+    if !removed_paths.is_empty() {
+        failures.retain(|f| !removed_paths.contains(&f.path));
     }
     assert!(deleted <= catalog.tombstones.deleted_count());
     deleted

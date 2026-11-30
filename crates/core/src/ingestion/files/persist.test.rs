@@ -1707,3 +1707,57 @@ fn open_without_mmap_loads_owned_buffers_with_full_parity() {
         }
     });
 }
+
+#[test]
+fn open_refresh_and_remove_match_paths_containing_parent_dir_components() {
+    let data = TestDir::new("dotdot-core-data");
+    let cache = TestDir::new("dotdot-core-cache");
+    let docs = write_numbered_docs(&data, 6);
+    let past = SystemTime::now() - Duration::from_secs(30);
+    for (path, _) in &docs {
+        set_mtime(path, past);
+    }
+    let nested = data.0.join("nested");
+    fs::create_dir_all(&nested).unwrap();
+    let dotdot_root = nested.join("..");
+    assert!(dotdot_root.to_string_lossy().contains(".."));
+
+    let make_dotdot_loader = || {
+        let tracker = Arc::new(OpenTracker::default());
+        let loader = PersistJsonLoader {
+            dir: dotdot_root.clone(),
+            path_order: true,
+            tracker: tracker.clone(),
+        };
+        (loader, tracker)
+    };
+
+    runtime().block_on(async {
+        let (build_loader, _) = make_dotdot_loader();
+        let built = FileCollection::build(build_loader, base_settings(), opts(1, Some(64)))
+            .await
+            .unwrap();
+        built.save(&cache.0).unwrap();
+
+        let (open_loader, tracker) = make_dotdot_loader();
+        let mut reopened = FileCollection::open(
+            open_loader,
+            base_settings(),
+            opts(1, Some(64)),
+            &cache.0,
+            CacheOptions::default(),
+        )
+        .unwrap();
+        tracker.reset();
+        let noop = reopened.refresh().await.unwrap();
+        assert_eq!(noop.files_unchanged, docs.len() as u64);
+        assert_eq!(noop.files_added, 0);
+        assert_eq!(noop.files_updated, 0);
+        assert_eq!(noop.files_removed, 0);
+        assert_eq!(tracker.disk_opens(), 0);
+
+        let dotdot_file = dotdot_root.join(docs[0].0.file_name().unwrap());
+        assert_eq!(reopened.remove_file(&dotdot_file), Some(1));
+        assert_eq!(reopened.deleted_records(), 1);
+    });
+}

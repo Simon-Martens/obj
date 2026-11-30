@@ -217,7 +217,14 @@ impl<L: FileLoader> FileCollection<L> {
     /// Returns the number of newly deleted records (`None` if `path` is not an active file).
     pub fn remove_file(&mut self, path: impl AsRef<Path>) -> Option<u64> {
         let path = path.as_ref();
-        let file = *self.catalog.routes.read().unwrap().paths.get(path)?;
+        let file = {
+            let routes = self.catalog.routes.read().unwrap();
+            routes.paths.get(path).copied().or_else(|| {
+                relpath::needs_lexical_cleanup(path)
+                    .then(|| relpath::normalize_lexical(path))
+                    .and_then(|norm| routes.paths.get(norm.as_path()).copied())
+            })?
+        };
         if file >= self.catalog.sources.files.len() || self.catalog.tombstones.is_file_removed(file)
         {
             return None;
@@ -242,15 +249,12 @@ impl<L: FileLoader> FileCollection<L> {
         if !failed {
             return None;
         }
+        let stored_path = self.catalog.sources.files[file].path.clone();
         let catalog = Arc::make_mut(&mut self.catalog);
         assert!(catalog.tombstones.mark_file_removed(file));
         catalog.revision += 1;
-        self.failures.retain(|entry| entry.path.as_ref() != path);
-        assert!(
-            self.failures
-                .iter()
-                .all(|entry| entry.path.as_ref() != path)
-        );
+        self.failures.retain(|entry| entry.path != stored_path);
+        assert!(self.failures.iter().all(|entry| entry.path != stored_path));
         Some(0)
     }
     /// Number of tombstoned (logically deleted) record slots still present in sealed segments.

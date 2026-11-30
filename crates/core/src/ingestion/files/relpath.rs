@@ -1,5 +1,6 @@
 //! Lexical path normalization, relative-path computation/resolution, and safe collection subdirs.
 use std::{
+    borrow::Cow,
     ffi::OsStr,
     path::{Component, Path, PathBuf},
     sync::Arc,
@@ -118,9 +119,18 @@ fn diff_normalized_paths(from_norm: &Path, target_norm: &Path) -> Result<PathBuf
     Ok(rel)
 }
 
-fn needs_lexical_cleanup(path: &Path) -> bool {
+pub(crate) fn needs_lexical_cleanup(path: &Path) -> bool {
     path.components()
         .any(|c| matches!(c, Component::CurDir | Component::ParentDir))
+}
+
+/// Return `path` borrowed when already lexically clean, or an owned lexically normalized path.
+pub(crate) fn canonical_key(path: &Path) -> Cow<'_, Path> {
+    if needs_lexical_cleanup(path) {
+        Cow::Owned(normalize_lexical(path))
+    } else {
+        Cow::Borrowed(path)
+    }
 }
 
 /// Resolve `stored` against already-normalized absolute `base_norm`, avoiding extra allocation
