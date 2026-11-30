@@ -297,3 +297,7 @@ mod tests;
 #[cfg(test)]
 #[path = "publication.test.rs"]
 mod publication_tests;
+
+#[cfg(test)]
+#[path = "tombstones.test.rs"]
+mod tombstone_tests;
