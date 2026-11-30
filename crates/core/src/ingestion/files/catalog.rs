@@ -151,6 +151,14 @@ pub(super) struct Routes {
     additional: HashMap<usize, Vec<usize>>,
 }
 impl Routes {
+    pub(super) fn with_capacity(paths: usize, ids: usize) -> Self {
+        Self {
+            paths: HashMap::with_capacity(paths),
+            first_by_id: HashMap::with_capacity(ids),
+            additional: HashMap::new(),
+        }
+    }
+
     pub(super) fn index_id(&mut self, id: &Arc<str>, row: usize) {
         match self.first_by_id.entry(id.clone()) {
             std::collections::hash_map::Entry::Vacant(entry) => {

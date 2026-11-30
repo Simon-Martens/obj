@@ -12,8 +12,8 @@ use super::{
     BuildState, FailedFile, FileCatalog, FileCollection, FileLoader,
     catalog::{FileTable, Location, Placement, Routes, Row, Segment, Source, Sources},
     persist_codec::{
-        Cursor, bytes_to_path, decode_failure_kind, decode_system_time, decode_version,
-        encode_failure_kind, encode_system_time, encode_version, fnv1a_64, path_to_bytes, push_i64,
+        Cursor, bytes_to_arc_path, decode_failure_kind, decode_system_time, decode_version,
+        encode_failure_kind, encode_system_time, encode_version, fnv1a_64, path_as_bytes, push_i64,
         push_u16, push_u32, push_u64, schema_hash, write_atomic,
     },
     tombstones::Tombstones,
@@ -477,8 +477,8 @@ fn encode_manifest_files(catalog: &FileCatalog, out: &mut Vec<u8>) -> Result<(),
     let mut path_bytes = Vec::new();
     let mut path_ends = Vec::with_capacity(table.len());
     for i in 0..table.len() {
-        let raw = path_to_bytes(&table[i].path)?;
-        path_bytes.extend_from_slice(&raw);
+        let raw = path_as_bytes(&table[i].path)?;
+        path_bytes.extend_from_slice(raw);
         let end = u32::try_from(path_bytes.len())
             .map_err(|_| Error::Storage("manifest path arena exceeds u32".into()))?;
         path_ends.push(end);
@@ -546,9 +546,9 @@ fn encode_manifest_source(
 fn encode_failed_files(failures: &[FailedFile], out: &mut Vec<u8>) -> Result<(), Error> {
     push_u32(out, failures.len() as u32);
     for f in failures {
-        let path_raw = path_to_bytes(&f.path)?;
+        let path_raw = path_as_bytes(&f.path)?;
         push_u32(out, path_raw.len() as u32);
-        out.extend_from_slice(&path_raw);
+        out.extend_from_slice(path_raw);
         encode_version(f.version, out);
         out.push(encode_failure_kind(f.kind));
         push_u32(out, f.message.len() as u32);
@@ -631,7 +631,7 @@ fn decode_manifest_files(
         if end < prev || end > path_bytes_len {
             return Err(Error::Storage("corrupt path offsets in manifest".into()));
         }
-        paths.push(Arc::<Path>::from(bytes_to_path(&path_bytes[prev..end])?));
+        paths.push(bytes_to_arc_path(&path_bytes[prev..end])?);
         prev = end;
     }
     let mut table = FileTable::default();
@@ -712,7 +712,7 @@ fn decode_failed_files(cursor: &mut Cursor<'_>) -> Result<Vec<FailedFile>, Error
     let mut failures = Vec::with_capacity(count);
     for _ in 0..count {
         let path_len = cursor.read_u32()? as usize;
-        let path: Arc<Path> = bytes_to_path(cursor.read_bytes(path_len)?)?.into();
+        let path = bytes_to_arc_path(cursor.read_bytes(path_len)?)?;
         let version = decode_version(cursor)?;
         let kind = decode_failure_kind(cursor.read_u8()?)?;
         let message: Arc<str> = cursor.read_str()?.into();
@@ -867,6 +867,72 @@ struct MappedSegments {
     routes: Routes,
 }
 
+fn open_segments_parallel(
+    segments: &[(u64, u32)],
+    settings: &Settings,
+    file_count: usize,
+    cache_dir: &Path,
+    verify_checksums: bool,
+) -> Result<Vec<Arc<Segment>>, RebuildReason> {
+    if segments.len() <= 4 {
+        return segments
+            .iter()
+            .map(|&(disk_id, count)| {
+                let seg_path = segment_file_path(cache_dir, disk_id);
+                open_mapped_segment(
+                    &seg_path,
+                    disk_id,
+                    count,
+                    settings,
+                    file_count,
+                    verify_checksums,
+                )
+                .map_err(|_| RebuildReason::CorruptCache)
+            })
+            .collect();
+    }
+    let workers = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(segments.len())
+        .min(16);
+    let chunk_size = segments.len().div_ceil(workers).max(1);
+    assert!(chunk_size > 0);
+    let parts = std::thread::scope(|scope| {
+        let handles: Vec<_> = segments
+            .chunks(chunk_size)
+            .map(|slice| {
+                scope.spawn(move || {
+                    slice
+                        .iter()
+                        .map(|&(disk_id, count)| {
+                            let seg_path = segment_file_path(cache_dir, disk_id);
+                            open_mapped_segment(
+                                &seg_path,
+                                disk_id,
+                                count,
+                                settings,
+                                file_count,
+                                verify_checksums,
+                            )
+                            .map_err(|_| RebuildReason::CorruptCache)
+                        })
+                        .collect::<Result<Vec<_>, _>>()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().expect("segment open worker panicked"))
+            .collect::<Result<Vec<_>, _>>()
+    })?;
+    let mut out = Vec::with_capacity(segments.len());
+    for part in parts {
+        out.extend(part);
+    }
+    assert_eq!(out.len(), segments.len());
+    Ok(out)
+}
+
 fn map_manifest_segments(
     manifest: &ParsedManifest,
     tombstones: &Tombstones,
@@ -874,34 +940,31 @@ fn map_manifest_segments(
     cache_dir: &Path,
     verify_checksums: bool,
 ) -> Result<MappedSegments, RebuildReason> {
-    let mut chunks = Vec::with_capacity(manifest.segments.len());
-    let mut ranges = Vec::with_capacity(manifest.segments.len());
-    let mut routes = Routes::default();
+    let chunks = open_segments_parallel(
+        &manifest.segments,
+        settings,
+        manifest.files.len(),
+        cache_dir,
+        verify_checksums,
+    )?;
+    let total_records: usize = manifest.segments.iter().map(|&(_, c)| c as usize).sum();
+    let mut ranges = Vec::with_capacity(chunks.len());
+    let mut routes = Routes::with_capacity(manifest.files.len(), total_records);
     for i in 0..manifest.files.len() {
         let source = &manifest.files[i];
         if !source.is_inline() && !tombstones.is_file_removed(i) {
             routes.paths.insert(source.path.clone(), i);
         }
     }
-    for &(disk_id, count) in &manifest.segments {
-        let seg_path = segment_file_path(cache_dir, disk_id);
-        let segment = open_mapped_segment(
-            &seg_path,
-            disk_id,
-            count,
-            settings,
-            manifest.files.len(),
-            verify_checksums,
-        )
-        .map_err(|_| RebuildReason::CorruptCache)?;
+    for segment in &chunks {
         let seg_base = ranges
             .last()
             .map_or(0, |r: &segmentation::SegmentRange| r.ordinals().end);
         for (physical, row) in (seg_base..).zip(&segment.rows) {
             routes.index_id(&row.id, physical);
         }
-        segmentation::append(&mut ranges, count).map_err(|_| RebuildReason::CorruptCache)?;
-        chunks.push(segment);
+        segmentation::append(&mut ranges, segment.indexes.count)
+            .map_err(|_| RebuildReason::CorruptCache)?;
     }
     assert_eq!(chunks.len(), manifest.segments.len());
     Ok(MappedSegments {

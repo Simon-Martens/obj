@@ -261,30 +261,33 @@ pub(super) fn decode_failure_kind(tag: u8) -> Result<FailureKind, Error> {
     }
 }
 
-pub(super) fn path_to_bytes(path: &Path) -> Result<Vec<u8>, Error> {
+pub(super) fn path_as_bytes(path: &Path) -> Result<&[u8], Error> {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
-        Ok(path.as_os_str().as_bytes().to_vec())
+        Ok(path.as_os_str().as_bytes())
     }
     #[cfg(not(unix))]
     {
         path.to_str()
-            .map(|s| s.as_bytes().to_vec())
+            .map(str::as_bytes)
             .ok_or_else(|| Error::Storage("non-UTF-8 path cannot be persisted".into()))
     }
 }
 
-pub(super) fn bytes_to_path(bytes: &[u8]) -> Result<PathBuf, Error> {
+pub(super) fn bytes_to_arc_path(bytes: &[u8]) -> Result<std::sync::Arc<Path>, Error> {
     #[cfg(unix)]
     {
-        use std::os::unix::ffi::OsStringExt;
-        Ok(PathBuf::from(std::ffi::OsString::from_vec(bytes.to_vec())))
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        Ok(std::sync::Arc::<Path>::from(Path::new(OsStr::from_bytes(
+            bytes,
+        ))))
     }
     #[cfg(not(unix))]
     {
         std::str::from_utf8(bytes)
-            .map(PathBuf::from)
+            .map(|s| std::sync::Arc::<Path>::from(Path::new(s)))
             .map_err(|_| Error::Storage("invalid UTF-8 path in persisted file".into()))
     }
 }
