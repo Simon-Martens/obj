@@ -149,17 +149,16 @@ fn metadata_then_search_while_an_earlier_file_and_discovery_are_blocked() {
         assert_eq!(partial.catalog().record_id(&fast, 0..2), Some("fast"));
         let [hit]: [_; 1] = partial.catalog().metadata("fast").try_into().unwrap();
         assert_eq!(hit.version.created, created(&fast));
-        assert_eq!(
-            partial
-                .execute(Query::default(), |h| {
-                    assert_eq!(h.handle, hit.handle);
-                    Ok::<_, ()>(())
-                })
-                .await
-                .unwrap()
-                .total,
-            1
-        );
+        let summary = partial
+            .execute(Query::default(), FileDelivery::Locator, |result| {
+                assert_eq!(result.hit.handle, hit.handle);
+                Ok::<_, ()>(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(summary.total, 1);
+        assert_eq!(summary.revision, partial.revision());
+        assert!(!summary.complete);
         assert_eq!(partial.failed_files()[0].kind, FailureKind::Schema);
         assert_eq!(
             partial.failed_files()[0].version.unwrap().created,
@@ -185,6 +184,12 @@ fn metadata_then_search_while_an_earlier_file_and_discovery_are_blocked() {
         gates.discovery.notify_one();
         let finished = session.finish().await.unwrap();
         assert_eq!(finished.state(), &BuildState::Complete);
+        let summary = finished
+            .execute(Query::default(), FileDelivery::Locator, |_| Ok::<_, ()>(()))
+            .await
+            .unwrap();
+        assert!(summary.complete);
+        assert_eq!(summary.revision, finished.revision());
         let indexed = finished.files().find(|f| *f.path == slow).unwrap();
         assert!(matches!(indexed.status, FileStatus::Indexed(1)));
         assert_eq!(indexed.version, row.version);
@@ -340,7 +345,7 @@ fn fatal_duplicate_source_preserves_already_published_segment() {
         assert_eq!(snapshot.catalog().record_id(&path, 0..2), Some("good"));
         assert_eq!(
             snapshot
-                .execute(Query::default(), |_| Ok::<_, ()>(()))
+                .execute(Query::default(), FileDelivery::Locator, |_| Ok::<_, ()>(()))
                 .await
                 .unwrap()
                 .total,
@@ -393,8 +398,8 @@ fn single_worker_discards_rejected_rows_and_parts_before_its_next_file() {
                 .unwrap();
             let mut ids = Vec::new();
             collection
-                .execute(Query::default(), |hit| {
-                    ids.push(hit.id);
+                .execute(Query::default(), FileDelivery::Locator, |hit| {
+                    ids.push(hit.hit.id);
                     Ok::<_, ()>(())
                 })
                 .await
@@ -422,4 +427,36 @@ fn single_worker_discards_rejected_rows_and_parts_before_its_next_file() {
             assert!(failed.path.ends_with(name));
         });
     }
+}
+
+#[test]
+fn zero_length_record_delivers_a_present_empty_slice() {
+    let directory = Directory::new();
+    let path = directory.file("zero", b"");
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        for mapped in [false, true] {
+            let loader = Loader {
+                paths: vec![path.clone()],
+                gates: None,
+            };
+            let files = if mapped {
+                // The empty file stays immutable until all queries complete.
+                unsafe { FileCollection::build_mapped(loader, Settings::default(), opts(1)) }.await
+            } else {
+                FileCollection::build(loader, Settings::default(), opts(1)).await
+            }
+            .unwrap();
+            let summary = files
+                .execute(Query::default(), FileDelivery::Bytes, |result| {
+                    assert_eq!(result.hit.range, 0..0);
+                    assert_eq!(result.payload, Some([].as_slice()));
+                    Ok::<_, ()>(())
+                })
+                .await
+                .unwrap();
+            assert_eq!(summary.emitted, 1);
+            assert_eq!(summary.delivery_files_opened, 1);
+            assert_eq!(summary.payload_bytes_read, 0);
+        }
+    });
 }
