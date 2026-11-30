@@ -8,13 +8,51 @@ use std::{
     sync::Arc,
 };
 
-pub(super) const WINDOW: u64 = 256 * 1024;
-const GAP: u64 = 256;
-pub(super) const BATCH: usize = 64;
+pub(crate) const WINDOW: u64 = 256 * 1024;
+pub(crate) const GAP: u64 = 256;
+pub(crate) const BATCH: usize = 64;
+
+/// Allow one oversized record on its own. Each additional read reserves room for coalescing.
+pub(crate) fn window_budget(budget: u64, len: u64, first: bool) -> Option<u64> {
+    let next = budget
+        .saturating_add(len)
+        .saturating_add(if first { 0 } else { GAP });
+    (first || next <= WINDOW).then_some(next)
+}
+
+/// Record bytes kept after the scan window is released.
+pub(crate) enum RetainedPayload {
+    Owned(Box<[u8]>),
+    Mapped {
+        map: Arc<memmap2::Mmap>,
+        range: std::ops::Range<usize>,
+    },
+}
+
+impl RetainedPayload {
+    pub(crate) fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Owned(bytes) => bytes,
+            Self::Mapped { map, range } => &map[range.clone()],
+        }
+    }
+
+    pub(super) fn heap_bytes(&self) -> usize {
+        match self {
+            Self::Owned(bytes) => bytes.len(),
+            Self::Mapped { .. } => 0,
+        }
+    }
+
+    pub(super) fn is_mapped(&self) -> bool {
+        matches!(self, Self::Mapped { .. })
+    }
+}
 
 /// One handle and range buffer per worker. A mapping is shared while any worker uses it.
 #[derive(Default)]
-pub(super) struct Reader {
+pub(crate) struct Reader {
+    files_opened: u64,
     current: Option<(usize, File, Option<Arc<memmap2::Mmap>>)>,
     buffer: Vec<u8>,
     jobs: Vec<(usize, Location)>,
@@ -47,8 +85,25 @@ pub(super) fn verify_version(
 }
 
 impl Reader {
+    pub(crate) fn take_files_opened(&mut self) -> u64 {
+        std::mem::take(&mut self.files_opened)
+    }
+
+    /// Empty slices need no backing mapping, including empty records in nonempty mapped files.
+    pub(super) fn retain(&self, slot: usize) -> RetainedPayload {
+        let span = self.spans[slot];
+        match span.map {
+            Some(i) if span.start != span.end => RetainedPayload::Mapped {
+                map: self.maps[i].clone(),
+                range: span.start..span.end,
+            },
+            _ => RetainedPayload::Owned(self.bytes(slot).into()),
+        }
+    }
+
     fn open(&mut self, index: usize, source: &Source, mapped: bool) -> Result<(), Error> {
         let file = File::open(&source.path)?;
+        self.files_opened += 1;
         let len = verify_version(&file, &source.path, source.version.get())?;
         let map = if mapped && len > 0 {
             let mut cache = source.mapping.lock().unwrap();
@@ -74,7 +129,7 @@ impl Reader {
         Ok(())
     }
 
-    pub(super) async fn window<'reader, 'job>(
+    pub(crate) async fn window<'reader, 'job>(
         &'reader mut self,
         sources: &Arc<Sources>,
         ordinals: &[usize],
@@ -87,12 +142,9 @@ impl Reader {
         for (slot, &i) in ordinals.iter().take(BATCH).enumerate() {
             let row = sources.row(i).loc;
             let len = row.end - row.start;
-            let next = budget
-                .saturating_add(len)
-                .saturating_add(if slot == 0 { 0 } else { GAP });
-            if slot > 0 && next > WINDOW {
+            let Some(next) = window_budget(budget, len, slot == 0) else {
                 break;
-            }
+            };
             self.jobs.push((slot, row));
             budget = next;
         }
@@ -175,7 +227,7 @@ impl Reader {
         Ok(())
     }
 
-    pub(super) fn bytes(&self, slot: usize) -> &[u8] {
+    pub(crate) fn bytes(&self, slot: usize) -> &[u8] {
         let span = self.spans[slot];
         let buffer = match span.map {
             Some(i) => &self.maps[i][..],
@@ -224,7 +276,7 @@ impl Reader {
 }
 
 /// The memory budget is held until all callbacks borrowing this window have completed.
-pub(super) struct Window<'a, 'job> {
+pub(crate) struct Window<'a, 'job> {
     pub reader: &'a mut Reader,
     pub count: usize,
     _exclusive: Option<tokio::sync::RwLockWriteGuard<'job, ()>>,

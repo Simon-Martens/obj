@@ -10,12 +10,21 @@ use std::{
 use tokio::{sync::RwLock, task::JoinSet};
 
 /// Worker claims and a per-operation budget for oversized file windows.
-pub(super) struct Jobs {
+pub(crate) struct Jobs {
     next: AtomicUsize,
     len: usize,
     pub budget: RwLock<()>,
 }
 impl Jobs {
+    /// A sequential page reader needs a window budget but does not claim any jobs.
+    pub(crate) fn single() -> Self {
+        Self {
+            next: 0.into(),
+            len: 0,
+            budget: Default::default(),
+        }
+    }
+
     pub fn next(&self) -> Option<usize> {
         let i = self.next.fetch_add(1, Ordering::Relaxed);
         (i < self.len).then_some(i)
