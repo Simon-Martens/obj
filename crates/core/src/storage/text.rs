@@ -60,15 +60,18 @@ impl TextIndex {
     }
 
     pub(super) fn tally(&self, inventory: &mut IndexInventory) -> Result<(), Error> {
+        assert_eq!(inventory.distinct_keys, 0);
         let mut keys = BTreeSet::new();
         for segment in &self.0 {
             segment.visit(|key, column| {
                 keys.insert(key);
                 inventory.posting_memberships += column.members();
-                inventory.payload_bytes += size_of::<u16>() as u64 + column.length() as u64;
+                inventory.payload_bytes += size_of::<u16>() as u64 + column.payload_bytes();
             });
         }
         inventory.distinct_keys = keys.len() as u64;
+        assert!(inventory.posting_memberships >= inventory.distinct_keys);
+        assert!(inventory.payload_bytes >= inventory.distinct_keys * size_of::<u16>() as u64);
         Ok(())
     }
 }
