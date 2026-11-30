@@ -2,8 +2,10 @@
 use super::catalog::{FileVersion, Location, Source, Sources, stale};
 use crate::Error;
 use std::{
+    collections::HashMap,
     fs::File,
     io::{Read, Seek, SeekFrom},
+    ops::Range,
     path::Path,
     sync::Arc,
 };
@@ -14,38 +16,99 @@ pub(crate) const BATCH: usize = 64;
 
 /// Allow one oversized record on its own. Each additional read reserves room for coalescing.
 pub(crate) fn window_budget(budget: u64, len: u64, first: bool) -> Option<u64> {
+    assert!(first || budget <= WINDOW);
+    assert!(!first || budget == 0);
     let next = budget
         .saturating_add(len)
         .saturating_add(if first { 0 } else { GAP });
     (first || next <= WINDOW).then_some(next)
 }
 
-/// Record bytes kept after the scan window is released.
-pub(crate) enum RetainedPayload {
+/// Backing storage for one retained record.
+pub(crate) enum RetainedEntry {
+    /// Append-only buffered scans pack records into the worker's arena.
+    Arena(Range<usize>),
+    /// Ranked retention can evict this record and reclaim its storage independently.
     Owned(Box<[u8]>),
+    /// Immutable mapped sources share their original file bytes.
     Mapped {
         map: Arc<memmap2::Mmap>,
-        range: std::ops::Range<usize>,
+        range: Range<usize>,
     },
 }
 
-impl RetainedPayload {
-    pub(crate) fn as_slice(&self) -> &[u8] {
-        match self {
-            Self::Owned(bytes) => bytes,
-            Self::Mapped { map, range } => &map[range.clone()],
-        }
-    }
-
+impl RetainedEntry {
+    /// Only standalone entries own heap bytes independently of the worker's arena.
     pub(super) fn heap_bytes(&self) -> usize {
         match self {
             Self::Owned(bytes) => bytes.len(),
-            Self::Mapped { .. } => 0,
+            Self::Arena(_) | Self::Mapped { .. } => 0,
         }
     }
 
     pub(super) fn is_mapped(&self) -> bool {
         matches!(self, Self::Mapped { .. })
+    }
+}
+
+/// Retained payloads of one scan worker, keyed by physical record ordinal.
+#[derive(Default)]
+pub(crate) struct WorkerRetained {
+    pub(super) arena: Vec<u8>,
+    entries: HashMap<usize, RetainedEntry>,
+}
+
+impl WorkerRetained {
+    pub(super) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub(super) fn get(&self, ordinal: usize) -> Option<&RetainedEntry> {
+        self.entries.get(&ordinal)
+    }
+
+    pub(super) fn insert(&mut self, ordinal: usize, entry: RetainedEntry) -> Option<RetainedEntry> {
+        self.entries.insert(ordinal, entry)
+    }
+
+    pub(super) fn remove(&mut self, ordinal: usize) -> Option<RetainedEntry> {
+        self.entries.remove(&ordinal)
+    }
+
+    pub(super) fn slice<'a>(&'a self, entry: &'a RetainedEntry) -> &'a [u8] {
+        match entry {
+            RetainedEntry::Arena(range) => &self.arena[range.clone()],
+            RetainedEntry::Owned(bytes) => bytes,
+            RetainedEntry::Mapped { map, range } => &map[range.clone()],
+        }
+    }
+
+    pub(super) fn clear_entries(&mut self) {
+        self.entries = HashMap::new();
+    }
+
+    pub(super) fn drop_arena(&mut self) {
+        self.arena = Vec::new();
+    }
+
+    pub(super) fn heap_bytes(&self) -> usize {
+        self.arena.len()
+            + self
+                .entries
+                .values()
+                .map(RetainedEntry::heap_bytes)
+                .sum::<usize>()
+    }
+
+    pub(super) fn mapped_count(&self) -> usize {
+        self.entries
+            .values()
+            .filter(|entry| entry.is_mapped())
+            .count()
     }
 }
 
@@ -90,15 +153,27 @@ impl Reader {
     }
 
     /// Empty slices need no backing mapping, including empty records in nonempty mapped files.
-    pub(super) fn retain(&self, slot: usize) -> RetainedPayload {
-        let span = self.spans[slot];
-        match span.map {
-            Some(i) if span.start != span.end => RetainedPayload::Mapped {
-                map: self.maps[i].clone(),
-                range: span.start..span.end,
-            },
-            _ => RetainedPayload::Owned(self.bytes(slot).into()),
-        }
+    fn retained_mapping(&self, span: Span) -> Option<RetainedEntry> {
+        let index = span.map?;
+        (span.start != span.end).then(|| RetainedEntry::Mapped {
+            map: self.maps[index].clone(),
+            range: span.start..span.end,
+        })
+    }
+
+    pub(super) fn retain_owned(&self, slot: usize) -> RetainedEntry {
+        assert!(slot < self.spans.len());
+        self.retained_mapping(self.spans[slot])
+            .unwrap_or_else(|| RetainedEntry::Owned(self.bytes(slot).into()))
+    }
+
+    pub(super) fn retain_into_arena(&self, slot: usize, arena: &mut Vec<u8>) -> RetainedEntry {
+        assert!(slot < self.spans.len());
+        self.retained_mapping(self.spans[slot]).unwrap_or_else(|| {
+            let start = arena.len();
+            arena.extend_from_slice(self.bytes(slot));
+            RetainedEntry::Arena(start..arena.len())
+        })
     }
 
     fn open(&mut self, index: usize, source: &Source, mapped: bool) -> Result<(), Error> {
@@ -147,6 +222,9 @@ impl Reader {
             };
             self.jobs.push((slot, row));
             budget = next;
+            if budget > WINDOW {
+                break; // The first, oversized record has an exclusive window.
+            }
         }
         let count = self.jobs.len();
         let large = budget > WINDOW;

@@ -314,3 +314,41 @@ fn oversized_records_use_fallback_and_callback_error_prevents_next_window() {
         assert_eq!(calls, 1);
     });
 }
+
+#[test]
+fn bounded_packed_scan_delivers_exact_slices_from_one_arena() {
+    let folder = Folder::new();
+    let rows: Vec<_> = (0..128)
+        .map(|n| format!(r#"{{"id":"{n}","text":"needle"}}"#))
+        .collect();
+    let rows: Vec<_> = rows.iter().map(String::as_str).collect();
+    runtime().block_on(async {
+        let files = FileCollection::build(fixture(&folder, &rows), Settings::default(), workers(1))
+            .await
+            .unwrap();
+        let query = Query::parse(r#""needle""#).unwrap();
+        let mut next_address = None;
+        let summary = files
+            .execute(query, FileDelivery::Bytes, |hit| {
+                let bytes = hit.payload.unwrap();
+                assert_eq!(bytes, rows[hit.hit.ordinal as usize].as_bytes());
+                // Append-only retention packs slices across successive reader windows.
+                let address = bytes.as_ptr() as usize;
+                if let Some(next) = next_address {
+                    assert_eq!(address, next);
+                }
+                next_address = Some(address + bytes.len());
+                Ok::<_, ()>(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(summary.candidates_scanned, rows.len() as u64);
+        assert_eq!(summary.emitted, rows.len() as u64);
+        assert_eq!(
+            summary.payload_bytes_reused,
+            rows.iter().map(|s| s.len() as u64).sum::<u64>()
+        );
+        assert_eq!(summary.delivery_files_opened, 0);
+        assert_eq!(summary.payload_bytes_read, 0);
+    });
+}
