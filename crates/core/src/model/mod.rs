@@ -33,6 +33,8 @@ pub enum ScalarKey {
 #[cfg(any(feature = "file-ingestion", test))]
 impl ScalarKey {
     pub(crate) fn from_value(value: &dyn Record) -> Result<Self, Error> {
+        use std::ops::ControlFlow::{Break, Continue};
+
         let mut key = None;
         value.read(&mut |event| {
             key = Some(match event {
@@ -45,7 +47,10 @@ impl ScalarKey {
                 Event::Element(_) => Self::NonEmptyArray,
                 Event::Field(_, _) => Self::NonEmptyObject,
             });
-            Ok(())
+            Ok(match event {
+                Event::Array | Event::Object => Continue(()),
+                _ => Break(()),
+            })
         })?;
         key.ok_or_else(|| Error::Reader("record emitted no value".into()))
     }

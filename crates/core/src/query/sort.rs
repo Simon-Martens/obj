@@ -1,6 +1,6 @@
 use super::{Error, Sort, SortDirection};
 use crate::{Event, PathStep, Record, Records, model::NumberKey};
-use std::cmp::Ordering;
+use std::{cmp::Ordering, ops::ControlFlow::Break};
 
 /// Only a fixed text prefix is retained. Equal long prefixes are compared by
 /// visiting both original records while their text spans are live.
@@ -94,7 +94,7 @@ fn rank(ordinal: usize, record: &dyn Record, sort: &Sort) -> Result<Rank, Error>
                     });
                 }
             });
-            Ok(())
+            Ok(Break(()))
         })
     })?;
     Ok(Rank { ordinal, key })
@@ -107,11 +107,15 @@ fn text(
 ) -> Result<(), Error> {
     sort.path.visit(record, |v| {
         v.read(&mut |e| match e {
-            Event::Text(s) => emit(s),
+            Event::Text(text) => {
+                emit(text)?;
+                Ok(Break(()))
+            }
             _ => Err(Error::Reader("inconsistent sort key".into())),
         })
     })
 }
+
 fn compare<R>(a: &Rank, b: &Rank, records: Records<'_, R>, sort: &Sort) -> Result<Ordering, Error> {
     let order = match (&a.key, &b.key) {
         (None, Some(_)) => return Ok(Ordering::Greater),

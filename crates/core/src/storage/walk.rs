@@ -3,7 +3,14 @@
 use super::projection::{FieldOp, Projection};
 use super::{bigram::BigramBuilder, build::SegmentIndexes};
 use crate::{Error, Event, Path, PathStep, Record, Settings, model::ScalarKey};
-use std::{collections::HashMap, ops::Range, time::Instant};
+use std::{
+    collections::HashMap,
+    ops::{
+        ControlFlow::{Break, Continue},
+        Range,
+    },
+    time::Instant,
+};
 
 /// Each prefix can select a named field, one array slot, or all array elements.
 #[derive(Default)]
@@ -131,124 +138,170 @@ struct Walker<'a, 's> {
     #[cfg(feature = "file-ingestion")]
     capture: Option<&'a mut Projection>,
 }
+
 impl Walker<'_, '_> {
     fn visit(&mut self, row: &dyn Record, active: Range<usize>, depth: usize) -> Result<(), Error> {
         if depth > crate::model::record::DEPTH_MAX {
             return Err(Error::DepthLimit);
         }
+        let need_children = self.text.is_some()
+            || active.clone().any(|index| {
+                let prefix = &self.routes.nodes[self.routes.active[index]];
+                !prefix.names.is_empty() || !prefix.slots.is_empty() || prefix.each.is_some()
+            });
         let mut container = None;
-        let mut pos = 0u64;
+        let mut position = 0u64;
         row.read(&mut |event| {
             match event {
-                Event::Object => container = Some(ScalarKey::EmptyObject),
-                Event::Array => {
-                    container = Some(ScalarKey::EmptyArray);
-                    for i in active.clone() {
-                        let prefix = &self.routes.nodes[self.routes.active[i]];
-                        for &field in &prefix.through_key {
-                            #[cfg(feature = "file-ingestion")]
-                            if let Some(out) = &mut self.capture {
-                                out.fields.push(FieldOp::Implicit(field));
-                                continue;
-                            }
-                            self.batch.fields[field].implicit_array();
-                        }
+                Event::Array | Event::Object => {
+                    container = Some(if matches!(event, Event::Array) {
+                        self.mark_implicit_arrays(active.clone());
+                        ScalarKey::EmptyArray
+                    } else {
+                        ScalarKey::EmptyObject
+                    });
+                    // A whole-container index needs one child to distinguish empty from nonempty.
+                    if !need_children
+                        && !active.clone().any(|index| {
+                            self.routes.nodes[self.routes.active[index]]
+                                .target
+                                .is_some()
+                        })
+                    {
+                        return Ok(Break(()));
                     }
                 }
                 Event::Field(_, child) | Event::Element(child) => {
-                    let start = self.routes.active.len();
-                    for i in active.clone() {
-                        let prefix = &self.routes.nodes[self.routes.active[i]];
-                        match event {
-                            Event::Field(name, _) => {
-                                if let Ok(i) =
-                                    prefix.names.binary_search_by_key(&name, |&(key, _)| key)
-                                {
-                                    self.routes.active.push(prefix.names[i].1);
-                                }
-                            }
-                            _ => {
-                                self.routes.active.extend(prefix.each);
-                                if let Ok(index) = u32::try_from(pos) {
-                                    self.routes.active.extend(prefix.slots.get(&index));
-                                }
-                            }
-                        }
-                    }
                     container = Some(if matches!(event, Event::Field(..)) {
                         ScalarKey::NonEmptyObject
                     } else {
                         ScalarKey::NonEmptyArray
                     });
-                    pos += 1;
+                    if !need_children {
+                        return Ok(Break(()));
+                    }
+                    let start = self.routes.active.len();
+                    self.route_child(active.clone(), event, position);
+                    position += 1;
                     let end = self.routes.active.len();
                     if end > start {
                         self.visit(child, start..end, depth + 1)?;
-                    } else if let Some(text) = &mut self.text {
-                        // No indexed path enters this subtree. Use the text-only walker.
-                        let stamp = self.measure.then(Instant::now);
-                        crate::model::record::any_span(child, depth + 1, &mut |span| {
-                            #[cfg(feature = "file-ingestion")]
-                            if let Some(out) = &mut self.capture {
-                                out.spans.push(span.to_owned());
-                                return false;
-                            }
-                            text.add_span(self.batch.count, span);
-                            false
-                        })?;
-                        if let Some(t) = stamp {
-                            self.batch.fts_ns += t.elapsed().as_nanos();
-                        }
+                    } else {
+                        self.index_child_text(child, depth + 1)?;
                     }
                     self.routes.active.truncate(start);
                 }
                 scalar => {
-                    if let (Some(text), Event::Text(span) | Event::Number(span)) =
-                        (&mut self.text, scalar)
-                    {
-                        let start = self.measure.then(Instant::now);
-                        #[cfg(feature = "file-ingestion")]
-                        let captured = self.capture.as_mut().is_some_and(|out| {
-                            out.spans.push(span.to_owned());
-                            true
-                        });
-                        #[cfg(not(feature = "file-ingestion"))]
-                        let captured = false;
-                        if !captured {
-                            text.add_span(self.batch.count, span);
-                        }
-                        if let Some(t) = start {
-                            self.batch.fts_ns += t.elapsed().as_nanos();
-                        }
-                    }
-                    for i in active.clone() {
-                        if let Some(field) = self.routes.nodes[self.routes.active[i]].target {
-                            #[cfg(feature = "file-ingestion")]
-                            if let Some(out) = &mut self.capture {
-                                out.scalar(field, scalar)?;
-                                continue;
-                            }
-                            self.batch.fields[field].scalar(
-                                self.batch.count,
-                                scalar,
-                                &mut self.routes.buffers[field],
-                            )?;
-                        }
-                    }
+                    self.index_scalar(active.clone(), scalar)?;
+                    return Ok(Break(()));
                 }
             }
-            Ok(())
+            Ok(Continue(()))
         })?;
         if let Some(key) = container {
-            for i in active {
-                if let Some(field) = self.routes.nodes[self.routes.active[i]].target {
-                    #[cfg(feature = "file-ingestion")]
-                    if let Some(out) = &mut self.capture {
-                        out.fields.push(FieldOp::Shape(field, key.clone()));
-                        continue;
-                    }
-                    self.batch.fields[field].container(self.batch.count, key.clone())?;
+            self.index_shape(active, &key)?;
+        }
+        Ok(())
+    }
+
+    fn index_shape(&mut self, active: Range<usize>, key: &ScalarKey) -> Result<(), Error> {
+        for index in active {
+            if let Some(field) = self.routes.nodes[self.routes.active[index]].target {
+                #[cfg(feature = "file-ingestion")]
+                if let Some(out) = &mut self.capture {
+                    out.fields.push(FieldOp::Shape(field, key.clone()));
+                    continue;
                 }
+                self.batch.fields[field].container(self.batch.count, key.clone())?;
+            }
+        }
+        Ok(())
+    }
+
+    fn mark_implicit_arrays(&mut self, active: Range<usize>) {
+        for index in active {
+            let prefix = &self.routes.nodes[self.routes.active[index]];
+            for &field in &prefix.through_key {
+                #[cfg(feature = "file-ingestion")]
+                if let Some(out) = &mut self.capture {
+                    out.fields.push(FieldOp::Implicit(field));
+                    continue;
+                }
+                self.batch.fields[field].implicit_array();
+            }
+        }
+    }
+
+    fn route_child(&mut self, active: Range<usize>, event: Event<'_>, position: u64) {
+        for index in active {
+            let prefix = &self.routes.nodes[self.routes.active[index]];
+            match event {
+                Event::Field(name, _) => {
+                    if let Ok(index) = prefix.names.binary_search_by_key(&name, |&(key, _)| key) {
+                        self.routes.active.push(prefix.names[index].1);
+                    }
+                }
+                Event::Element(_) => {
+                    self.routes.active.extend(prefix.each);
+                    if let Ok(slot) = u32::try_from(position) {
+                        self.routes.active.extend(prefix.slots.get(&slot));
+                    }
+                }
+                _ => unreachable!("only container children have routes"),
+            }
+        }
+    }
+
+    fn index_child_text(&mut self, child: &dyn Record, depth: usize) -> Result<(), Error> {
+        let Some(text) = &mut self.text else {
+            return Ok(());
+        };
+        // No indexed path enters this subtree. Use the text-only walker.
+        let start = self.measure.then(Instant::now);
+        crate::model::record::any_span(child, depth, &mut |span| {
+            #[cfg(feature = "file-ingestion")]
+            if let Some(out) = &mut self.capture {
+                out.spans.push(span.to_owned());
+                return false;
+            }
+            text.add_span(self.batch.count, span);
+            false
+        })?;
+        if let Some(start) = start {
+            self.batch.fts_ns += start.elapsed().as_nanos();
+        }
+        Ok(())
+    }
+
+    fn index_scalar(&mut self, active: Range<usize>, scalar: Event<'_>) -> Result<(), Error> {
+        if let (Some(text), Event::Text(span) | Event::Number(span)) = (&mut self.text, scalar) {
+            let start = self.measure.then(Instant::now);
+            #[cfg(feature = "file-ingestion")]
+            let captured = self.capture.as_mut().is_some_and(|out| {
+                out.spans.push(span.to_owned());
+                true
+            });
+            #[cfg(not(feature = "file-ingestion"))]
+            let captured = false;
+            if !captured {
+                text.add_span(self.batch.count, span);
+            }
+            if let Some(start) = start {
+                self.batch.fts_ns += start.elapsed().as_nanos();
+            }
+        }
+        for index in active {
+            if let Some(field) = self.routes.nodes[self.routes.active[index]].target {
+                #[cfg(feature = "file-ingestion")]
+                if let Some(out) = &mut self.capture {
+                    out.scalar(field, scalar)?;
+                    continue;
+                }
+                self.batch.fields[field].scalar(
+                    self.batch.count,
+                    scalar,
+                    &mut self.routes.buffers[field],
+                )?;
             }
         }
         Ok(())

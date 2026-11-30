@@ -1,6 +1,7 @@
 //! Schema-free prototype comparisons over borrowed record occurrences.
 use super::term::BoundValue;
 use crate::{Comparison, Error, Event, Literal, Operand, Path, PathStep, Quantifier, Record};
+use std::ops::ControlFlow::{Break, Continue};
 
 /// Ordered literal fragments of a substring pattern. Only unescaped % is special.
 pub(crate) struct Pattern(Vec<String>);
@@ -339,7 +340,11 @@ fn walk(
     row.read(&mut |event| {
         match event {
             Event::Field(key, child) if matches!(step, PathStep::Key(name) if name == key) => {
-                walk(child, rest, flatten, depth + 1, scope, state, emit)?
+                walk(child, rest, flatten, depth + 1, scope, state, emit)?;
+                return Ok(Break(()));
+            }
+            Event::Object if matches!(step, PathStep::Index(_) | PathStep::Each) => {
+                return Ok(Break(()));
             }
             Event::Array => {
                 array = true;
@@ -354,7 +359,8 @@ fn walk(
                         walk(child, rest, flatten, depth + 1, scope + 1, state, emit)?
                     }
                     PathStep::Index(i) if u64::from(*i) == count => {
-                        walk(child, rest, flatten, depth + 1, scope, state, emit)?
+                        walk(child, rest, flatten, depth + 1, scope, state, emit)?;
+                        return Ok(Break(()));
                     }
                     _ => {}
                 }
@@ -362,7 +368,7 @@ fn walk(
             }
             _ => {}
         }
-        Ok(())
+        Ok(Continue(()))
     })?;
     if array && count == 0 && !matches!(step, PathStep::Index(_)) {
         state.present = true;
@@ -381,26 +387,30 @@ fn visit_leaf(
     emit: &mut Visit<'_>,
 ) -> Result<(), Error> {
     let mut container = None;
-    let mut seen = false;
-    row.read(&mut |event| {
-        match event {
-            Event::Element(child) if flatten && matches!(container, Some(Event::Array)) => {
-                visit_leaf(child, scope + 1, false, state, emit)?;
-            }
-            _ if seen => {}
-            Event::Array => {
-                container = Some(Event::Array);
-                state.multi |= flatten;
-            }
-            Event::Object => container = Some(Event::Object),
-            Event::Element(_) | Event::Field(_, _) => {}
-            scalar => {
-                state.count += 1;
-                emit(row, Some(scalar), scope)?;
-            }
+    row.read(&mut |event| match event {
+        Event::Element(child) if flatten && matches!(container, Some(Event::Array)) => {
+            visit_leaf(child, scope + 1, false, state, emit)?;
+            Ok(Continue(()))
         }
-        seen = true;
-        Ok(())
+        Event::Array if flatten => {
+            container = Some(Event::Array);
+            state.multi = true;
+            Ok(Continue(()))
+        }
+        Event::Array => {
+            container = Some(Event::Array);
+            Ok(Break(()))
+        }
+        Event::Object => {
+            container = Some(Event::Object);
+            Ok(Break(()))
+        }
+        Event::Element(_) | Event::Field(_, _) => Ok(Continue(())),
+        scalar => {
+            state.count += 1;
+            emit(row, Some(scalar), scope)?;
+            Ok(Break(()))
+        }
     })?;
     if let Some(header) = container
         && !(flatten && matches!(header, Event::Array))

@@ -590,7 +590,7 @@ fn scalar_predicates_read_each_operand_once() {
     impl Record for Counted<'_> {
         fn read(&self, emit: &mut Visitor<'_>) -> Result<(), Error> {
             self.reads.set(self.reads.get() + 1);
-            emit(self.event)
+            emit(self.event).map(|_| ())
         }
     }
 
@@ -599,9 +599,13 @@ fn scalar_predicates_read_each_operand_once() {
 
     impl Record for Row<'_> {
         fn read(&self, emit: &mut Visitor<'_>) -> Result<(), Error> {
-            emit(Event::Object)?;
+            if emit(Event::Object)?.is_break() {
+                return Ok(());
+            }
             for (name, child) in ["year", "title", "other"].into_iter().zip(self.0) {
-                emit(Event::Field(name, child))?;
+                if emit(Event::Field(name, child))?.is_break() {
+                    break;
+                }
             }
             Ok(())
         }
@@ -665,4 +669,44 @@ fn field_comparisons_are_symmetric_across_all_six_value_kinds() {
         &rows,
         &[("left = right", &equal), ("left != right", &unequal)],
     );
+}
+
+#[test]
+fn predicate_stops_at_an_object_header_or_the_requested_array_slot() {
+    use crate::model::record::tests::CountedRecord;
+
+    for (field, value, filter, events) in [
+        ("data", json!({"first": 1, "last": 2}), "data != null", 1),
+        ("items", json!([1, 2, 3]), "items[0] = 1", 2),
+    ] {
+        let counted = CountedRecord::new(&value);
+        let row = counted.as_field(field);
+        let term = parse_filter(filter).unwrap();
+        let predicate = super::term::BoundTerm::bind(&term).unwrap();
+        assert!(predicate.matches(&row, &mut String::new()).unwrap());
+        assert_eq!(counted.events(), events, "{filter}");
+    }
+}
+
+#[test]
+fn matching_an_early_array_element_preserves_later_predicate_errors() {
+    let numbers = Literal::Array(vec![
+        1.into(),
+        Literal::Number("1e999999999999999999999".into()),
+    ]);
+    let predicate = parse_filter("@root ?= 1").unwrap();
+    let result = super::term::BoundTerm::bind(&predicate)
+        .unwrap()
+        .matches(&numbers, &mut String::new());
+    assert_eq!(
+        result,
+        Err(Error::Number(crate::NumberError::ExponentOutOfRange))
+    );
+
+    let row = json!({"items":[{"a":1,"b":1},{"a":[1],"b":1}]});
+    let predicate = parse_filter("items[*].a ?= items[*].b").unwrap();
+    let result = super::term::BoundTerm::bind(&predicate)
+        .unwrap()
+        .matches(&row, &mut String::new());
+    assert!(matches!(result, Err(Error::InvalidPredicate(_))));
 }

@@ -2,6 +2,7 @@
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
+    ops::ControlFlow::{Break, Continue},
 };
 
 use super::{Event, NumberKey, Record, Visitor};
@@ -21,21 +22,27 @@ pub enum Literal<'a> {
 impl Record for Literal<'_> {
     fn read(&self, emit: &mut Visitor<'_>) -> Result<(), Error> {
         match self {
-            Self::Null => emit(Event::Null),
-            Self::Bool(b) => emit(Event::Bool(*b)),
-            Self::String(s) => emit(Event::Text(s)),
-            Self::Number(n) => emit(Event::Number(n)),
+            Self::Null => emit(Event::Null).map(|_| ()),
+            Self::Bool(value) => emit(Event::Bool(*value)).map(|_| ()),
+            Self::String(text) => emit(Event::Text(text)).map(|_| ()),
+            Self::Number(number) => emit(Event::Number(number)).map(|_| ()),
             Self::Array(items) => {
-                emit(Event::Array)?;
-                for item in items {
-                    emit(Event::Element(item))?;
+                if emit(Event::Array)?.is_continue() {
+                    for item in items {
+                        if emit(Event::Element(item))?.is_break() {
+                            break;
+                        }
+                    }
                 }
                 Ok(())
             }
             Self::Object(fields) => {
-                emit(Event::Object)?;
-                for (k, v) in fields {
-                    emit(Event::Field(k, v))?;
+                if emit(Event::Object)?.is_continue() {
+                    for (name, value) in fields {
+                        if emit(Event::Field(name, value))?.is_break() {
+                            break;
+                        }
+                    }
                 }
                 Ok(())
             }
@@ -77,7 +84,7 @@ impl Literal<'static> {
                     }
                 }
             }
-            Ok(())
+            Ok(Continue(()))
         })?;
         result.ok_or_else(|| Error::Reader("missing literal".into()))
     }
@@ -121,9 +128,6 @@ impl Literal<'_> {
         let mut children = 0;
         let mut seen = BTreeSet::new();
         record.read(&mut |event| {
-            if !equal {
-                return Ok(());
-            }
             equal = if !header_seen {
                 header_seen = true;
                 match (self, event) {
@@ -157,7 +161,7 @@ impl Literal<'_> {
                     _ => false,
                 }
             };
-            Ok(())
+            Ok(if equal { Continue(()) } else { Break(()) })
         })?;
         Ok(header_seen
             && equal

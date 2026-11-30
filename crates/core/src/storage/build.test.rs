@@ -76,9 +76,10 @@ fn overlapping_fields_and_text_read_each_value_once() {
     impl Record for Once<'_> {
         fn read(&self, emit: &mut Visitor<'_>) -> Result<(), Error> {
             assert!(!self.0.replace(true), "value read twice");
-            emit(self.1)?;
-            if let Some(child) = self.2 {
-                emit(child)?;
+            if emit(self.1)?.is_continue()
+                && let Some(child) = self.2
+            {
+                return emit(child).map(|_| ());
             }
             Ok(())
         }
@@ -151,4 +152,27 @@ fn restarting_a_failed_segment_discards_all_partial_text_postings() {
             .collect::<Vec<_>>(),
         [0]
     );
+}
+
+#[test]
+fn indexing_array_shape_stops_at_the_first_element() {
+    use crate::model::{ScalarKey, record::tests::CountedRecord};
+
+    let values = vec![1; 100];
+    let counted = CountedRecord::new(&values);
+    let row = counted.as_field("places");
+    let settings = Settings {
+        fields: vec!["places".parse().unwrap()],
+        auto_fts: false,
+    };
+    let mut builder = SegmentBuilder::new(&settings, DictionaryBackend::Memory);
+    let mut batch = builder.start();
+    builder.add(&mut batch, &row, false).unwrap();
+    assert_eq!(counted.events(), 2);
+    let posting = batch.fields[0]
+        .store
+        .get(&ScalarKey::NonEmptyArray)
+        .unwrap()
+        .unwrap();
+    assert!(posting.iter().eq([0]));
 }
