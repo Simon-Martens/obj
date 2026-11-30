@@ -276,3 +276,26 @@ fn indexed_boolean_ranges_stop_at_boolean_keys() {
         assert_eq!(run(&indexed, &query).1, expected, "{filter}");
     }
 }
+
+#[test]
+fn diagnostics_count_the_unrestricted_range_after_a_selective_equality() {
+    let rows = [json!(0), json!(1), json!(2), json!(3)];
+    let indexed = Collection::build(
+        &rows,
+        Settings {
+            fields: vec![Path::default()],
+            auto_fts: false,
+        },
+    )
+    .unwrap();
+    let query = Query::parse("@root = 2 && @root > 0").unwrap();
+    assert_eq!(run(&indexed, &query), run(&scan(&rows), &query));
+    let diagnostics = indexed
+        .execute_with_diagnostics(&query, |_| Ok::<_, std::convert::Infallible>(()))
+        .unwrap();
+    let range = &diagnostics.work_by_term[1];
+    assert_eq!(
+        (range.input_slots, range.index_hits, range.output_slots),
+        (1, 3, 1)
+    );
+}

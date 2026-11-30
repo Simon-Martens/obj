@@ -89,3 +89,61 @@ fn a_short_new_key_does_not_keep_the_previous_long_probe_buffer() {
     assert!(key.capacity() < long.len());
     assert!(short.slots.iter().eq([3]));
 }
+
+/// Counts range cursor entries as the caller consumes them.
+struct CountingStore {
+    inner: crate::storage::Memory<ScalarKey>,
+    visited: std::sync::atomic::AtomicUsize,
+}
+
+impl crate::storage::Store<ScalarKey> for CountingStore {
+    fn insert(&mut self, key: ScalarKey, slot: u32) -> std::io::Result<bool> {
+        self.inner.insert(key, slot)
+    }
+
+    fn insert_existing(&mut self, key: &ScalarKey, slot: u32) -> std::io::Result<bool> {
+        self.inner.insert_existing(key, slot)
+    }
+
+    fn get(&self, key: &ScalarKey) -> std::io::Result<Option<std::borrow::Cow<'_, super::Slots>>> {
+        self.inner.get(key)
+    }
+
+    fn range(
+        &self,
+        bounds: super::KeyBounds<'_, ScalarKey>,
+    ) -> std::io::Result<super::Cursor<'_, ScalarKey>> {
+        Ok(Box::new(self.inner.range(bounds)?.inspect(|_| {
+            self.visited
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        })))
+    }
+}
+
+#[test]
+fn bounded_range_cursor_stops_after_matching_every_requested_slot() {
+    use super::{Slots, Store, field_probe};
+    use std::sync::atomic::Ordering;
+
+    let mut store = CountingStore {
+        inner: crate::storage::Memory(Default::default()),
+        visited: Default::default(),
+    };
+    // Slot 1 occurs under two keys. Seeing it twice cannot satisfy the other requested slot.
+    for (text, slot) in [("a", 1), ("b", 1), ("c", 130), ("d", 2)] {
+        store.insert(ScalarKey::String(text.into()), slot).unwrap();
+    }
+    let sparse = Slots::from_sorted([1, 130].into_iter());
+    assert!(matches!(sparse, Slots::Sparse(_)));
+    for (input, expected_slots, expected_visits) in [
+        (Slots::default(), &[][..], 0),
+        (Slots::One(1), &[1], 1),
+        (sparse, &[1, 130], 3),
+        (Slots::One(4), &[], 4),
+    ] {
+        let lower = ScalarKey::String("a".into());
+        let result = field_probe(&store, crate::Comparison::Ge, &lower, Some(&input)).unwrap();
+        assert!(result.iter().eq(expected_slots.iter().copied()));
+        assert_eq!(store.visited.swap(0, Ordering::Relaxed), expected_visits);
+    }
+}

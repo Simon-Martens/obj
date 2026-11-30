@@ -193,7 +193,11 @@ fn segment_evidence(
     for term in &plan.terms {
         let proof = match &term.access {
             Ok((index, prepared)) if segment < indexes[*index].info.covered_segments as usize => {
-                let input = if positive_conjunction && matches!(term.predicate, BoundTerm::Fts(_)) {
+                let accepts_input = match term.predicate {
+                    BoundTerm::Fts(_) => true,
+                    BoundTerm::Predicate(predicate) => predicate.comparison.is_range(),
+                };
+                let input = if positive_conjunction && accepts_input {
                     conjunction_input(&terms[prefix..])
                 } else {
                     None
@@ -208,7 +212,7 @@ fn segment_evidence(
                     break;
                 }
                 if input.is_some() {
-                    // This result includes the prefix used as input to the text index.
+                    // This result includes the prefix used as input to the index.
                     prefix = terms.len();
                 }
                 if prepared.check.is_some() {
