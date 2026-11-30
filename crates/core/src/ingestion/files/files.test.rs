@@ -628,11 +628,21 @@ fn computed_sort_opens_proven_matches_only_when_page_needs_them() {
         });
         for (offset, expected) in [(3, vec![1, 3]), (2, vec![0, 1, 2, 3])] {
             query.offset = offset;
+            let mut emitted_bytes = 0;
             let summary = files
-                .execute(query.clone(), FileDelivery::Locator, |_| Ok::<_, ()>(()))
+                .execute(query.clone(), FileDelivery::Bytes, |result| {
+                    let expected = ROWS[result.hit.ordinal as usize].as_bytes();
+                    assert_eq!(result.payload, Some(expected));
+                    emitted_bytes += expected.len() as u64;
+                    Ok::<_, ()>(())
+                })
                 .await
                 .unwrap();
             assert_eq!(summary.total, 3);
+            assert_eq!(summary.candidates_scanned, expected.len() as u64);
+            assert_eq!(summary.delivery_files_opened, 0);
+            assert_eq!(summary.payload_bytes_read, 0);
+            assert_eq!(summary.payload_bytes_reused, emitted_bytes);
             let mut seen = std::mem::take(&mut *files.loader.scanned.lock().unwrap());
             seen.sort_unstable();
             assert_eq!(seen, expected);

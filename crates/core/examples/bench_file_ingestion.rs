@@ -150,7 +150,16 @@ async fn measure(
             if route == "scan" {
                 assert_eq!(scan_bytes, build_bytes);
                 assert_eq!(summary.delivery_files_opened, 0);
+                assert_eq!(summary.payload_bytes_read, 0);
+                let reused = if delivery == FileDelivery::Bytes {
+                    build_bytes
+                } else {
+                    0
+                };
+                assert_eq!(summary.payload_bytes_reused, reused as u64);
             } else {
+                assert_eq!(summary.candidates_scanned, 0);
+                assert_eq!(summary.payload_bytes_read, build_bytes as u64);
                 assert_eq!(
                     summary.delivery_files_opened,
                     if packed { 1 } else { RECORDS as u64 }
