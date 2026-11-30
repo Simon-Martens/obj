@@ -343,5 +343,8 @@ async fn worker<L: FileLoader>(
             first = false;
         }
     }
+    // Yield once after the channel closes so the next worker waiting on `rx` is not trapped
+    // in this thread's LIFO slot while we run synchronous final segment sealing.
+    tokio::task::yield_now().await;
     batch.publish(&p)
 }
