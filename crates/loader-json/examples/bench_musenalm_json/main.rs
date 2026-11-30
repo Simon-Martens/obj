@@ -340,13 +340,17 @@ async fn run(
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
-    let mode = args.next().unwrap_or_default();
-    let build_only = mode == "--build-only";
-    let client_read = mode == "--scan-client";
-    let scan_comparison = client_read || mode == "--scan-bytes";
-    if args.next().is_some() || !(mode.is_empty() || build_only || scan_comparison) {
-        return Err("usage: bench_musenalm_json [--build-only|--scan-client|--scan-bytes]".into());
-    }
+    let (build_only, client_read, scan_comparison) = match (args.next(), args.next()) {
+        (None, None) => (false, false, false),
+        (Some(arg), None) if arg == "--build-only" => (true, false, false),
+        (Some(arg), None) if arg == "--scan-client" => (false, true, true),
+        (Some(arg), None) if arg == "--scan-bytes" => (false, false, true),
+        _ => {
+            return Err(
+                "usage: bench_musenalm_json [--build-only|--scan-client|--scan-bytes]".into(),
+            );
+        }
+    };
     let started = Instant::now();
     let runtime = tokio::runtime::Builder::new_multi_thread().build()?;
     let mut cases: Vec<Case> = serde_json::from_str(include_str!("queries.json"))?;

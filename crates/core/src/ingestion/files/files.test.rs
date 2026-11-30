@@ -58,6 +58,7 @@ struct JsonLoader {
     locations: Vec<(PathBuf, Range<u64>)>,
     record_gate: Option<Gate>,
     scan_gate: Option<Gate>,
+    deferred_gate: Option<(u64, Gate)>,
     opened: Mutex<Vec<PathBuf>>,
     pointers: Mutex<Vec<(u64, usize)>>,
     reject_scan: bool,
@@ -123,6 +124,11 @@ impl FileLoader for JsonLoader {
             return Err(Error::Reader("scan failed".into()));
         }
         if let Some(gate) = &self.scan_gate {
+            gate.wait().await;
+        }
+        if let Some((start, gate)) = &self.deferred_gate
+            && query.hit().ordinal >= *start
+        {
             gate.wait().await;
         }
         let row: Value =

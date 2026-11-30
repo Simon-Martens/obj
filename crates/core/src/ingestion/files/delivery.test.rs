@@ -51,6 +51,64 @@ async fn check_page(
 }
 
 #[test]
+fn deferred_workers_overlap_after_pending_hits_fill_the_byte_budget() {
+    if workers(2).workers(2) < 2 {
+        return;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        let folder = Folder::new();
+        runtime().block_on(async {
+            const PENDING: usize = 32;
+            let mut records = Vec::new();
+            for i in 0..PENDING + 2 {
+                let certain = i >= PENDING;
+                let mut row =
+                    format!(r#"{{"id":"{i}","order":{i},"certain":{certain},"text":"yes"}}"#);
+                if !certain {
+                    // Each worker's 16 pending hits exactly fill its four MiB share.
+                    row.extend(std::iter::repeat_n(' ', read::WINDOW as usize - row.len()));
+                }
+                records.push(row);
+            }
+            let rows: Vec<_> = records.iter().map(String::as_str).collect();
+            let mut loader = fixture(&folder, &rows);
+            loader.scan_gate = Some(Gate::new());
+            loader.deferred_gate = Some((PENDING as u64, Gate::new()));
+            let settings = Settings {
+                auto_fts: false,
+                fields: vec![field("certain")],
+            };
+            let files = FileCollection::build(loader, settings, workers(2))
+                .await
+                .unwrap();
+            let mut query = Query::parse(r#"certain = true || text = "yes""#).unwrap();
+            query.sort = Some(Sort {
+                path: field("order"),
+                direction: SortDirection::Ascending,
+            });
+            query.offset = 2;
+            let page = (2..rows.len()).collect::<Vec<_>>();
+            let summary = check_page(&files, query, FileDelivery::Bytes, &rows, &page).await;
+            assert_eq!(summary.candidates_scanned, rows.len() as u64);
+            assert_eq!(
+                summary.payload_bytes_reused,
+                (PENDING as u64 - 2) * read::WINDOW
+            );
+            assert_eq!(
+                summary.payload_bytes_read,
+                (rows[PENDING].len() + rows[PENDING + 1].len()) as u64
+            );
+            assert_eq!(summary.delivery_files_opened, 1);
+        });
+        tx.send(()).unwrap();
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(15))
+        .expect("two deferred workers must reach the gate");
+    thread.join().unwrap();
+}
+
+#[test]
 fn packed_records_use_scan_bytes_or_one_delivery_open() {
     let folder = Folder::new();
     let rows: Vec<_> = (0..80)
