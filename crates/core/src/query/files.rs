@@ -6,7 +6,7 @@ use crate::{
     diagnostics::SortRoute,
     ingestion::{
         BuildState,
-        scan::{self, RetainStrategy},
+        scan::{self, RetainStrategy, ScanOutput},
     },
 };
 use std::{sync::Arc, time::Instant};
@@ -20,130 +20,33 @@ impl<L: FileLoader> FileCollection<L> {
         mut emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
     ) -> Result<FileQuerySummary, ExecuteError<E>> {
         let started = Instant::now();
-        let query = query.into();
-        let bindings = plan::bind(&query)?;
-        let plan = plan::plan_indexes(&self.indexes, self.segments.len(), &query, &bindings)?;
-        let filter = Arc::new(FileFilter::new(
-            query.clone(),
-            &plan,
-            &self.indexes,
-            self.segments.len(),
-        )?);
-        let mut hits = Vec::with_capacity(self.segments.len());
-        let mut pending = Vec::new();
-        for (index, &segment) in self.segments.iter().enumerate() {
-            let (certain, mut possible) = filter.bounds(index, segment.count());
-            possible.subtract(&certain);
-            pending.extend(possible.iter().map(|slot| segment.ordinal(slot)));
-            hits.push(SegmentHits {
-                segment,
-                slots: certain,
-            });
-        }
-        let certain: u64 = hits.iter().map(|h| h.slots.len()).sum();
-        let sort = matches!(plan.sort, SortRoute::Computed)
-            && query.limit != Some(0)
-            && certain + pending.len() as u64 > query.offset;
-        // Defer opening proven hits for a sort if the requested page might be empty.
-        let defer = sort && certain > 0 && certain <= query.offset;
-        if sort && !defer {
+        let (route, filter) = self.plan_file_query(query.into())?;
+        let (hits, mut pending) = self.collect_segment_bounds(&filter);
+        let certain: u64 = hits.iter().map(|hit| hit.slots.len()).sum();
+        let query = &filter.query;
+        let page_possible = query.limit != Some(0) && certain + pending.len() as u64 > query.offset;
+        let sort = route == SortRoute::Computed && page_possible;
+        // When the certain hits alone cannot fill the offset, wait for the exact count
+        // before opening them just to compute sort keys.
+        let mut deferred = Vec::new();
+        if sort && certain > query.offset {
             pending.extend(super::execute::input_order(&hits));
+        } else if sort {
+            deferred.extend(super::execute::input_order(&hits));
         }
-        let strategy = retain_strategy(&query, plan.sort, delivery);
+        let strategy = retain_strategy(query, route, delivery);
         let mut scan = self
             .scan_files(filter.clone(), pending, sort, strategy, Default::default())
             .await?;
-        let deferred = if defer {
-            super::execute::input_order(&hits).collect()
-        } else {
-            Vec::new()
-        };
-        for (ordinal, _) in &scan.verified {
-            let i = self
-                .segments
-                .partition_point(|s| s.ordinals().end <= *ordinal);
-            hits[i]
-                .slots
-                .insert((*ordinal - self.segments[i].ordinals().start) as u32);
-        }
-        let total: u64 = hits.iter().map(|h| h.slots.len()).sum();
-        let start = query.offset.min(total) as usize;
-        let count = query.limit.unwrap_or(total).min(total - start as u64) as usize;
-        let page = match plan.sort {
-            _ if count == 0 => Vec::new(),
-            SortRoute::InputOrder if total as usize >= self.catalog.len().div_ceil(8) => self
-                .catalog
-                .input_records()
-                .filter(|&i| {
-                    let h = self.catalog.sources.handle(i);
-                    hits[h.segment].slots.contains(h.slot)
-                })
-                .skip(start)
-                .take(count)
-                .collect(),
-            SortRoute::InputOrder => {
-                let mut rows = super::execute::input_order(&hits).collect::<Vec<_>>();
-                rows.sort_by_cached_key(|&i| self.catalog.ordinal(i));
-                rows.into_iter().skip(start).take(count).collect()
-            }
-            SortRoute::Indexed { index } => merge::file_page(
-                &self.indexes[index],
-                hits,
-                query.sort.as_ref().unwrap().direction,
-                |i| self.catalog.ordinal(i),
-                start,
-                count,
-            )?,
-            SortRoute::Computed => {
-                if defer {
-                    let second = self
-                        .scan_files(filter, deferred, true, strategy, scan.budget_remaining())
-                        .await?;
-                    scan.verified.extend(second.verified);
-                    scan.retained.extend(second.retained);
-                    scan.candidates_scanned += second.candidates_scanned;
-                    scan.files_opened += second.files_opened;
-                }
-                let descending =
-                    query.sort.as_ref().unwrap().direction == SortDirection::Descending;
-                let mut ranks = scan
-                    .verified
-                    .into_iter()
-                    .map(|(i, k)| Ok((k?, i)))
-                    .collect::<Result<Vec<_>, Error>>()?;
-                ranks.sort_unstable_by(|(a, i), (b, j)| {
-                    scan::compare_keys(a.as_ref(), b.as_ref(), descending)
-                        .then_with(|| self.catalog.ordinal(*i).cmp(&self.catalog.ordinal(*j)))
-                });
-                ranks
-                    .into_iter()
-                    .skip(start)
-                    .take(count)
-                    .map(|(_, i)| i)
-                    .collect()
-            }
-        };
-        let mut summary = FileQuerySummary {
-            total,
-            emitted: page.len() as u64,
-            revision: self.revision(),
-            complete: matches!(self.state(), BuildState::Complete),
-            elapsed_ns: 0,
-            first_hit_ns: None,
-            candidates_scanned: scan.candidates_scanned,
-            scan_files_opened: scan.files_opened,
-            delivery_files_opened: 0,
-            payload_bytes_reused: 0,
-            payload_bytes_read: 0,
-        };
+        let (total, page) = self
+            .select_page(filter, route, hits, deferred, strategy, &mut scan)
+            .await?;
+        let mut summary = self.file_summary(total, page.len(), &scan);
         let mut first_hit_ns = None;
         let mut deliver = |ordinal, payload: Option<&[u8]>| {
-            let result = FileResult {
-                hit: self.catalog.hit(ordinal),
-                payload,
-            };
+            let hit = self.catalog.hit(ordinal);
             first_hit_ns.get_or_insert_with(|| started.elapsed().as_nanos());
-            emit(result).map_err(ExecuteError::Callback)
+            emit(FileResult { hit, payload }).map_err(ExecuteError::Callback)
         };
         if delivery == FileDelivery::Locator || page.is_empty() {
             drop(scan.retained);
@@ -158,8 +61,151 @@ impl<L: FileLoader> FileCollection<L> {
                 .await?;
         }
         summary.first_hit_ns = first_hit_ns;
+        assert_eq!(summary.first_hit_ns.is_some(), summary.emitted > 0);
+        if delivery == FileDelivery::Locator {
+            assert_eq!(summary.delivery_files_opened, 0);
+            assert_eq!(summary.payload_bytes_reused, 0);
+            assert_eq!(summary.payload_bytes_read, 0);
+        }
         summary.elapsed_ns = started.elapsed().as_nanos();
         Ok(summary)
+    }
+
+    fn plan_file_query(
+        &self,
+        query: Arc<Query<'static>>,
+    ) -> Result<(SortRoute, Arc<FileFilter>), Error> {
+        let bindings = plan::bind(&query)?;
+        let segments = self.segments.len();
+        let plan = plan::plan_indexes(&self.indexes, segments, &query, &bindings)?;
+        let filter = FileFilter::new(query.clone(), &plan, &self.indexes, segments)?;
+        assert_eq!(filter.evidence.len(), segments);
+        assert_eq!(query.sort.is_none(), plan.sort == SortRoute::InputOrder);
+        Ok((plan.sort, Arc::new(filter)))
+    }
+
+    fn collect_segment_bounds(&self, filter: &FileFilter) -> (Vec<SegmentHits>, Vec<usize>) {
+        let mut hits = Vec::with_capacity(self.segments.len());
+        let mut pending = Vec::new();
+        for (index, &segment) in self.segments.iter().enumerate() {
+            let (certain, mut possible) = filter.bounds(index, segment.count());
+            possible.subtract(&certain);
+            pending.extend(possible.iter().map(|slot| segment.ordinal(slot)));
+            hits.push(SegmentHits {
+                segment,
+                slots: certain,
+            });
+        }
+        assert_eq!(hits.len(), self.segments.len());
+        assert!(pending.len() <= self.catalog.len());
+        (hits, pending)
+    }
+
+    fn file_summary(&self, total: u64, emitted: usize, scan: &ScanOutput) -> FileQuerySummary {
+        assert!(total <= self.catalog.len() as u64);
+        assert!(emitted as u64 <= total);
+        FileQuerySummary {
+            total,
+            emitted: emitted as u64,
+            revision: self.revision(),
+            complete: matches!(self.state(), BuildState::Complete),
+            elapsed_ns: 0,
+            first_hit_ns: None,
+            candidates_scanned: scan.candidates_scanned,
+            scan_files_opened: scan.files_opened,
+            delivery_files_opened: 0,
+            payload_bytes_reused: 0,
+            payload_bytes_read: 0,
+        }
+    }
+
+    async fn select_page(
+        &self,
+        filter: Arc<FileFilter>,
+        route: SortRoute,
+        mut hits: Vec<SegmentHits>,
+        deferred: Vec<usize>,
+        strategy: RetainStrategy,
+        scan: &mut ScanOutput,
+    ) -> Result<(u64, Vec<usize>), Error> {
+        for (ordinal, _) in &scan.verified {
+            let handle = self.catalog.sources.handle(*ordinal);
+            hits[handle.segment].slots.insert(handle.slot);
+        }
+        let total = hits.iter().map(|hit| hit.slots.len()).sum();
+        let query = &filter.query;
+        let start = query.offset.min(total) as usize;
+        let count = query.limit.unwrap_or(total).min(total - start as u64) as usize;
+        if count == 0 {
+            return Ok((total, Vec::new()));
+        }
+        assert!(start < total as usize);
+        let page = match route {
+            SortRoute::InputOrder if total as usize >= self.catalog.len().div_ceil(8) => self
+                .catalog
+                .input_records()
+                .filter(|&ordinal| {
+                    let handle = self.catalog.sources.handle(ordinal);
+                    hits[handle.segment].slots.contains(handle.slot)
+                })
+                .skip(start)
+                .take(count)
+                .collect(),
+            SortRoute::InputOrder => {
+                let mut rows = super::execute::input_order(&hits).collect::<Vec<_>>();
+                rows.sort_by_cached_key(|&ordinal| self.catalog.ordinal(ordinal));
+                rows.into_iter().skip(start).take(count).collect()
+            }
+            SortRoute::Indexed { index } => merge::file_page(
+                &self.indexes[index],
+                hits,
+                query.sort.as_ref().unwrap().direction,
+                |ordinal| self.catalog.ordinal(ordinal),
+                start,
+                count,
+            )?,
+            SortRoute::Computed => {
+                let descending =
+                    query.sort.as_ref().unwrap().direction == SortDirection::Descending;
+                if !deferred.is_empty() {
+                    let second = self
+                        .scan_files(filter, deferred, true, strategy, scan.budget_remaining())
+                        .await?;
+                    scan.verified.extend(second.verified);
+                    scan.retained.extend(second.retained);
+                    scan.candidates_scanned += second.candidates_scanned;
+                    scan.files_opened += second.files_opened;
+                }
+                self.computed_page(std::mem::take(&mut scan.verified), descending, start, count)?
+            }
+        };
+        assert_eq!(page.len(), count);
+        Ok((total, page))
+    }
+
+    fn computed_page(
+        &self,
+        verified: Vec<scan::Verified>,
+        descending: bool,
+        start: usize,
+        count: usize,
+    ) -> Result<Vec<usize>, Error> {
+        assert!(count > 0);
+        assert!(start + count <= verified.len());
+        let mut ranks = verified
+            .into_iter()
+            .map(|(i, key)| Ok((key?, i)))
+            .collect::<Result<Vec<_>, Error>>()?;
+        ranks.sort_unstable_by(|(a, i), (b, j)| {
+            scan::compare_keys(a.as_ref(), b.as_ref(), descending)
+                .then_with(|| self.catalog.ordinal(*i).cmp(&self.catalog.ordinal(*j)))
+        });
+        Ok(ranks
+            .into_iter()
+            .skip(start)
+            .take(count)
+            .map(|(_, i)| i)
+            .collect())
     }
 }
 
