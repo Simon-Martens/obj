@@ -5,13 +5,14 @@
 //! Pass `--save-cache <dir>` to build all collections and persist their segments to disk.
 //! Pass `--open-cache <dir>` to mmap-open all collections from disk and run the 150 queries.
 //! Pass `--persist-incremental-bench <dir>` to measure cached open, 10-file update, delta save, and reopen.
+//! Pass `--m5-bench <dir>` to measure cached open, no-op refresh, touch-50 hash refresh, and 10-file edit+save.
 //! Compare five scanned pages with `--scan-bytes` (native) and `--scan-client` (client reads).
 mod adapter;
 #[path = "../musenalm/fixture.rs"]
 mod fixture;
 use obj_core::{
-    BuildOptions, CacheOptions, CaseSensitivity, CompactPolicy, CompactSummary, Error,
-    FieldBackend, FileCollection, FileDelivery, FileLoader, FileMutation, FileQuerySummary,
+    BuildOptions, CacheOptions, CaseSensitivity, CompactPolicy, CompactSummary, DiscoveredFile,
+    Error, FieldBackend, FileCollection, FileDelivery, FileLoader, FileMutation, FileQuerySummary,
     FtsBackend, OpenOutcome, Query, Record, RefreshSummary, Settings, Sort, SortDirection, Term,
     ingestion::{FileHit, FileInput, FileStatus, ScanQuery, ScanResult},
 };
@@ -27,7 +28,7 @@ use std::{
         Arc, OnceLock,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// Wall time in discovery, cumulative worker time, and file-open counts on the build/refresh path.
@@ -62,6 +63,9 @@ impl FileLoader for TimedLoader {
         // Ignore Err on subsequent refresh() discovery calls so initial build time stays recorded.
         let _ = self.times.discovery.set(start.elapsed());
         result
+    }
+    async fn discover_metadata(&self) -> Result<Vec<DiscoveredFile>, Error> {
+        self.json.discover_metadata().await
     }
     async fn records(
         &self,
@@ -733,6 +737,7 @@ struct NoopRefreshRun {
     total_ms: f64,
     contents_ms: f64,
     files_unchanged: u64,
+    files_metadata_only: u64,
     records_opens: u64,
 }
 
@@ -762,6 +767,7 @@ fn bench_noop_refresh(
     let started = Instant::now();
     let mut contents_ms = None;
     let mut files_unchanged = 0u64;
+    let mut files_metadata_only = 0u64;
     let mut files_added = 0u64;
     let mut files_updated = 0u64;
     let mut files_removed = 0u64;
@@ -773,12 +779,13 @@ fn bench_noop_refresh(
             contents_ms = Some(elapsed_ms);
         }
         files_unchanged += summary.files_unchanged;
+        files_metadata_only += summary.files_metadata_only;
         files_added += summary.files_added;
         files_updated += summary.files_updated;
         files_removed += summary.files_removed;
     }
     let total_ms = ms(started.elapsed());
-    let contents_ms = contents_ms.ok_or("missing contents collection for --refresh-bench")?;
+    let contents_ms = contents_ms.ok_or("missing contents collection for no-op refresh")?;
     let records_opens: u64 = times
         .values()
         .map(|counter| counter.records_opens.load(Ordering::Relaxed))
@@ -788,6 +795,10 @@ fn bench_noop_refresh(
     assert_eq!(files_updated, 0, "no-op refresh must update 0 files");
     assert_eq!(files_removed, 0, "no-op refresh must remove 0 files");
     assert_eq!(
+        files_metadata_only, 0,
+        "no-op refresh must report 0 metadata-only files"
+    );
+    assert_eq!(
         files_unchanged, baseline_records,
         "no-op refresh must match baseline file count"
     );
@@ -795,6 +806,7 @@ fn bench_noop_refresh(
         total_ms,
         contents_ms,
         files_unchanged,
+        files_metadata_only,
         records_opens,
     })
 }
@@ -921,12 +933,15 @@ fn run_refresh_bench(
 
 const EXPECTED_COLLECTIONS: usize = 7;
 const CONTENTS_EXPECTED_RECORDS: usize = 133_948;
+const M5_EXPECTED_FILES: u64 = 148_486;
+const M5_TOUCH_FILES: usize = 50;
 
 /// Persistence benchmark mode and target cache directory selected on the command line.
 enum PersistMode {
     SaveCache(PathBuf),
     OpenCache(PathBuf),
     IncrementalBench(PathBuf),
+    M5Bench(PathBuf),
 }
 
 /// Total byte size and immutable segment file count inside one collection cache directory.
@@ -1050,12 +1065,14 @@ fn run_persist_mode(
     pass: &OpenPass<'_>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(schemas.len(), EXPECTED_COLLECTIONS);
+    assert!(!pass.cases.is_empty());
     match mode {
         PersistMode::SaveCache(dir) => run_save_cache(runtime, schemas, build, scans, &dir),
         PersistMode::OpenCache(dir) => run_open_cache(runtime, schemas, build, scans, pass, &dir),
         PersistMode::IncrementalBench(dir) => {
             run_persist_incremental_bench(runtime, schemas, build, scans, &dir)
         }
+        PersistMode::M5Bench(dir) => run_m5_bench(runtime, schemas, build, scans, &dir),
     }
 }
 
@@ -1258,6 +1275,266 @@ fn run_persist_incremental_bench(
     Ok(())
 }
 
+/// All persisted collections reopened via mmap together with loader timings and open latencies.
+struct OpenedCollections {
+    collections: Collections,
+    times: BuildTimesMap,
+    open_total_ms: f64,
+    open_contents_ms: f64,
+}
+
+/// RAII guard that restores original file modification timestamps on drop or explicit completion.
+struct RestoreMtimes {
+    entries: Vec<(PathBuf, SystemTime)>,
+}
+
+impl RestoreMtimes {
+    fn bump_mtimes(paths: &[PathBuf]) -> Result<Self, Box<dyn std::error::Error>> {
+        assert!(!paths.is_empty());
+        assert!(paths.len() <= M5_TOUCH_FILES);
+        let mut guard = Self {
+            entries: Vec::with_capacity(paths.len()),
+        };
+        for path in paths {
+            let orig = fs::metadata(path)?.modified()?;
+            // Subtracting 1s keeps the touched mtime strictly in the past (< saved_at) and != orig.
+            let bumped = orig
+                .checked_sub(Duration::from_secs(1))
+                .unwrap_or_else(|| orig + Duration::from_secs(1));
+            assert_ne!(bumped, orig, "bumped mtime must differ from original mtime");
+            fs::OpenOptions::new()
+                .write(true)
+                .open(path)?
+                .set_modified(bumped)?;
+            guard.entries.push((path.clone(), orig));
+        }
+        assert_eq!(guard.entries.len(), paths.len());
+        Ok(guard)
+    }
+
+    fn restore(mut self) -> Result<(), std::io::Error> {
+        let expected = self.entries.len();
+        assert!(expected > 0);
+        assert!(expected <= M5_TOUCH_FILES);
+        let mut first_err: Option<std::io::Error> = None;
+        let mut restored = 0usize;
+        for (path, orig) in self.entries.drain(..) {
+            let result = fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .and_then(|file| file.set_modified(orig));
+            match result {
+                Ok(()) => restored += 1,
+                Err(err) if first_err.is_none() => first_err = Some(err),
+                Err(_) => {}
+            }
+        }
+        if let Some(err) = first_err {
+            return Err(err);
+        }
+        assert_eq!(restored, expected);
+        Ok(())
+    }
+}
+
+impl Drop for RestoreMtimes {
+    fn drop(&mut self) {
+        let remaining = self.entries.len();
+        assert!(remaining <= M5_TOUCH_FILES);
+        let mut restored = 0usize;
+        for (path, orig) in self.entries.drain(..) {
+            if let Ok(file) = fs::OpenOptions::new().write(true).open(&path)
+                && file.set_modified(orig).is_ok()
+            {
+                restored += 1;
+            }
+        }
+        assert!(restored <= remaining);
+    }
+}
+
+/// Metrics from touching 50 unchanged files and refreshing `contents` via 2-tier content hashing.
+struct Touch50Run {
+    refresh_ms: f64,
+    metadata_only: u64,
+    opens: u64,
+    segments_added: u32,
+    deleted_records: u64,
+}
+
+/// Metrics from an incremental 10-file update and delta `save()` on `contents`.
+struct Edit10SaveRun {
+    update_ms: f64,
+    opens: u64,
+    save_ms: f64,
+    segments_before: u64,
+    segments_after: u64,
+}
+
+fn open_all_cached_collections(
+    runtime: &tokio::runtime::Runtime,
+    schemas: Vec<(String, PathBuf, Settings)>,
+    build: BuildOptions,
+    scans: &Arc<ScanTimes>,
+    cache_dir: &Path,
+) -> Result<OpenedCollections, Box<dyn std::error::Error>> {
+    assert_eq!(schemas.len(), EXPECTED_COLLECTIONS);
+    if !cache_dir.is_dir() {
+        return Err(format!("missing cache directory: {}", cache_dir.display()).into());
+    }
+    let mut collections = Collections::new();
+    let mut times = BuildTimesMap::new();
+    let mut open_contents_ms = None;
+    let started = Instant::now();
+    for (name, path, settings) in schemas {
+        let sub_dir = cache_dir.join(&name);
+        let opened = open_cached_collection(runtime, path, settings, build, scans, &sub_dir)?;
+        if name == "contents" {
+            open_contents_ms = Some(opened.open_ms);
+        }
+        times.insert(name.clone(), opened.times);
+        collections.insert(name, opened.collection);
+    }
+    let open_total_ms = ms(started.elapsed());
+    let open_contents_ms = open_contents_ms.ok_or("missing contents collection for --m5-bench")?;
+    assert_eq!(collections.len(), EXPECTED_COLLECTIONS);
+    assert_eq!(times.len(), EXPECTED_COLLECTIONS);
+    Ok(OpenedCollections {
+        collections,
+        times,
+        open_total_ms,
+        open_contents_ms,
+    })
+}
+
+fn bench_touch_50_refresh(
+    runtime: &tokio::runtime::Runtime,
+    contents: &mut FileCollection<TimedLoader>,
+    contents_times: &BuildTimes,
+) -> Result<Touch50Run, Box<dyn std::error::Error>> {
+    let paths: Vec<PathBuf> = indexed_file_paths(contents)
+        .into_iter()
+        .take(M5_TOUCH_FILES)
+        .collect();
+    assert_eq!(
+        paths.len(),
+        M5_TOUCH_FILES,
+        "expected at least {M5_TOUCH_FILES} indexed files in contents"
+    );
+    let guard = RestoreMtimes::bump_mtimes(&paths)?;
+    contents_times.records_opens.store(0, Ordering::Relaxed);
+    let started = Instant::now();
+    let summary = runtime.block_on(contents.refresh())?;
+    let refresh_ms = ms(started.elapsed());
+    let opens = contents_times.records_opens.load(Ordering::Relaxed);
+    let deleted_records = contents.deleted_records();
+    let expected = M5_TOUCH_FILES as u64;
+    assert_eq!(summary.files_metadata_only, expected);
+    assert_eq!(summary.files_updated, 0);
+    assert_eq!(summary.files_added, 0);
+    assert_eq!(summary.files_removed, 0);
+    assert_eq!(summary.records_added, 0);
+    assert_eq!(summary.records_deleted, 0);
+    assert_eq!(summary.segments_added, 0);
+    assert_eq!(deleted_records, 0);
+    assert_eq!(opens, 0);
+    guard.restore()?;
+    Ok(Touch50Run {
+        refresh_ms,
+        metadata_only: summary.files_metadata_only,
+        opens,
+        segments_added: summary.segments_added,
+        deleted_records,
+    })
+}
+
+fn bench_edit_10_save(
+    runtime: &tokio::runtime::Runtime,
+    contents: &mut FileCollection<TimedLoader>,
+    contents_times: &BuildTimes,
+    contents_cache_dir: &Path,
+) -> Result<Edit10SaveRun, Box<dyn std::error::Error>> {
+    let segments_before = measure_cache_dir(contents_cache_dir)?.segment_files;
+    assert!(segments_before >= 1);
+    let update = apply_update_10_in_place(runtime, contents, contents_times)?;
+    assert_eq!(update.opens, REFRESH_UPDATE_FILES as u64);
+    let save_started = Instant::now();
+    contents.save(contents_cache_dir)?;
+    let save_ms = ms(save_started.elapsed());
+    let segments_after = measure_cache_dir(contents_cache_dir)?.segment_files;
+    assert_eq!(
+        segments_after,
+        segments_before + u64::from(update.summary.segments_added),
+        "expected seg_*.idx count to increase by summary.segments_added"
+    );
+    Ok(Edit10SaveRun {
+        update_ms: update.elapsed_ms,
+        opens: update.opens,
+        save_ms,
+        segments_before,
+        segments_after,
+    })
+}
+
+fn run_m5_bench(
+    runtime: &tokio::runtime::Runtime,
+    schemas: Vec<(String, PathBuf, Settings)>,
+    build: BuildOptions,
+    scans: &Arc<ScanTimes>,
+    cache_dir: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    assert_eq!(schemas.len(), EXPECTED_COLLECTIONS);
+    assert!(!cache_dir.as_os_str().is_empty());
+    let mut opened = open_all_cached_collections(runtime, schemas, build, scans, cache_dir)?;
+    let noop = bench_noop_refresh(
+        runtime,
+        &mut opened.collections,
+        &opened.times,
+        M5_EXPECTED_FILES,
+    )?;
+    assert_eq!(noop.files_unchanged, M5_EXPECTED_FILES);
+    assert_eq!(noop.files_metadata_only, 0);
+    assert_eq!(noop.records_opens, 0);
+    let contents = opened
+        .collections
+        .get_mut("contents")
+        .ok_or("missing contents collection for --m5-bench")?;
+    let contents_times = opened
+        .times
+        .get("contents")
+        .ok_or("missing contents timings for --m5-bench")?;
+    let touch = bench_touch_50_refresh(runtime, contents, contents_times)?;
+    let edit = bench_edit_10_save(
+        runtime,
+        contents,
+        contents_times,
+        &cache_dir.join("contents"),
+    )?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({
+            "open_total_ms": opened.open_total_ms,
+            "open_contents_ms": opened.open_contents_ms,
+            "refresh_noop_all_ms": noop.total_ms,
+            "refresh_noop_contents_ms": noop.contents_ms,
+            "refresh_noop_unchanged": noop.files_unchanged,
+            "refresh_noop_metadata_only": noop.files_metadata_only,
+            "refresh_noop_opens": noop.records_opens,
+            "touch_50_refresh_ms": touch.refresh_ms,
+            "touch_50_metadata_only": touch.metadata_only,
+            "touch_50_opens": touch.opens,
+            "touch_50_segments_added": touch.segments_added,
+            "touch_50_deleted_records": touch.deleted_records,
+            "edit_10_update_ms": edit.update_ms,
+            "edit_10_opens": edit.opens,
+            "edit_10_save_ms": edit.save_ms,
+            "segments_before": edit.segments_before,
+            "segments_after": edit.segments_after,
+        }))?
+    );
+    Ok(())
+}
+
 /// Command-line benchmark mode and index build options.
 struct BenchOptions {
     build_only: bool,
@@ -1302,6 +1579,10 @@ fn benchmark_options() -> Result<BenchOptions, Box<dyn std::error::Error>> {
                 let dir = parse_path_arg("--persist-incremental-bench", args.next())?;
                 set_persist_mode(&mut opts.persist, PersistMode::IncrementalBench(dir))?;
             }
+            "--m5-bench" => {
+                let dir = parse_path_arg("--m5-bench", args.next())?;
+                set_persist_mode(&mut opts.persist, PersistMode::M5Bench(dir))?;
+            }
             "--field-backend" => opts.build.field_backend = parse_field_backend(args.next())?,
             "--fts-backend" => opts.build.fts_backend = parse_fts_backend(args.next())?,
             "--segment-records" => {
@@ -1314,13 +1595,16 @@ fn benchmark_options() -> Result<BenchOptions, Box<dyn std::error::Error>> {
         }
     }
     validate_options(&opts)?;
+    assert!(!(opts.persist.is_some() && opts.build_only));
+    assert!(!(opts.client_read && !opts.scan_comparison));
     Ok(opts)
 }
 
 fn usage_error() -> Box<dyn std::error::Error> {
     concat!(
         "usage: bench_musenalm_json [--build-only|--delete-bench|--refresh-bench|--scan-client|",
-        "--scan-bytes|--save-cache DIR|--open-cache DIR|--persist-incremental-bench DIR] ",
+        "--scan-bytes|--save-cache DIR|--open-cache DIR|--persist-incremental-bench DIR|",
+        "--m5-bench DIR] ",
         "[--field-backend flat|btree] [--fts-backend packed|btree] ",
         "[--segment-records N] [--segment-bytes N]",
     )
@@ -1332,11 +1616,13 @@ fn set_persist_mode(
     mode: PersistMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if slot.is_some() {
-        return Err(
-            "--save-cache, --open-cache, and --persist-incremental-bench are mutually exclusive"
-                .into(),
-        );
+        return Err(concat!(
+            "--save-cache, --open-cache, --persist-incremental-bench, and --m5-bench ",
+            "are mutually exclusive",
+        )
+        .into());
     }
+    assert!(slot.is_none());
     *slot = Some(mode);
     assert!(slot.is_some());
     Ok(())
@@ -1373,11 +1659,14 @@ fn validate_options(opts: &BenchOptions) -> Result<(), Box<dyn std::error::Error
         && (opts.build_only || opts.scan_comparison || opts.delete_bench || opts.refresh_bench)
     {
         return Err(concat!(
-            "--save-cache, --open-cache, and --persist-incremental-bench cannot be combined ",
-            "with --build-only, --delete-bench, --refresh-bench, --scan-client, or --scan-bytes",
+            "--save-cache, --open-cache, --persist-incremental-bench, and --m5-bench cannot be ",
+            "combined with --build-only, --delete-bench, --refresh-bench, --scan-client, or ",
+            "--scan-bytes",
         )
         .into());
     }
+    assert!(!(opts.persist.is_some() && opts.refresh_bench));
+    assert!(!(opts.delete_bench && opts.build_only));
     Ok(())
 }
 
