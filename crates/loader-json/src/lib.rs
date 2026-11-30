@@ -13,7 +13,10 @@
 //! # Ok(()) }
 //! ```
 mod discovery;
+mod index;
 mod scan;
+
+pub use index::JsonIndex;
 
 use obj_core::{
     BuildOptions, Error, FileCollection, FileLoader, Record, Settings,

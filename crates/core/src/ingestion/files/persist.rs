@@ -1,6 +1,7 @@
 //! On-disk segment persistence (`seg_<id>.idx`, `tombstones.bin`, `manifest.bin`) and zero-copy `mmap` open.
 use std::{
     collections::HashSet,
+    fmt,
     fs::{self, File},
     io::ErrorKind,
     path::{Path, PathBuf},
@@ -12,9 +13,12 @@ use super::{
     BuildState, FailedFile, FileCatalog, FileCollection, FileLoader,
     catalog::{FileTable, Location, Placement, Routes, Row, Segment, Source, Sources},
     persist_codec::{
-        Cursor, bytes_to_arc_path, decode_failure_kind, decode_system_time, decode_version,
-        encode_failure_kind, encode_system_time, encode_version, fnv1a_64, path_as_bytes, push_i64,
-        push_u16, push_u32, push_u64, schema_hash, write_atomic,
+        Cursor, bytes_to_arc_path, bytes_to_path, decode_failure_kind, decode_system_time,
+        decode_version, encode_failure_kind, encode_system_time, encode_version, fnv1a_64,
+        path_as_bytes, push_i64, push_u16, push_u32, push_u64, schema_hash, sync_dir, write_atomic,
+    },
+    relpath::{
+        compute_relative_from_normalized, normalize_absolute, resolve_relative_from_normalized,
     },
     tombstones::Tombstones,
 };
@@ -32,8 +36,10 @@ const SEG_MAGIC: &[u8; 8] = b"OBJSEG01";
 const TOMB_MAGIC: &[u8; 8] = b"OBJTMB01";
 const MANIFEST_MAGIC: &[u8; 8] = b"OBJMNF01";
 const FORMAT_VERSION: u32 = 1;
-/// Manifest format v2 adds per-file optional 64-bit `content_hash` for 2-tier `refresh()`.
-const MANIFEST_FORMAT_VERSION: u32 = 2;
+/// Manifest format v3 stores relative file/failure paths, per-file `content_hash`, and `collection_uid`.
+const MANIFEST_FORMAT_VERSION: u32 = 3;
+/// Header flag bit indicating paths are relative to the collection's `source_dir` (set by `FileIndex`).
+const MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR: u32 = 1 << 2;
 
 const SEG_HEADER_BYTES: usize = 32;
 const TOMB_HEADER_BYTES: usize = 24;
@@ -49,28 +55,35 @@ const _: () = {
     assert!(TOMB_HEADER_BYTES == 24);
     assert!(MANIFEST_HEADER_BYTES == 48);
     assert!(FORMAT_VERSION == 1);
-    assert!(MANIFEST_FORMAT_VERSION == 2);
+    assert!(MANIFEST_FORMAT_VERSION == 3);
+    assert!(MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR == 4);
 };
 
-/// Result describing how [`FileCollection::open_or_build`] initialized the collection.
+/// Why opening a persisted index or collection failed.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum OpenOutcome {
-    /// Loaded directly from valid persisted segments in `cache_dir`.
-    LoadedFromCache,
-    /// Built fresh from source files and saved to `cache_dir`.
-    Rebuilt(RebuildReason),
-}
-
-/// Why [`FileCollection::open_or_build`] rebuilt instead of reusing cached segments.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RebuildReason {
+pub enum OpenError {
     MissingCache,
     IncompatibleVersion,
     SchemaChanged,
-    CorruptCache,
+    CorruptCache(String),
+    Io(String),
 }
 
-/// Persistence options for [`FileCollection::open_or_build`].
+impl fmt::Display for OpenError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingCache => write!(f, "persisted cache not found"),
+            Self::IncompatibleVersion => write!(f, "incompatible persisted format version"),
+            Self::SchemaChanged => write!(f, "persisted index schema does not match settings"),
+            Self::CorruptCache(msg) => write!(f, "corrupt persisted cache: {msg}"),
+            Self::Io(msg) => write!(f, "persisted cache I/O error: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for OpenError {}
+
+/// Persistence options for [`FileCollection::open`] and [`super::FileIndex::open`].
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct CacheOptions {
     /// Verify full FNV-1a checksums across all segment data blobs on open (touches all pages).
@@ -82,6 +95,7 @@ struct ParsedManifest {
     saved_at: SystemTime,
     revision: u64,
     next_segment_id: u64,
+    collection_uid: u64,
     segments: Vec<(u64, u32)>,
     files: FileTable,
     failures: Vec<FailedFile>,
@@ -474,14 +488,24 @@ fn load_tombstones(
     Ok(Tombstones::from_persisted(per_segment, removed_files))
 }
 
-fn encode_manifest_files(catalog: &FileCatalog, out: &mut Vec<u8>) -> Result<(), Error> {
+fn encode_manifest_files(
+    catalog: &FileCatalog,
+    base_norm: &Path,
+    out: &mut Vec<u8>,
+) -> Result<(), Error> {
+    assert!(base_norm.is_absolute());
     let table = &catalog.sources.files;
     push_u32(out, table.len() as u32);
     let mut path_bytes = Vec::new();
     let mut path_ends = Vec::with_capacity(table.len());
     for i in 0..table.len() {
-        let raw = path_as_bytes(&table[i].path)?;
-        path_bytes.extend_from_slice(raw);
+        let source = &table[i];
+        if source.is_inline() {
+            path_bytes.extend_from_slice(path_as_bytes(&source.path)?);
+        } else {
+            let rel = compute_relative_from_normalized(base_norm, &source.path)?;
+            path_bytes.extend_from_slice(path_as_bytes(&rel)?);
+        }
         let end = u32::try_from(path_bytes.len())
             .map_err(|_| Error::Storage("manifest path arena exceeds u32".into()))?;
         path_ends.push(end);
@@ -553,10 +577,16 @@ fn encode_manifest_source(
     Ok(())
 }
 
-fn encode_failed_files(failures: &[FailedFile], out: &mut Vec<u8>) -> Result<(), Error> {
+fn encode_failed_files(
+    failures: &[FailedFile],
+    base_norm: &Path,
+    out: &mut Vec<u8>,
+) -> Result<(), Error> {
+    assert!(base_norm.is_absolute());
     push_u32(out, failures.len() as u32);
     for f in failures {
-        let path_raw = path_as_bytes(&f.path)?;
+        let rel = compute_relative_from_normalized(base_norm, &f.path)?;
+        let path_raw = path_as_bytes(&rel)?;
         push_u32(out, path_raw.len() as u32);
         out.extend_from_slice(path_raw);
         encode_version(f.version, out);
@@ -592,20 +622,27 @@ fn serialize_manifest(
     settings: &Settings,
     failures: &[FailedFile],
     saved_at: SystemTime,
+    base_norm: &Path,
+    relative_to_source_dir: bool,
 ) -> Result<Vec<u8>, Error> {
+    assert_ne!(catalog.collection_uid, 0);
     let mut body = Vec::new();
     push_u64(&mut body, catalog.revision);
     push_u64(&mut body, catalog.next_segment_id);
+    push_u64(&mut body, catalog.collection_uid);
     push_u32(&mut body, catalog.sources.chunks.len() as u32);
     for seg in &catalog.sources.chunks {
         assert!(seg.disk_id > 0);
         push_u64(&mut body, seg.disk_id);
         push_u32(&mut body, seg.indexes.count);
     }
-    encode_manifest_files(catalog, &mut body)?;
-    encode_failed_files(failures, &mut body)?;
+    encode_manifest_files(catalog, base_norm, &mut body)?;
+    encode_failed_files(failures, base_norm, &mut body)?;
 
-    let flags = u32::from(catalog.path_order) | (u32::from(settings.auto_fts) << 1);
+    let mut flags = u32::from(catalog.path_order) | (u32::from(settings.auto_fts) << 1);
+    if relative_to_source_dir {
+        flags |= MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR;
+    }
     let hash = schema_hash(settings, catalog.path_order);
     let (saved_secs, saved_nanos) = encode_system_time(saved_at);
     let checksum = fnv1a_64(&body);
@@ -625,9 +662,11 @@ fn serialize_manifest(
 
 fn decode_manifest_files(
     cursor: &mut Cursor<'_>,
+    base_norm: &Path,
     revision: u64,
     failures: &[FailedFile],
 ) -> Result<FileTable, Error> {
+    assert!(base_norm.is_absolute());
     let file_count = cursor.read_u32()? as usize;
     let path_bytes_len = cursor.read_u32()? as usize;
     let mut path_ends = Vec::with_capacity(file_count);
@@ -635,18 +674,18 @@ fn decode_manifest_files(
         path_ends.push(cursor.read_u32()? as usize);
     }
     let path_bytes = cursor.read_bytes(path_bytes_len)?;
-    let mut paths = Vec::with_capacity(file_count);
+    let mut raw_paths = Vec::with_capacity(file_count);
     let mut prev = 0usize;
     for end in path_ends {
         if end < prev || end > path_bytes_len {
             return Err(Error::Storage("corrupt path offsets in manifest".into()));
         }
-        paths.push(bytes_to_arc_path(&path_bytes[prev..end])?);
+        raw_paths.push(&path_bytes[prev..end]);
         prev = end;
     }
     let mut table = FileTable::default();
-    for path in paths {
-        let source = decode_manifest_source(cursor, path, revision, failures)?;
+    for raw_path in raw_paths {
+        let source = decode_manifest_source(cursor, raw_path, base_norm, revision, failures)?;
         table.push(source);
     }
     assert_eq!(table.len(), file_count);
@@ -664,9 +703,38 @@ fn decode_optional_hash(cursor: &mut Cursor<'_>) -> Result<Option<u64>, Error> {
     }
 }
 
+fn decode_manifest_placement(cursor: &mut Cursor<'_>, revision: u64) -> Result<Placement, Error> {
+    let first = cursor.read_u64()? as usize;
+    let count = cursor.read_u64()? as usize;
+    let placement_rev = cursor.read_u64()?;
+    let range_order = match cursor.read_u8()? {
+        0 => None,
+        1 => {
+            let mut order = Vec::with_capacity(count);
+            for _ in 0..count {
+                order.push(cursor.read_u32()? as usize);
+            }
+            Some(order.into_boxed_slice())
+        }
+        _ => {
+            return Err(Error::Storage(
+                "invalid range_order flag in manifest".into(),
+            ));
+        }
+    };
+    assert!(placement_rev.min(revision) <= revision);
+    Ok(Placement {
+        first,
+        count,
+        revision: placement_rev.min(revision),
+        range_order,
+    })
+}
+
 fn decode_manifest_source(
     cursor: &mut Cursor<'_>,
-    path: Arc<Path>,
+    raw_path: &[u8],
+    base_norm: &Path,
     revision: u64,
     failures: &[FailedFile],
 ) -> Result<Source, Error> {
@@ -674,38 +742,17 @@ fn decode_manifest_source(
     let version = decode_version(cursor)?;
     let content_hash = decode_optional_hash(cursor)?;
     let placement = if status == FILE_STATUS_INDEXED || status == FILE_STATUS_INLINE {
-        let first = cursor.read_u64()? as usize;
-        let count = cursor.read_u64()? as usize;
-        let placement_rev = cursor.read_u64()?;
-        let range_order = match cursor.read_u8()? {
-            0 => None,
-            1 => {
-                let mut order = Vec::with_capacity(count);
-                for _ in 0..count {
-                    order.push(cursor.read_u32()? as usize);
-                }
-                Some(order.into_boxed_slice())
-            }
-            _ => {
-                return Err(Error::Storage(
-                    "invalid range_order flag in manifest".into(),
-                ));
-            }
-        };
-        Some(Placement {
-            first,
-            count,
-            revision: placement_rev.min(revision),
-            range_order,
-        })
+        Some(decode_manifest_placement(cursor, revision)?)
     } else {
         None
     };
     let source = if status == FILE_STATUS_INLINE {
+        let path = bytes_to_arc_path(raw_path)?;
         let len = cursor.read_u32()? as usize;
         let bytes = Arc::<[u8]>::from(cursor.read_bytes(len)?);
         Source::new_inline(path, bytes)
     } else if status <= FILE_STATUS_FAILED {
+        let path = resolve_relative_from_normalized(base_norm, bytes_to_path(raw_path)?);
         Source::new(path)
     } else {
         return Err(Error::Storage("invalid file status tag in manifest".into()));
@@ -732,12 +779,17 @@ fn decode_manifest_source(
     Ok(source)
 }
 
-fn decode_failed_files(cursor: &mut Cursor<'_>) -> Result<Vec<FailedFile>, Error> {
+fn decode_failed_files(
+    cursor: &mut Cursor<'_>,
+    base_norm: &Path,
+) -> Result<Vec<FailedFile>, Error> {
+    assert!(base_norm.is_absolute());
     let count = cursor.read_u32()? as usize;
     let mut failures = Vec::with_capacity(count);
     for _ in 0..count {
         let path_len = cursor.read_u32()? as usize;
-        let path = bytes_to_arc_path(cursor.read_bytes(path_len)?)?;
+        let raw_path = cursor.read_bytes(path_len)?;
+        let path = resolve_relative_from_normalized(base_norm, bytes_to_path(raw_path)?);
         let version = decode_version(cursor)?;
         let kind = decode_failure_kind(cursor.read_u8()?)?;
         let message: Arc<str> = cursor.read_str()?.into();
@@ -767,56 +819,100 @@ fn decode_failed_files(cursor: &mut Cursor<'_>) -> Result<Vec<FailedFile>, Error
     Ok(failures)
 }
 
+fn validate_manifest_header(
+    bytes: &[u8],
+    settings: &Settings,
+    path_order: bool,
+    relative_to_source_dir: bool,
+) -> Result<SystemTime, OpenError> {
+    if bytes.len() < MANIFEST_HEADER_BYTES {
+        return Err(OpenError::CorruptCache(
+            "truncated manifest.bin header".into(),
+        ));
+    }
+    let mut cursor = Cursor::new(bytes, 0);
+    if cursor
+        .read_bytes(8)
+        .map_err(|e| OpenError::CorruptCache(e.to_string()))?
+        != MANIFEST_MAGIC
+    {
+        return Err(OpenError::CorruptCache("invalid manifest.bin magic".into()));
+    }
+    let version = cursor
+        .read_u32()
+        .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
+    if version != MANIFEST_FORMAT_VERSION {
+        return Err(OpenError::IncompatibleVersion);
+    }
+    let flags = cursor
+        .read_u32()
+        .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
+    let stored_hash = cursor
+        .read_u64()
+        .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
+    let saved_secs = cursor
+        .read_i64()
+        .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
+    let saved_nanos = cursor
+        .read_u32()
+        .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
+    let reserved = cursor
+        .read_u32()
+        .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
+    let stored_checksum = cursor
+        .read_u64()
+        .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
+    assert_eq!(cursor.position(), MANIFEST_HEADER_BYTES);
+    if reserved != 0 || fnv1a_64(&bytes[MANIFEST_HEADER_BYTES..]) != stored_checksum {
+        return Err(OpenError::CorruptCache(
+            "manifest.bin checksum mismatch".into(),
+        ));
+    }
+    let stored_rel_flag = (flags & MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR) != 0;
+    if stored_rel_flag != relative_to_source_dir {
+        return Err(OpenError::CorruptCache(
+            "manifest.bin path-base flag does not match opener mode".into(),
+        ));
+    }
+    let expected_schema_flags = u32::from(path_order) | (u32::from(settings.auto_fts) << 1);
+    let stored_schema_flags = flags & !MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR;
+    if stored_schema_flags != expected_schema_flags
+        || stored_hash != schema_hash(settings, path_order)
+    {
+        return Err(OpenError::SchemaChanged);
+    }
+    decode_system_time(saved_secs, saved_nanos).map_err(|e| OpenError::CorruptCache(e.to_string()))
+}
+
 fn parse_manifest(
     path: &Path,
     settings: &Settings,
     path_order: bool,
-) -> Result<ParsedManifest, RebuildReason> {
+    base_norm: &Path,
+    relative_to_source_dir: bool,
+) -> Result<ParsedManifest, OpenError> {
     let bytes = match fs::read(path) {
         Ok(b) => b,
-        Err(err) if err.kind() == ErrorKind::NotFound => return Err(RebuildReason::MissingCache),
-        Err(_) => return Err(RebuildReason::CorruptCache),
+        Err(err) if err.kind() == ErrorKind::NotFound => return Err(OpenError::MissingCache),
+        Err(err) => return Err(OpenError::Io(err.to_string())),
     };
-    if bytes.len() < MANIFEST_HEADER_BYTES {
-        return Err(RebuildReason::CorruptCache);
-    }
-    let mut cursor = Cursor::new(&bytes, 0);
-    if cursor
-        .read_bytes(8)
-        .map_err(|_| RebuildReason::CorruptCache)?
-        != MANIFEST_MAGIC
-    {
-        return Err(RebuildReason::CorruptCache);
-    }
-    let version = cursor.read_u32().map_err(|_| RebuildReason::CorruptCache)?;
-    if version != MANIFEST_FORMAT_VERSION {
-        return Err(RebuildReason::IncompatibleVersion);
-    }
-    let flags = cursor.read_u32().map_err(|_| RebuildReason::CorruptCache)?;
-    let stored_hash = cursor.read_u64().map_err(|_| RebuildReason::CorruptCache)?;
-    let saved_secs = cursor.read_i64().map_err(|_| RebuildReason::CorruptCache)?;
-    let saved_nanos = cursor.read_u32().map_err(|_| RebuildReason::CorruptCache)?;
-    let reserved = cursor.read_u32().map_err(|_| RebuildReason::CorruptCache)?;
-    let stored_checksum = cursor.read_u64().map_err(|_| RebuildReason::CorruptCache)?;
-    assert_eq!(cursor.position(), MANIFEST_HEADER_BYTES);
-    if reserved != 0 || fnv1a_64(&bytes[MANIFEST_HEADER_BYTES..]) != stored_checksum {
-        return Err(RebuildReason::CorruptCache);
-    }
-    let expected_flags = u32::from(path_order) | (u32::from(settings.auto_fts) << 1);
-    if flags != expected_flags || stored_hash != schema_hash(settings, path_order) {
-        return Err(RebuildReason::SchemaChanged);
-    }
-    let saved_at =
-        decode_system_time(saved_secs, saved_nanos).map_err(|_| RebuildReason::CorruptCache)?;
-    parse_manifest_body(&mut cursor, saved_at).map_err(|_| RebuildReason::CorruptCache)
+    let saved_at = validate_manifest_header(&bytes, settings, path_order, relative_to_source_dir)?;
+    let mut cursor = Cursor::new(&bytes, MANIFEST_HEADER_BYTES);
+    parse_manifest_body(&mut cursor, saved_at, base_norm)
+        .map_err(|e| OpenError::CorruptCache(e.to_string()))
 }
 
 fn parse_manifest_body(
     cursor: &mut Cursor<'_>,
     saved_at: SystemTime,
+    base_norm: &Path,
 ) -> Result<ParsedManifest, Error> {
     let revision = cursor.read_u64()?;
     let next_segment_id = cursor.read_u64()?;
+    let collection_uid = cursor.read_u64()?;
+    if collection_uid == 0 {
+        return Err(Error::Storage("zero collection_uid in manifest.bin".into()));
+    }
     let seg_count = cursor.read_u32()? as usize;
     let mut segments = Vec::with_capacity(seg_count);
     for _ in 0..seg_count {
@@ -828,9 +924,8 @@ fn parse_manifest_body(
         segments.push((disk_id, count));
     }
     let files_start = cursor.position();
-    // Skip files first? Instead decode files with empty failures, then attach failed files cleanly!
-    let mut files = decode_manifest_files(cursor, revision, &[])?;
-    let failures = decode_failed_files(cursor)?;
+    let mut files = decode_manifest_files(cursor, base_norm, revision, &[])?;
+    let failures = decode_failed_files(cursor, base_norm)?;
     if cursor.remaining() != 0 {
         return Err(Error::Storage("trailing bytes in manifest.bin".into()));
     }
@@ -840,10 +935,36 @@ fn parse_manifest_body(
         saved_at,
         revision,
         next_segment_id,
+        collection_uid,
         segments,
         files,
         failures,
     })
+}
+
+/// Inspect an existing `manifest.bin` to see if it belongs to the same `collection_uid` lineage.
+fn read_existing_collection_uid(path: &Path) -> Option<u64> {
+    let bytes = fs::read(path).ok()?;
+    if bytes.len() < MANIFEST_HEADER_BYTES + 24 {
+        return None;
+    }
+    let mut cursor = Cursor::new(&bytes, 0);
+    if cursor.read_bytes(8).ok()? != MANIFEST_MAGIC {
+        return None;
+    }
+    if cursor.read_u32().ok()? != MANIFEST_FORMAT_VERSION {
+        return None;
+    }
+    let stored_checksum = u64::from_le_bytes(bytes[40..48].try_into().ok()?);
+    if fnv1a_64(&bytes[MANIFEST_HEADER_BYTES..]) != stored_checksum {
+        return None;
+    }
+    let mut body = Cursor::new(&bytes, MANIFEST_HEADER_BYTES);
+    let _revision = body.read_u64().ok()?;
+    let _next_segment_id = body.read_u64().ok()?;
+    let uid = body.read_u64().ok()?;
+    assert!(bytes.len() >= MANIFEST_HEADER_BYTES + 24);
+    (uid != 0).then_some(uid)
 }
 
 fn attach_failed_entries(files: &mut FileTable, failures: &[FailedFile], revision: u64) {
@@ -898,7 +1019,7 @@ fn open_segments_parallel(
     file_count: usize,
     cache_dir: &Path,
     verify_checksums: bool,
-) -> Result<Vec<Arc<Segment>>, RebuildReason> {
+) -> Result<Vec<Arc<Segment>>, OpenError> {
     if segments.len() <= 4 {
         return segments
             .iter()
@@ -912,7 +1033,7 @@ fn open_segments_parallel(
                     file_count,
                     verify_checksums,
                 )
-                .map_err(|_| RebuildReason::CorruptCache)
+                .map_err(|e| OpenError::CorruptCache(e.to_string()))
             })
             .collect();
     }
@@ -939,7 +1060,7 @@ fn open_segments_parallel(
                                 file_count,
                                 verify_checksums,
                             )
-                            .map_err(|_| RebuildReason::CorruptCache)
+                            .map_err(|e| OpenError::CorruptCache(e.to_string()))
                         })
                         .collect::<Result<Vec<_>, _>>()
                 })
@@ -964,7 +1085,7 @@ fn map_manifest_segments(
     settings: &Settings,
     cache_dir: &Path,
     verify_checksums: bool,
-) -> Result<MappedSegments, RebuildReason> {
+) -> Result<MappedSegments, OpenError> {
     let chunks = open_segments_parallel(
         &manifest.segments,
         settings,
@@ -989,7 +1110,7 @@ fn map_manifest_segments(
             routes.index_id(&row.id, physical);
         }
         segmentation::append(&mut ranges, segment.indexes.count)
-            .map_err(|_| RebuildReason::CorruptCache)?;
+            .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
     }
     assert_eq!(chunks.len(), manifest.segments.len());
     Ok(MappedSegments {
@@ -999,29 +1120,15 @@ fn map_manifest_segments(
     })
 }
 
-fn open_from_cache<L: FileLoader>(
+fn assemble_opened_collection<L: FileLoader>(
     loader: Arc<L>,
     settings: &Settings,
     options: BuildOptions,
-    cache_dir: &Path,
-    cache_options: CacheOptions,
-) -> Result<FileCollection<L>, RebuildReason> {
-    let path_order = loader.path_order();
-    let manifest = parse_manifest(&cache_dir.join("manifest.bin"), settings, path_order)?;
-    let segment_counts: Vec<u32> = manifest.segments.iter().map(|&(_, c)| c).collect();
-    let tombstones = load_tombstones(
-        &cache_dir.join("tombstones.bin"),
-        &segment_counts,
-        manifest.files.len(),
-    )
-    .map_err(|_| RebuildReason::CorruptCache)?;
-    let mapped = map_manifest_segments(
-        &manifest,
-        &tombstones,
-        settings,
-        cache_dir,
-        cache_options.verify_segment_checksums,
-    )?;
+    path_order: bool,
+    manifest: ParsedManifest,
+    tombstones: Tombstones,
+    mapped: MappedSegments,
+) -> FileCollection<L> {
     let indexes = SegmentIndexes::assemble(
         settings.clone(),
         mapped.chunks.iter().map(|s| s.indexes.clone()).collect(),
@@ -1029,7 +1136,8 @@ fn open_from_cache<L: FileLoader>(
     );
     let segments = mapped.ranges.clone();
     assert_eq!(segments.len(), tombstones.segment_count());
-    Ok(FileCollection {
+    assert_ne!(manifest.collection_uid, 0);
+    FileCollection {
         loader,
         settings: settings.clone(),
         options,
@@ -1049,78 +1157,154 @@ fn open_from_cache<L: FileLoader>(
             revision: manifest.revision,
             source_revision: manifest.revision,
             next_segment_id: manifest.next_segment_id,
+            collection_uid: manifest.collection_uid,
             saved_at: Some(manifest.saved_at),
             path_order,
             bases: OnceLock::new(),
             tombstones,
         }),
-    })
+    }
+}
+
+pub(super) fn open_collection_with_base<L: FileLoader>(
+    loader: Arc<L>,
+    settings: &Settings,
+    options: BuildOptions,
+    cache_dir: &Path,
+    base_dir: &Path,
+    relative_to_source_dir: bool,
+    cache_options: CacheOptions,
+) -> Result<FileCollection<L>, OpenError> {
+    crate::collection::validate_fields(&settings.fields)
+        .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
+    options
+        .resolve_segment_records()
+        .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
+    options
+        .resolve_segment_bytes()
+        .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
+    let base_norm = normalize_absolute(base_dir).map_err(|e| OpenError::Io(e.to_string()))?;
+    let path_order = loader.path_order();
+    let manifest = parse_manifest(
+        &cache_dir.join("manifest.bin"),
+        settings,
+        path_order,
+        &base_norm,
+        relative_to_source_dir,
+    )?;
+    let segment_counts: Vec<u32> = manifest.segments.iter().map(|&(_, c)| c).collect();
+    let tombstones = load_tombstones(
+        &cache_dir.join("tombstones.bin"),
+        &segment_counts,
+        manifest.files.len(),
+    )
+    .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
+    let mapped = map_manifest_segments(
+        &manifest,
+        &tombstones,
+        settings,
+        cache_dir,
+        cache_options.verify_segment_checksums,
+    )?;
+    Ok(assemble_opened_collection(
+        loader, settings, options, path_order, manifest, tombstones, mapped,
+    ))
 }
 
 impl<L: FileLoader> FileCollection<L> {
-    fn write_cache(&self, cache_dir: &Path, overwrite_segments: bool) -> Result<SystemTime, Error> {
+    pub(super) fn save_with_base(
+        &self,
+        cache_dir: &Path,
+        base_dir: &Path,
+        relative_to_source_dir: bool,
+    ) -> Result<SystemTime, Error> {
         fs::create_dir_all(cache_dir)?;
+        let base_norm = normalize_absolute(base_dir)?;
+        let existing_uid = read_existing_collection_uid(&cache_dir.join("manifest.bin"));
+        let overwrite_segments = existing_uid != Some(self.catalog.collection_uid);
         let saved_at = SystemTime::now();
         let mut live_ids = HashSet::with_capacity(self.catalog.sources.chunks.len());
+        let mut wrote_segment = false;
         for segment in &self.catalog.sources.chunks {
             assert!(segment.disk_id > 0);
             live_ids.insert(segment.disk_id);
             let path = segment_file_path(cache_dir, segment.disk_id);
             if overwrite_segments || !path.exists() {
                 let bytes = serialize_segment(segment)?;
-                write_atomic(&path, &bytes, false)?;
+                write_atomic(&path, &bytes)?;
+                wrote_segment = true;
             }
         }
+        if wrote_segment {
+            sync_dir(cache_dir)?;
+        }
         let tomb_bytes = serialize_tombstones(&self.catalog.tombstones)?;
-        write_atomic(&cache_dir.join("tombstones.bin"), &tomb_bytes, true)?;
-        let manifest_bytes =
-            serialize_manifest(&self.catalog, &self.settings, &self.failures, saved_at)?;
-        write_atomic(&cache_dir.join("manifest.bin"), &manifest_bytes, true)?;
+        write_atomic(&cache_dir.join("tombstones.bin"), &tomb_bytes)?;
+        let manifest_bytes = serialize_manifest(
+            &self.catalog,
+            &self.settings,
+            &self.failures,
+            saved_at,
+            &base_norm,
+            relative_to_source_dir,
+        )?;
+        write_atomic(&cache_dir.join("manifest.bin"), &manifest_bytes)?;
+        sync_dir(cache_dir)?;
         cleanup_orphaned_segments(cache_dir, &live_ids)?;
         Ok(saved_at)
     }
 
-    /// Persist any unsaved sealed segments, tombstones, and manifest into `cache_dir`.
-    /// Existing immutable segment files are reused without rewriting.
+    /// Persist any unsaved sealed segments, tombstones, and manifest into `cache_dir` with full
+    /// `fsync` durability. Creates `cache_dir` if absent; existing immutable segments for the same
+    /// collection lineage are reused without rewriting.
     pub fn save(&self, cache_dir: impl AsRef<Path>) -> Result<(), Error> {
         let dir = cache_dir.as_ref();
         assert!(!dir.as_os_str().is_empty());
-        let _saved_at = self.write_cache(dir, false)?;
+        let _saved_at = self.save_with_base(dir, dir, false)?;
         assert!(dir.join("manifest.bin").exists());
         Ok(())
     }
 
-    /// Open a persisted collection from `cache_dir` via zero-copy `mmap`, or build fresh and save
-    /// if the cache is missing, incompatible, or corrupt.
-    pub async fn open_or_build(
+    /// Synchronously open a persisted collection from `cache_dir` via zero-copy `mmap`, resolving
+    /// stored relative paths against `cache_dir`. Returns an explicit [`OpenError`] on missing,
+    /// incompatible, schema-mismatched, or corrupt caches without rebuilding.
+    pub fn open(
         loader: L,
         settings: Settings,
         options: BuildOptions,
         cache_dir: impl AsRef<Path>,
         cache_options: CacheOptions,
-    ) -> Result<(Self, OpenOutcome), Error> {
-        crate::collection::validate_fields(&settings.fields)?;
-        let _ = options.resolve_segment_records()?;
-        let _ = options.resolve_segment_bytes()?;
+    ) -> Result<Self, OpenError> {
         let dir = cache_dir.as_ref();
-        let loader = Arc::new(loader);
-        match open_from_cache(loader.clone(), &settings, options, dir, cache_options) {
-            Ok(col) => Ok((col, OpenOutcome::LoadedFromCache)),
-            Err(reason) => {
-                let loader = Arc::try_unwrap(loader)
-                    .ok()
-                    .expect("unique loader on rebuild");
-                let mut col = Self::build(loader, settings, options).await?;
-                let saved_at = col.write_cache(dir, true)?;
-                Arc::make_mut(&mut col.catalog).saved_at = Some(saved_at);
-                assert_eq!(col.saved_at(), Some(saved_at));
-                Ok((col, OpenOutcome::Rebuilt(reason)))
-            }
+        if dir.as_os_str().is_empty() {
+            return Err(OpenError::MissingCache);
         }
+        open_collection_with_base(
+            Arc::new(loader),
+            &settings,
+            options,
+            dir,
+            dir,
+            false,
+            cache_options,
+        )
     }
 
-    /// Timestamp recorded when this collection was last saved (used by Milestone 5 racy-edit checks).
+    /// Active indexed schema for this collection.
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// Timestamp recorded when this collection was last saved, built, or refreshed.
     pub fn saved_at(&self) -> Option<SystemTime> {
         self.catalog.saved_at
+    }
+
+    pub(super) fn loader(&self) -> &L {
+        &self.loader
+    }
+
+    pub(super) fn path_order(&self) -> bool {
+        self.catalog.path_order
     }
 }

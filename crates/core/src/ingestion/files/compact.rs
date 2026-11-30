@@ -695,6 +695,7 @@ impl<L: FileLoader> FileCollection<L> {
             revision: new_revision,
             source_revision: new_revision,
             next_segment_id: state.next_segment_id,
+            collection_uid: self.catalog.collection_uid,
             saved_at: self.catalog.saved_at,
             path_order: self.catalog.path_order,
             bases: OnceLock::new(),

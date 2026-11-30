@@ -384,6 +384,8 @@ pub struct FileCatalog {
     pub(super) source_revision: u64,
     /// Next monotonic segment file ID (`seg_<id>.idx`) to assign on publication or compaction.
     pub(super) next_segment_id: u64,
+    /// Unique lineage ID distinguishing this collection from unrelated builds saved to the same dir.
+    pub(super) collection_uid: u64,
     /// Wall clock recorded when this collection was last persisted (Milestone 4/5).
     pub(super) saved_at: Option<SystemTime>,
     pub(super) path_order: bool,

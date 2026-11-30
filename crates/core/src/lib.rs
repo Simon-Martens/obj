@@ -72,6 +72,6 @@ pub use ingestion::Records;
 #[cfg(feature = "file-ingestion")]
 pub use ingestion::{
     CacheOptions, CompactPolicy, CompactSummary, DiscoveredFile, FileCatalog, FileCollection,
-    FileDelivery, FileLoader, FileMutation, FileQuerySummary, FileResult, OpenOutcome,
-    RebuildReason, RefreshSummary,
+    FileDelivery, FileIndex, FileLoader, FileMutation, FileQuerySummary, FileResult, IndexLoader,
+    OpenError, RefreshSummary,
 };

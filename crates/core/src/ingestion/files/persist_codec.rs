@@ -344,36 +344,107 @@ pub(super) fn path_as_bytes(path: &Path) -> Result<&[u8], Error> {
     }
 }
 
-pub(super) fn bytes_to_arc_path(bytes: &[u8]) -> Result<std::sync::Arc<Path>, Error> {
+pub(super) fn encode_settings_fields(
+    fields: &[crate::Path],
+    out: &mut Vec<u8>,
+) -> Result<(), Error> {
+    let count = u32::try_from(fields.len())
+        .map_err(|_| Error::Storage("too many settings fields".into()))?;
+    push_u32(out, count);
+    for path in fields {
+        let steps = u32::try_from(path.0.len())
+            .map_err(|_| Error::Storage("too many path steps in field".into()))?;
+        push_u32(out, steps);
+        for step in &path.0 {
+            match step {
+                PathStep::Key(name) => {
+                    out.push(0);
+                    let len = u32::try_from(name.len())
+                        .map_err(|_| Error::Storage("field key exceeds u32".into()))?;
+                    push_u32(out, len);
+                    out.extend_from_slice(name.as_bytes());
+                }
+                PathStep::Index(index) => {
+                    out.push(1);
+                    push_u64(out, *index as u64);
+                }
+                PathStep::Each => out.push(2),
+            }
+        }
+    }
+    assert!(out.len() >= 4);
+    Ok(())
+}
+
+pub(super) fn decode_settings_fields(cursor: &mut Cursor<'_>) -> Result<Vec<crate::Path>, Error> {
+    let count = cursor.read_u32()? as usize;
+    let mut fields = Vec::with_capacity(count);
+    for _ in 0..count {
+        let step_count = cursor.read_u32()? as usize;
+        let mut steps = Vec::with_capacity(step_count);
+        for _ in 0..step_count {
+            match cursor.read_u8()? {
+                0 => steps.push(PathStep::Key(cursor.read_str()?)),
+                1 => {
+                    let raw = cursor.read_u64()?;
+                    let idx = u32::try_from(raw)
+                        .map_err(|_| Error::Storage("field index exceeds u32".into()))?;
+                    steps.push(PathStep::Index(idx));
+                }
+                2 => steps.push(PathStep::Each),
+                _ => return Err(Error::Storage("invalid PathStep tag".into())),
+            }
+        }
+        fields.push(crate::Path(steps));
+    }
+    assert_eq!(fields.len(), count);
+    Ok(fields)
+}
+
+pub(super) fn bytes_to_path(bytes: &[u8]) -> Result<&Path, Error> {
     #[cfg(unix)]
     {
         use std::ffi::OsStr;
         use std::os::unix::ffi::OsStrExt;
-        Ok(std::sync::Arc::<Path>::from(Path::new(OsStr::from_bytes(
-            bytes,
-        ))))
+        Ok(Path::new(OsStr::from_bytes(bytes)))
     }
     #[cfg(not(unix))]
     {
         std::str::from_utf8(bytes)
-            .map(|s| std::sync::Arc::<Path>::from(Path::new(s)))
+            .map(Path::new)
             .map_err(|_| Error::Storage("invalid UTF-8 path in persisted file".into()))
     }
 }
 
-/// Write `bytes` to a sibling `.tmp` file, sync if requested, and atomically rename into `target`.
-pub(super) fn write_atomic(target: &Path, bytes: &[u8], sync: bool) -> Result<(), Error> {
+pub(super) fn bytes_to_arc_path(bytes: &[u8]) -> Result<std::sync::Arc<Path>, Error> {
+    Ok(std::sync::Arc::<Path>::from(bytes_to_path(bytes)?))
+}
+
+/// Write `bytes` to a sibling `.tmp` file, flush with `sync_all`, and atomically rename into `target`.
+pub(super) fn write_atomic(target: &Path, bytes: &[u8]) -> Result<(), Error> {
     assert!(!target.as_os_str().is_empty());
     let mut tmp = target.as_os_str().to_os_string();
     tmp.push(".tmp");
     let tmp_path = PathBuf::from(tmp);
     let mut file = File::create(&tmp_path)?;
     file.write_all(bytes)?;
-    if sync {
-        file.sync_all()?;
-    }
+    file.sync_all()?;
     drop(file);
     fs::rename(&tmp_path, target)?;
     assert!(target.exists());
+    Ok(())
+}
+
+/// Flush directory rename entries to durable storage on Unix (no-op on platforms without dir sync).
+pub(super) fn sync_dir(dir: &Path) -> Result<(), Error> {
+    assert!(dir.is_dir());
+    #[cfg(unix)]
+    {
+        File::open(dir)?.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+    }
     Ok(())
 }
