@@ -1,9 +1,11 @@
 //! Asynchronous loader callbacks over borrowed file ranges.
 mod build;
 mod catalog;
+mod delivery;
 mod failure;
 mod input;
 mod live;
+pub use delivery::{FileDelivery, FileQuerySummary, FileResult};
 pub use failure::{FailedFile, FailureKind};
 pub use live::{BuildProgress, BuildState, FileChanges, FileEntry, FileStatus, LiveBuild};
 mod read;
@@ -182,7 +184,7 @@ impl<L: FileLoader> FileCollection<L> {
     }
 }
 
-mod scan;
+pub(crate) mod scan;
 
 #[cfg(test)]
 #[path = "files.test.rs"]
