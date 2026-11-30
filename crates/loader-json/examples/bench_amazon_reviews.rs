@@ -1,12 +1,12 @@
 //! End-to-end 1M-file Amazon Reviews 2023 benchmark with `rating` and `helpful_vote` indexes.
 //!
-//! Measures cold build, `save()`, on-disk cache size, zero-copy `mmap` `open_or_build()`,
+//! Measures cold build, `save()`, on-disk cache size, zero-copy `mmap` `open()`,
 //! representative indexed/sorted/FTS queries, no-op `refresh()`, 50-file metadata-only `touch`,
 //! 10-file incremental update + delta `save()`, `remove_file`, and `compact()`.
 use obj_core::{
     BuildOptions, CacheOptions, CaseSensitivity, CompactPolicy, Error, FileCollection,
-    FileDelivery, FileLoader, FileMutation, OpenOutcome, Path as FieldPath, PathStep, Query,
-    Record, Settings, Sort, SortDirection, Term,
+    FileDelivery, FileLoader, FileMutation, Path as FieldPath, PathStep, Query, Record, Settings,
+    Sort, SortDirection, Term,
     ingestion::{DiscoveredFile, Discovery, FileInput, FileStatus, ScanQuery, ScanResult},
 };
 use obj_loader_json::JsonLoader;
@@ -430,15 +430,15 @@ fn run_open_cache(
     let (loader, opens) = make_loader(&cfg.data_dir)?;
     let settings = review_settings(cfg.auto_fts);
     let open_started = Instant::now();
-    let (col, outcome) = rt.block_on(FileCollection::open_or_build(
+    let col = FileCollection::open(
         loader,
         settings,
         BuildOptions::default(),
         cache_dir,
         CacheOptions::default(),
-    ))?;
+    )?;
     let open_ms = ms(open_started.elapsed());
-    assert_eq!(outcome, OpenOutcome::LoadedFromCache);
+    assert!(col.saved_at().is_some());
     assert_eq!(opens.load(Ordering::Relaxed), 0);
 
     let (query_pass_ms, queries) = run_queries(rt, &col, cfg.auto_fts)?;
@@ -548,15 +548,16 @@ fn run_delta_phase(
 
     let (reopen_loader, _) = make_loader(&cfg.data_dir)?;
     let reopen_started = Instant::now();
-    let (_, reopen_out) = rt.block_on(FileCollection::open_or_build(
+    let reopened = FileCollection::open(
         reopen_loader,
         review_settings(cfg.auto_fts),
         BuildOptions::default(),
         cache_dir,
         CacheOptions::default(),
-    ))?;
+    )?;
     let reopen_ms = ms(reopen_started.elapsed());
-    assert_eq!(reopen_out, OpenOutcome::LoadedFromCache);
+    assert!(reopened.saved_at().is_some());
+    assert_eq!(reopened.catalog().len(), col.catalog().len());
     Ok(DeltaPhase {
         remove_1000_ms,
         update_10_ms,
@@ -573,15 +574,16 @@ fn run_lifecycle(
     let (loader, opens) = make_loader(&cfg.data_dir)?;
     let settings = review_settings(cfg.auto_fts);
     let open_started = Instant::now();
-    let (mut col, outcome) = rt.block_on(FileCollection::open_or_build(
+    let mut col = FileCollection::open(
         loader,
         settings,
         BuildOptions::default(),
         cache_dir,
         CacheOptions::default(),
-    ))?;
+    )?;
     let open_ms = ms(open_started.elapsed());
-    assert_eq!(outcome, OpenOutcome::LoadedFromCache);
+    assert!(col.saved_at().is_some());
+    assert!(!col.catalog().is_empty());
 
     opens.store(0, Ordering::Relaxed);
     let noop_started = Instant::now();

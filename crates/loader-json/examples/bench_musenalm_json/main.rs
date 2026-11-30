@@ -2,10 +2,11 @@
 //! Pass `--build-only` to measure discovery and ingestion without running queries.
 //! Pass `--delete-bench` to measure file tombstoning and compare 0% vs 10% tombstoned queries.
 //! Pass `--refresh-bench` to measure no-op refresh, delta updates, and segment compaction.
-//! Pass `--save-cache <dir>` to build all collections and persist their segments to disk.
-//! Pass `--open-cache <dir>` to mmap-open all collections from disk and run the 150 queries.
-//! Pass `--persist-incremental-bench <dir>` to measure cached open, 10-file update, delta save, and reopen.
-//! Pass `--m5-bench <dir>` to measure cached open, no-op refresh, touch-50 hash refresh, and 10-file edit+save.
+//! Pass `--save-cache <dir>` to build all collections into a `JsonIndex` and persist to disk.
+//! Pass `--open-cache <dir>` to mmap-open the persisted `JsonIndex` and run the 150 queries.
+//! Pass `--persist-incremental-bench <dir>` to measure `JsonIndex` open, 10-file update, delta save, and reopen.
+//! Pass `--m5-bench <dir>` to measure `JsonIndex` open, no-op refresh, touch-50 hash refresh, and 10-file edit+save.
+//! Pass `--relocate-check` to copy 3 collections to a temp workspace, save, rename, reopen, refresh, and verify queries.
 //! Compare five scanned pages with `--scan-bytes` (native) and `--scan-client` (client reads).
 mod adapter;
 #[path = "../musenalm/fixture.rs"]
@@ -13,10 +14,10 @@ mod fixture;
 use obj_core::{
     BuildOptions, CacheOptions, CaseSensitivity, CompactPolicy, CompactSummary, DiscoveredFile,
     Error, FieldBackend, FileCollection, FileDelivery, FileLoader, FileMutation, FileQuerySummary,
-    FtsBackend, OpenOutcome, Query, Record, RefreshSummary, Settings, Sort, SortDirection, Term,
+    FtsBackend, Query, Record, RefreshSummary, Settings, Sort, SortDirection, Term,
     ingestion::{FileHit, FileInput, FileStatus, ScanQuery, ScanResult},
 };
-use obj_loader_json::JsonLoader;
+use obj_loader_json::{JsonIndex, JsonLoader};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -28,7 +29,7 @@ use std::{
         Arc, OnceLock,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 /// Wall time in discovery, cumulative worker time, and file-open counts on the build/refresh path.
@@ -105,7 +106,7 @@ impl FileLoader for TimedLoader {
 }
 
 /// Original case ID, scope, predicate, order and page.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Case {
     id: String,
     collection: String,
@@ -118,7 +119,7 @@ struct Case {
     return_mode: String,
 }
 /// Requested ordering of one field.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Order {
     field: String,
     descending: bool,
@@ -271,9 +272,9 @@ impl Page<'_> {
         Ok(())
     }
 
-    async fn filtered(
+    async fn filtered<L: FileLoader>(
         &mut self,
-        col: &FileCollection<TimedLoader>,
+        col: &FileCollection<L>,
         query: Arc<Query<'static>>,
         filter: &mut adapter::Filter,
     ) -> Result<FileQuerySummary, obj_core::ExecuteError<Error>> {
@@ -286,9 +287,9 @@ impl Page<'_> {
         .await
     }
 
-    async fn compound(
+    async fn compound<L: FileLoader>(
         &mut self,
-        col: &FileCollection<TimedLoader>,
+        col: &FileCollection<L>,
         query: Arc<Query<'static>>,
     ) -> Result<FileQuerySummary, obj_core::ExecuteError<Error>> {
         // All compound orders in the manifest return locators and have native predicates.
@@ -313,9 +314,9 @@ impl Page<'_> {
         Ok(summary)
     }
 
-    async fn native(
+    async fn native<L: FileLoader>(
         &mut self,
-        col: &FileCollection<TimedLoader>,
+        col: &FileCollection<L>,
         mut query: Arc<Query<'static>>,
     ) -> Result<FileQuerySummary, obj_core::ExecuteError<Error>> {
         // Global cases have no sort or offset. Keep counting after the global page fills.
@@ -349,11 +350,41 @@ impl Page<'_> {
     }
 }
 
-async fn run(
+/// Cumulative candidate scan and payload I/O counters across collections touched by one query.
+#[derive(Default)]
+struct ScanMetrics {
+    candidates_scanned: u64,
+    scan_files_opened: u64,
+    delivery_files_opened: u64,
+    payload_bytes_reused: u64,
+    payload_bytes_read: u64,
+}
+
+impl ScanMetrics {
+    fn accumulate(&mut self, summary: &FileQuerySummary) {
+        self.candidates_scanned += summary.candidates_scanned;
+        self.scan_files_opened += summary.scan_files_opened;
+        self.delivery_files_opened += summary.delivery_files_opened;
+        self.payload_bytes_reused += summary.payload_bytes_reused;
+        self.payload_bytes_read += summary.payload_bytes_read;
+    }
+}
+
+fn collection_refs<L: FileLoader>(
+    collections: &BTreeMap<String, FileCollection<L>>,
+) -> Vec<(&str, &FileCollection<L>)> {
+    assert!(!collections.is_empty());
+    let refs: Vec<_> = collections.iter().map(|(k, v)| (k.as_str(), v)).collect();
+    assert_eq!(refs.len(), collections.len());
+    refs
+}
+
+async fn run<L: FileLoader>(
     c: &Case,
-    collections: &Collections,
+    collections: &[(&str, &FileCollection<L>)],
     client_read: bool,
 ) -> Result<Value, Box<dyn std::error::Error>> {
+    assert!(!collections.is_empty());
     let start = Instant::now();
     let mut post = adapter::Filter::for_case(&c.id)?;
     let mut query = prepare(c, post.as_ref())?;
@@ -373,13 +404,9 @@ async fn run(
         emitted: 0,
         total: 0,
     };
-    let mut candidates_scanned = 0;
-    let mut scan_files_opened = 0;
-    let mut delivery_files_opened = 0;
-    let mut payload_bytes_reused = 0;
-    let mut payload_bytes_read = 0;
-    for (name, col) in collections {
-        if c.collection != "*" && &c.collection != name {
+    let mut metrics = ScanMetrics::default();
+    for &(name, col) in collections {
+        if c.collection != "*" && c.collection != name {
             continue;
         }
         if lookup {
@@ -396,13 +423,10 @@ async fn run(
         } else {
             page.native(col, query.clone()).await?
         };
-        candidates_scanned += summary.candidates_scanned;
-        scan_files_opened += summary.scan_files_opened;
-        delivery_files_opened += summary.delivery_files_opened;
-        payload_bytes_reused += summary.payload_bytes_reused;
-        payload_bytes_read += summary.payload_bytes_read;
+        metrics.accumulate(&summary);
     }
     let elapsed = ms(start.elapsed());
+    assert!(page.emitted <= c.limit);
     let route = match c.return_mode.as_str() {
         _ if lookup => "catalog",
         _ if compound => "client compound sort",
@@ -414,9 +438,11 @@ async fn run(
     Ok(json!({
         "id": c.id, "route": route, "total": page.total, "emitted": page.emitted,
         "ms": elapsed, "prepare_ms": planning, "first_ms": page.first,
-        "scan_candidates": candidates_scanned,
-        "scan_files_opened": scan_files_opened, "delivery_files_opened": delivery_files_opened,
-        "payload_bytes_read": payload_bytes_read, "payload_bytes_reused": payload_bytes_reused,
+        "scan_candidates": metrics.candidates_scanned,
+        "scan_files_opened": metrics.scan_files_opened,
+        "delivery_files_opened": metrics.delivery_files_opened,
+        "payload_bytes_read": metrics.payload_bytes_read,
+        "payload_bytes_reused": metrics.payload_bytes_reused,
     }))
 }
 
@@ -463,9 +489,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let runtime = tokio::runtime::Builder::new_multi_thread().build()?;
     let cases = benchmark_cases(options.scan_comparison)?;
     let counts: Value = serde_json::from_str(include_str!("counts.json"))?;
-    let schemas = fixture::schemas()?;
     let setup_ms = ms(started.elapsed());
-    let scans = Arc::new(ScanTimes::default());
     if let Some(persist) = options.persist {
         let pass = OpenPass {
             cases: &cases,
@@ -473,8 +497,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             started,
             setup_ms,
         };
-        return run_persist_mode(persist, &runtime, schemas, options.build, &scans, &pass);
+        return run_persist_mode(persist, &runtime, options.build, &pass);
     }
+    let schemas = fixture::schemas()?;
+    let scans = Arc::new(ScanTimes::default());
     let mut built = build_collections(&runtime, schemas, options.build, &scans)?;
     if options.build_only {
         println!(
@@ -490,10 +516,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return run_refresh_bench(&runtime, &mut built.collections, &built.times);
     }
     let query_start = Instant::now();
+    let cols = collection_refs(&built.collections);
     let mut results = Vec::new();
     for c in &cases {
         let mut sample = runtime
-            .block_on(run(c, &built.collections, options.client_read))
+            .block_on(run(c, &cols, options.client_read))
             .map_err(|e| std::io::Error::other(format!("{}: {e}", c.id)))?;
         // Queries run sequentially and all scan workers have joined before counters are reset.
         sample["scan_worker_ms"] = json!(scans.worker_ns.swap(0, Ordering::Relaxed) as f64 / 1e6);
@@ -557,7 +584,7 @@ fn is_fts_29q(id: &str) -> bool {
     matches!(query_number(id), Some(1..=29))
 }
 
-fn indexed_file_paths(col: &FileCollection<TimedLoader>) -> Vec<PathBuf> {
+fn indexed_file_paths<L: FileLoader>(col: &FileCollection<L>) -> Vec<PathBuf> {
     let mut paths: Vec<PathBuf> = col
         .files()
         .filter(|entry| matches!(entry.status, FileStatus::Indexed(_)))
@@ -567,12 +594,14 @@ fn indexed_file_paths(col: &FileCollection<TimedLoader>) -> Vec<PathBuf> {
     paths
 }
 
-fn run_query_pass(
+fn run_query_pass<L: FileLoader>(
     runtime: &tokio::runtime::Runtime,
     cases: &[Case],
-    collections: &Collections,
-    scans: &ScanTimes,
+    collections: &[(&str, &FileCollection<L>)],
+    scans: Option<&ScanTimes>,
 ) -> Result<QueryPassSummary, Box<dyn std::error::Error>> {
+    assert!(!cases.is_empty());
+    assert!(!collections.is_empty());
     let started = Instant::now();
     let mut indexed_20q_ms = 0.0;
     let mut fts_29q_ms = 0.0;
@@ -582,7 +611,9 @@ fn run_query_pass(
         let sample = runtime
             .block_on(run(c, collections, false))
             .map_err(|e| std::io::Error::other(format!("{}: {e}", c.id)))?;
-        scans.worker_ns.swap(0, Ordering::Relaxed);
+        if let Some(scans) = scans {
+            scans.worker_ns.swap(0, Ordering::Relaxed);
+        }
         let elapsed = sample["ms"].as_f64().expect("query sample has ms");
         let total = sample["total"].as_u64().expect("query sample has total");
         if !page_size_ok(c, &sample) && first_bad_page.is_none() {
@@ -676,7 +707,10 @@ fn run_delete_bench(
     scans: &ScanTimes,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let baseline_records: u64 = collections.values().map(|c| c.catalog().len() as u64).sum();
-    let baseline = run_query_pass(runtime, cases, collections, scans)?;
+    let baseline = {
+        let cols = collection_refs(collections);
+        run_query_pass(runtime, cases, &cols, Some(scans))?
+    };
     assert!(
         baseline.all_page_sizes_ok,
         "baseline page_size_ok failed on {}",
@@ -689,7 +723,10 @@ fn run_delete_bench(
     let tombstones = tombstone_ten_percent(collections);
     let live_after: u64 = collections.values().map(|c| c.catalog().len() as u64).sum();
     assert_eq!(live_after + tombstones.records, baseline_records);
-    let tombstoned = run_query_pass(runtime, cases, collections, scans)?;
+    let tombstoned = {
+        let cols = collection_refs(collections);
+        run_query_pass(runtime, cases, &cols, Some(scans))?
+    };
     let first_non_monotonic = cases
         .iter()
         .zip(baseline.totals.iter().zip(&tombstoned.totals))
@@ -737,7 +774,6 @@ struct NoopRefreshRun {
     total_ms: f64,
     contents_ms: f64,
     files_unchanged: u64,
-    files_metadata_only: u64,
     records_opens: u64,
 }
 
@@ -806,7 +842,6 @@ fn bench_noop_refresh(
         total_ms,
         contents_ms,
         files_unchanged,
-        files_metadata_only,
         records_opens,
     })
 }
@@ -935,34 +970,80 @@ const EXPECTED_COLLECTIONS: usize = 7;
 const CONTENTS_EXPECTED_RECORDS: usize = 133_948;
 const M5_EXPECTED_FILES: u64 = 148_486;
 const M5_TOUCH_FILES: usize = 50;
+const RELOCATE_COLLECTIONS: [&str; 3] = ["agents", "entries", "series"];
 
-/// Persistence benchmark mode and target cache directory selected on the command line.
+const _: () = {
+    assert!(EXPECTED_COLLECTIONS == 7);
+    assert!(M5_TOUCH_FILES > 0);
+    assert!(RELOCATE_COLLECTIONS.len() == 3);
+};
+
+/// Persistence benchmark mode and optional target index directory selected on the command line.
 enum PersistMode {
     SaveCache(PathBuf),
     OpenCache(PathBuf),
     IncrementalBench(PathBuf),
     M5Bench(PathBuf),
+    RelocateCheck,
 }
 
-/// Total byte size and immutable segment file count inside one collection cache directory.
+/// Total byte size and immutable segment file count inside one directory or directory tree.
 struct CacheDirStats {
     cache_bytes: u64,
     segment_files: u64,
 }
 
-/// Cached collection opened via mmap together with its loader timing counters and open latency.
-struct OpenedCollection {
-    collection: FileCollection<TimedLoader>,
-    times: Arc<BuildTimes>,
-    open_ms: f64,
-}
-
-/// Shared query and wall-clock context for `--open-cache` execution and reporting.
+/// Shared query and wall-clock context for persisted query passes and verification.
 struct OpenPass<'a> {
     cases: &'a [Case],
     counts: &'a Value,
     started: Instant,
     setup_ms: f64,
+}
+
+/// Built `JsonIndex` together with per-collection build latencies and total wall build time.
+struct BuiltJsonIndex {
+    index: JsonIndex,
+    build_ms: f64,
+    col_build_ms: BTreeMap<String, f64>,
+}
+
+/// Timing and refresh summary from applying one 10-file in-place update on a `JsonIndex` collection.
+struct IndexUpdateRun {
+    elapsed_ms: f64,
+    summary: RefreshSummary,
+}
+
+/// Timings and file counts from a no-op `refresh()` across all collections in a `JsonIndex`.
+struct IndexNoopRefreshRun {
+    total_ms: f64,
+    contents_ms: Option<f64>,
+    files_unchanged: u64,
+    files_metadata_only: u64,
+}
+
+/// RAII guard removing a temporary workspace directory on drop.
+struct TempDirGuard {
+    path: PathBuf,
+}
+
+impl TempDirGuard {
+    fn create(prefix: &str) -> Result<Self, std::io::Error> {
+        assert!(!prefix.is_empty());
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let path = std::env::temp_dir().join(format!("{prefix}_{}_{nanos}", std::process::id()));
+        fs::create_dir_all(&path)?;
+        assert!(path.is_dir());
+        Ok(Self { path })
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
 }
 
 fn is_segment_file(name: &str) -> bool {
@@ -994,53 +1075,46 @@ fn measure_cache_dir(dir: &Path) -> Result<CacheDirStats, std::io::Error> {
         "cache directory {} has no persisted files",
         dir.display()
     );
+    assert!(
+        segment_files > 0,
+        "cache directory {} has no segment files",
+        dir.display()
+    );
     Ok(CacheDirStats {
         cache_bytes,
         segment_files,
     })
 }
 
-fn open_cached_collection(
-    runtime: &tokio::runtime::Runtime,
-    path: PathBuf,
-    settings: Settings,
-    build: BuildOptions,
-    scans: &Arc<ScanTimes>,
-    sub_dir: &Path,
-) -> Result<OpenedCollection, Box<dyn std::error::Error>> {
-    if !sub_dir.is_dir() {
-        return Err(format!("missing cache directory: {}", sub_dir.display()).into());
+fn measure_dir_tree(root: &Path) -> Result<CacheDirStats, std::io::Error> {
+    if !root.is_dir() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("missing index directory: {}", root.display()),
+        ));
     }
-    let times = Arc::new(BuildTimes::default());
-    let loader = TimedLoader {
-        json: JsonLoader::new(path)?,
-        times: times.clone(),
-        scans: scans.clone(),
-    };
-    let started = Instant::now();
-    let (collection, outcome) = runtime.block_on(FileCollection::open_or_build(
-        loader,
-        settings,
-        build,
-        sub_dir,
-        CacheOptions::default(),
-    ))?;
-    let open_ms = ms(started.elapsed());
-    assert_eq!(
-        outcome,
-        OpenOutcome::LoadedFromCache,
-        "expected LoadedFromCache from {}, got {outcome:?}",
-        sub_dir.display()
-    );
-    assert!(
-        collection.saved_at().is_some(),
-        "cached collection at {} must record saved_at",
-        sub_dir.display()
-    );
-    Ok(OpenedCollection {
-        collection,
-        times,
-        open_ms,
+    let mut stack = vec![root.to_path_buf()];
+    let mut cache_bytes = 0u64;
+    let mut segment_files = 0u64;
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            let meta = entry.metadata()?;
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else if meta.is_file() {
+                cache_bytes += meta.len();
+                if entry.file_name().to_str().is_some_and(is_segment_file) {
+                    segment_files += 1;
+                }
+            }
+        }
+    }
+    assert!(cache_bytes > 0);
+    assert!(segment_files > 0);
+    Ok(CacheDirStats {
+        cache_bytes,
+        segment_files,
     })
 }
 
@@ -1056,77 +1130,90 @@ fn count_matched_totals(cases: &[Case], totals: &[u64], counts: &Value) -> u64 {
     matched
 }
 
-fn run_persist_mode(
-    mode: PersistMode,
+fn build_json_index(
     runtime: &tokio::runtime::Runtime,
     schemas: Vec<(String, PathBuf, Settings)>,
     build: BuildOptions,
-    scans: &Arc<ScanTimes>,
+) -> Result<BuiltJsonIndex, Box<dyn std::error::Error>> {
+    assert!(!schemas.is_empty());
+    let expected = schemas.len();
+    let mut index = JsonIndex::new();
+    let mut col_build_ms = BTreeMap::new();
+    let build_started = Instant::now();
+    for (name, path, settings) in schemas {
+        let col_started = Instant::now();
+        let loader = JsonLoader::new(path)?;
+        runtime.block_on(index.build_collection(name.clone(), loader, settings, build))?;
+        col_build_ms.insert(name, ms(col_started.elapsed()));
+    }
+    let build_ms = ms(build_started.elapsed());
+    assert_eq!(index.len(), expected);
+    Ok(BuiltJsonIndex {
+        index,
+        build_ms,
+        col_build_ms,
+    })
+}
+
+fn run_persist_mode(
+    mode: PersistMode,
+    runtime: &tokio::runtime::Runtime,
+    build: BuildOptions,
     pass: &OpenPass<'_>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    assert_eq!(schemas.len(), EXPECTED_COLLECTIONS);
     assert!(!pass.cases.is_empty());
+    assert!(pass.setup_ms >= 0.0);
     match mode {
-        PersistMode::SaveCache(dir) => run_save_cache(runtime, schemas, build, scans, &dir),
-        PersistMode::OpenCache(dir) => run_open_cache(runtime, schemas, build, scans, pass, &dir),
-        PersistMode::IncrementalBench(dir) => {
-            run_persist_incremental_bench(runtime, schemas, build, scans, &dir)
-        }
-        PersistMode::M5Bench(dir) => run_m5_bench(runtime, schemas, build, scans, &dir),
+        PersistMode::SaveCache(dir) => run_save_cache(runtime, build, &dir),
+        PersistMode::OpenCache(dir) => run_open_cache(runtime, build, pass, &dir),
+        PersistMode::IncrementalBench(dir) => run_persist_incremental_bench(runtime, build, &dir),
+        PersistMode::M5Bench(dir) => run_m5_bench(runtime, build, &dir),
+        PersistMode::RelocateCheck => run_relocate_check(runtime, build, pass),
     }
 }
 
 fn run_save_cache(
     runtime: &tokio::runtime::Runtime,
-    schemas: Vec<(String, PathBuf, Settings)>,
     build: BuildOptions,
-    scans: &Arc<ScanTimes>,
-    cache_dir: &Path,
+    index_dir: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    assert!(!cache_dir.as_os_str().is_empty());
-    let build_started = Instant::now();
-    let built = build_collections(runtime, schemas, build, scans)?;
-    let build_ms = ms(build_started.elapsed());
-    assert_eq!(built.collections.len(), EXPECTED_COLLECTIONS);
+    assert!(!index_dir.as_os_str().is_empty());
+    let schemas = fixture::schemas()?;
+    assert_eq!(schemas.len(), EXPECTED_COLLECTIONS);
+    let built = build_json_index(runtime, schemas, build)?;
 
-    let mut save_timings = Vec::with_capacity(built.collections.len());
     let save_started = Instant::now();
-    for (name, col) in &built.collections {
-        let sub_dir = cache_dir.join(name);
-        let col_started = Instant::now();
-        col.save(&sub_dir)?;
-        save_timings.push((
-            name.as_str(),
-            col.catalog().len(),
-            ms(col_started.elapsed()),
-        ));
-    }
+    built.index.save(index_dir)?;
     let save_total_ms = ms(save_started.elapsed());
 
-    let mut total_cache_bytes = 0u64;
-    let mut total_segment_files = 0u64;
-    let mut collections = Vec::with_capacity(save_timings.len());
-    for (name, records, save_ms) in save_timings {
-        let stats = measure_cache_dir(&cache_dir.join(name))?;
-        total_cache_bytes += stats.cache_bytes;
-        total_segment_files += stats.segment_files;
+    let index_bin_bytes = fs::metadata(index_dir.join("index.bin"))?.len();
+    let tree = measure_dir_tree(index_dir)?;
+    let mut col_bytes_sum = 0u64;
+    let mut col_segments_sum = 0u64;
+    let mut collections = Vec::with_capacity(built.index.len());
+    for (name, col) in built.index.collections() {
+        let stats = measure_cache_dir(&index_dir.join("collections").join(name))?;
+        col_bytes_sum += stats.cache_bytes;
+        col_segments_sum += stats.segment_files;
         collections.push(json!({
             "collection": name,
-            "records": records,
-            "save_ms": save_ms,
+            "records": col.catalog().len(),
+            "build_ms": built.col_build_ms[name],
             "cache_bytes": stats.cache_bytes,
             "segment_files": stats.segment_files,
         }));
     }
-    assert!(total_cache_bytes > 0);
-    assert!(total_segment_files >= EXPECTED_COLLECTIONS as u64);
+    assert_eq!(tree.cache_bytes, index_bin_bytes + col_bytes_sum);
+    assert_eq!(tree.segment_files, col_segments_sum);
+    assert!(tree.segment_files >= EXPECTED_COLLECTIONS as u64);
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
-            "build_ms": build_ms,
+            "build_ms": built.build_ms,
             "save_total_ms": save_total_ms,
-            "total_cache_bytes": total_cache_bytes,
-            "total_segment_files": total_segment_files,
+            "index_bin_bytes": index_bin_bytes,
+            "total_cache_bytes": tree.cache_bytes,
+            "total_segment_files": tree.segment_files,
             "collections": collections,
         }))?
     );
@@ -1135,30 +1222,23 @@ fn run_save_cache(
 
 fn run_open_cache(
     runtime: &tokio::runtime::Runtime,
-    schemas: Vec<(String, PathBuf, Settings)>,
     build: BuildOptions,
-    scans: &Arc<ScanTimes>,
     pass: &OpenPass<'_>,
-    cache_dir: &Path,
+    index_dir: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    assert_eq!(schemas.len(), EXPECTED_COLLECTIONS);
-    let mut collections = Collections::new();
-    let mut opens = Vec::with_capacity(schemas.len());
+    assert!(!index_dir.as_os_str().is_empty());
     let open_started = Instant::now();
-    for (name, path, settings) in schemas {
-        let sub_dir = cache_dir.join(&name);
-        let opened = open_cached_collection(runtime, path, settings, build, scans, &sub_dir)?;
-        opens.push(json!({
-            "collection": name,
-            "records": opened.collection.catalog().len(),
-            "open_ms": opened.open_ms,
-        }));
-        collections.insert(name, opened.collection);
-    }
+    let index = JsonIndex::open(index_dir, build, CacheOptions::default())?;
     let open_total_ms = ms(open_started.elapsed());
-    assert_eq!(collections.len(), EXPECTED_COLLECTIONS);
+    assert_eq!(index.len(), EXPECTED_COLLECTIONS);
+    assert!(index.collections().all(|(_, col)| col.saved_at().is_some()));
 
-    let query = run_query_pass(runtime, pass.cases, &collections, scans)?;
+    let col_refs: Vec<(&str, &FileCollection<JsonLoader>)> = index.collections().collect();
+    let opens: Vec<Value> = col_refs
+        .iter()
+        .map(|(name, col)| json!({"collection": name, "records": col.catalog().len()}))
+        .collect();
+    let query = run_query_pass(runtime, pass.cases, &col_refs, None)?;
     let counts_matched = count_matched_totals(pass.cases, &query.totals, pass.counts);
     let total_ms = ms(pass.started.elapsed());
     println!(
@@ -1166,6 +1246,7 @@ fn run_open_cache(
         serde_json::to_string_pretty(&json!({
             "setup_ms": pass.setup_ms,
             "open_total_ms": open_total_ms,
+            "collections": index.len(),
             "query_pass_ms": query.pass_ms,
             "indexed_20q_ms": query.indexed_20q_ms,
             "fts_29q_ms": query.fts_29q_ms,
@@ -1183,11 +1264,10 @@ fn run_open_cache(
     Ok(())
 }
 
-fn apply_update_10_in_place(
+fn apply_update_10_in_place<L: FileLoader>(
     runtime: &tokio::runtime::Runtime,
-    contents: &mut FileCollection<TimedLoader>,
-    times: &BuildTimes,
-) -> Result<UpdateDeltaRun, Box<dyn std::error::Error>> {
+    contents: &mut FileCollection<L>,
+) -> Result<IndexUpdateRun, Box<dyn std::error::Error>> {
     let paths_10: Vec<PathBuf> = indexed_file_paths(contents)
         .into_iter()
         .take(REFRESH_UPDATE_FILES)
@@ -1197,64 +1277,61 @@ fn apply_update_10_in_place(
         REFRESH_UPDATE_FILES,
         "expected at least {REFRESH_UPDATE_FILES} indexed files in contents"
     );
-    times.records_opens.store(0, Ordering::Relaxed);
     let started = Instant::now();
     let summary = runtime.block_on(contents.apply_changes(FileMutation {
         updated: paths_10,
         ..Default::default()
     }))?;
     let elapsed_ms = ms(started.elapsed());
-    let opens = times.records_opens.load(Ordering::Relaxed);
     let expected = REFRESH_UPDATE_FILES as u64;
-    assert_eq!(opens, expected);
+    assert_eq!(summary.files_updated, expected);
     assert_eq!(summary.records_added, expected);
+    assert_eq!(summary.records_deleted, expected);
     assert!(summary.segments_added >= 1);
-    Ok(UpdateDeltaRun {
+    Ok(IndexUpdateRun {
         elapsed_ms,
-        opens,
         summary,
     })
 }
 
 fn run_persist_incremental_bench(
     runtime: &tokio::runtime::Runtime,
-    schemas: Vec<(String, PathBuf, Settings)>,
     build: BuildOptions,
-    scans: &Arc<ScanTimes>,
-    cache_dir: &Path,
+    index_dir: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let (_, path, settings) = schemas
-        .into_iter()
-        .find(|(name, _, _)| name == "contents")
+    assert!(!index_dir.as_os_str().is_empty());
+    let contents_dir = index_dir.join("collections").join("contents");
+    let segments_before = measure_cache_dir(&contents_dir)?.segment_files;
+    let open_started = Instant::now();
+    let mut index = JsonIndex::open(index_dir, build, CacheOptions::default())?;
+    let open_ms = ms(open_started.elapsed());
+    assert_eq!(index.len(), EXPECTED_COLLECTIONS);
+
+    let contents = index
+        .collection_mut("contents")
         .ok_or("missing contents collection for --persist-incremental-bench")?;
-    let sub_dir = cache_dir.join("contents");
-    let segments_before = measure_cache_dir(&sub_dir)?.segment_files;
-    let mut opened = open_cached_collection(
-        runtime,
-        path.clone(),
-        settings.clone(),
-        build,
-        scans,
-        &sub_dir,
-    )?;
-    let open_ms = opened.open_ms;
-    let update = apply_update_10_in_place(runtime, &mut opened.collection, &opened.times)?;
+    let update = apply_update_10_in_place(runtime, contents)?;
 
     let save_started = Instant::now();
-    opened.collection.save(&sub_dir)?;
+    index.save(index_dir)?;
     let save_delta_ms = ms(save_started.elapsed());
-    let segments_after = measure_cache_dir(&sub_dir)?.segment_files;
+    let segments_after = measure_cache_dir(&contents_dir)?.segment_files;
     assert_eq!(
         segments_after,
         segments_before + u64::from(update.summary.segments_added),
         "expected seg_*.idx count to increase by summary.segments_added"
     );
-    drop(opened);
+    drop(index);
 
-    let reopened = open_cached_collection(runtime, path, settings, build, scans, &sub_dir)?;
-    let reopen_ms = reopened.open_ms;
+    let reopen_started = Instant::now();
+    let reopened = JsonIndex::open(index_dir, build, CacheOptions::default())?;
+    let reopen_ms = ms(reopen_started.elapsed());
+    assert_eq!(reopened.len(), EXPECTED_COLLECTIONS);
+    let reopened_contents = reopened
+        .collection("contents")
+        .ok_or("missing contents collection after reopen")?;
     assert_eq!(
-        reopened.collection.catalog().len(),
+        reopened_contents.catalog().len(),
         CONTENTS_EXPECTED_RECORDS,
         "reopened contents catalog length mismatch"
     );
@@ -1264,7 +1341,9 @@ fn run_persist_incremental_bench(
         serde_json::to_string_pretty(&json!({
             "open_ms": open_ms,
             "update_10_ms": update.elapsed_ms,
-            "update_10_opens": update.opens,
+            "update_10_records_added": update.summary.records_added,
+            "update_10_records_deleted": update.summary.records_deleted,
+            "update_10_segments_added": update.summary.segments_added,
             "save_delta_ms": save_delta_ms,
             "reopen_ms": reopen_ms,
             "total_incremental_ms": total_incremental_ms,
@@ -1273,14 +1352,6 @@ fn run_persist_incremental_bench(
         }))?
     );
     Ok(())
-}
-
-/// All persisted collections reopened via mmap together with loader timings and open latencies.
-struct OpenedCollections {
-    collections: Collections,
-    times: BuildTimesMap,
-    open_total_ms: f64,
-    open_contents_ms: f64,
 }
 
 /// RAII guard that restores original file modification timestamps on drop or explicit completion.
@@ -1357,60 +1428,73 @@ impl Drop for RestoreMtimes {
 struct Touch50Run {
     refresh_ms: f64,
     metadata_only: u64,
-    opens: u64,
     segments_added: u32,
     deleted_records: u64,
 }
 
-/// Metrics from an incremental 10-file update and delta `save()` on `contents`.
+/// Metrics from an incremental 10-file update and `JsonIndex::save()` on `contents`.
 struct Edit10SaveRun {
     update_ms: f64,
-    opens: u64,
+    records_added: u64,
+    records_deleted: u64,
     save_ms: f64,
     segments_before: u64,
     segments_after: u64,
 }
 
-fn open_all_cached_collections(
+fn bench_index_noop_refresh(
     runtime: &tokio::runtime::Runtime,
-    schemas: Vec<(String, PathBuf, Settings)>,
-    build: BuildOptions,
-    scans: &Arc<ScanTimes>,
-    cache_dir: &Path,
-) -> Result<OpenedCollections, Box<dyn std::error::Error>> {
-    assert_eq!(schemas.len(), EXPECTED_COLLECTIONS);
-    if !cache_dir.is_dir() {
-        return Err(format!("missing cache directory: {}", cache_dir.display()).into());
-    }
-    let mut collections = Collections::new();
-    let mut times = BuildTimesMap::new();
-    let mut open_contents_ms = None;
+    index: &mut JsonIndex,
+    expected_files: u64,
+) -> Result<IndexNoopRefreshRun, Box<dyn std::error::Error>> {
+    assert!(!index.is_empty());
+    assert!(expected_files > 0);
+    let names: Vec<String> = index.collections().map(|(n, _)| n.to_owned()).collect();
     let started = Instant::now();
-    for (name, path, settings) in schemas {
-        let sub_dir = cache_dir.join(&name);
-        let opened = open_cached_collection(runtime, path, settings, build, scans, &sub_dir)?;
+    let mut contents_ms = None;
+    let mut files_unchanged = 0u64;
+    let mut files_metadata_only = 0u64;
+    let mut files_added = 0u64;
+    let mut files_updated = 0u64;
+    let mut files_removed = 0u64;
+    let mut segments_added = 0u32;
+    for name in &names {
+        let col = index
+            .collection_mut(name)
+            .expect("collection exists during refresh");
+        let col_started = Instant::now();
+        let summary = runtime.block_on(col.refresh())?;
         if name == "contents" {
-            open_contents_ms = Some(opened.open_ms);
+            contents_ms = Some(ms(col_started.elapsed()));
         }
-        times.insert(name.clone(), opened.times);
-        collections.insert(name, opened.collection);
+        files_unchanged += summary.files_unchanged;
+        files_metadata_only += summary.files_metadata_only;
+        files_added += summary.files_added;
+        files_updated += summary.files_updated;
+        files_removed += summary.files_removed;
+        segments_added += summary.segments_added;
     }
-    let open_total_ms = ms(started.elapsed());
-    let open_contents_ms = open_contents_ms.ok_or("missing contents collection for --m5-bench")?;
-    assert_eq!(collections.len(), EXPECTED_COLLECTIONS);
-    assert_eq!(times.len(), EXPECTED_COLLECTIONS);
-    Ok(OpenedCollections {
-        collections,
-        times,
-        open_total_ms,
-        open_contents_ms,
+    let total_ms = ms(started.elapsed());
+    assert_eq!(files_added, 0, "no-op refresh must add 0 files");
+    assert_eq!(files_updated, 0, "no-op refresh must update 0 files");
+    assert_eq!(files_removed, 0, "no-op refresh must remove 0 files");
+    assert_eq!(files_metadata_only, 0, "no-op refresh must hash 0 files");
+    assert_eq!(segments_added, 0, "no-op refresh must add 0 segments");
+    assert_eq!(
+        files_unchanged, expected_files,
+        "no-op refresh must match expected file count"
+    );
+    Ok(IndexNoopRefreshRun {
+        total_ms,
+        contents_ms,
+        files_unchanged,
+        files_metadata_only,
     })
 }
 
 fn bench_touch_50_refresh(
     runtime: &tokio::runtime::Runtime,
-    contents: &mut FileCollection<TimedLoader>,
-    contents_times: &BuildTimes,
+    contents: &mut FileCollection<JsonLoader>,
 ) -> Result<Touch50Run, Box<dyn std::error::Error>> {
     let paths: Vec<PathBuf> = indexed_file_paths(contents)
         .into_iter()
@@ -1422,11 +1506,9 @@ fn bench_touch_50_refresh(
         "expected at least {M5_TOUCH_FILES} indexed files in contents"
     );
     let guard = RestoreMtimes::bump_mtimes(&paths)?;
-    contents_times.records_opens.store(0, Ordering::Relaxed);
     let started = Instant::now();
     let summary = runtime.block_on(contents.refresh())?;
     let refresh_ms = ms(started.elapsed());
-    let opens = contents_times.records_opens.load(Ordering::Relaxed);
     let deleted_records = contents.deleted_records();
     let expected = M5_TOUCH_FILES as u64;
     assert_eq!(summary.files_metadata_only, expected);
@@ -1437,12 +1519,10 @@ fn bench_touch_50_refresh(
     assert_eq!(summary.records_deleted, 0);
     assert_eq!(summary.segments_added, 0);
     assert_eq!(deleted_records, 0);
-    assert_eq!(opens, 0);
     guard.restore()?;
     Ok(Touch50Run {
         refresh_ms,
         metadata_only: summary.files_metadata_only,
-        opens,
         segments_added: summary.segments_added,
         deleted_records,
     })
@@ -1450,18 +1530,20 @@ fn bench_touch_50_refresh(
 
 fn bench_edit_10_save(
     runtime: &tokio::runtime::Runtime,
-    contents: &mut FileCollection<TimedLoader>,
-    contents_times: &BuildTimes,
-    contents_cache_dir: &Path,
+    index: &mut JsonIndex,
+    index_dir: &Path,
 ) -> Result<Edit10SaveRun, Box<dyn std::error::Error>> {
-    let segments_before = measure_cache_dir(contents_cache_dir)?.segment_files;
+    let contents_dir = index_dir.join("collections").join("contents");
+    let segments_before = measure_cache_dir(&contents_dir)?.segment_files;
     assert!(segments_before >= 1);
-    let update = apply_update_10_in_place(runtime, contents, contents_times)?;
-    assert_eq!(update.opens, REFRESH_UPDATE_FILES as u64);
+    let contents = index
+        .collection_mut("contents")
+        .ok_or("missing contents collection for edit-10 save")?;
+    let update = apply_update_10_in_place(runtime, contents)?;
     let save_started = Instant::now();
-    contents.save(contents_cache_dir)?;
+    index.save(index_dir)?;
     let save_ms = ms(save_started.elapsed());
-    let segments_after = measure_cache_dir(contents_cache_dir)?.segment_files;
+    let segments_after = measure_cache_dir(&contents_dir)?.segment_files;
     assert_eq!(
         segments_after,
         segments_before + u64::from(update.summary.segments_added),
@@ -1469,7 +1551,8 @@ fn bench_edit_10_save(
     );
     Ok(Edit10SaveRun {
         update_ms: update.elapsed_ms,
-        opens: update.opens,
+        records_added: update.summary.records_added,
+        records_deleted: update.summary.records_deleted,
         save_ms,
         segments_before,
         segments_after,
@@ -1478,58 +1561,216 @@ fn bench_edit_10_save(
 
 fn run_m5_bench(
     runtime: &tokio::runtime::Runtime,
-    schemas: Vec<(String, PathBuf, Settings)>,
     build: BuildOptions,
-    scans: &Arc<ScanTimes>,
-    cache_dir: &Path,
+    index_dir: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    assert_eq!(schemas.len(), EXPECTED_COLLECTIONS);
-    assert!(!cache_dir.as_os_str().is_empty());
-    let mut opened = open_all_cached_collections(runtime, schemas, build, scans, cache_dir)?;
-    let noop = bench_noop_refresh(
-        runtime,
-        &mut opened.collections,
-        &opened.times,
-        M5_EXPECTED_FILES,
-    )?;
-    assert_eq!(noop.files_unchanged, M5_EXPECTED_FILES);
-    assert_eq!(noop.files_metadata_only, 0);
-    assert_eq!(noop.records_opens, 0);
-    let contents = opened
-        .collections
-        .get_mut("contents")
+    assert!(!index_dir.as_os_str().is_empty());
+    let open_started = Instant::now();
+    let mut index = JsonIndex::open(index_dir, build, CacheOptions::default())?;
+    let open_total_ms = ms(open_started.elapsed());
+    assert_eq!(index.len(), EXPECTED_COLLECTIONS);
+
+    let noop = bench_index_noop_refresh(runtime, &mut index, M5_EXPECTED_FILES)?;
+    let noop_contents_ms = noop
+        .contents_ms
         .ok_or("missing contents collection for --m5-bench")?;
-    let contents_times = opened
-        .times
-        .get("contents")
-        .ok_or("missing contents timings for --m5-bench")?;
-    let touch = bench_touch_50_refresh(runtime, contents, contents_times)?;
-    let edit = bench_edit_10_save(
-        runtime,
-        contents,
-        contents_times,
-        &cache_dir.join("contents"),
-    )?;
+    let contents = index
+        .collection_mut("contents")
+        .ok_or("missing contents collection for --m5-bench")?;
+    let touch = bench_touch_50_refresh(runtime, contents)?;
+    let edit = bench_edit_10_save(runtime, &mut index, index_dir)?;
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
-            "open_total_ms": opened.open_total_ms,
-            "open_contents_ms": opened.open_contents_ms,
+            "open_total_ms": open_total_ms,
             "refresh_noop_all_ms": noop.total_ms,
-            "refresh_noop_contents_ms": noop.contents_ms,
+            "refresh_noop_contents_ms": noop_contents_ms,
             "refresh_noop_unchanged": noop.files_unchanged,
             "refresh_noop_metadata_only": noop.files_metadata_only,
-            "refresh_noop_opens": noop.records_opens,
             "touch_50_refresh_ms": touch.refresh_ms,
             "touch_50_metadata_only": touch.metadata_only,
-            "touch_50_opens": touch.opens,
             "touch_50_segments_added": touch.segments_added,
             "touch_50_deleted_records": touch.deleted_records,
             "edit_10_update_ms": edit.update_ms,
-            "edit_10_opens": edit.opens,
+            "edit_10_records_added": edit.records_added,
+            "edit_10_records_deleted": edit.records_deleted,
             "edit_10_save_ms": edit.save_ms,
             "segments_before": edit.segments_before,
             "segments_after": edit.segments_after,
+        }))?
+    );
+    Ok(())
+}
+
+fn copy_collection_files(src: &Path, dst: &Path) -> Result<u64, std::io::Error> {
+    assert!(src.is_dir());
+    fs::create_dir_all(dst)?;
+    let mut stack = vec![(src.to_path_buf(), dst.to_path_buf())];
+    let mut copied = 0u64;
+    while let Some((cur_src, cur_dst)) = stack.pop() {
+        for entry in fs::read_dir(&cur_src)? {
+            let entry = entry?;
+            let meta = entry.metadata()?;
+            let target = cur_dst.join(entry.file_name());
+            if meta.is_dir() {
+                fs::create_dir_all(&target)?;
+                stack.push((entry.path(), target));
+            } else if meta.is_file() {
+                fs::copy(entry.path(), &target)?;
+                copied += 1;
+            }
+        }
+    }
+    assert!(copied > 0);
+    Ok(copied)
+}
+
+/// Copied subset of Musenalm collections prepared inside a temporary relocation workspace.
+struct RelocateWorkspace {
+    schemas: Vec<(String, PathBuf, Settings)>,
+    copied_files: u64,
+    copy_ms: f64,
+}
+
+fn copy_relocate_workspace(
+    data_root: &Path,
+) -> Result<RelocateWorkspace, Box<dyn std::error::Error>> {
+    let started = Instant::now();
+    let all_schemas = fixture::schemas()?;
+    assert_eq!(all_schemas.len(), EXPECTED_COLLECTIONS);
+    let mut schemas = Vec::with_capacity(RELOCATE_COLLECTIONS.len());
+    let mut copied_files = 0u64;
+    for (name, src_dir, settings) in all_schemas {
+        if !RELOCATE_COLLECTIONS.contains(&name.as_str()) {
+            continue;
+        }
+        let dst_dir = data_root.join(&name);
+        copied_files += copy_collection_files(&src_dir, &dst_dir)?;
+        schemas.push((name, dst_dir, settings));
+    }
+    let copy_ms = ms(started.elapsed());
+    assert_eq!(schemas.len(), RELOCATE_COLLECTIONS.len());
+    assert!(copied_files > 0);
+    Ok(RelocateWorkspace {
+        schemas,
+        copied_files,
+        copy_ms,
+    })
+}
+
+fn assert_paths_under_prefix(index: &JsonIndex, prefix: &Path) -> u64 {
+    assert!(prefix.is_absolute());
+    assert!(!index.is_empty());
+    let mut checked = 0u64;
+    for (_, col) in index.collections() {
+        for entry in col.files() {
+            assert!(
+                entry.path.starts_with(prefix),
+                "relocated path {} does not start with {}",
+                entry.path.display(),
+                prefix.display()
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+    checked
+}
+
+/// Baseline timings and query totals captured before renaming the relocation workspace.
+struct PreparedRelocation {
+    copied_files: u64,
+    copy_ms: f64,
+    build_ms: f64,
+    save_ms: f64,
+    rename_ms: f64,
+    before_totals: Vec<u64>,
+}
+
+fn prepare_relocated_workspace(
+    runtime: &tokio::runtime::Runtime,
+    build: BuildOptions,
+    subset_cases: &[Case],
+    ws_a: &Path,
+    ws_b: &Path,
+) -> Result<PreparedRelocation, Box<dyn std::error::Error>> {
+    assert!(!subset_cases.is_empty());
+    let workspace = copy_relocate_workspace(&ws_a.join("data"))?;
+    let built = build_json_index(runtime, workspace.schemas, build)?;
+    let before_refs: Vec<_> = built.index.collections().collect();
+    let before_query = run_query_pass(runtime, subset_cases, &before_refs, None)?;
+    assert!(before_query.all_page_sizes_ok);
+
+    let save_started = Instant::now();
+    built.index.save(ws_a.join("musenalm.idx"))?;
+    let save_ms = ms(save_started.elapsed());
+    let build_ms = built.build_ms;
+    drop(built);
+
+    let rename_started = Instant::now();
+    fs::rename(ws_a, ws_b)?;
+    let rename_ms = ms(rename_started.elapsed());
+    assert!(!ws_a.exists());
+    assert!(ws_b.is_dir());
+    Ok(PreparedRelocation {
+        copied_files: workspace.copied_files,
+        copy_ms: workspace.copy_ms,
+        build_ms,
+        save_ms,
+        rename_ms,
+        before_totals: before_query.totals,
+    })
+}
+
+fn run_relocate_check(
+    runtime: &tokio::runtime::Runtime,
+    build: BuildOptions,
+    pass: &OpenPass<'_>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let guard = TempDirGuard::create("obj_relocate_check")?;
+    let ws_a = guard.path.join("ws_a");
+    let ws_b = guard.path.join("ws_b");
+    let subset_cases: Vec<Case> = pass
+        .cases
+        .iter()
+        .filter(|c| RELOCATE_COLLECTIONS.contains(&c.collection.as_str()))
+        .cloned()
+        .collect();
+    let prep = prepare_relocated_workspace(runtime, build, &subset_cases, &ws_a, &ws_b)?;
+
+    let open_started = Instant::now();
+    let mut relocated = JsonIndex::open(ws_b.join("musenalm.idx"), build, CacheOptions::default())?;
+    let open_ms = ms(open_started.elapsed());
+    assert_eq!(relocated.len(), RELOCATE_COLLECTIONS.len());
+    let ws_b_abs = std::path::absolute(&ws_b)?;
+    let paths_verified = assert_paths_under_prefix(&relocated, &ws_b_abs);
+    assert_eq!(paths_verified, prep.copied_files);
+
+    let noop = bench_index_noop_refresh(runtime, &mut relocated, prep.copied_files)?;
+    let after_refs: Vec<_> = relocated.collections().collect();
+    let after_query = run_query_pass(runtime, &subset_cases, &after_refs, None)?;
+    assert_eq!(after_query.totals, prep.before_totals);
+    assert!(after_query.all_page_sizes_ok);
+    let counts_matched = count_matched_totals(&subset_cases, &after_query.totals, pass.counts);
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({
+            "collections": RELOCATE_COLLECTIONS,
+            "files": prep.copied_files,
+            "paths_verified": paths_verified,
+            "copy_ms": prep.copy_ms,
+            "build_ms": prep.build_ms,
+            "save_ms": prep.save_ms,
+            "rename_ms": prep.rename_ms,
+            "open_ms": open_ms,
+            "refresh_noop_ms": noop.total_ms,
+            "refresh_noop_unchanged": noop.files_unchanged,
+            "refresh_noop_metadata_only": noop.files_metadata_only,
+            "query_pass_ms": after_query.pass_ms,
+            "queries_checked": subset_cases.len(),
+            "queries_matched_before": after_query.totals == prep.before_totals,
+            "counts_matched": counts_matched,
+            "all_page_sizes_ok": after_query.all_page_sizes_ok,
         }))?
     );
     Ok(())
@@ -1583,6 +1824,9 @@ fn benchmark_options() -> Result<BenchOptions, Box<dyn std::error::Error>> {
                 let dir = parse_path_arg("--m5-bench", args.next())?;
                 set_persist_mode(&mut opts.persist, PersistMode::M5Bench(dir))?;
             }
+            "--relocate-check" => {
+                set_persist_mode(&mut opts.persist, PersistMode::RelocateCheck)?;
+            }
             "--field-backend" => opts.build.field_backend = parse_field_backend(args.next())?,
             "--fts-backend" => opts.build.fts_backend = parse_fts_backend(args.next())?,
             "--segment-records" => {
@@ -1604,7 +1848,7 @@ fn usage_error() -> Box<dyn std::error::Error> {
     concat!(
         "usage: bench_musenalm_json [--build-only|--delete-bench|--refresh-bench|--scan-client|",
         "--scan-bytes|--save-cache DIR|--open-cache DIR|--persist-incremental-bench DIR|",
-        "--m5-bench DIR] ",
+        "--m5-bench DIR|--relocate-check] ",
         "[--field-backend flat|btree] [--fts-backend packed|btree] ",
         "[--segment-records N] [--segment-bytes N]",
     )
@@ -1617,8 +1861,8 @@ fn set_persist_mode(
 ) -> Result<(), Box<dyn std::error::Error>> {
     if slot.is_some() {
         return Err(concat!(
-            "--save-cache, --open-cache, --persist-incremental-bench, and --m5-bench ",
-            "are mutually exclusive",
+            "--save-cache, --open-cache, --persist-incremental-bench, --m5-bench, and ",
+            "--relocate-check are mutually exclusive",
         )
         .into());
     }
@@ -1659,9 +1903,9 @@ fn validate_options(opts: &BenchOptions) -> Result<(), Box<dyn std::error::Error
         && (opts.build_only || opts.scan_comparison || opts.delete_bench || opts.refresh_bench)
     {
         return Err(concat!(
-            "--save-cache, --open-cache, --persist-incremental-bench, and --m5-bench cannot be ",
-            "combined with --build-only, --delete-bench, --refresh-bench, --scan-client, or ",
-            "--scan-bytes",
+            "--save-cache, --open-cache, --persist-incremental-bench, --m5-bench, and ",
+            "--relocate-check cannot be combined with --build-only, --delete-bench, ",
+            "--refresh-bench, --scan-client, or --scan-bytes",
         )
         .into());
     }
