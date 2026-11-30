@@ -1,10 +1,7 @@
 use super::*;
 use crate::{model::ScalarKey, query::file_filter::FileFilter};
-use read::RetainedPayload;
-use std::{
-    cmp::Ordering,
-    collections::{BinaryHeap, HashMap},
-};
+use read::{RetainedEntry, WorkerRetained};
+use std::{borrow::Cow, cmp::Ordering, collections::BinaryHeap};
 
 /// One verified ordinal and its sort key, or an ordering error deferred until paging.
 pub(crate) type Verified = (usize, Result<Option<ScalarKey>, Error>);
@@ -12,6 +9,14 @@ pub(crate) type Verified = (usize, Result<Option<ScalarKey>, Error>);
 const RETAIN_BYTES_MAX: usize = 8 * 1024 * 1024;
 const RETAIN_MAPPED_MAX: usize = 4096;
 pub(crate) const RETAIN_TOPK_MAX: usize = 4096;
+
+const _: () = {
+    assert!(RETAIN_BYTES_MAX >= read::WINDOW as usize);
+    assert!(RETAIN_MAPPED_MAX >= 64);
+    assert!(RETAIN_TOPK_MAX > 0);
+    assert!(read::WINDOW >= read::GAP);
+    assert!(read::BATCH > 0);
+};
 
 /// How candidate payloads compete for retention during this query.
 #[derive(Clone, Copy)]
@@ -42,7 +47,7 @@ impl Default for RetainBudget {
 #[derive(Default)]
 pub(crate) struct ScanOutput {
     pub(crate) verified: Vec<Verified>,
-    pub(crate) retained: Vec<HashMap<usize, RetainedPayload>>,
+    pub(crate) retained: Vec<WorkerRetained>,
     pub(crate) candidates_scanned: u64,
     pub(crate) files_opened: u64,
 }
@@ -50,12 +55,22 @@ pub(crate) struct ScanOutput {
 impl ScanOutput {
     /// A deferred scan shares the query-wide budget with the still-live first pass.
     pub(crate) fn budget_remaining(&self) -> RetainBudget {
-        let mut budget = RetainBudget::default();
-        for payload in self.retained.iter().flat_map(HashMap::values) {
-            budget.bytes -= payload.heap_bytes();
-            budget.maps -= usize::from(payload.is_mapped());
+        let used_bytes = self
+            .retained
+            .iter()
+            .map(WorkerRetained::heap_bytes)
+            .sum::<usize>();
+        let used_maps = self
+            .retained
+            .iter()
+            .map(WorkerRetained::mapped_count)
+            .sum::<usize>();
+        assert!(used_bytes <= RETAIN_BYTES_MAX);
+        assert!(used_maps <= RETAIN_MAPPED_MAX);
+        RetainBudget {
+            bytes: RETAIN_BYTES_MAX - used_bytes,
+            maps: RETAIN_MAPPED_MAX - used_maps,
         }
-        budget
     }
 }
 
@@ -72,35 +87,71 @@ pub(crate) fn compare_keys(
     }
 }
 
-/// The greatest heap entry is the worst match. Input-order entries all carry an absent key.
+/// Greater ranks appear later on the page. A candidate borrows its key until admitted.
 #[derive(Eq, PartialEq)]
-struct HeapEntry {
-    key: Option<ScalarKey>,
-    descending: bool,
-    logical: usize,
-    physical: usize,
+enum RetainRank<'a> {
+    InputOrder {
+        logical: usize,
+    },
+    Computed {
+        key: Option<Cow<'a, ScalarKey>>,
+        logical: usize,
+        descending: bool,
+    },
 }
 
-impl HeapEntry {
-    fn compare(&self, key: Option<&ScalarKey>, logical: usize) -> Ordering {
-        compare_keys(self.key.as_ref(), key, self.descending)
-            .then_with(|| self.logical.cmp(&logical))
+impl RetainRank<'_> {
+    fn into_owned(self) -> RetainRank<'static> {
+        match self {
+            Self::InputOrder { logical } => RetainRank::InputOrder { logical },
+            Self::Computed {
+                key,
+                logical,
+                descending,
+            } => RetainRank::Computed {
+                key: key.map(|k| Cow::Owned(k.into_owned())),
+                logical,
+                descending,
+            },
+        }
     }
 }
 
-impl Ord for HeapEntry {
+impl Ord for RetainRank<'_> {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.descending
-            .cmp(&other.descending)
-            .then_with(|| self.compare(other.key.as_ref(), other.logical))
-            .then_with(|| self.physical.cmp(&other.physical))
+        match (self, other) {
+            (Self::InputOrder { logical: a }, Self::InputOrder { logical: b }) => a.cmp(b),
+            (
+                Self::Computed {
+                    key: a,
+                    logical: i,
+                    descending: ad,
+                },
+                Self::Computed {
+                    key: b,
+                    logical: j,
+                    descending: bd,
+                },
+            ) => {
+                assert_eq!(ad, bd);
+                compare_keys(a.as_deref(), b.as_deref(), *ad).then_with(|| i.cmp(j))
+            }
+            _ => unreachable!("all heap entries in one retainer share one rank variant"),
+        }
     }
 }
 
-impl PartialOrd for HeapEntry {
+impl PartialOrd for RetainRank<'_> {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
+}
+
+/// A candidate's rank and its physical catalog address.
+#[derive(Ord, PartialOrd, Eq, PartialEq)]
+struct HeapEntry {
+    rank: RetainRank<'static>,
+    physical: usize,
 }
 
 /// A worker's share of the payload budget. Ranked queries evict worse entries when full.
@@ -109,18 +160,42 @@ struct Retainer {
     free: RetainBudget,
     capacity: RetainBudget,
     heap: BinaryHeap<HeapEntry>,
-    entries: HashMap<usize, RetainedPayload>,
+    retained: WorkerRetained,
+}
+
+impl RetainBudget {
+    fn fits(self, cost: Self) -> bool {
+        self.bytes >= cost.bytes && self.maps >= cost.maps
+    }
 }
 
 impl Retainer {
+    fn new(strategy: RetainStrategy, capacity: RetainBudget) -> Self {
+        let strategy = if capacity.bytes == 0 && capacity.maps == 0 {
+            RetainStrategy::None
+        } else {
+            strategy
+        };
+        Self {
+            strategy,
+            free: capacity,
+            capacity,
+            heap: BinaryHeap::new(),
+            retained: WorkerRetained::default(),
+        }
+    }
+
     fn consider(
         &mut self,
         ordinal: usize,
+        logical: usize,
         result: &Result<Option<ScalarKey>, Error>,
         reader: &read::Reader,
         slot: usize,
-        catalog: &FileCatalog,
+        mapped: bool,
     ) {
+        assert!(self.free.bytes <= self.capacity.bytes);
+        assert!(self.free.maps <= self.capacity.maps);
         if matches!(self.strategy, RetainStrategy::None) {
             return;
         }
@@ -128,48 +203,163 @@ impl Retainer {
         if len > read::WINDOW as usize {
             return;
         }
-        let mapped = catalog.sources.mapped && len > 0;
-        let bytes = if mapped { 0 } else { len };
-        let maps = usize::from(mapped);
-        if bytes > self.capacity.bytes || maps > self.capacity.maps {
+        let mapped = mapped && len > 0;
+        let cost = RetainBudget {
+            bytes: if mapped { 0 } else { len },
+            maps: usize::from(mapped),
+        };
+        if !self.capacity.fits(cost) {
             return;
         }
-        let (top_k, descending, key) = match self.strategy {
-            RetainStrategy::InputOrder { top_k } => (top_k, false, None),
+        let (top_k, rank) = match self.strategy {
+            RetainStrategy::Bounded => {
+                if self.free.fits(cost) {
+                    let entry = reader.retain_into_arena(slot, &mut self.retained.arena);
+                    self.insert(ordinal, entry, cost);
+                }
+                return;
+            }
+            RetainStrategy::InputOrder { top_k } => (top_k, RetainRank::InputOrder { logical }),
             RetainStrategy::Computed { top_k, descending } => {
                 let Ok(key) = result else { return };
-                (top_k, descending, key.as_ref())
+                (
+                    top_k,
+                    RetainRank::Computed {
+                        key: key.as_ref().map(Cow::Borrowed),
+                        logical,
+                        descending,
+                    },
+                )
             }
-            RetainStrategy::Bounded => (0, false, None),
             RetainStrategy::None => unreachable!(),
         };
-        if top_k > 0 {
-            let logical = catalog.ordinal(ordinal);
-            while self.heap.len() >= top_k || self.free.bytes < bytes || self.free.maps < maps {
-                let Some(worst) = self.heap.peek() else {
-                    return;
-                };
-                if !worst.compare(key, logical).is_gt() {
-                    return;
-                }
-                let ordinal = self.heap.pop().unwrap().physical;
-                let payload = self.entries.remove(&ordinal).unwrap();
-                self.free.bytes += payload.heap_bytes();
-                self.free.maps += usize::from(payload.is_mapped());
-            }
-            // Clone the sort key only after determining this candidate survives pruning.
-            self.heap.push(HeapEntry {
-                key: key.cloned(),
-                logical,
-                physical: ordinal,
-                descending,
-            });
-        } else if self.free.bytes < bytes || self.free.maps < maps {
+        self.retain_ranked(ordinal, top_k, rank, cost, || reader.retain_owned(slot));
+    }
+
+    fn insert(&mut self, ordinal: usize, entry: RetainedEntry, cost: RetainBudget) {
+        assert!(self.free.fits(cost));
+        self.free.bytes -= cost.bytes;
+        self.free.maps -= cost.maps;
+        assert!(self.retained.insert(ordinal, entry).is_none());
+    }
+
+    fn retain_ranked(
+        &mut self,
+        ordinal: usize,
+        top_k: usize,
+        rank: RetainRank<'_>,
+        cost: RetainBudget,
+        payload: impl FnOnce() -> RetainedEntry,
+    ) {
+        assert!(top_k > 0);
+        if self.heap.len() >= top_k && self.heap.peek().expect("full heap").rank <= rank {
             return;
         }
-        self.free.bytes -= bytes;
-        self.free.maps -= maps;
-        self.entries.insert(ordinal, reader.retain(slot));
+        if !self.free.fits(cost) && !self.can_reclaim_for(&rank, cost) {
+            return;
+        }
+        while self.needs_eviction(top_k, cost) {
+            self.evict_worst(&rank);
+        }
+        self.insert(ordinal, payload(), cost);
+        self.heap.push(HeapEntry {
+            rank: rank.into_owned(),
+            physical: ordinal,
+        });
+        assert_eq!(self.heap.len(), self.retained.len());
+        assert!(self.heap.len() <= top_k);
+    }
+
+    fn needs_eviction(&self, top_k: usize, cost: RetainBudget) -> bool {
+        self.heap.len() >= top_k || !self.free.fits(cost)
+    }
+
+    /// Prove the entire candidate fits before releasing even the first worse entry.
+    fn can_reclaim_for(&self, incoming: &RetainRank<'_>, cost: RetainBudget) -> bool {
+        let mut free = self.free;
+        for entry in &self.heap {
+            if entry.rank > *incoming {
+                let payload = self.retained.get(entry.physical).expect("heap/map sync");
+                free.bytes += payload.heap_bytes();
+                free.maps += usize::from(payload.is_mapped());
+                if free.fits(cost) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn evict_worst(&mut self, incoming: &RetainRank<'_>) {
+        let worst = self.heap.pop().expect("reclaimable entry");
+        assert!(worst.rank > *incoming);
+        let removed = self.retained.remove(worst.physical).expect("heap/map sync");
+        self.free.bytes += removed.heap_bytes();
+        self.free.maps += usize::from(removed.is_mapped());
+        assert!(self.free.bytes <= self.capacity.bytes);
+        assert!(self.free.maps <= self.capacity.maps);
+    }
+}
+
+/// Immutable inputs shared by all workers in one scan pass.
+struct ScanPass<L> {
+    loader: Arc<L>,
+    catalog: Arc<FileCatalog>,
+    filter: Arc<FileFilter>,
+    ordinals: Vec<usize>,
+    size: usize,
+    sort: bool,
+}
+
+impl<L: FileLoader> ScanPass<L> {
+    async fn scan_worker(
+        self: Arc<Self>,
+        jobs: Arc<workers::Jobs>,
+        mut retainer: Retainer,
+    ) -> Result<(Vec<Verified>, WorkerRetained, u64, u64), Error> {
+        let mapped = self.catalog.sources.mapped;
+        let bindings = self.filter.bindings()?;
+        let mut reader = read::Reader::default();
+        let mut scratch = L::Scratch::default();
+        let mut verified = Vec::new();
+        let mut scanned = 0;
+        while let Some(i) = jobs.next() {
+            let mut rest =
+                &self.ordinals[i * self.size..((i + 1) * self.size).min(self.ordinals.len())];
+            while !rest.is_empty() {
+                let window = reader.window(&self.catalog.sources, rest, &jobs).await?;
+                let (group, tail) = rest.split_at(window.count);
+                for (j, &ordinal) in group.iter().enumerate() {
+                    let hit = self.catalog.hit(ordinal);
+                    let logical = hit.ordinal as usize;
+                    let request = ScanQuery {
+                        filter: &self.filter,
+                        bindings: &bindings,
+                        segment: hit.handle.segment,
+                        slot: hit.handle.slot,
+                        sort: self.sort,
+                        hit,
+                    };
+                    scanned += 1;
+                    if let Some(key) = self
+                        .loader
+                        .scan(request, window.reader.bytes(j), &mut scratch)
+                        .await?
+                        .0
+                    {
+                        retainer.consider(ordinal, logical, &key, window.reader, j, mapped);
+                        verified.push((ordinal, key));
+                    }
+                }
+                rest = tail;
+            }
+        }
+        Ok((
+            verified,
+            retainer.retained,
+            scanned,
+            reader.take_files_opened(),
+        ))
     }
 }
 
@@ -197,80 +387,31 @@ impl<L: FileLoader> FileCollection<L> {
             .div_ceil(self.workers)
             .clamp(1, read::BATCH * 8);
         let count = ordinals.len().div_ceil(size);
-        // Bound worker count for retaining scans so minimum window-sized shares fit globally.
-        // A deferred pass can have less than one full share left.
-        let active_workers = match strategy {
-            RetainStrategy::None => count.min(self.workers),
-            _ => count
-                .min(self.workers)
-                .min((budget.bytes / read::WINDOW as usize).max(1))
-                .min((budget.maps / 64).max(1)),
-        };
+        let active_workers = count.min(self.workers).max(1);
+        assert!(active_workers > 0);
+        assert!(active_workers <= self.workers);
         let share = RetainBudget {
             bytes: budget.bytes / active_workers,
             maps: budget.maps / active_workers,
         };
-        let ordinals = Arc::new(ordinals);
-        let segments = Arc::new(self.segments.clone());
+        let pass = Arc::new(ScanPass {
+            loader: self.loader.clone(),
+            catalog: self.catalog.clone(),
+            filter,
+            ordinals,
+            size,
+            sort,
+        });
         let results = workers::run(count, active_workers, |jobs| {
-            let (loader, catalog, ordinals, filter, segments) = (
-                self.loader.clone(),
-                self.catalog.clone(),
-                ordinals.clone(),
-                filter.clone(),
-                segments.clone(),
-            );
-            async move {
-                let bindings = filter.bindings()?;
-                let mut reader = read::Reader::default();
-                let mut scratch = L::Scratch::default();
-                let mut out = Vec::new();
-                let mut scanned = 0;
-                let mut retainer = Retainer {
-                    strategy,
-                    free: share,
-                    capacity: share,
-                    entries: HashMap::new(),
-                    heap: BinaryHeap::new(),
-                };
-                while let Some(i) = jobs.next() {
-                    let mut rest = &ordinals[i * size..((i + 1) * size).min(ordinals.len())];
-                    while !rest.is_empty() {
-                        let window = reader.window(&catalog.sources, rest, &jobs).await?;
-                        let (group, tail) = rest.split_at(window.count);
-                        for (j, &ordinal) in group.iter().enumerate() {
-                            let segment = segments.partition_point(|s| s.ordinals().end <= ordinal);
-                            let slot = (ordinal - segments[segment].ordinals().start) as u32;
-                            let request = ScanQuery {
-                                filter: &filter,
-                                bindings: &bindings,
-                                segment,
-                                slot,
-                                sort,
-                                hit: catalog.hit(ordinal),
-                            };
-                            scanned += 1;
-                            if let Some(key) = loader
-                                .scan(request, window.reader.bytes(j), &mut scratch)
-                                .await?
-                                .0
-                            {
-                                retainer.consider(ordinal, &key, window.reader, j, &catalog);
-                                out.push((ordinal, key));
-                            }
-                        }
-                        rest = tail;
-                    }
-                }
-                Ok((out, retainer.entries, scanned, reader.take_files_opened()))
-            }
+            pass.clone()
+                .scan_worker(jobs, Retainer::new(strategy, share))
         })
         .await?;
         let mut scan = ScanOutput::default();
-        for (verified, entries, scanned, opened) in results {
+        for (verified, retained, scanned, opened) in results {
             scan.verified.extend(verified);
-            if !entries.is_empty() {
-                scan.retained.push(entries);
+            if !retained.is_empty() {
+                scan.retained.push(retained);
             }
             scan.candidates_scanned += scanned;
             scan.files_opened += opened;
@@ -278,3 +419,7 @@ impl<L: FileLoader> FileCollection<L> {
         Ok(scan)
     }
 }
+
+#[cfg(test)]
+#[path = "retainer.test.rs"]
+mod tests;
