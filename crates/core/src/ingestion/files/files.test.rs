@@ -153,6 +153,7 @@ fn fixture(folder: &Folder, lines: &[&str]) -> JsonLoader {
 fn workers(n: usize) -> BuildOptions {
     BuildOptions {
         max_workers: NonZeroUsize::new(n),
+        ..BuildOptions::default()
     }
 }
 fn field(name: &str) -> crate::Path {

@@ -122,6 +122,7 @@ async fn measure(
         };
         let options = BuildOptions {
             max_workers: NonZeroUsize::new(workers),
+            ..BuildOptions::default()
         };
         let start = Instant::now();
         let allocations = ALLOCATIONS.load(Relaxed);

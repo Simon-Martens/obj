@@ -103,6 +103,7 @@ impl FileLoader for Loader {
 fn opts(n: usize) -> BuildOptions {
     BuildOptions {
         max_workers: NonZeroUsize::new(n),
+        ..BuildOptions::default()
     }
 }
 #[test]

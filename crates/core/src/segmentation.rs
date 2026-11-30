@@ -3,9 +3,14 @@ use std::ops::Range;
 use crate::Error;
 
 pub(crate) const RECORDS_PER_SEGMENT: u32 = 4096;
+pub(crate) const SEGMENT_RECORDS_MAX: u32 = 65_536;
+pub(crate) const SEGMENT_BYTES_MAX: usize = 8 * 1024 * 1024;
 const _: () = {
     assert!(RECORDS_PER_SEGMENT > 0);
     assert!(RECORDS_PER_SEGMENT.is_multiple_of(64));
+    assert!(SEGMENT_RECORDS_MAX >= RECORDS_PER_SEGMENT);
+    assert!(SEGMENT_RECORDS_MAX.is_multiple_of(64));
+    assert!(SEGMENT_BYTES_MAX > 0);
 };
 
 /// One contiguous range shared by all indexes in a collection.
