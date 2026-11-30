@@ -417,11 +417,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             times: times.clone(),
             scans: scans.clone(),
         };
-        let col = runtime.block_on(FileCollection::build(
-            loader,
-            settings,
-            options.build.clone(),
-        ))?;
+        let col = runtime.block_on(FileCollection::build(loader, settings, options.build))?;
         let elapsed = start.elapsed();
         let discover = *times.discovery.get().unwrap();
         builds.push(json!({
