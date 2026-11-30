@@ -106,27 +106,42 @@ pub(super) struct FileOrder {
     pub files: Vec<usize>,
     pub bases: Vec<usize>,
 }
-/// Append-only pages let a snapshot pin a million file handles by cloning page references.
+/// Snapshot clones pin the initialized prefix of shared, append-only source pages.
 #[derive(Default, Clone)]
 pub(super) struct FileTable {
-    pages: Vec<Arc<Vec<Arc<Source>>>>,
+    pages: Vec<Arc<[OnceLock<Source>]>>,
     len: usize,
 }
+
+const _: () = assert!(FileTable::PAGE > 0);
+
 impl FileTable {
-    const PAGE: usize = 1024;
+    const PAGE: usize = 256;
+
     pub fn len(&self) -> usize {
         self.len
     }
-    pub fn push(&mut self, file: Arc<Source>) {
+
+    pub fn push(&mut self, source: Source) {
         if self.len.is_multiple_of(Self::PAGE) {
-            self.pages.push(Arc::new(Vec::with_capacity(Self::PAGE)))
+            // Build the page on the heap to keep the full slab off the stack.
+            let mut page = Vec::with_capacity(Self::PAGE);
+            page.resize_with(Self::PAGE, OnceLock::new);
+            self.pages.push(Arc::from(page));
         }
-        Arc::make_mut(self.pages.last_mut().unwrap()).push(file);
+        let slot = &self.pages[self.len / Self::PAGE][self.len % Self::PAGE];
+        assert!(slot.set(source).is_ok());
         self.len += 1;
     }
-    pub fn get(&self, i: usize) -> Option<&Arc<Source>> {
-        self.pages.get(i / Self::PAGE)?.get(i % Self::PAGE)
+
+    pub fn get(&self, i: usize) -> Option<&Source> {
+        // A later registration can initialize a shared tail slot beyond this snapshot's prefix.
+        if i >= self.len {
+            return None;
+        }
+        self.pages[i / Self::PAGE][i % Self::PAGE].get()
     }
+
     pub fn order(&self, revision: u64, path_order: bool) -> Arc<FileOrder> {
         let mut files: Vec<_> = (0..self.len)
             .filter(|&i| self[i].placed.get().is_some_and(|p| p.revision <= revision))
@@ -154,7 +169,7 @@ impl FileTable {
     }
 }
 impl std::ops::Index<usize> for FileTable {
-    type Output = Arc<Source>;
+    type Output = Source;
     fn index(&self, i: usize) -> &Self::Output {
         self.get(i).unwrap()
     }

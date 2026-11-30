@@ -1,9 +1,9 @@
 //! Open and announce sources on the blocking pool, then borrow reusable bytes during parsing.
-use super::{catalog::Source, live::Publisher, read::WINDOW, *};
+use super::{live::Publisher, read::WINDOW, *};
 use std::{collections::VecDeque, fs::File, io::Read};
 
-pub(super) type SourcesBatch = VecDeque<(usize, Arc<Source>)>;
-type Pending = (usize, Arc<Source>, File, FileVersion);
+pub(super) type SourcesBatch = VecDeque<(usize, Arc<Path>)>;
+type Pending = (usize, Arc<Path>, File, FileVersion);
 enum Span {
     Buffer(Range<usize>),
     Mapping(memmap2::Mmap),
@@ -11,7 +11,8 @@ enum Span {
 /// One opened file and its payload inside the worker's current bounded window.
 pub(super) struct Loaded {
     pub id: usize,
-    pub source: Arc<Source>,
+    path: Arc<Path>,
+    version: FileVersion,
     span: Span,
 }
 /// A worker retains normal allocations and a handle that crosses a window boundary.
@@ -34,8 +35,8 @@ impl Input {
             Span::Mapping(m) => m,
         };
         FileInput {
-            path: &f.source.path,
-            version: *f.source.version.get().unwrap(),
+            path: &f.path,
+            version: f.version,
             bytes,
         }
     }
@@ -54,19 +55,19 @@ impl Input {
         large: bool,
     ) -> Result<(), Error> {
         loop {
-            let (id, source, mut file, version) = if let Some(f) = self.pending.take() {
+            let (id, path, mut file, version) = if let Some(f) = self.pending.take() {
                 f
             } else {
-                let Some((id, source)) = batch.pop_front() else {
+                let Some((id, path)) = batch.pop_front() else {
                     break;
                 };
-                let Some(opened) = open_source(id, source, publisher)? else {
+                let Some(opened) = open_source(id, path, publisher)? else {
                     continue;
                 };
                 opened
             };
             if !publisher.mapped && !large && version.len > WINDOW - self.bytes.len() as u64 {
-                self.pending = Some((id, source, file, version));
+                self.pending = Some((id, path, file, version));
                 break;
             }
             let len = usize::try_from(version.len)
@@ -86,17 +87,16 @@ impl Input {
             };
             match span {
                 Ok(span) => {
-                    self.files.push(Loaded { id, source, span });
+                    self.files.push(Loaded {
+                        id,
+                        path,
+                        version,
+                        span,
+                    });
                 }
                 Err(e) => publisher.failed(
                     id,
-                    FailedFile::new(
-                        source.path.clone(),
-                        Some(version),
-                        FailureKind::Read,
-                        e.to_string(),
-                        None,
-                    ),
+                    FailedFile::new(path, Some(version), FailureKind::Read, e.to_string(), None),
                 ),
             }
             if large {
@@ -110,28 +110,22 @@ impl Input {
 /// Announce the file version before any records are published from this descriptor.
 fn open_source(
     id: usize,
-    source: Arc<Source>,
+    path: Arc<Path>,
     publisher: &Publisher,
 ) -> Result<Option<Pending>, Error> {
-    let opened = File::open(&source.path).and_then(|file| {
+    let opened = File::open(&path).and_then(|file| {
         let version = read::version(&file).map_err(std::io::Error::other)?;
         Ok((file, version))
     });
     match opened {
         Ok((file, version)) => {
-            publisher.opened(id, &source, version)?;
-            Ok(Some((id, source, file, version)))
+            publisher.opened(id, version)?;
+            Ok(Some((id, path, file, version)))
         }
         Err(error) => {
             publisher.failed(
                 id,
-                FailedFile::new(
-                    source.path.clone(),
-                    None,
-                    FailureKind::Open,
-                    error.to_string(),
-                    None,
-                ),
+                FailedFile::new(path, None, FailureKind::Open, error.to_string(), None),
             );
             Ok(None)
         }

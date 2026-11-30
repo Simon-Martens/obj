@@ -675,7 +675,7 @@ fn file_table_orders_normalized_siblings_and_parent_components() {
                 revision: 1,
                 range_order: None,
             });
-            table.push(Arc::new(source));
+            table.push(source);
         }
         let ordered = table.order(1, true);
         let actual: Vec<_> = ordered.files.iter().map(|&file| paths[file]).collect();
@@ -683,6 +683,33 @@ fn file_table_orders_normalized_siblings_and_parent_components() {
         expected.sort_unstable();
         assert_eq!(actual, expected);
     }
+}
+
+#[test]
+fn file_table_snapshots_share_pages_without_exposing_later_entries() {
+    let source = |i: usize| catalog::Source::new(PathBuf::from(i.to_string()).into());
+    let mut table = catalog::FileTable::default();
+    table.push(source(0));
+    table.push(source(1));
+    let snapshot = table.clone();
+    for i in 2..260 {
+        table.push(source(i));
+    }
+
+    assert_eq!(snapshot.len(), 2);
+    assert!(snapshot.get(2).is_none());
+    assert!(std::ptr::eq(&snapshot[0], &table[0]));
+    assert!(std::ptr::eq(&snapshot[1], &table[1]));
+    assert!(snapshot[0].placed.get().is_none());
+    let placement = table[0].placed.get_or_init(|| catalog::Placement {
+        first: 0,
+        count: 1,
+        revision: 1,
+        range_order: None,
+    });
+    assert!(std::ptr::eq(snapshot[0].placed.get().unwrap(), placement));
+    assert_eq!(table[259].path.as_ref(), Path::new("259"));
+    assert!(snapshot.get(259).is_none());
 }
 
 #[test]

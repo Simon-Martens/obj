@@ -101,7 +101,7 @@ impl Publisher {
         s.changes.extend(files.into_iter().map(|i| (s.revision, i)));
         self.notify.send_replace(s.revision);
     }
-    pub fn register(&self, paths: Vec<PathBuf>) -> Result<Vec<(usize, Arc<Source>)>, Error> {
+    pub fn register(&self, paths: Vec<PathBuf>) -> Result<Vec<(usize, Arc<Path>)>, Error> {
         let mut s = self.state.lock().unwrap();
         if s.state != BuildState::Building {
             return Err(Error::Cancelled);
@@ -118,18 +118,18 @@ impl Publisher {
                 )));
             }
             routes.paths.insert(path.clone(), id);
-            let src = Arc::new(Source::new(path));
-            s.files.push(src.clone());
-            out.push((id, src));
+            s.files.push(Source::new(path.clone()));
+            out.push((id, path));
         }
         Ok(out)
     }
-    pub fn opened(&self, file: usize, source: &Source, version: FileVersion) -> Result<(), Error> {
+    pub fn opened(&self, file: usize, version: FileVersion) -> Result<(), Error> {
         let mut s = self.state.lock().unwrap();
         if s.state != BuildState::Building {
             return Err(Error::Cancelled);
         }
         s.visible_files += 1;
+        let source = &s.files[file];
         source.version.set(version).unwrap();
         source.opened.set(s.revision + 1).unwrap();
         self.advance(&mut s, [file]);
