@@ -58,7 +58,7 @@ impl<'a> Batch<'a> {
         assert!(options.segment_records.is_some() || segment_records == RECORDS_PER_SEGMENT);
         assert!(segment_bytes > 0);
         let backend = DictionaryBackend::from_field_backend(options.field_backend);
-        let mut builder = SegmentBuilder::new(settings, backend);
+        let mut builder = SegmentBuilder::new(settings, backend, options.fts_backend);
         let index = builder.start();
         Self {
             builder,

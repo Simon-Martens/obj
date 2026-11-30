@@ -105,7 +105,7 @@ impl<'a, R: Sync> Collection<'a, R> {
                 ingestion::dispatch(
                     segments,
                     options.workers(segments.len()),
-                    || SegmentBuilder::new(settings, backend),
+                    || SegmentBuilder::new(settings, backend, options.fts_backend),
                     |builder, segment| builder.build(records.range(segment.ordinals()), measure),
                 )
             },
@@ -147,7 +147,7 @@ impl<'a, R> Collection<'a, R> {
             segment_records,
             report,
             |segments, settings, measure| {
-                let mut builder = SegmentBuilder::new(settings, backend);
+                let mut builder = SegmentBuilder::new(settings, backend, options.fts_backend);
                 let built = segments
                     .iter()
                     .map(|s| builder.build(records.range(s.ordinals()), measure))

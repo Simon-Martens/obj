@@ -5,8 +5,8 @@ mod adapter;
 #[path = "../musenalm/fixture.rs"]
 mod fixture;
 use obj_core::{
-    BuildOptions, CaseSensitivity, Error, FileCollection, FileDelivery, FileLoader,
-    FileQuerySummary, Query, Record, Sort, SortDirection, Term,
+    BuildOptions, CaseSensitivity, Error, FieldBackend, FileCollection, FileDelivery, FileLoader,
+    FileQuerySummary, FtsBackend, Query, Record, Sort, SortDirection, Term,
     ingestion::{FileHit, FileInput, ScanQuery, ScanResult},
 };
 use obj_loader_json::JsonLoader;
@@ -399,10 +399,10 @@ async fn run(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (build_only, client_read, scan_comparison) = benchmark_options()?;
+    let options = benchmark_options()?;
     let started = Instant::now();
     let runtime = tokio::runtime::Builder::new_multi_thread().build()?;
-    let cases = benchmark_cases(scan_comparison)?;
+    let cases = benchmark_cases(options.scan_comparison)?;
     let counts: Value = serde_json::from_str(include_str!("counts.json"))?;
     let schemas = fixture::schemas()?;
     let setup_ms = ms(started.elapsed());
@@ -420,7 +420,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let col = runtime.block_on(FileCollection::build(
             loader,
             settings,
-            BuildOptions::default(),
+            options.build.clone(),
         ))?;
         let elapsed = start.elapsed();
         let discover = *times.discovery.get().unwrap();
@@ -433,7 +433,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }));
         collections.insert(name, col);
     }
-    if build_only {
+    if options.build_only {
         println!(
             "{}",
             json!({"setup_ms":setup_ms, "builds":builds, "total_ms":ms(started.elapsed())})
@@ -444,7 +444,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut results = Vec::new();
     for c in &cases {
         let mut sample = runtime
-            .block_on(run(c, &collections, client_read))
+            .block_on(run(c, &collections, options.client_read))
             .map_err(|e| std::io::Error::other(format!("{}: {e}", c.id)))?;
         // Queries run sequentially and all scan workers have joined before counters are reset.
         sample["scan_worker_ms"] = json!(scans.worker_ns.swap(0, Ordering::Relaxed) as f64 / 1e6);
@@ -478,19 +478,74 @@ fn validate_sample(case: &Case, sample: &mut Value, counts: &Value) {
     sample["count_ok"] = json!(sample["total"] == sample["expected"]);
 }
 
-fn benchmark_options() -> Result<(bool, bool, bool), Box<dyn std::error::Error>> {
-    let mut args = std::env::args_os().skip(1);
-    Ok(match (args.next(), args.next()) {
-        (None, None) => (false, false, false),
-        (Some(arg), None) if arg == "--build-only" => (true, false, false),
-        (Some(arg), None) if arg == "--scan-client" => (false, true, true),
-        (Some(arg), None) if arg == "--scan-bytes" => (false, false, true),
-        _ => {
-            return Err(
-                "usage: bench_musenalm_json [--build-only|--scan-client|--scan-bytes]".into(),
-            );
+/// Command-line benchmark mode and index build options.
+struct BenchOptions {
+    build_only: bool,
+    client_read: bool,
+    scan_comparison: bool,
+    build: BuildOptions,
+}
+
+fn benchmark_options() -> Result<BenchOptions, Box<dyn std::error::Error>> {
+    let mut opts = BenchOptions {
+        build_only: false,
+        client_read: false,
+        scan_comparison: false,
+        build: BuildOptions::default(),
+    };
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--build-only" => opts.build_only = true,
+            "--scan-client" => {
+                opts.client_read = true;
+                opts.scan_comparison = true;
+            }
+            "--scan-bytes" => opts.scan_comparison = true,
+            "--field-backend" => opts.build.field_backend = parse_field_backend(args.next())?,
+            "--fts-backend" => opts.build.fts_backend = parse_fts_backend(args.next())?,
+            "--segment-records" => {
+                opts.build.segment_records = Some(parse_int_arg("--segment-records", args.next())?);
+            }
+            "--segment-bytes" => {
+                opts.build.segment_bytes = Some(parse_int_arg("--segment-bytes", args.next())?);
+            }
+            _ => {
+                return Err(concat!(
+                    "usage: bench_musenalm_json [--build-only|--scan-client|--scan-bytes] ",
+                    "[--field-backend flat|btree] [--fts-backend packed|btree] ",
+                    "[--segment-records N] [--segment-bytes N]",
+                )
+                .into());
+            }
         }
-    })
+    }
+    Ok(opts)
+}
+
+fn parse_field_backend(value: Option<String>) -> Result<FieldBackend, Box<dyn std::error::Error>> {
+    match value.as_deref() {
+        Some("flat") => Ok(FieldBackend::Flat),
+        Some("btree") => Ok(FieldBackend::BTree),
+        _ => Err("expected --field-backend flat|btree".into()),
+    }
+}
+
+fn parse_fts_backend(value: Option<String>) -> Result<FtsBackend, Box<dyn std::error::Error>> {
+    match value.as_deref() {
+        Some("packed") => Ok(FtsBackend::Packed),
+        Some("btree") => Ok(FtsBackend::BTree),
+        _ => Err("expected --fts-backend packed|btree".into()),
+    }
+}
+
+fn parse_int_arg<T: std::str::FromStr>(
+    flag: &str,
+    value: Option<String>,
+) -> Result<T, Box<dyn std::error::Error>> {
+    let raw = value.ok_or_else(|| format!("missing value for {flag}"))?;
+    raw.parse::<T>()
+        .map_err(|_| format!("invalid integer for {flag}: {raw}").into())
 }
 
 fn benchmark_cases(scan_comparison: bool) -> Result<Vec<Case>, serde_json::Error> {

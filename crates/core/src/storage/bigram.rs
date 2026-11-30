@@ -196,6 +196,7 @@ pub(crate) struct BigramBuilder {
 }
 
 impl BigramBuilder {
+    #[cfg(test)]
     pub(crate) fn new() -> Self {
         Self::with_backend(FtsBackend::Packed)
     }

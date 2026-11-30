@@ -11,7 +11,8 @@ use super::{
     text::TextIndex,
 };
 use crate::{
-    Error, Settings, diagnostics::BuildDiagnostics, index::Index, storage::DictionaryBackend,
+    Error, FtsBackend, Settings, diagnostics::BuildDiagnostics, index::Index,
+    storage::DictionaryBackend,
 };
 
 /// Sealed dictionaries in settings order, plus optional worker phase measurements.
@@ -35,7 +36,11 @@ pub(crate) struct SegmentBuilder<'a> {
 }
 
 impl<'a> SegmentBuilder<'a> {
-    pub(crate) fn new(settings: &'a Settings, backend: DictionaryBackend) -> Self {
+    pub(crate) fn new(
+        settings: &'a Settings,
+        backend: DictionaryBackend,
+        fts_backend: FtsBackend,
+    ) -> Self {
         let field_builders = if backend == DictionaryBackend::Flat {
             (0..settings.fields.len())
                 .map(|_| FlatFieldBuilder::default())
@@ -52,7 +57,9 @@ impl<'a> SegmentBuilder<'a> {
             field_count: settings.fields.len(),
             backend,
             field_builders,
-            text: settings.auto_fts.then(BigramBuilder::new),
+            text: settings
+                .auto_fts
+                .then(|| BigramBuilder::with_backend(fts_backend)),
         }
     }
 
