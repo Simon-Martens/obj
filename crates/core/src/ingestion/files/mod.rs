@@ -1,11 +1,15 @@
 //! Asynchronous loader callbacks over borrowed file ranges.
 mod build;
 mod catalog;
+mod compact;
 mod delivery;
+mod delta;
 mod failure;
 mod input;
 mod live;
+pub use compact::{CompactPolicy, CompactSummary};
 pub use delivery::{FileDelivery, FileQuerySummary, FileResult};
+pub use delta::{DiscoveredFile, FileMutation, RefreshSummary};
 pub use failure::{FailedFile, FailureKind};
 pub use live::{BuildProgress, BuildState, FileChanges, FileEntry, FileStatus, LiveBuild};
 mod read;
@@ -53,6 +57,23 @@ pub trait FileLoader: Send + Sync + 'static {
         scratch: &mut Self::Scratch,
         emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> impl Future<Output = Result<(), Error>> + Send;
+    /// Discover source files with their current `(len, modified, created)` metadata
+    /// without reading file contents. Defaults to calling `discover` + `std::fs::metadata`.
+    fn discover_metadata(&self) -> impl Future<Output = Result<Vec<DiscoveredFile>, Error>> + Send {
+        delta::default_discover_metadata(self)
+    }
+    /// Parse an in-memory payload for `FileCollection::add(payload, id)`.
+    /// Defaults to calling `records` with a synthetic path derived from `id`.
+    fn inline_records(
+        &self,
+        id: &str,
+        input: FileInput<'_>,
+        scratch: &mut Self::Scratch,
+        emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+    ) -> impl Future<Output = Result<(), Error>> + Send {
+        let _ = id;
+        self.records(input, scratch, emit)
+    }
     /// Decode the candidate once, then evaluate its predicates and ordering using the same record.
     fn scan(
         &self,
@@ -99,6 +120,8 @@ impl Discovery {
 pub struct FileCollection<L> {
     pub(crate) loader: Arc<L>,
     pub(crate) catalog: Arc<FileCatalog>,
+    pub(super) settings: Settings,
+    pub(super) options: BuildOptions,
     pub(crate) indexes: Vec<Index>,
     pub(crate) segments: Vec<SegmentRange>,
     pub(crate) workers: usize,
@@ -111,6 +134,8 @@ impl<L> Clone for FileCollection<L> {
         Self {
             loader: self.loader.clone(),
             catalog: self.catalog.clone(),
+            settings: self.settings.clone(),
+            options: self.options,
             indexes: self.indexes.clone(),
             segments: self.segments.clone(),
             workers: self.workers,

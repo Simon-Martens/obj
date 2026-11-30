@@ -36,6 +36,44 @@ pub(super) async fn run<L: FileLoader>(loader: Arc<L>, p: Arc<Publisher>) -> Res
     Ok(())
 }
 
+/// Ingest a finite list of paths into a fresh `Publisher` using the standard worker pipeline.
+pub(super) async fn run_paths<L: FileLoader>(
+    loader: Arc<L>,
+    p: Arc<Publisher>,
+    paths: Vec<PathBuf>,
+) -> Result<(), Error> {
+    assert!(!paths.is_empty());
+    let workers = p.options.workers(paths.len()).max(1);
+    let (tx, rx) = mpsc::channel(workers * 2);
+    let rx = Arc::new(Mutex::new(rx));
+    let budget = Arc::new(RwLock::new(()));
+    let mut tasks = JoinSet::new();
+    for _ in 0..workers {
+        tasks.spawn(worker(
+            loader.clone(),
+            p.clone(),
+            rx.clone(),
+            budget.clone(),
+        ));
+    }
+    tasks.spawn(async move {
+        let discovery = Discovery { tx, workers };
+        discovery.ordered(paths.into_iter()).await
+    });
+    while let Some(result) = tasks.join_next().await {
+        let outcome = result
+            .map_err(|error| Error::Storage(error.to_string()))
+            .and_then(|inner| inner);
+        if let Err(error) = outcome {
+            tasks.abort_all();
+            while tasks.join_next().await.is_some() {}
+            return Err(error);
+        }
+    }
+    assert!(tasks.is_empty());
+    Ok(())
+}
+
 /// A segment builder plus unpublished file placements in physical row order.
 struct Batch<'a> {
     builder: SegmentBuilder<'a>,

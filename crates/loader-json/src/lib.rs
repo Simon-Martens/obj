@@ -187,6 +187,17 @@ impl FileLoader for JsonLoader {
         emit(0..input.version.len, self.id(input.path)?, &row)
     }
 
+    async fn inline_records(
+        &self,
+        id: &str,
+        input: FileInput<'_>,
+        _: &mut String,
+        mut emit: impl FnMut(std::ops::Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+    ) -> Result<(), Error> {
+        let row = parse(input.path, input.bytes)?;
+        emit(0..input.version.len, id, &row)
+    }
+
     async fn scan(
         &self,
         query: ScanQuery<'_>,

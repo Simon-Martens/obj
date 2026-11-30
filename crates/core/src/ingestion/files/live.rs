@@ -275,6 +275,8 @@ impl Publisher {
         FileCollection {
             workers: self.options.workers(usize::MAX).max(1),
             loader,
+            settings: self.settings.clone(),
+            options: self.options,
             indexes,
             segments,
             state,

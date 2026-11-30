@@ -30,6 +30,7 @@ pub(super) struct FileExtent {
 }
 
 /// A file's immutable published extent in physical segment order.
+#[derive(Clone)]
 pub(super) struct Placement {
     pub first: usize,
     pub count: usize,
@@ -38,8 +39,10 @@ pub(super) struct Placement {
 }
 
 /// One shared source, including metadata for failures before the first record.
+/// Disk-backed sources have `inline_bytes = None`; file-less in-memory sources hold `Some(bytes)`.
 pub(super) struct Source {
     pub path: Arc<Path>,
+    pub inline_bytes: Option<Arc<[u8]>>,
     pub version: OnceLock<FileVersion>,
     pub mapping: Mutex<Weak<memmap2::Mmap>>,
     pub opened: OnceLock<u64>,
@@ -50,12 +53,69 @@ impl Source {
     pub fn new(path: Arc<Path>) -> Self {
         Self {
             path,
+            inline_bytes: None,
             version: Default::default(),
             mapping: Default::default(),
             opened: Default::default(),
             placed: Default::default(),
             failure: Default::default(),
         }
+    }
+
+    /// Create a file-less in-memory source backed directly by `bytes`.
+    pub fn new_inline(path: Arc<Path>, bytes: Arc<[u8]>) -> Self {
+        assert!(!path.as_os_str().is_empty());
+        let source = Self {
+            path,
+            inline_bytes: Some(bytes),
+            version: Default::default(),
+            mapping: Default::default(),
+            opened: Default::default(),
+            placed: Default::default(),
+            failure: Default::default(),
+        };
+        assert!(source.is_inline());
+        source
+    }
+
+    pub fn is_inline(&self) -> bool {
+        self.inline_bytes.is_some()
+    }
+
+    /// Clone initialized metadata into an independent `Source` without sharing tail page slots.
+    pub fn clone_snapshot(&self) -> Self {
+        let cloned = Self {
+            path: self.path.clone(),
+            inline_bytes: self.inline_bytes.clone(),
+            version: self
+                .version
+                .get()
+                .copied()
+                .map(OnceLock::from)
+                .unwrap_or_default(),
+            mapping: Mutex::default(),
+            opened: self
+                .opened
+                .get()
+                .copied()
+                .map(OnceLock::from)
+                .unwrap_or_default(),
+            placed: self
+                .placed
+                .get()
+                .cloned()
+                .map(OnceLock::from)
+                .unwrap_or_default(),
+            failure: self
+                .failure
+                .get()
+                .cloned()
+                .map(OnceLock::from)
+                .unwrap_or_default(),
+        };
+        assert_eq!(cloned.is_inline(), self.is_inline());
+        assert_eq!(cloned.path, self.path);
+        cloned
     }
 }
 
@@ -80,7 +140,7 @@ pub(super) struct Segment {
 }
 
 /// Append-only routes shared across revisions. Publication fences every lookup.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Routes {
     pub paths: HashMap<Arc<Path>, usize>,
     /// Physical row of the first publication for each loader ID.
@@ -134,6 +194,35 @@ impl FileTable {
         let slot = &self.pages[self.len / Self::PAGE][self.len % Self::PAGE];
         assert!(slot.set(source).is_ok());
         self.len += 1;
+    }
+
+    /// Push a source onto a possibly-shared snapshot table, detaching a shared partial tail page
+    /// so independent snapshots mutating concurrently never collide on the same `OnceLock` slot.
+    pub fn push_detached(&mut self, source: Source) {
+        if !self.len.is_multiple_of(Self::PAGE) {
+            self.detach_tail();
+        }
+        self.push(source);
+    }
+
+    fn detach_tail(&mut self) {
+        let used = self.len % Self::PAGE;
+        assert!(used > 0 && used < Self::PAGE);
+        let last = self.pages.last_mut().expect("nonempty tail page");
+        if Arc::strong_count(last) <= 1 {
+            return;
+        }
+        let mut fresh = Vec::with_capacity(Self::PAGE);
+        for slot in &last[..used] {
+            let cell = OnceLock::new();
+            if let Some(source) = slot.get() {
+                assert!(cell.set(source.clone_snapshot()).is_ok());
+            }
+            fresh.push(cell);
+        }
+        fresh.resize_with(Self::PAGE, OnceLock::new);
+        assert_eq!(fresh.len(), Self::PAGE);
+        *last = fresh.into();
     }
 
     pub fn get(&self, i: usize) -> Option<&Source> {
@@ -298,6 +387,9 @@ impl FileCatalog {
             return None;
         }
         let source = &self.sources.files[file];
+        if source.is_inline() {
+            return None;
+        }
         let mut entry = source.entry(file, self.source_revision)?;
         if !self.tombstones.is_empty()
             && let FileStatus::Indexed(count) = entry.status

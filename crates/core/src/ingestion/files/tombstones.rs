@@ -166,13 +166,28 @@ impl Tombstones {
         deleted
     }
 
+    /// Number of segments tracked by this tombstone table.
+    pub(crate) fn segment_count(&self) -> usize {
+        assert!(self.deleted_count == 0 || !self.per_segment.is_empty());
+        self.per_segment.len()
+    }
+
     /// Append an empty tombstone mask for a newly appended delta segment (Milestone 3).
-    #[allow(dead_code)]
     pub(crate) fn push_segment(&mut self) {
         let before = self.per_segment.len();
         self.per_segment.push(Slots::default());
         assert_eq!(self.per_segment.len(), before + 1);
         assert!(self.per_segment[before].is_empty());
+    }
+
+    /// Append an existing per-segment tombstone mask when carrying a clean segment across `compact()`.
+    pub(crate) fn push_mask(&mut self, mask: Slots) {
+        let before = self.per_segment.len();
+        let added = mask.len();
+        self.per_segment.push(mask);
+        self.deleted_count += added;
+        assert_eq!(self.per_segment.len(), before + 1);
+        assert!(self.deleted_count >= added);
     }
 
     /// Return `true` if `file` was logically removed via `remove_file`.
