@@ -1,4 +1,4 @@
-//! Exhaustive tests for on-disk segment persistence (`save` / `open_or_build`) and zero-copy `mmap`.
+//! Exhaustive tests for on-disk segment persistence (`save` / `open`) and zero-copy `mmap`.
 use super::*;
 use crate::{
     CaseSensitivity, Comparison, FieldBackend, FtsBackend, Literal, Operand, PathStep, Quantifier,
@@ -787,7 +787,7 @@ fn roundtrip_full_parity_all_scalar_keys_fts_tombstones_and_failures() {
             orig.catalog().metadata("multi-00")[0].handle,
         ];
         orig.save(&cache.0).unwrap();
-        let (reopened, outcome) = FileCollection::open_or_build(
+        let reopened = FileCollection::open(
             PersistJsonLoader::new(&data),
             roundtrip_settings(),
             opts(1, Some(64)),
@@ -796,9 +796,8 @@ fn roundtrip_full_parity_all_scalar_keys_fts_tombstones_and_failures() {
                 verify_segment_checksums: true,
             },
         )
-        .await
         .unwrap();
-        assert_eq!(outcome, OpenOutcome::LoadedFromCache);
+        assert_eq!(reopened.settings(), &roundtrip_settings());
         assert!(reopened.saved_at().is_some());
         assert_all_segments_mapped(&reopened, true);
         let fixture = RoundtripFixture {
@@ -857,7 +856,7 @@ fn incremental_refresh_and_save_reuses_untouched_segment_files() {
         assert_eq!(file_stamp(&seg2), stamp2);
         assert!(seg3.exists());
 
-        let (reopened, outcome) = FileCollection::open_or_build(
+        let reopened = FileCollection::open(
             PersistJsonLoader::new(&data),
             base_settings(),
             opts(1, Some(64)),
@@ -866,9 +865,7 @@ fn incremental_refresh_and_save_reuses_untouched_segment_files() {
                 verify_segment_checksums: true,
             },
         )
-        .await
         .unwrap();
-        assert_eq!(outcome, OpenOutcome::LoadedFromCache);
         assert_all_segments_mapped(&reopened, true);
         let (hits, q_sum) = run_query(
             &reopened,
@@ -928,7 +925,7 @@ fn orphan_cleanup_after_compact_and_save() {
         assert!(files.contains("seg_00000004.idx"));
         assert_eq!(file_stamp(&cache.path("seg_00000001.idx")), seg1_stamp);
 
-        let (reopened, outcome) = FileCollection::open_or_build(
+        let reopened = FileCollection::open(
             PersistJsonLoader::new(&data),
             base_settings(),
             opts(1, Some(64)),
@@ -937,9 +934,7 @@ fn orphan_cleanup_after_compact_and_save() {
                 verify_segment_checksums: true,
             },
         )
-        .await
         .unwrap();
-        assert_eq!(outcome, OpenOutcome::LoadedFromCache);
         assert_all_segments_mapped(&reopened, true);
         assert_query_parity(&col, &reopened, Query::default()).await;
         assert_query_parity(&col, &reopened, Query::parse(r#""needle""#).unwrap()).await;
@@ -975,7 +970,7 @@ fn compact_shifted_file_ids_rewrites_segments_and_cleans_stale() {
         assert!(files.contains("seg_00000004.idx"));
         assert!(files.contains("seg_00000005.idx"));
 
-        let (reopened, outcome) = FileCollection::open_or_build(
+        let reopened = FileCollection::open(
             PersistJsonLoader::new(&data),
             base_settings(),
             opts(1, Some(64)),
@@ -984,9 +979,7 @@ fn compact_shifted_file_ids_rewrites_segments_and_cleans_stale() {
                 verify_segment_checksums: true,
             },
         )
-        .await
         .unwrap();
-        assert_eq!(outcome, OpenOutcome::LoadedFromCache);
         assert_all_segments_mapped(&reopened, true);
         for (i, (path, json)) in docs.iter().enumerate() {
             let id = format!("doc-{i:03}");
@@ -1010,42 +1003,46 @@ fn compact_shifted_file_ids_rewrites_segments_and_cleans_stale() {
     });
 }
 
-async fn assert_rebuild_then_cache_hit(
+async fn assert_open_err_then_rebuild_and_open(
     data: &TestDir,
     cache: &TestDir,
     settings: Settings,
     cache_opts: CacheOptions,
-    expected_reason: RebuildReason,
+    check_err: impl FnOnce(&OpenError),
 ) -> FileCollection<PersistJsonLoader> {
-    let (rebuilt, outcome) = FileCollection::open_or_build(
-        PersistJsonLoader::new(data),
+    let (loader, tracker) = PersistJsonLoader::with_tracker(data);
+    let err = FileCollection::open(
+        loader,
         settings.clone(),
         opts(1, Some(64)),
         &cache.0,
         cache_opts,
     )
-    .await
-    .unwrap();
-    assert_eq!(outcome, OpenOutcome::Rebuilt(expected_reason));
-    assert!(rebuilt.saved_at().is_some());
+    .err()
+    .expect("open must return explicit OpenError without rebuilding");
+    check_err(&err);
+    assert_eq!(tracker.disk_opens(), 0);
 
-    let (loaded, second) = FileCollection::open_or_build(
+    let rebuilt = FileCollection::build(
         PersistJsonLoader::new(data),
-        settings,
+        settings.clone(),
         opts(1, Some(64)),
-        &cache.0,
-        cache_opts,
     )
     .await
     .unwrap();
-    assert_eq!(second, OpenOutcome::LoadedFromCache);
+    rebuilt.save(&cache.0).unwrap();
+
+    let (loader2, tracker2) = PersistJsonLoader::with_tracker(data);
+    let loaded =
+        FileCollection::open(loader2, settings, opts(1, Some(64)), &cache.0, cache_opts).unwrap();
+    assert_eq!(tracker2.disk_opens(), 0);
     assert!(loaded.saved_at().is_some());
     assert_query_parity(&rebuilt, &loaded, Query::default()).await;
     loaded
 }
 
 #[test]
-fn fallback_missing_incompatible_version_and_schema_changed() {
+fn open_error_missing_incompatible_version_and_schema_changed() {
     let data = TestDir::new("fb-meta-data");
     let cache = TestDir::new("fb-meta-cache");
     let _docs = write_numbered_docs(&data, 80);
@@ -1053,14 +1050,19 @@ fn fallback_missing_incompatible_version_and_schema_changed() {
         verify_segment_checksums: true,
     };
     runtime().block_on(async {
-        // 1. Empty directory -> MissingCache.
-        assert_rebuild_then_cache_hit(
-            &data,
-            &cache,
+        // 1. Empty directory -> MissingCache without creating cache files.
+        let missing = FileCollection::open(
+            PersistJsonLoader::new(&data),
             base_settings(),
+            opts(1, Some(64)),
+            &cache.0,
             strict,
-            RebuildReason::MissingCache,
-        )
+        );
+        assert_eq!(missing.err(), Some(OpenError::MissingCache));
+        assert!(list_cache_files(&cache.0).is_empty());
+        assert_open_err_then_rebuild_and_open(&data, &cache, base_settings(), strict, |e| {
+            assert_eq!(e, &OpenError::MissingCache);
+        })
         .await;
 
         // 2. Mutate version bytes [8..12] in manifest.bin -> IncompatibleVersion.
@@ -1068,13 +1070,9 @@ fn fallback_missing_incompatible_version_and_schema_changed() {
         let mut bytes = fs::read(&manifest).unwrap();
         bytes[8..12].copy_from_slice(&99u32.to_le_bytes());
         fs::write(&manifest, &bytes).unwrap();
-        assert_rebuild_then_cache_hit(
-            &data,
-            &cache,
-            base_settings(),
-            strict,
-            RebuildReason::IncompatibleVersion,
-        )
+        assert_open_err_then_rebuild_and_open(&data, &cache, base_settings(), strict, |e| {
+            assert_eq!(e, &OpenError::IncompatibleVersion);
+        })
         .await;
 
         // 3. Change Settings.fields -> SchemaChanged.
@@ -1082,14 +1080,11 @@ fn fallback_missing_incompatible_version_and_schema_changed() {
             fields: vec![field("group"), field("score"), field("rank")],
             auto_fts: true,
         };
-        let loaded = assert_rebuild_then_cache_hit(
-            &data,
-            &cache,
-            extra_fields,
-            strict,
-            RebuildReason::SchemaChanged,
-        )
-        .await;
+        let loaded =
+            assert_open_err_then_rebuild_and_open(&data, &cache, extra_fields, strict, |e| {
+                assert_eq!(e, &OpenError::SchemaChanged);
+            })
+            .await;
         assert_all_segments_mapped(&loaded, true);
 
         // 4. Change Settings.auto_fts -> SchemaChanged.
@@ -1097,20 +1092,17 @@ fn fallback_missing_incompatible_version_and_schema_changed() {
             fields: vec![field("group"), field("score"), field("rank")],
             auto_fts: false,
         };
-        let loaded_no_fts = assert_rebuild_then_cache_hit(
-            &data,
-            &cache,
-            no_fts,
-            strict,
-            RebuildReason::SchemaChanged,
-        )
-        .await;
+        let loaded_no_fts =
+            assert_open_err_then_rebuild_and_open(&data, &cache, no_fts, strict, |e| {
+                assert_eq!(e, &OpenError::SchemaChanged);
+            })
+            .await;
         assert_all_segments_mapped(&loaded_no_fts, false);
     });
 }
 
 #[test]
-fn fallback_same_field_count_schema_change_overwrites_segments() {
+fn same_field_count_schema_change_overwrites_segments_on_save() {
     let data = TestDir::new("fb-same-count-data");
     let cache = TestDir::new("fb-same-count-cache");
     let docs = write_numbered_docs(&data, 80);
@@ -1118,27 +1110,20 @@ fn fallback_same_field_count_schema_change_overwrites_segments() {
         verify_segment_checksums: true,
     };
     runtime().block_on(async {
-        assert_rebuild_then_cache_hit(
-            &data,
-            &cache,
-            base_settings(),
-            strict,
-            RebuildReason::MissingCache,
-        )
+        assert_open_err_then_rebuild_and_open(&data, &cache, base_settings(), strict, |e| {
+            assert_eq!(e, &OpenError::MissingCache);
+        })
         .await;
 
         // Swap `score` for `rank` while keeping field_count == 2 and auto_fts == true.
+        // A fresh build has a new `collection_uid`, so `save` overwrites `seg_00000001.idx`.
         let swapped = Settings {
             fields: vec![field("group"), field("rank")],
             auto_fts: true,
         };
-        let loaded = assert_rebuild_then_cache_hit(
-            &data,
-            &cache,
-            swapped,
-            strict,
-            RebuildReason::SchemaChanged,
-        )
+        let loaded = assert_open_err_then_rebuild_and_open(&data, &cache, swapped, strict, |e| {
+            assert_eq!(e, &OpenError::SchemaChanged);
+        })
         .await;
         assert_all_segments_mapped(&loaded, true);
         // `doc-005` has rank == 995 (1000 - 5); stale `score` segments would miss it.
@@ -1162,7 +1147,7 @@ fn flip_last_byte(path: &Path, mask: u8) {
 }
 
 #[test]
-fn fallback_corrupt_manifest_and_tombstones() {
+fn open_error_corrupt_manifest_and_tombstones() {
     let data = TestDir::new("fb-corrupt-meta-data");
     let cache = TestDir::new("fb-corrupt-meta-cache");
     let _docs = write_numbered_docs(&data, 80);
@@ -1170,42 +1155,31 @@ fn fallback_corrupt_manifest_and_tombstones() {
         verify_segment_checksums: true,
     };
     runtime().block_on(async {
-        assert_rebuild_then_cache_hit(
-            &data,
-            &cache,
-            base_settings(),
-            strict,
-            RebuildReason::MissingCache,
-        )
+        assert_open_err_then_rebuild_and_open(&data, &cache, base_settings(), strict, |e| {
+            assert_eq!(e, &OpenError::MissingCache);
+        })
         .await;
 
-        // 1. Corrupt body bytes in manifest.bin -> CorruptCache.
+        // 1. Corrupt body bytes in manifest.bin -> CorruptCache without silent rebuild.
         flip_last_byte(&cache.path("manifest.bin"), 0xff);
-        assert_rebuild_then_cache_hit(
-            &data,
-            &cache,
-            base_settings(),
-            strict,
-            RebuildReason::CorruptCache,
-        )
+        assert_open_err_then_rebuild_and_open(&data, &cache, base_settings(), strict, |e| {
+            assert!(matches!(e, OpenError::CorruptCache(_)));
+        })
         .await;
 
-        // 2. Corrupt bytes in tombstones.bin -> CorruptCache.
+        // 2. Corrupt bytes in tombstones.bin -> CorruptCache without silent rebuild.
         flip_last_byte(&cache.path("tombstones.bin"), 0xff);
-        let repaired = assert_rebuild_then_cache_hit(
-            &data,
-            &cache,
-            base_settings(),
-            strict,
-            RebuildReason::CorruptCache,
-        )
-        .await;
+        let repaired =
+            assert_open_err_then_rebuild_and_open(&data, &cache, base_settings(), strict, |e| {
+                assert!(matches!(e, OpenError::CorruptCache(_)));
+            })
+            .await;
         assert_all_segments_mapped(&repaired, true);
     });
 }
 
 #[test]
-fn fallback_corrupt_truncated_and_checksum_segment() {
+fn open_error_corrupt_truncated_and_checksum_segment() {
     let data = TestDir::new("fb-corrupt-seg-data");
     let cache = TestDir::new("fb-corrupt-seg-cache");
     let _docs = write_numbered_docs(&data, 80);
@@ -1213,38 +1187,27 @@ fn fallback_corrupt_truncated_and_checksum_segment() {
         verify_segment_checksums: true,
     };
     runtime().block_on(async {
-        assert_rebuild_then_cache_hit(
-            &data,
-            &cache,
-            base_settings(),
-            strict,
-            RebuildReason::MissingCache,
-        )
+        assert_open_err_then_rebuild_and_open(&data, &cache, base_settings(), strict, |e| {
+            assert_eq!(e, &OpenError::MissingCache);
+        })
         .await;
 
-        // 1. Truncate seg_00000001.idx -> CorruptCache.
+        // 1. Truncate seg_00000001.idx -> CorruptCache without silent rebuild.
         let seg1 = cache.path("seg_00000001.idx");
         let s_bytes = fs::read(&seg1).unwrap();
         fs::write(&seg1, &s_bytes[..16]).unwrap();
-        assert_rebuild_then_cache_hit(
-            &data,
-            &cache,
-            base_settings(),
-            strict,
-            RebuildReason::CorruptCache,
-        )
+        assert_open_err_then_rebuild_and_open(&data, &cache, base_settings(), strict, |e| {
+            assert!(matches!(e, OpenError::CorruptCache(_)));
+        })
         .await;
 
         // 2. Flip a payload byte inside seg_00000001.idx with verify_segment_checksums: true.
         flip_last_byte(&seg1, 0x01);
-        let repaired = assert_rebuild_then_cache_hit(
-            &data,
-            &cache,
-            base_settings(),
-            strict,
-            RebuildReason::CorruptCache,
-        )
-        .await;
+        let repaired =
+            assert_open_err_then_rebuild_and_open(&data, &cache, base_settings(), strict, |e| {
+                assert!(matches!(e, OpenError::CorruptCache(_)));
+            })
+            .await;
         assert_all_segments_mapped(&repaired, true);
     });
 }
@@ -1277,16 +1240,14 @@ fn zero_copy_mmap_verification_contrasts_in_memory_and_loaded_segments() {
             assert!(!seg.indexes.text_ref().unwrap().is_mapped());
         }
         in_mem.save(&cache.0).unwrap();
-        let (loaded, outcome) = FileCollection::open_or_build(
+        let loaded = FileCollection::open(
             PersistJsonLoader::new(&data),
             settings,
             opts(1, Some(64)),
             &cache.0,
             CacheOptions::default(),
         )
-        .await
         .unwrap();
-        assert_eq!(outcome, OpenOutcome::LoadedFromCache);
         assert_all_segments_mapped(&loaded, true);
         // Even the empty `never_present` field store has a zero-length Mapped slice.
         for seg in &loaded.catalog.sources.chunks {
@@ -1327,7 +1288,7 @@ fn btree_backend_save_converts_to_mapped_flat_and_packed() {
             assert!(!text.is_mapped());
         }
         orig.save(&cache.0).unwrap();
-        let (reopened, outcome) = FileCollection::open_or_build(
+        let reopened = FileCollection::open(
             PersistJsonLoader::new(&data),
             base_settings(),
             btree_opts,
@@ -1336,9 +1297,7 @@ fn btree_backend_save_converts_to_mapped_flat_and_packed() {
                 verify_segment_checksums: true,
             },
         )
-        .await
         .unwrap();
-        assert_eq!(outcome, OpenOutcome::LoadedFromCache);
         assert_all_segments_mapped(&reopened, true);
         for query in [
             Query::default(),
@@ -1456,7 +1415,7 @@ fn inline_add_and_add_record_persist_across_reopen_and_refresh() {
         assert!(col.delete_handle(h_del));
         col.save(&cache.0).unwrap();
 
-        let (mut reopened, outcome) = FileCollection::open_or_build(
+        let mut reopened = FileCollection::open(
             PersistJsonLoader::new(&data),
             base_settings(),
             opts(1, Some(64)),
@@ -1465,9 +1424,7 @@ fn inline_add_and_add_record_persist_across_reopen_and_refresh() {
                 verify_segment_checksums: true,
             },
         )
-        .await
         .unwrap();
-        assert_eq!(outcome, OpenOutcome::LoadedFromCache);
         assert_all_segments_mapped(&reopened, true);
         assert_eq!(reopened.catalog().resolve(h_add).unwrap().id, "in-add");
         assert_eq!(reopened.catalog().resolve(h_rec).unwrap().id, "in-rec");
@@ -1578,12 +1535,12 @@ async fn assert_content_parity_vs_fresh(
     }
 }
 
-async fn open_cached_with_tracker(
+fn open_cached_with_tracker(
     data: &TestDir,
     cache: &TestDir,
 ) -> (FileCollection<PersistJsonLoader>, Arc<OpenTracker>) {
     let (loader, tracker) = PersistJsonLoader::with_tracker(data);
-    let (col, outcome) = FileCollection::open_or_build(
+    let col = FileCollection::open(
         loader,
         base_settings(),
         opts(1, Some(64)),
@@ -1592,9 +1549,8 @@ async fn open_cached_with_tracker(
             verify_segment_checksums: true,
         },
     )
-    .await
     .unwrap();
-    assert_eq!(outcome, OpenOutcome::LoadedFromCache);
+    assert!(col.saved_at().is_some());
     assert_eq!(tracker.disk_opens(), 0);
     (col, tracker)
 }
@@ -1621,7 +1577,7 @@ fn persisted_open_refresh_touch_edit_add_delete_save_reopen() {
 
         apply_lifecycle_disk_mutations(&data, &docs, past);
 
-        let (mut reopened1, tracker1) = open_cached_with_tracker(&data, &cache).await;
+        let (mut reopened1, tracker1) = open_cached_with_tracker(&data, &cache);
         tracker1.reset();
         let s1 = reopened1.refresh().await.unwrap();
         assert_eq!(
@@ -1637,7 +1593,7 @@ fn persisted_open_refresh_touch_edit_add_delete_save_reopen() {
         assert_eq!(tracker1.disk_opens(), 3);
         reopened1.save(&cache.0).unwrap();
 
-        let (mut reopened2, tracker2) = open_cached_with_tracker(&data, &cache).await;
+        let (mut reopened2, tracker2) = open_cached_with_tracker(&data, &cache);
         assert_all_segments_mapped(&reopened2, true);
         let fresh = FileCollection::build(
             PersistJsonLoader::new(&data),

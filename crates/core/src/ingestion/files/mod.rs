@@ -340,3 +340,7 @@ mod delta_tests;
 #[cfg(test)]
 #[path = "persist.test.rs"]
 mod persist_tests;
+
+#[cfg(test)]
+#[path = "index_store.test.rs"]
+mod index_store_tests;
