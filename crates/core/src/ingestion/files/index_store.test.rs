@@ -473,6 +473,7 @@ fn file_index_open_error_matrix() {
     let index_dir = ws.path("idx");
     let strict = CacheOptions {
         verify_segment_checksums: true,
+        ..CacheOptions::default()
     };
 
     assert_eq!(
@@ -612,6 +613,7 @@ fn file_index_collection_replacement_overwrites_stale_segments() {
             opts(64),
             CacheOptions {
                 verify_segment_checksums: true,
+                ..CacheOptions::default()
             },
         )
         .unwrap();

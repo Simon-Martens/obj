@@ -794,6 +794,7 @@ fn roundtrip_full_parity_all_scalar_keys_fts_tombstones_and_failures() {
             &cache.0,
             CacheOptions {
                 verify_segment_checksums: true,
+                ..CacheOptions::default()
             },
         )
         .unwrap();
@@ -863,6 +864,7 @@ fn incremental_refresh_and_save_reuses_untouched_segment_files() {
             &cache.0,
             CacheOptions {
                 verify_segment_checksums: true,
+                ..CacheOptions::default()
             },
         )
         .unwrap();
@@ -932,6 +934,7 @@ fn orphan_cleanup_after_compact_and_save() {
             &cache.0,
             CacheOptions {
                 verify_segment_checksums: true,
+                ..CacheOptions::default()
             },
         )
         .unwrap();
@@ -977,6 +980,7 @@ fn compact_shifted_file_ids_rewrites_segments_and_cleans_stale() {
             &cache.0,
             CacheOptions {
                 verify_segment_checksums: true,
+                ..CacheOptions::default()
             },
         )
         .unwrap();
@@ -1048,6 +1052,7 @@ fn open_error_missing_incompatible_version_and_schema_changed() {
     let _docs = write_numbered_docs(&data, 80);
     let strict = CacheOptions {
         verify_segment_checksums: true,
+        ..CacheOptions::default()
     };
     runtime().block_on(async {
         // 1. Empty directory -> MissingCache without creating cache files.
@@ -1108,6 +1113,7 @@ fn same_field_count_schema_change_overwrites_segments_on_save() {
     let docs = write_numbered_docs(&data, 80);
     let strict = CacheOptions {
         verify_segment_checksums: true,
+        ..CacheOptions::default()
     };
     runtime().block_on(async {
         assert_open_err_then_rebuild_and_open(&data, &cache, base_settings(), strict, |e| {
@@ -1153,6 +1159,7 @@ fn open_error_corrupt_manifest_and_tombstones() {
     let _docs = write_numbered_docs(&data, 80);
     let strict = CacheOptions {
         verify_segment_checksums: true,
+        ..CacheOptions::default()
     };
     runtime().block_on(async {
         assert_open_err_then_rebuild_and_open(&data, &cache, base_settings(), strict, |e| {
@@ -1185,6 +1192,7 @@ fn open_error_corrupt_truncated_and_checksum_segment() {
     let _docs = write_numbered_docs(&data, 80);
     let strict = CacheOptions {
         verify_segment_checksums: true,
+        ..CacheOptions::default()
     };
     runtime().block_on(async {
         assert_open_err_then_rebuild_and_open(&data, &cache, base_settings(), strict, |e| {
@@ -1295,6 +1303,7 @@ fn btree_backend_save_converts_to_mapped_flat_and_packed() {
             &cache.0,
             CacheOptions {
                 verify_segment_checksums: true,
+                ..CacheOptions::default()
             },
         )
         .unwrap();
@@ -1422,6 +1431,7 @@ fn inline_add_and_add_record_persist_across_reopen_and_refresh() {
             &cache.0,
             CacheOptions {
                 verify_segment_checksums: true,
+                ..CacheOptions::default()
             },
         )
         .unwrap();
@@ -1547,6 +1557,7 @@ fn open_cached_with_tracker(
         &cache.0,
         CacheOptions {
             verify_segment_checksums: true,
+            ..CacheOptions::default()
         },
     )
     .unwrap();
@@ -1616,5 +1627,83 @@ fn persisted_open_refresh_touch_edit_add_delete_save_reopen() {
             (100, 0, 0, 0, 0)
         );
         assert_eq!(tracker2.disk_opens(), 0);
+    });
+}
+
+#[test]
+fn open_without_mmap_loads_owned_buffers_with_full_parity() {
+    assert!(CacheOptions::default().use_mmap);
+    assert!(!CacheOptions::default().verify_segment_checksums);
+    let data = TestDir::new("no-mmap-data");
+    let cache = TestDir::new("no-mmap-cache");
+    let _docs = write_numbered_docs(&data, 80);
+
+    runtime().block_on(async {
+        let built = FileCollection::build(
+            PersistJsonLoader::new(&data),
+            base_settings(),
+            opts(1, Some(64)),
+        )
+        .await
+        .unwrap();
+        built.save(&cache.0).unwrap();
+
+        let owned = FileCollection::open(
+            PersistJsonLoader::new(&data),
+            base_settings(),
+            opts(1, Some(64)),
+            &cache.0,
+            CacheOptions {
+                verify_segment_checksums: true,
+                use_mmap: false,
+            },
+        )
+        .unwrap();
+        assert!(!owned.catalog.sources.chunks.is_empty());
+        for seg in &owned.catalog.sources.chunks {
+            for field_seg in seg.indexes.fields_slice() {
+                let Store::Flat(store) = field_seg.store_ref() else {
+                    panic!("expected FlatFieldStore");
+                };
+                assert!(!store.is_mapped(), "use_mmap=false must use owned buffers");
+            }
+            let text = seg.indexes.text_ref().expect("FTS enabled");
+            assert!(
+                !text.is_mapped(),
+                "use_mmap=false must use owned FTS buffers"
+            );
+        }
+        let queries = [
+            Query::parse(r#"group = "alpha""#).unwrap(),
+            Query::parse("score >= 20 && score <= 60").unwrap(),
+            Query {
+                terms: vec![Term::Fts {
+                    needle: "needle".into(),
+                    case: CaseSensitivity::Sensitive,
+                }],
+                sort: Some(Sort {
+                    path: field("score"),
+                    direction: SortDirection::Descending,
+                }),
+                limit: Some(25),
+                ..Query::default()
+            },
+        ];
+        for q in &queries {
+            assert_query_parity(&built, &owned, q.clone()).await;
+        }
+
+        let mapped = FileCollection::open(
+            PersistJsonLoader::new(&data),
+            base_settings(),
+            opts(1, Some(64)),
+            &cache.0,
+            CacheOptions::default(),
+        )
+        .unwrap();
+        assert_all_segments_mapped(&mapped, true);
+        for q in &queries {
+            assert_query_parity(&built, &mapped, q.clone()).await;
+        }
     });
 }

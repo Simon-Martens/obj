@@ -84,10 +84,22 @@ impl fmt::Display for OpenError {
 impl std::error::Error for OpenError {}
 
 /// Persistence options for [`FileCollection::open`] and [`super::FileIndex::open`].
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CacheOptions {
     /// Verify full FNV-1a checksums across all segment data blobs on open (touches all pages).
     pub verify_segment_checksums: bool,
+    /// Memory-map immutable `seg_*.idx` files via zero-copy `mmap` (`true` by default).
+    /// Set `false` to read segment files into owned heap buffers without calling `mmap`.
+    pub use_mmap: bool,
+}
+
+impl Default for CacheOptions {
+    fn default() -> Self {
+        Self {
+            verify_segment_checksums: false,
+            use_mmap: true,
+        }
+    }
 }
 
 /// Parsed `manifest.bin` contents before mapping segments and loading tombstones.
@@ -257,20 +269,40 @@ fn decode_row_catalog(
     Ok(rows)
 }
 
-fn map_range(map: &Arc<memmap2::Mmap>, offset: u64, len: u64) -> Result<FlatBytes, Error> {
-    let start =
-        usize::try_from(offset).map_err(|_| Error::Storage("blob offset overflow".into()))?;
-    let size = usize::try_from(len).map_err(|_| Error::Storage("blob len overflow".into()))?;
-    let end = start
-        .checked_add(size)
-        .ok_or_else(|| Error::Storage("blob range overflow".into()))?;
-    if end > map.len() {
-        return Err(Error::Storage("segment blob exceeds mapped file".into()));
+/// Underlying byte source for a segment file being opened (`mmap` or heap-owned `fs::read`).
+enum SegmentBacking {
+    Mapped(Arc<memmap2::Mmap>),
+    Owned(Vec<u8>),
+}
+
+impl SegmentBacking {
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Mapped(map) => map,
+            Self::Owned(buf) => buf,
+        }
     }
-    Ok(FlatBytes::Mapped {
-        map: map.clone(),
-        range: start..end,
-    })
+
+    fn slice_range(&self, offset: u64, len: u64) -> Result<FlatBytes, Error> {
+        let start =
+            usize::try_from(offset).map_err(|_| Error::Storage("blob offset overflow".into()))?;
+        let size = usize::try_from(len).map_err(|_| Error::Storage("blob len overflow".into()))?;
+        let end = start
+            .checked_add(size)
+            .ok_or_else(|| Error::Storage("blob range overflow".into()))?;
+        let raw = self.as_slice();
+        if end > raw.len() {
+            return Err(Error::Storage("segment blob exceeds segment file".into()));
+        }
+        assert!(start <= end && end <= raw.len());
+        match self {
+            Self::Mapped(map) => Ok(FlatBytes::Mapped {
+                map: map.clone(),
+                range: start..end,
+            }),
+            Self::Owned(buf) => Ok(FlatBytes::Owned(Arc::from(&buf[start..end]))),
+        }
+    }
 }
 
 fn read_segment_directories(
@@ -309,7 +341,7 @@ fn read_segment_directories(
 }
 
 fn build_mapped_indexes(
-    map: &Arc<memmap2::Mmap>,
+    backing: &SegmentBacking,
     record_count: u32,
     field_dirs: Vec<FieldDirEntry>,
     fts_dirs: Option<[FtsDirEntry; 2]>,
@@ -319,7 +351,7 @@ fn build_mapped_indexes(
         if entry.flags > 0b111 {
             return Err(Error::Storage("invalid persisted field flags".into()));
         }
-        let bytes = map_range(map, entry.blob_offset, entry.blob_len)?;
+        let bytes = backing.slice_range(entry.blob_offset, entry.blob_len)?;
         let store = FlatFieldStore::from_bytes(
             bytes,
             entry.key_count,
@@ -338,12 +370,12 @@ fn build_mapped_indexes(
                 return Err(Error::Storage("persisted FTS dense_bytes mismatch".into()));
             }
             let adjacent = Packed::from_bytes(
-                map_range(map, adj.blob_offset, adj.blob_len)?,
+                backing.slice_range(adj.blob_offset, adj.blob_len)?,
                 adj.key_count,
                 adj.dense_bytes as usize,
             )?;
             let skip_one = Packed::from_bytes(
-                map_range(map, skip.blob_offset, skip.blob_len)?,
+                backing.slice_range(skip.blob_offset, skip.blob_len)?,
                 skip.key_count,
                 skip.dense_bytes as usize,
             )?;
@@ -356,22 +388,38 @@ fn build_mapped_indexes(
     Ok(indexes)
 }
 
+fn load_segment_backing(path: &Path, use_mmap: bool) -> Result<SegmentBacking, Error> {
+    if use_mmap {
+        let file = File::open(path)?;
+        if file.metadata()?.len() < SEG_HEADER_BYTES as u64 {
+            return Err(Error::Storage("segment file shorter than header".into()));
+        }
+        // SAFETY: `seg_<id>.idx` files are written via atomic temp-file rename by `obj`
+        // and remain immutable for the lifetime of the mapping.
+        let map = Arc::new(unsafe { memmap2::MmapOptions::new().map(&file)? });
+        assert!(map.len() >= SEG_HEADER_BYTES);
+        Ok(SegmentBacking::Mapped(map))
+    } else {
+        let bytes = fs::read(path)?;
+        if bytes.len() < SEG_HEADER_BYTES {
+            return Err(Error::Storage("segment file shorter than header".into()));
+        }
+        assert!(bytes.len() >= SEG_HEADER_BYTES);
+        Ok(SegmentBacking::Owned(bytes))
+    }
+}
+
 fn open_mapped_segment(
     path: &Path,
     disk_id: u64,
     expected_count: u32,
     settings: &Settings,
     file_count: usize,
-    verify_checksum: bool,
+    cache_options: CacheOptions,
 ) -> Result<Arc<Segment>, Error> {
-    let file = File::open(path)?;
-    if file.metadata()?.len() < SEG_HEADER_BYTES as u64 {
-        return Err(Error::Storage("segment file shorter than header".into()));
-    }
-    // SAFETY: `seg_<id>.idx` files are written via atomic temp-file rename by `obj`
-    // and remain immutable for the lifetime of the mapping.
-    let map = Arc::new(unsafe { memmap2::MmapOptions::new().map(&file)? });
-    let mut cursor = Cursor::new(&map, 0);
+    let backing = load_segment_backing(path, cache_options.use_mmap)?;
+    let raw = backing.as_slice();
+    let mut cursor = Cursor::new(raw, 0);
     if cursor.read_bytes(8)? != SEG_MAGIC || cursor.read_u32()? != FORMAT_VERSION {
         return Err(Error::Storage("invalid segment magic or version".into()));
     }
@@ -387,13 +435,15 @@ fn open_mapped_segment(
     {
         return Err(Error::Storage("segment header mismatch".into()));
     }
-    if verify_checksum && fnv1a_64(&map[SEG_HEADER_BYTES..]) != stored_checksum {
+    if cache_options.verify_segment_checksums
+        && fnv1a_64(&raw[SEG_HEADER_BYTES..]) != stored_checksum
+    {
         return Err(Error::Storage("segment checksum mismatch".into()));
     }
     let rows = decode_row_catalog(&mut cursor, record_count as usize, file_count)?;
     let (field_dirs, fts_dirs) =
         read_segment_directories(&mut cursor, field_count as usize, has_fts)?;
-    let indexes = build_mapped_indexes(&map, record_count, field_dirs, fts_dirs)?;
+    let indexes = build_mapped_indexes(&backing, record_count, field_dirs, fts_dirs)?;
     assert_eq!(rows.len(), indexes.count as usize);
     Ok(Arc::new(Segment {
         disk_id,
@@ -1018,7 +1068,7 @@ fn open_segments_parallel(
     settings: &Settings,
     file_count: usize,
     cache_dir: &Path,
-    verify_checksums: bool,
+    cache_options: CacheOptions,
 ) -> Result<Vec<Arc<Segment>>, OpenError> {
     if segments.len() <= 4 {
         return segments
@@ -1031,7 +1081,7 @@ fn open_segments_parallel(
                     count,
                     settings,
                     file_count,
-                    verify_checksums,
+                    cache_options,
                 )
                 .map_err(|e| OpenError::CorruptCache(e.to_string()))
             })
@@ -1058,7 +1108,7 @@ fn open_segments_parallel(
                                 count,
                                 settings,
                                 file_count,
-                                verify_checksums,
+                                cache_options,
                             )
                             .map_err(|e| OpenError::CorruptCache(e.to_string()))
                         })
@@ -1084,14 +1134,14 @@ fn map_manifest_segments(
     tombstones: &Tombstones,
     settings: &Settings,
     cache_dir: &Path,
-    verify_checksums: bool,
+    cache_options: CacheOptions,
 ) -> Result<MappedSegments, OpenError> {
     let chunks = open_segments_parallel(
         &manifest.segments,
         settings,
         manifest.files.len(),
         cache_dir,
-        verify_checksums,
+        cache_options,
     )?;
     let total_records: usize = manifest.segments.iter().map(|&(_, c)| c as usize).sum();
     let mut ranges = Vec::with_capacity(chunks.len());
@@ -1199,13 +1249,7 @@ pub(super) fn open_collection_with_base<L: FileLoader>(
         manifest.files.len(),
     )
     .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
-    let mapped = map_manifest_segments(
-        &manifest,
-        &tombstones,
-        settings,
-        cache_dir,
-        cache_options.verify_segment_checksums,
-    )?;
+    let mapped = map_manifest_segments(&manifest, &tombstones, settings, cache_dir, cache_options)?;
     Ok(assemble_opened_collection(
         loader, settings, options, path_order, manifest, tombstones, mapped,
     ))
