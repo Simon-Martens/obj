@@ -9,7 +9,10 @@ use crate::{
     query::term::BoundTerm,
 };
 
-type Lookup<'a> = dyn Fn(usize) -> Result<Option<Cow<'a, Slots>>, Error> + Send + Sync + 'a;
+/// Optional input bounds the slots the caller can use. A backend may ignore it;
+/// the caller still intersects its result. None requests the full posting for diagnostics.
+type Lookup<'a> =
+    dyn Fn(usize, Option<&Slots>) -> Result<Option<Cow<'a, Slots>>, Error> + Send + Sync + 'a;
 pub(crate) type Check<'a> =
     dyn Fn(&dyn Record, &mut String) -> Result<bool, Error> + Send + Sync + 'a;
 

@@ -163,13 +163,21 @@ impl<'a, R> Collection<'a, R> {
                 .access
                 .as_ref()
                 .expect("indexed route has a prepared lookup");
-            let slots = (prepared.lookup)(hits.segment.index() as usize)?.ok_or_else(|| {
-                Error::Storage("index backend has no data for a covered segment".into())
-            })?;
+            // Diagnostic index_hits counts the unrestricted per-segment posting.
+            let input = (work.is_none() && hits.slots.len() < u64::from(hits.segment.count()))
+                .then_some(&hits.slots);
+            let slots =
+                (prepared.lookup)(hits.segment.index() as usize, input)?.ok_or_else(|| {
+                    Error::Storage("index backend has no data for a covered segment".into())
+                })?;
             if let Some(work) = work.as_deref_mut() {
                 work.index_hits = slots.len();
             }
-            hits.slots.intersect(&slots);
+            if hits.slots.len() == u64::from(hits.segment.count()) {
+                hits.slots = slots.into_owned();
+            } else {
+                hits.slots.intersect(&slots);
+            }
             let Some(check) = &prepared.check else {
                 return Ok(());
             };

@@ -7,6 +7,7 @@ mod index_backend;
 mod packed;
 #[cfg(feature = "file-ingestion")]
 mod projection;
+mod slots;
 mod text;
 mod walk;
 #[cfg(feature = "file-ingestion")]
@@ -17,66 +18,7 @@ pub(crate) use index_backend::{Check, IndexBackend, Prepared};
 
 use std::{borrow::Cow, collections::BTreeMap, io, ops::Bound};
 
-use roaring::RoaringBitmap;
-
-/// Record slots in one segment. Index keys never contain record ordinals.
-#[derive(Clone, Default)]
-pub(crate) struct Slots(RoaringBitmap);
-
-pub(crate) type SlotIter = roaring::bitmap::IntoIter;
-
-impl Slots {
-    pub(crate) fn from_sorted(slots: impl Iterator<Item = u32>) -> Self {
-        Self(RoaringBitmap::from_sorted_iter(slots).expect("bigram slots must increase"))
-    }
-
-    pub(crate) fn all(count: u32) -> Self {
-        let mut slots = RoaringBitmap::new();
-        slots.insert_range(0..count);
-        Self(slots)
-    }
-
-    pub(crate) fn serialized_bytes(&self) -> u64 {
-        self.0.serialized_size() as u64
-    }
-
-    #[cfg(feature = "file-ingestion")]
-    pub(crate) fn contains(&self, slot: u32) -> bool {
-        self.0.contains(slot)
-    }
-
-    pub(crate) fn len(&self) -> u64 {
-        self.0.len()
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    pub(crate) fn intersect(&mut self, other: &Self) {
-        self.0 &= &other.0;
-    }
-
-    pub(crate) fn union(&mut self, other: &Self) {
-        self.0 |= &other.0;
-    }
-
-    pub(crate) fn subtract(&mut self, other: &Self) {
-        self.0 -= &other.0;
-    }
-
-    pub(crate) fn into_iter(self) -> SlotIter {
-        self.0.into_iter()
-    }
-
-    pub(crate) fn insert(&mut self, slot: u32) {
-        self.0.insert(slot);
-    }
-
-    pub(crate) fn iter(&self) -> impl Iterator<Item = u32> + '_ {
-        self.0.iter()
-    }
-}
+pub(crate) use slots::{SlotIter, Slots};
 
 pub(crate) type KeyBounds<'key, Key> = (Bound<&'key Key>, Bound<&'key Key>);
 pub(crate) type Cursor<'store, Key> =

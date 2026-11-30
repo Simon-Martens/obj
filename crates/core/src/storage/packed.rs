@@ -112,18 +112,10 @@ fn words(bytes: &[u8]) -> impl Iterator<Item = u64> + '_ {
         .map(|word| u64::from_le_bytes(*word))
 }
 
-fn word_slots(words: impl Iterator<Item = u64>) -> Slots {
-    Slots::from_sorted(
-        words
-            .enumerate()
-            .flat_map(|(i, bits)| super::bigram::set_slots(i as u32 * 64, bits)),
-    )
-}
-
 impl Column<'_> {
     pub(super) fn slots(self) -> Slots {
         match self {
-            Self::Dense(bytes) => word_slots(words(bytes)),
+            Self::Dense(bytes) => Slots::from_words(words(bytes).collect()),
             Self::Sparse(bytes) => Slots::from_sorted(positions(bytes)),
         }
     }
@@ -134,54 +126,33 @@ impl Column<'_> {
         }
     }
 
-    pub(super) fn intersect(columns: &mut [Self]) -> Slots {
+    pub(super) fn intersect(columns: &mut [Self], input: Option<&Slots>) -> Slots {
         columns.sort_unstable_by_key(|c| c.length());
         let (first, rest) = columns
             .split_first()
             .expect("query has at least one column");
-        if rest.is_empty() {
-            return first.slots();
-        }
-        match first {
-            Self::Sparse(bytes) => {
-                let mut slots: Vec<_> = positions(bytes).collect();
-                for column in rest {
-                    match column {
-                        Self::Dense(bits) => {
-                            slots.retain(|&slot| bits[slot as usize / 8] & (1 << (slot % 8)) != 0)
-                        }
-                        Self::Sparse(bytes) => {
-                            let mut other = positions(bytes).peekable();
-                            slots.retain(|slot| {
-                                while other.next_if(|s| s < slot).is_some() {}
-                                other.peek() == Some(slot)
-                            });
-                        }
-                    }
-                    if slots.is_empty() {
-                        break;
-                    }
+        let (mut result, remaining) = match input {
+            Some(input) if input.len() <= first.length() as u64 => (input.clone(), &columns[..]),
+            _ => {
+                let mut set = first.slots();
+                if let Some(input) = input {
+                    set.intersect(input);
                 }
-                Slots::from_sorted(slots.into_iter())
+                (set, rest)
             }
-            Self::Dense(bytes) => {
-                // All columns in this segment have the same dense length; sparse columns sort first.
-                let mut result: Vec<_> = words(bytes).collect();
-                for column in rest {
-                    let Self::Dense(bytes) = column else {
-                        unreachable!()
-                    };
-                    let mut any = 0;
-                    for (word, mask) in result.iter_mut().zip(words(bytes)) {
-                        *word &= mask;
-                        any |= *word;
-                    }
-                    if any == 0 {
-                        return Slots::default();
-                    }
+        };
+        for column in remaining {
+            if result.is_empty() {
+                break;
+            }
+            match column {
+                Self::Sparse(b) => result.intersect_sparse(positions(b)),
+                Self::Dense(b) => {
+                    let words = b.as_chunks::<8>().0;
+                    result.intersect_words(words.len(), |i| u64::from_le_bytes(words[i]));
                 }
-                word_slots(result.into_iter())
             }
         }
+        result
     }
 }

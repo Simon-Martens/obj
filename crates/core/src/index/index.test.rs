@@ -46,7 +46,13 @@ fn segments_share_slots_and_cover_records_even_with_missing_fields() {
         let probe = collection.indexes[0].prepare(&predicate).unwrap();
         assert!(probe.check.is_none());
         for segment in 0..2 {
-            assert!((probe.lookup)(segment).unwrap().unwrap().iter().eq([0]));
+            assert!(
+                (probe.lookup)(segment, None)
+                    .unwrap()
+                    .unwrap()
+                    .iter()
+                    .eq([0])
+            );
         }
     }
 }
@@ -296,7 +302,7 @@ fn whole_record_backends_choose_their_own_queries_and_verification() {
                 _ => return Err(ScanReason::UnsupportedComparison),
             };
             let mut prepared = Prepared {
-                lookup: Box::new(move |segment| {
+                lookup: Box::new(move |segment, _input| {
                     Ok((segment == 0).then_some(Cow::Borrowed(posting)))
                 }),
                 check: None,

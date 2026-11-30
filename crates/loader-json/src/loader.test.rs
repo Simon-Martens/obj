@@ -208,3 +208,69 @@ fn large_directory_lists_paths_in_order() {
     let actual = discovery::files(dir.0.clone(), &["json".into()], false).unwrap();
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn field_restriction_is_local_to_conjunctive_text_evidence() {
+    let dir = Directory::new();
+    for (name, group, text) in [
+        ("a", 1, "battery"),
+        ("b", 1, "cable"),
+        ("c", 2, "battery"),
+        ("d", 2, "cable"),
+    ] {
+        dir.write(
+            &format!("{name}.json"),
+            &serde_json::json!({"group":group,"text":text}).to_string(),
+        );
+    }
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        for indexed in [true, false] {
+            let collection = dir
+                .loader()
+                .load(
+                    Settings {
+                        fields: if indexed {
+                            vec!["group".parse().unwrap()]
+                        } else {
+                            Vec::new()
+                        },
+                        auto_fts: indexed,
+                    },
+                    BuildOptions::default(),
+                )
+                .await
+                .unwrap();
+            let field = || obj_core::parse_filter("group = 1").unwrap();
+            let text = || Term::Fts {
+                needle: "battery".into(),
+                case: CaseSensitivity::Sensitive,
+            };
+            let both = || Term::And(vec![field(), text()]);
+            for (terms, expected) in [
+                (vec![field(), text()], vec!["a"]),
+                (vec![text(), field()], vec!["a"]),
+                (
+                    vec![Term::Or(vec![
+                        both(),
+                        Term::And(vec![Term::Not(Box::new(field())), text()]),
+                    ])],
+                    vec!["a", "c"],
+                ),
+                (vec![Term::Not(Box::new(both()))], vec!["b", "c", "d"]),
+                (vec![field(), Term::Not(Box::new(text()))], vec!["b"]),
+            ] {
+                assert_eq!(
+                    ids(
+                        &collection,
+                        Query {
+                            terms,
+                            ..Query::default()
+                        }
+                    )
+                    .await,
+                    expected
+                );
+            }
+        }
+    });
+}

@@ -160,7 +160,7 @@ fn packed_encodings_and_intersections_match_record_sets() {
                 let expected = sets[a].iter().copied().filter(|x| {
                     sets[b].binary_search(x).is_ok() && sets[c].binary_search(x).is_ok()
                 });
-                assert!(Column::intersect(&mut columns).iter().eq(expected));
+                assert!(Column::intersect(&mut columns, None).iter().eq(expected));
             }
         }
     }
@@ -249,7 +249,40 @@ fn generated_gram_queries_match_independent_candidate_sets() {
                     .iter()
                     .all(|k| expected.get(k).is_some_and(|set| set.contains(s)))
             });
-            assert!(index.candidates(&[a, b]).iter().eq(candidates));
+            assert!(index.candidates(&[a, b], None).iter().eq(candidates));
+        }
+    }
+}
+
+#[test]
+fn text_probes_restrict_dense_sparse_and_missing_pairs_to_field_slots() {
+    use super::Slots;
+    let mut b = BigramBuilder::new(DictionaryBackend::Memory);
+    for i in 0..4096 {
+        b.add_span(
+            i,
+            if i % 113 == 0 {
+                "common rare"
+            } else {
+                "common"
+            },
+        );
+        b.finish_record(i);
+    }
+    let index = b.finish(4096);
+    for ids in [
+        vec![7, 903],
+        vec![0, 113, 114],
+        vec![],
+        (0..4096).step_by(2).collect(),
+    ] {
+        let input = Slots::from_sorted(ids.into_iter());
+        for text in ["common", "rare", "qq"] {
+            let keys = super::query_keys(text);
+            let mut expected = index.candidates(&keys, None).into_owned();
+            expected.intersect(&input);
+            let actual = index.candidates(&keys, Some(&input));
+            assert!(actual.iter().eq(expected.iter()));
         }
     }
 }

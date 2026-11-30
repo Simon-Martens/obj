@@ -4,7 +4,7 @@ use crate::{
     Error, Query, Record, Term, helpers::TextFinder, index::Index, ingestion::FileHit,
     model::ScalarKey, storage::Slots,
 };
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 /// A leaf's posting set in one segment. An absent set requires source verification.
 pub(crate) enum Evidence {
@@ -27,6 +27,20 @@ impl Evidence {
             }
         }
     }
+}
+
+/// In a positive conjunction every previous indexed leaf is a necessary condition.
+/// A single field posting can be lent directly to the text index.
+fn conjunction_input(terms: &[Evidence]) -> Option<Cow<'_, Slots>> {
+    let mut sets = terms.iter().filter_map(|term| match term {
+        Evidence::Exact(s) | Evidence::Candidates(s) => Some(s),
+        Evidence::Scan => None,
+    });
+    let mut input = Cow::Borrowed(sets.next()?);
+    for s in sets {
+        input.to_mut().intersect(s);
+    }
+    Some(input)
 }
 
 /// Structure shared by bitmap selection and short-circuit verification of one candidate.
@@ -134,15 +148,32 @@ impl FileFilter {
                 .map(|t| Expr::compile(t, &mut next))
                 .collect(),
         );
+        let positive_conjunction = plan
+            .program
+            .iter()
+            .all(|i| matches!(i, super::plan::Instruction::Leaf(_)));
         let mut evidence = Vec::with_capacity(segments);
         for s in 0..segments {
             let mut terms = Vec::with_capacity(plan.terms.len());
+            let mut prefix = 0;
             for term in &plan.terms {
                 let proof = match &term.access {
                     Ok((i, prepared)) if s < indexes[*i].info.covered_segments as usize => {
-                        let slots = (prepared.lookup)(s)?
+                        let input = if positive_conjunction
+                            && matches!(term.predicate, BoundTerm::Fts(_))
+                        {
+                            conjunction_input(&terms[prefix..])
+                        } else {
+                            None
+                        };
+                        let slots = (prepared.lookup)(s, input.as_deref())?
                             .ok_or_else(|| Error::Storage("missing covered segment".into()))?
                             .into_owned();
+                        if input.is_some() {
+                            // This leaf is a necessary condition itself. Use its result to
+                            // seed the next conjunction instead of revisiting the whole prefix.
+                            prefix = terms.len();
+                        }
                         if prepared.check.is_some() {
                             Evidence::Candidates(slots)
                         } else {

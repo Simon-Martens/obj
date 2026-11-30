@@ -232,7 +232,7 @@ pub(crate) struct BigramIndex {
 }
 
 impl BigramIndex {
-    pub(crate) fn candidates(&self, keys: &[Gram]) -> Cow<'_, Slots> {
+    pub(crate) fn candidates(&self, keys: &[Gram], input: Option<&Slots>) -> Cow<'_, Slots> {
         assert!(!keys.is_empty());
         let mut columns = Vec::with_capacity(keys.len());
         for &key in keys {
@@ -245,7 +245,7 @@ impl BigramIndex {
             };
             columns.push(slots);
         }
-        Cow::Owned(Column::intersect(&mut columns))
+        Cow::Owned(Column::intersect(&mut columns, input))
     }
 
     pub(crate) fn visit(&self, mut emit: impl FnMut(Gram, &Slots)) {

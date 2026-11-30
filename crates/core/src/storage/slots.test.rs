@@ -1,0 +1,55 @@
+use super::Slots;
+use std::collections::BTreeSet;
+
+fn set(ids: &BTreeSet<u32>) -> Slots {
+    let mut set = Slots::default();
+    for &id in ids.iter().rev() {
+        set.insert(id);
+        set.insert(id);
+    }
+    set
+}
+
+#[test]
+fn set_operations_preserve_membership_across_representations() {
+    let mut samples = vec![
+        BTreeSet::new(),
+        BTreeSet::from([0]),
+        BTreeSet::from([7, 903]),
+        BTreeSet::from([63, 64, 65, 127, 128, 4095, u32::MAX]),
+        (0..4096).collect(),
+        (0..4011).step_by(2).collect(),
+    ];
+    for step in [3, 5, 17, 32, 127, 255] {
+        samples.push((3..4095).step_by(step).collect());
+    }
+    for a in &samples {
+        let left = set(a);
+        assert!(left.iter().eq(a.iter().copied()));
+        assert_eq!(left.len(), a.len() as u64);
+        for b in &samples {
+            let right = set(b);
+            let mut result = left.clone();
+            result.intersect(&right);
+            assert_eq!(result.len(), a.intersection(b).count() as u64);
+            assert!(result.into_iter().eq(a.intersection(b).copied()));
+            let mut result = left.clone();
+            result.union(&right);
+            assert_eq!(result.len(), a.union(b).count() as u64);
+            assert!(result.into_iter().eq(a.union(b).copied()));
+            let mut result = left.clone();
+            result.subtract(&right);
+            assert_eq!(result.len(), a.difference(b).count() as u64);
+            assert!(result.into_iter().eq(a.difference(b).copied()));
+        }
+    }
+    let mut dense = Slots::all(4096);
+    dense.intersect(&set(&BTreeSet::from([7, 903])));
+    assert!(matches!(dense, Slots::Sparse(_)));
+    dense.subtract(&Slots::One(7));
+    assert!(matches!(dense, Slots::One(903)));
+    let mut partial = Slots::all(65);
+    partial.insert(u32::MAX);
+    assert!(matches!(partial, Slots::Sparse(_)));
+    assert!(partial.iter().eq((0..65).chain([u32::MAX])));
+}

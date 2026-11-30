@@ -38,9 +38,12 @@ impl IndexBackend for TextIndex {
         }
         let grams = OnceLock::new();
         Ok(Prepared {
-            lookup: Box::new(move |segment| {
+            lookup: Box::new(move |segment, input| {
                 Ok(self.0.get(segment).map(|store| {
-                    store.candidates(grams.get_or_init(|| bigram::query_keys(needle.folded())))
+                    store.candidates(
+                        grams.get_or_init(|| bigram::query_keys(needle.folded())),
+                        input,
+                    )
                 }))
             }),
             check: Some(Box::new(|row, scratch| needle.matches(row, scratch))),
