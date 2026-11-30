@@ -302,6 +302,10 @@ impl<L: FileLoader> LiveBuild<L> {
         mapped: bool,
     ) -> Result<Self, Error> {
         crate::collection::validate_fields(&settings.fields)?;
+        let segment_records = options.resolve_segment_records()?;
+        let segment_bytes = options.resolve_segment_bytes()?;
+        assert!(segment_records > 0);
+        assert!(segment_bytes > 0);
         let publisher = Arc::new(Publisher::new(
             settings,
             options,

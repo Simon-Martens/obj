@@ -1,6 +1,7 @@
 use std::{borrow::Cow, io, ops::Bound};
 
-use super::{DictionaryBackend, KeyBounds, Slots};
+use super::{DictionaryBackend, KeyBounds, Slots, Store, flat::FlatFieldBuilder};
+use crate::model::{NumberKey, ScalarKey};
 
 /// A sorted vector backend that returns owned read results.
 pub(crate) struct Sorted<Key>(pub(super) Vec<(Key, Slots)>);
@@ -55,27 +56,63 @@ impl<Key: Clone + Ord> Sorted<Key> {
     }
 }
 
-#[test]
-fn both_backends_support_point_reads_and_bidirectional_ranges() {
-    use Bound::{Excluded, Included, Unbounded};
-    for backend in [DictionaryBackend::Memory, DictionaryBackend::Sorted] {
-        let mut store = backend.create::<u32>();
-        let store = std::sync::Arc::get_mut(&mut store).unwrap();
-        for (key, slot) in [(30, 4), (10, 2), (20, 1), (10, 0), (10, 2), (40, 3)] {
-            store.insert(key, slot).unwrap();
-        }
+fn num_key(token: &str) -> ScalarKey {
+    ScalarKey::Number(NumberKey::parse(token).unwrap())
+}
 
-        assert!(store.get(&9).unwrap().is_none());
-        let posting = store.get(&10).unwrap().unwrap();
+fn build_test_store(
+    backend: DictionaryBackend,
+    pairs: &[(ScalarKey, u32)],
+) -> std::sync::Arc<Store> {
+    if backend == DictionaryBackend::Flat {
+        let mut builder = FlatFieldBuilder::default();
+        for (key, slot) in pairs {
+            builder.push_key(*slot, key);
+        }
+        return std::sync::Arc::new(Store::Flat(builder.finish()));
+    }
+    let mut store = backend.create();
+    let writable = std::sync::Arc::get_mut(&mut store).unwrap();
+    for (key, slot) in pairs {
+        writable.insert(key.clone(), *slot).unwrap();
+    }
+    store
+}
+
+#[test]
+fn all_backends_support_point_reads_and_bidirectional_ranges() {
+    use Bound::{Excluded, Included, Unbounded};
+    let pairs = [
+        (num_key("30"), 4),
+        (num_key("10"), 2),
+        (num_key("20"), 1),
+        (num_key("10"), 0),
+        (num_key("10"), 2),
+        (num_key("40"), 3),
+    ];
+    for backend in [
+        DictionaryBackend::Memory,
+        DictionaryBackend::Flat,
+        DictionaryBackend::Sorted,
+    ] {
+        let store = build_test_store(backend, &pairs);
+        let k9 = num_key("9");
+        let k10 = num_key("10");
+        let k20 = num_key("20");
+        let k30 = num_key("30");
+
+        assert!(store.get(&k9).unwrap().is_none());
+        let posting = store.get(&k10).unwrap().unwrap();
         assert!(posting.iter().eq([0, 2]));
-        let mut range = store.range((Excluded(&10), Included(&30))).unwrap();
-        assert_eq!(*range.next_back().unwrap().unwrap().key, 30);
+
+        let mut range = store.range((Excluded(&k10), Included(&k30))).unwrap();
+        assert_eq!(*range.next_back().unwrap().unwrap().key, k30);
         let entry = range.next().unwrap().unwrap();
-        assert_eq!(*entry.key, 20);
+        assert_eq!(*entry.key, k20);
         assert!(entry.slots.iter().eq([1]));
         assert!(range.next().is_none());
 
-        let range = store.range((Unbounded, Excluded(&10))).unwrap();
+        let range = store.range((Unbounded, Excluded(&k10))).unwrap();
         assert_eq!(range.count(), 0);
     }
 }

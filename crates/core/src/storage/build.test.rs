@@ -17,7 +17,11 @@ fn serial_and_parallel_workers_seal_identical_postings_in_segment_order() {
         ],
         auto_fts: true,
     };
-    for backend in [DictionaryBackend::Memory, DictionaryBackend::Sorted] {
+    for backend in [
+        DictionaryBackend::Memory,
+        DictionaryBackend::Flat,
+        DictionaryBackend::Sorted,
+    ] {
         let build = |workers| {
             ingestion::dispatch(
                 &ranges,
@@ -175,4 +179,38 @@ fn indexing_array_shape_stops_at_the_first_element() {
         .unwrap()
         .unwrap();
     assert!(posting.iter().eq([0]));
+}
+
+#[test]
+fn restarting_a_failed_flat_segment_discards_partial_field_postings() {
+    use crate::{Literal, model::ScalarKey};
+
+    let settings = Settings {
+        fields: vec![Path::default()],
+        auto_fts: false,
+    };
+    let mut builder = SegmentBuilder::new(&settings, DictionaryBackend::Flat);
+    let failed = vec![
+        Literal::from("stale"),
+        Literal::Number("1e999999999999999999999".into()),
+    ];
+    assert!(builder.build(Records::from(&failed), false).is_err());
+
+    let rows = [Literal::from("fresh")];
+    let sealed = builder.build(Records::from(&rows), false).unwrap();
+    let store = &sealed.fields[0].store;
+    assert!(
+        store
+            .get(&ScalarKey::String("stale".into()))
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .get(&ScalarKey::String("fresh".into()))
+            .unwrap()
+            .unwrap()
+            .iter()
+            .eq([0])
+    );
 }
