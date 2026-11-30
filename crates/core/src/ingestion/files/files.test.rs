@@ -722,3 +722,82 @@ fn file_and_resident_sort_validate_the_same_pages() {
         }
     });
 }
+
+#[test]
+fn bounded_ranges_agree_with_scans_for_file_and_memory_collections() {
+    let rows: Vec<_> = (0..160)
+        .map(|slot| {
+            // Two distant slots keep their posting sparse, even in a single segment.
+            let group = match slot {
+                1 => "single",
+                0 | 130 => "sparse",
+                _ => "dense",
+            };
+            serde_json::json!({
+                "id": slot.to_string(), "group": group, "value": slot,
+                "values": [slot, slot + 2],
+                "body": if slot % 2 == 0 { "abc" } else { "abXbcXac" },
+            })
+        })
+        .collect();
+    let lines: Vec<_> = rows.iter().map(Value::to_string).collect();
+    let lines = lines.iter().map(String::as_str).collect::<Vec<_>>();
+    let settings = Settings {
+        fields: ["group", "value", "values[*]"]
+            .map(|path| path.parse().unwrap())
+            .to_vec(),
+        auto_fts: true,
+    };
+    let oracle = Collection::build(
+        &rows,
+        Settings {
+            fields: vec![],
+            auto_fts: false,
+        },
+    )
+    .unwrap();
+    let indexed = Collection::build(&rows, settings.clone()).unwrap();
+    let folder = Folder::new();
+    runtime().block_on(async {
+        let files = FileCollection::build(fixture(&folder, &lines), settings, workers(1))
+            .await
+            .unwrap();
+        for group in ["single", "sparse", "dense", "missing"] {
+            let equality = format!("group = '{group}'");
+            for range in ["value >= 1", "values[*] ?>= 2"] {
+                for filter in [
+                    format!("{equality} && {range}"),
+                    format!("{range} && {equality}"),
+                    format!("'{group}' && {range}"),
+                    format!("{range} && '{group}'"),
+                    format!("{equality} && 'abc' && {range}"),
+                ] {
+                    let query = Query::parse(&filter).unwrap();
+                    let expected = resident_ordinals(&oracle, &query);
+                    let memory_hits = resident_ordinals(&indexed, &query);
+                    let mut file_hits = Vec::new();
+                    files
+                        .execute(query, FileDelivery::Locator, |result| {
+                            file_hits.push(result.hit.ordinal);
+                            Ok::<_, ()>(())
+                        })
+                        .await
+                        .unwrap();
+                    assert_eq!(memory_hits, expected, "{filter}");
+                    assert_eq!(file_hits, expected, "{filter}");
+                }
+            }
+        }
+    });
+}
+
+fn resident_ordinals(collection: &Collection<'_, Value>, query: &Query) -> Vec<u64> {
+    let mut ordinals = Vec::new();
+    collection
+        .execute(query, |hit| {
+            ordinals.push(hit.ordinal);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    ordinals
+}

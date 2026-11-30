@@ -166,7 +166,7 @@ impl IndexBackend for FieldIndex {
         // The dictionary's key representation is only needed on the first actual lookup.
         let key = std::sync::OnceLock::new();
         let mut query = Prepared {
-            lookup: Box::new(move |segment, _input| {
+            lookup: Box::new(move |segment, input| {
                 self.stores
                     .get(segment)
                     .map(|store| {
@@ -174,6 +174,7 @@ impl IndexBackend for FieldIndex {
                             store.as_ref(),
                             comparison,
                             key.get_or_init(|| posting_key(value)),
+                            input,
                         )
                     })
                     .transpose()
@@ -240,15 +241,48 @@ fn field_probe<'index>(
     store: &'index dyn Store<ScalarKey>,
     comparison: Comparison,
     key: &ScalarKey,
+    input: Option<&Slots>,
 ) -> Result<Cow<'index, Slots>, Error> {
     if comparison == Comparison::Eq {
         return Ok(store
             .get(key)?
             .unwrap_or_else(|| Cow::Owned(Slots::default())));
     }
+    if input.is_some_and(Slots::is_empty) {
+        return Ok(Cow::Owned(Slots::default()));
+    }
+
+    let entries = store.range(range_bounds(key, comparison))?;
     let mut slots = Slots::default();
-    for entry in store.range(range_bounds(key, comparison))? {
-        slots.union(&entry?.slots);
+    match input {
+        Some(Slots::One(target)) => {
+            for entry in entries {
+                if entry?.slots.contains(*target) {
+                    return Ok(Cow::Owned(Slots::One(*target)));
+                }
+            }
+        }
+        Some(input @ Slots::Sparse(_)) => {
+            let target_count = input.len();
+            for entry in entries {
+                let matched = input.intersected_with(&entry?.slots);
+                if !matched.is_empty() {
+                    slots.union(&matched);
+                    // A multivalued field can repeat a slot across several keys.
+                    if slots.len() == target_count {
+                        break;
+                    }
+                }
+            }
+        }
+        Some(Slots::Dense { .. }) | None => {
+            for entry in entries {
+                slots.union(&entry?.slots);
+            }
+            if let Some(input) = input {
+                slots.intersect(input);
+            }
+        }
     }
     Ok(Cow::Owned(slots))
 }
