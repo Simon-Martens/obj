@@ -247,7 +247,7 @@ async fn worker<L: FileLoader>(
             p.register(paths)?.into()
         };
         while !paths.is_empty() || input.pending() {
-            let large = input.oversized();
+            let large = !p.mapped && input.oversized();
             let _shared = if large {
                 None
             } else {

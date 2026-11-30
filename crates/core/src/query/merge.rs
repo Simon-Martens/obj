@@ -65,8 +65,7 @@ impl<'index> Merge<'index> {
             };
             let Some(entry) = entry else { break };
             let entry = entry?;
-            let mut slots = entry.slots.into_owned();
-            slots.intersect(&segment.hits.slots);
+            let slots = segment.hits.slots.intersected_with(entry.slots.as_ref());
             if slots.is_empty() {
                 continue;
             }

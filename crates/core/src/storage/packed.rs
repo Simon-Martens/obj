@@ -132,7 +132,11 @@ impl Column<'_> {
             .split_first()
             .expect("query has at least one column");
         let (mut result, remaining) = match input {
-            Some(input) if input.len() <= first.length() as u64 => (input.clone(), &columns[..]),
+            Some(input)
+                if matches!(first, Self::Dense(_)) || input.len() <= first.length() as u64 =>
+            {
+                (input.clone(), &columns[..])
+            }
             _ => {
                 let mut set = first.slots();
                 if let Some(input) = input {

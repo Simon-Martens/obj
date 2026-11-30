@@ -30,6 +30,9 @@ fn set_operations_preserve_membership_across_representations() {
         for b in &samples {
             let right = set(b);
             let mut result = left.clone();
+            let intersection = left.intersected_with(&right);
+            assert!(intersection.iter().eq(a.intersection(b).copied()));
+            assert_eq!(intersection.len(), a.intersection(b).count() as u64);
             result.intersect(&right);
             assert_eq!(result.len(), a.intersection(b).count() as u64);
             assert!(result.into_iter().eq(a.intersection(b).copied()));

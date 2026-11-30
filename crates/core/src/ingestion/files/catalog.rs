@@ -274,27 +274,53 @@ impl FileCatalog {
         let range = self.sources.ranges.get(h.segment)?;
         (h.slot < range.count()).then(|| self.hit(range.ordinal(h.slot)))
     }
-    pub(crate) fn ordinal(&self, i: usize) -> usize {
-        let f = self.sources.row(i).loc.file;
-        self.order().bases[f] + (i - self.sources.files[f].placed.get().unwrap().first)
+
+    pub(crate) fn ordinal(&self, physical: usize) -> usize {
+        self.ordinal_in_file(physical, self.sources.row(physical).loc.file)
     }
+
+    fn ordinal_in_file(&self, physical: usize, file: usize) -> usize {
+        let placement = self.sources.files[file]
+            .placed
+            .get()
+            .expect("published file");
+        assert!(physical >= placement.first);
+        self.order().bases[file] + (physical - placement.first)
+    }
+
     fn order(&self) -> &FileOrder {
         self.bases
             .get_or_init(|| self.sources.files.order(self.revision, self.path_order))
     }
-    /// Dense pages can stop after their last hit without sorting every match in the collection.
-    pub(crate) fn input_records(&self) -> impl Iterator<Item = usize> + '_ {
-        self.order().files.iter().flat_map(|&f| {
-            let p = self.sources.files[f].placed.get().unwrap();
-            p.first..p.first + p.count
+
+    /// Walk each contiguous extent with one initial segment lookup per nonempty file.
+    pub(crate) fn input_record_handles(&self) -> impl Iterator<Item = (usize, RecordHandle)> + '_ {
+        self.order().files.iter().flat_map(move |&file| {
+            let placement = self.sources.files[file]
+                .placed
+                .get()
+                .expect("published file");
+            let range = placement.first..placement.first + placement.count;
+            let mut handle = (!range.is_empty()).then(|| self.sources.handle(range.start));
+            range.map(move |physical| {
+                let cursor = handle.as_mut().expect("nonempty file extent");
+                let current = *cursor;
+                cursor.slot += 1;
+                if cursor.slot == self.sources.ranges[cursor.segment].count() {
+                    cursor.segment += 1;
+                    cursor.slot = 0;
+                }
+                (physical, current)
+            })
         })
     }
+
     pub(crate) fn hit(&self, i: usize) -> FileHit<'_> {
         let handle = self.sources.handle(i);
         let row = &self.sources.chunks[handle.segment].rows[handle.slot as usize];
         let file = self.sources.source(row.loc.file);
         FileHit {
-            ordinal: self.ordinal(i) as u64,
+            ordinal: self.ordinal_in_file(i, row.loc.file) as u64,
             handle,
             id: &row.id,
             path: &file.path,

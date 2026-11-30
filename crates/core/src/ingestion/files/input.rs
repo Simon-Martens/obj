@@ -52,7 +52,6 @@ impl Input {
         p: &Publisher,
         large: bool,
     ) -> Result<(), Error> {
-        let mut total = 0;
         loop {
             let (id, source, mut file, version) = if let Some(f) = self.pending.take() {
                 f
@@ -82,7 +81,7 @@ impl Input {
                     }
                 }
             };
-            if !large && version.len > WINDOW - total {
+            if !p.mapped && !large && version.len > WINDOW - self.bytes.len() as u64 {
                 self.pending = Some((id, source, file, version));
                 break;
             }
@@ -104,7 +103,6 @@ impl Input {
             match span {
                 Ok(span) => {
                     self.files.push(Loaded { id, source, span });
-                    total += version.len;
                 }
                 Err(e) => p.failed(
                     id,
