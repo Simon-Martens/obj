@@ -124,10 +124,12 @@ impl FileTable {
 
     pub fn push(&mut self, source: Source) {
         if self.len.is_multiple_of(Self::PAGE) {
-            // Build the page on the heap to keep the full slab off the stack.
-            let mut page = Vec::with_capacity(Self::PAGE);
-            page.resize_with(Self::PAGE, OnceLock::new);
-            self.pages.push(Arc::from(page));
+            // Initialize the slots directly in the shared page allocation.
+            self.pages.push(
+                std::iter::repeat_with(OnceLock::new)
+                    .take(Self::PAGE)
+                    .collect(),
+            );
         }
         let slot = &self.pages[self.len / Self::PAGE][self.len % Self::PAGE];
         assert!(slot.set(source).is_ok());
