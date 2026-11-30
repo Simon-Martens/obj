@@ -46,7 +46,7 @@ struct TimedLoader {
 impl FileLoader for TimedLoader {
     type Scratch = String;
     fn path_order(&self) -> bool {
-        true
+        self.json.path_order()
     }
     async fn discover(&self, sender: obj_core::ingestion::Discovery) -> Result<(), Error> {
         let start = Instant::now();
@@ -111,59 +111,48 @@ struct Order {
 }
 type Collections = BTreeMap<String, FileCollection<TimedLoader>>;
 
-fn manifest_filter(case: &Case) -> (Option<&str>, bool) {
-    match case.id.as_str() {
-        "Q034" | "Q047" => (None, false),
-        "Q063" | "Q064" | "Q067" | "Q070" | "Q072" | "Q077" | "Q109" | "Q111" | "Q119" | "Q124"
-        | "Q125" => (None, true),
-        "Q080" => (
-            Some("data.description != null || data.description = null"),
-            false,
-        ),
-        "Q108" => (
-            Some("data.gnd.preferredName != null || data.gnd.preferredName = null"),
-            false,
-        ),
-        "Q085" => (Some(r#"language[*] = "ger""#), false),
-        "Q106" => (Some("data = null"), false),
-        "Q107" | "Q147" => (Some("data != null"), false),
-        "Q110" => (Some("edit_fielddata = null"), false),
-        "Q112" => (Some("musenalm_deprecated = null"), false),
-        "Q113" | "Q117" => (None, false),
-        "Q114" => (Some("places[0] != null || places[0] = null"), false),
-        "Q115" => (Some("items[1] != null || items[1] = null"), false),
-        "Q116" => (
-            Some("contributors[0] != null || contributors[0] = null"),
-            false,
-        ),
-        "Q118" => (
-            Some("contributors[2] != null || contributors[2] = null"),
-            false,
-        ),
-        "Q121" | "Q140" => (Some("entries[2] != null || entries[2] = null"), false),
-        "Q122" => (
-            Some("related_entries[0] != null || related_entries[0] = null"),
-            false,
-        ),
-        "Q123" => (Some("media[0] != null || media[0] = null"), false),
-        "Q149" => (Some("entries[2] != null || entries[2] = null"), true),
-        "Q150" => (
-            Some(concat!(
-                r#"(edit_state = "Edited" || edit_state = "Review") && year >= 1800 && "#,
-                "(places[0] != null || places[0] = null)",
-            )),
-            true,
-        ),
-        _ => (case.filter.as_deref(), false),
+/// Translate the fixed manifest's native filter, leaving adapter predicates to the callback.
+fn manifest_filter(c: &Case, post: bool) -> Option<&str> {
+    match c.id.as_str() {
+        // Q125 is already scoped to the pages collection by the manifest.
+        "Q034" | "Q047" | "Q113" | "Q117" | "Q125" => None,
+        // This half-open string range selects exactly the names starting with "Leip".
+        "Q064" => Some(r#"name >= "Leip" && name < "Leiq""#),
+        "Q080" => Some("data.description != null || data.description = null"),
+        "Q108" => Some("data.gnd.preferredName != null || data.gnd.preferredName = null"),
+        "Q085" => Some(r#"language[*] = "ger""#),
+        "Q106" => Some("data = null"),
+        "Q107" | "Q147" => Some("data != null"),
+        "Q110" => Some("edit_fielddata = null"),
+        "Q112" => Some("musenalm_deprecated = null"),
+        "Q114" => Some("places[0] != null || places[0] = null"),
+        "Q115" => Some("items[1] != null || items[1] = null"),
+        "Q116" => Some("contributors[0] != null || contributors[0] = null"),
+        "Q118" => Some("contributors[2] != null || contributors[2] = null"),
+        "Q121" | "Q140" | "Q149" => Some("entries[2] != null || entries[2] = null"),
+        "Q122" => Some("related_entries[0] != null || related_entries[0] = null"),
+        "Q123" => Some("media[0] != null || media[0] = null"),
+        // Loading the fixture schemas establishes the repository root for Q150.
+        "Q150" => Some(concat!(
+            r#"(edit_state = "Edited" || edit_state = "Review") && year >= 1800 && "#,
+            "(places[0] != null || places[0] = null)",
+        )),
+        _ if post => None,
+        _ => c.filter.as_deref(),
     }
 }
 
-/// Translate the manifest's fixed syntax. For adapter cases, the native portion narrows candidates.
-fn prepare(c: &Case) -> Result<(Query<'static>, bool), Error> {
-    let (filter, post) = manifest_filter(c);
+fn prepare(c: &Case, post: Option<&adapter::Filter>) -> Result<Query<'static>, Error> {
+    let filter = manifest_filter(c, post.is_some());
     let mut query = filter.map(Query::parse).transpose()?.unwrap_or_default();
     if let Some(predicate) = empty_array_predicate(c)? {
         query.terms.push(predicate);
+    }
+    if let Some(adapter::Filter::Text { needle, .. }) = post {
+        query.terms.push(Term::Fts {
+            needle: (*needle).into(),
+            case: CaseSensitivity::Insensitive,
+        });
     }
     if let Some(text) = &c.fts {
         if let Some(path) = c.fts_fields.first() {
@@ -189,7 +178,7 @@ fn prepare(c: &Case) -> Result<(Query<'static>, bool), Error> {
             },
         });
     }
-    Ok((query, post))
+    Ok(query)
 }
 
 fn empty_array_predicate(case: &Case) -> Result<Option<Term<'static>>, Error> {
@@ -206,24 +195,21 @@ fn empty_array_predicate(case: &Case) -> Result<Option<Term<'static>>, Error> {
     }))
 }
 
-fn deliver(c: &Case, hit: &FileHit<'_>, payload: Option<&[u8]>) -> Result<(), Error> {
+fn deliver(
+    c: &Case,
+    hit: &FileHit<'_>,
+    payload: Option<&[u8]>,
+    client_read: bool,
+) -> Result<(), Error> {
     match c.return_mode.as_str() {
+        "bytes" if client_read => {
+            black_box(fs::read(hit.path)?);
+        }
         "bytes" => {
-            if let Some(bytes) = payload {
-                black_box(bytes);
-            } else {
-                black_box(fs::read(hit.path)?);
-            }
+            black_box(payload.ok_or_else(|| Error::Reader("expected record bytes".into()))?);
         }
         "logical" => {
-            if let Some(bytes) = payload {
-                black_box(
-                    obj_core::helpers::json_from_slice::<Value>(bytes)
-                        .map_err(|e| Error::Reader(e.to_string()))?,
-                );
-            } else {
-                black_box(adapter::document(hit)?);
-            }
+            black_box(adapter::document(payload)?);
         }
         "locator" => {
             black_box((hit.id, hit.path, hit.range.clone()));
@@ -237,42 +223,139 @@ fn ms(d: Duration) -> f64 {
     d.as_secs_f64() * 1000.
 }
 
+/// End-to-end page counts and first-result latency across the selected collections.
+struct Page<'a> {
+    case: &'a Case,
+    started: Instant,
+    client_read: bool,
+    total: u64,
+    emitted: u64,
+    first: Option<f64>,
+}
+
+impl Page<'_> {
+    fn emit(&mut self, hit: &FileHit<'_>, payload: Option<&[u8]>) -> Result<(), Error> {
+        deliver(self.case, hit, payload, self.client_read)?;
+        self.first.get_or_insert_with(|| ms(self.started.elapsed()));
+        self.emitted += 1;
+        Ok(())
+    }
+
+    fn matched(&mut self, hit: &FileHit<'_>, payload: Option<&[u8]>) -> Result<(), Error> {
+        if self.total >= self.case.offset && self.total - self.case.offset < self.case.limit {
+            self.emit(hit, payload)?;
+        }
+        self.total += 1;
+        Ok(())
+    }
+
+    async fn filtered(
+        &mut self,
+        col: &FileCollection<TimedLoader>,
+        query: Arc<Query<'static>>,
+        filter: &mut adapter::Filter,
+    ) -> Result<FileQuerySummary, obj_core::ExecuteError<Error>> {
+        col.execute(query, filter.delivery(), |r| {
+            if filter.accepts(&r)? {
+                self.matched(&r.hit, r.payload)?;
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    async fn compound(
+        &mut self,
+        col: &FileCollection<TimedLoader>,
+        query: Arc<Query<'static>>,
+    ) -> Result<FileQuerySummary, obj_core::ExecuteError<Error>> {
+        // All compound orders in the manifest return locators and have native predicates.
+        let mut ranked = Vec::new();
+        let summary = col
+            .execute(query, FileDelivery::Bytes, |r| {
+                let row = adapter::document(r.payload)?;
+                ranked.push(adapter::RankedHit::new(r.hit, &row, &self.case.sort));
+                Ok(())
+            })
+            .await?;
+        adapter::compound(&mut ranked, self.case.sort[0].descending);
+        for r in ranked
+            .iter()
+            .skip(self.case.offset as usize)
+            .take(self.case.limit as usize)
+        {
+            self.emit(&r.hit, None)
+                .map_err(obj_core::ExecuteError::Callback)?;
+        }
+        self.total += summary.total;
+        Ok(summary)
+    }
+
+    async fn native(
+        &mut self,
+        col: &FileCollection<TimedLoader>,
+        mut query: Arc<Query<'static>>,
+    ) -> Result<FileQuerySummary, obj_core::ExecuteError<Error>> {
+        // Global cases have no sort or offset. Keep counting after the global page fills.
+        if self.case.collection == "*" {
+            Arc::make_mut(&mut query).limit = Some(self.case.limit.saturating_sub(self.total));
+        }
+        let delivery = if self.case.return_mode == "locator" || self.client_read {
+            FileDelivery::Locator
+        } else {
+            FileDelivery::Bytes
+        };
+        let executing = self.started.elapsed();
+        let summary = col
+            .execute(query, delivery, |r| {
+                deliver(self.case, &r.hit, r.payload, self.client_read)?;
+                if self.client_read || self.case.return_mode == "logical" {
+                    self.first.get_or_insert_with(|| ms(self.started.elapsed()));
+                }
+                Ok(())
+            })
+            .await?;
+        // For native delivery the core timestamp starts at execute. Include preceding collections.
+        if self.first.is_none() {
+            self.first = summary
+                .first_hit_ns
+                .map(|ns| ms(executing) + ns as f64 / 1e6);
+        }
+        self.emitted += summary.emitted;
+        self.total += summary.total;
+        Ok(summary)
+    }
+}
+
 async fn run(
     c: &Case,
     collections: &Collections,
     client_read: bool,
 ) -> Result<Value, Box<dyn std::error::Error>> {
     let start = Instant::now();
-    let (mut query, post) = prepare(c)?;
+    let mut post = adapter::Filter::for_case(&c.id)?;
+    let mut query = prepare(c, post.as_ref())?;
     let planning = ms(start.elapsed());
-    let mut total = 0;
+    let lookup = matches!(c.id.as_str(), "Q034" | "Q047");
+    let compound = c.sort.len() > 1;
+    if !compound && post.is_none() {
+        query.offset = c.offset;
+        query.limit = Some(c.limit);
+    }
+    let query = Arc::new(query);
+    let mut page = Page {
+        case: c,
+        started: start,
+        client_read,
+        first: None,
+        emitted: 0,
+        total: 0,
+    };
     let mut candidates_scanned = 0;
     let mut scan_files_opened = 0;
     let mut delivery_files_opened = 0;
     let mut payload_bytes_reused = 0;
     let mut payload_bytes_read = 0;
-    let mut record_io = |s: FileQuerySummary| {
-        candidates_scanned += s.candidates_scanned;
-        scan_files_opened += s.scan_files_opened;
-        delivery_files_opened += s.delivery_files_opened;
-        payload_bytes_reused += s.payload_bytes_reused;
-        payload_bytes_read += s.payload_bytes_read;
-    };
-    let mut emitted = 0;
-    let mut first = None;
-    let mut emit = |hit: &FileHit<'_>, payload: Option<&[u8]>| -> Result<(), Error> {
-        deliver(c, hit, payload)?;
-        first.get_or_insert_with(|| ms(start.elapsed()));
-        emitted += 1;
-        Ok(())
-    };
-    let lookup = matches!(c.id.as_str(), "Q034" | "Q047");
-    let compound = c.sort.len() > 1;
-    if !compound && !post {
-        query.offset = c.offset;
-        query.limit = Some(c.limit);
-    }
-    let query = Arc::new(query);
     for (name, col) in collections {
         if c.collection != "*" && &c.collection != name {
             continue;
@@ -280,68 +363,35 @@ async fn run(
         if lookup {
             let id = c.filter.as_ref().unwrap().split('"').nth(1).unwrap();
             for hit in col.catalog().metadata(id) {
-                if total >= c.offset && total - c.offset < c.limit {
-                    emit(&hit, None)?;
-                }
-                total += 1;
+                page.matched(&hit, None)?;
             }
-        } else if post || compound {
-            let mut hits = Vec::new();
-            let summary = col
-                .execute(query.clone(), FileDelivery::Locator, |r| {
-                    let hit = r.hit;
-                    if adapter::accepts(&c.id, &hit)? {
-                        hits.push(hit);
-                    }
-                    Ok::<_, Error>(())
-                })
-                .await?;
-            record_io(summary);
-            total += hits.len() as u64;
-            if compound {
-                hits = adapter::compound(hits, &c.sort)?;
-            }
-            for h in hits.iter().skip(c.offset as usize).take(c.limit as usize) {
-                emit(h, None)?;
-            }
-        } else {
-            // Global cases have no sort or offset. Keep counting after the global page fills.
-            let scoped = if c.collection == "*" {
-                let mut scoped = (*query).clone();
-                scoped.limit = Some(c.limit.saturating_sub(total));
-                Arc::new(scoped)
-            } else {
-                query.clone()
-            };
-            let delivery = if c.return_mode == "locator" || client_read {
-                FileDelivery::Locator
-            } else {
-                FileDelivery::Bytes
-            };
-            let summary = col
-                .execute(scoped, delivery, |r| emit(&r.hit, r.payload))
-                .await?;
-            total += summary.total;
-            record_io(summary);
+            continue;
         }
+        let summary = if compound {
+            page.compound(col, query.clone()).await?
+        } else if let Some(filter) = &mut post {
+            page.filtered(col, query.clone(), filter).await?
+        } else {
+            page.native(col, query.clone()).await?
+        };
+        candidates_scanned += summary.candidates_scanned;
+        scan_files_opened += summary.scan_files_opened;
+        delivery_files_opened += summary.delivery_files_opened;
+        payload_bytes_reused += summary.payload_bytes_reused;
+        payload_bytes_read += summary.payload_bytes_read;
     }
     let elapsed = ms(start.elapsed());
-    let route = if lookup {
-        "catalog"
-    } else if compound {
-        "client compound sort"
-    } else if post {
-        "client filter"
-    } else if client_read {
-        "client read"
-    } else if c.return_mode == "logical" {
-        "client decode"
-    } else {
-        "native"
+    let route = match c.return_mode.as_str() {
+        _ if lookup => "catalog",
+        _ if compound => "client compound sort",
+        _ if post.is_some() => "client filter",
+        _ if client_read => "client read",
+        "logical" => "client decode",
+        _ => "native",
     };
     Ok(json!({
-        "id": c.id, "route": route, "total": total, "emitted": emitted,
-        "ms": elapsed, "prepare_ms": planning, "first_ms": first,
+        "id": c.id, "route": route, "total": page.total, "emitted": page.emitted,
+        "ms": elapsed, "prepare_ms": planning, "first_ms": page.first,
         "scan_candidates": candidates_scanned,
         "scan_files_opened": scan_files_opened, "delivery_files_opened": delivery_files_opened,
         "payload_bytes_read": payload_bytes_read, "payload_bytes_reused": payload_bytes_reused,
