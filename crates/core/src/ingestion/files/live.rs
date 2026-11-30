@@ -271,6 +271,7 @@ impl Publisher {
             None,
         );
         let segments = sources.ranges.clone();
+        let tombstones = tombstones::Tombstones::new(segments.len());
         FileCollection {
             workers: self.options.workers(usize::MAX).max(1),
             loader,
@@ -283,7 +284,9 @@ impl Publisher {
                 routes: self.routes.clone(),
                 path_order: self.path_order,
                 revision,
+                source_revision: revision,
                 bases: bases.map(OnceLock::from).unwrap_or_default(),
+                tombstones,
             }),
         }
     }

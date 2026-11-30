@@ -115,6 +115,7 @@ impl FieldSegment {
 }
 
 /// Ordered field postings, one dictionary per covered segment.
+#[derive(Clone)]
 pub(crate) struct FieldIndex {
     stores: Vec<Arc<Store<ScalarKey>>>,
     scalar_order: bool,

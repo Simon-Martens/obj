@@ -11,6 +11,7 @@ use crate::{
 use std::{borrow::Cow, collections::BTreeSet, sync::OnceLock};
 
 /// Whole-record text postings across the collection's covered segments.
+#[derive(Clone)]
 pub(crate) struct TextIndex(pub(super) Vec<std::sync::Arc<BigramIndex>>);
 
 impl TextIndex {

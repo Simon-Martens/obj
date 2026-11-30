@@ -44,6 +44,12 @@ impl<L: FileLoader> FileCollection<L> {
         let mut summary = self.file_summary(total, page.len(), &scan);
         let mut first_hit_ns = None;
         let mut deliver = |ordinal, payload: Option<&[u8]>| {
+            assert!(
+                !self
+                    .catalog
+                    .tombstones
+                    .is_deleted(self.catalog.sources.handle(ordinal))
+            );
             let hit = self.catalog.hit(ordinal);
             first_hit_ns.get_or_insert_with(|| started.elapsed().as_nanos());
             emit(FileResult { hit, payload }).map_err(ExecuteError::Callback)
@@ -88,7 +94,12 @@ impl<L: FileLoader> FileCollection<L> {
         let mut hits = Vec::with_capacity(self.segments.len());
         let mut pending = Vec::new();
         for (index, &segment) in self.segments.iter().enumerate() {
-            let (certain, mut possible) = filter.bounds(index, segment.count());
+            let (mut certain, mut possible) = filter.bounds(index, segment.count());
+            let deleted = self.catalog.tombstones.segment(index);
+            if !deleted.is_empty() {
+                certain.subtract(deleted);
+                possible.subtract(deleted);
+            }
             possible.subtract(&certain);
             pending.extend(possible.iter().map(|slot| segment.ordinal(slot)));
             hits.push(SegmentHits {
@@ -141,14 +152,15 @@ impl<L: FileLoader> FileCollection<L> {
         }
         assert!(start < total as usize);
         let page = match route {
-            SortRoute::InputOrder if total as usize >= self.catalog.len().div_ceil(8) => self
-                .catalog
-                .input_record_handles()
-                .filter(|&(_, handle)| hits[handle.segment].slots.contains(handle.slot))
-                .map(|(physical, _)| physical)
-                .skip(start)
-                .take(count)
-                .collect(),
+            SortRoute::InputOrder if total as usize >= self.catalog.physical_len().div_ceil(8) => {
+                self.catalog
+                    .input_record_handles()
+                    .filter(|&(_, handle)| hits[handle.segment].slots.contains(handle.slot))
+                    .map(|(physical, _)| physical)
+                    .skip(start)
+                    .take(count)
+                    .collect()
+            }
             SortRoute::InputOrder => {
                 let mut rows = super::execute::input_order(&hits).collect::<Vec<_>>();
                 rows.sort_by_cached_key(|&ordinal| self.catalog.ordinal(ordinal));

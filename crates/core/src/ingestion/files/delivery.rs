@@ -146,6 +146,7 @@ impl FileCatalog {
         let mut expected_bytes = 0;
         let mut emit = |pos: usize, bytes: &[u8]| {
             let ordinal = page[pos];
+            assert!(!self.tombstones.is_deleted(self.sources.handle(ordinal)));
             let loc = self.sources.row(ordinal).loc;
             assert_eq!(bytes.len() as u64, loc.end - loc.start);
             expected_bytes += loc.end - loc.start;
