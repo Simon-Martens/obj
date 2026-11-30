@@ -1,0 +1,258 @@
+//! Byte delivery through the public query API, with deterministic one-worker budgets.
+use super::*;
+
+/// Compare the complete ordered page to independent fixture bytes, and check accounting.
+async fn check_page(
+    files: &FileCollection<JsonLoader>,
+    query: Query<'static>,
+    delivery: FileDelivery,
+    rows: &[&str],
+    ordinals: &[usize],
+) -> FileQuerySummary {
+    let mut count = 0;
+    let mut bytes = 0;
+    fn send<T: Send>(future: T) -> T {
+        future
+    }
+    let summary = send(files.execute(query, delivery, |result| {
+        let ordinal = ordinals[count];
+        let expected = rows[ordinal].as_bytes();
+        assert_eq!(result.hit.ordinal as usize, ordinal);
+        assert_eq!(
+            result.hit.range.end - result.hit.range.start,
+            expected.len() as u64
+        );
+        match delivery {
+            FileDelivery::Locator => assert!(result.payload.is_none()),
+            FileDelivery::Bytes => {
+                assert_eq!(result.payload.unwrap(), expected);
+                bytes += expected.len() as u64;
+            }
+        }
+        count += 1;
+        Ok::<_, ()>(())
+    }))
+    .await
+    .unwrap();
+    assert_eq!(count, ordinals.len());
+    assert_eq!(summary.emitted, count as u64);
+    assert_eq!(summary.revision, files.revision());
+    assert!(summary.complete);
+    assert_eq!(summary.first_hit_ns.is_some(), count > 0);
+    assert!(summary.first_hit_ns.unwrap_or(0) <= summary.elapsed_ns);
+    assert_eq!(
+        summary.payload_bytes_read + summary.payload_bytes_reused,
+        bytes
+    );
+    if count == 0 || delivery == FileDelivery::Locator {
+        assert_eq!(summary.delivery_files_opened, 0);
+    }
+    summary
+}
+
+#[test]
+fn packed_records_use_scan_bytes_or_one_delivery_open() {
+    let folder = Folder::new();
+    let rows: Vec<_> = (0..80)
+        .map(|n| format!(r#"{{"id":"{n}","title":"needle","group":1}}"#))
+        .collect();
+    let rows: Vec<_> = rows.iter().map(String::as_str).collect();
+    runtime().block_on(async {
+        for mapped in [false, true] {
+            let loader = fixture(&folder, &rows);
+            let settings = Settings {
+                auto_fts: false,
+                fields: vec![field("group")],
+            };
+            let files = if mapped {
+                // This private input stays immutable until the mapped collection drops.
+                unsafe { FileCollection::build_mapped(loader, settings, workers(1)) }.await
+            } else {
+                FileCollection::build(loader, settings, workers(1)).await
+            }
+            .unwrap();
+            for filter in [r#""needle""#, r#"title = "needle""#] {
+                let mut query = Query::parse(filter).unwrap();
+                query.limit = Some(10);
+                let ordinals: Vec<_> = (0..10).collect();
+                for mode in [FileDelivery::Locator, FileDelivery::Bytes] {
+                    let summary = check_page(&files, query.clone(), mode, &rows, &ordinals).await;
+                    assert_eq!(summary.candidates_scanned, 80);
+                    assert!(summary.scan_files_opened > 0);
+                    assert_eq!(summary.delivery_files_opened, 0);
+                    assert_eq!(summary.payload_bytes_read, 0);
+                }
+            }
+            let mut query = Query::parse("group = 1").unwrap();
+            query.sort = Some(Sort {
+                path: field("group"),
+                direction: SortDirection::Descending,
+            });
+            for limit in [20, 80] {
+                query.limit = Some(limit);
+                let ordinals: Vec<_> = (0..limit as usize).collect();
+                let summary =
+                    check_page(&files, query.clone(), FileDelivery::Bytes, &rows, &ordinals).await;
+                assert_eq!(
+                    (summary.candidates_scanned, summary.scan_files_opened),
+                    (0, 0)
+                );
+                assert_eq!(summary.payload_bytes_reused, 0);
+                // The 80-record page crosses the 64-slot window boundary in the same file.
+                assert_eq!(summary.delivery_files_opened, 1);
+            }
+            for (offset, limit) in [(0, Some(0)), (80, None)] {
+                query.offset = offset;
+                query.limit = limit;
+                let summary =
+                    check_page(&files, query.clone(), FileDelivery::Bytes, &rows, &[]).await;
+                assert_eq!(summary.total, 80);
+            }
+        }
+    });
+}
+
+#[test]
+fn top_k_prefers_present_keys_and_unbounded_page_falls_back_within_budget() {
+    let folder = Folder::new();
+    let padding = " ".repeat(100 * 1024);
+    let mut rows = Vec::new();
+    let mut loader = JsonLoader::default();
+    for i in 0..120 {
+        // Initially fill the heap with missing keys. Later ties use input order.
+        let rank = if i < 20 {
+            String::new()
+        } else {
+            format!(r#","rank":{}"#, i / 2)
+        };
+        let row = format!(r#"{{"id":"{i}","text":"needle"{rank}}}{padding}"#);
+        let path = folder.0.join(format!("{i:03}"));
+        fs::write(&path, &row).unwrap();
+        loader.locations.push((path, 0..row.len() as u64));
+        rows.push(row);
+    }
+    let rows: Vec<_> = rows.iter().map(String::as_str).collect();
+    runtime().block_on(async {
+        let files = FileCollection::build(
+            loader,
+            Settings {
+                fields: vec![],
+                auto_fts: false,
+            },
+            workers(1),
+        )
+        .await
+        .unwrap();
+        let mut query = Query::parse(r#""needle""#).unwrap();
+        query.limit = Some(5);
+        let page = check_page(
+            &files,
+            query.clone(),
+            FileDelivery::Bytes,
+            &rows,
+            &[0, 1, 2, 3, 4],
+        )
+        .await;
+        assert_eq!(page.delivery_files_opened, 0);
+        assert_eq!(page.payload_bytes_read, 0);
+
+        for (direction, expected) in [
+            (
+                SortDirection::Ascending,
+                vec![20, 21, 22, 23, 24, 25, 26, 27, 28, 29],
+            ),
+            (
+                SortDirection::Descending,
+                vec![118, 119, 116, 117, 114, 115, 112, 113, 110, 111],
+            ),
+        ] {
+            query.limit = Some(10);
+            query.sort = Some(Sort {
+                path: field("rank"),
+                direction,
+            });
+            let page =
+                check_page(&files, query.clone(), FileDelivery::Bytes, &rows, &expected).await;
+            assert!(page.scan_files_opened > 0);
+            assert_eq!(
+                (page.delivery_files_opened, page.payload_bytes_read),
+                (0, 0)
+            );
+        }
+        query.sort = None;
+        query.limit = None;
+        let expected: Vec<_> = (0..rows.len()).collect();
+        let page = check_page(&files, query, FileDelivery::Bytes, &rows, &expected).await;
+        assert!(page.payload_bytes_reused > 0 && page.payload_bytes_reused <= 8 * 1024 * 1024);
+        assert!(page.payload_bytes_read > 0 && page.delivery_files_opened > 0);
+    });
+}
+
+#[test]
+fn certain_and_scanned_hits_are_interleaved_in_page_order() {
+    let folder = Folder::new();
+    let mut loader = JsonLoader::default();
+    for (i, row) in ROWS.iter().enumerate() {
+        let path = folder.0.join(i.to_string());
+        fs::write(&path, row).unwrap();
+        loader.locations.push((path, 0..row.len() as u64));
+    }
+    runtime().block_on(async {
+        let files = FileCollection::build(
+            loader,
+            Settings {
+                auto_fts: false,
+                fields: vec![field("rank")],
+            },
+            workers(1),
+        )
+        .await
+        .unwrap();
+        let query = Query::parse(r#"rank = "2" || "FaXs""#).unwrap();
+        let summary = check_page(&files, query, FileDelivery::Bytes, &ROWS, &[0, 1, 2]).await;
+        assert_eq!(summary.delivery_files_opened, 2);
+        assert_eq!(summary.payload_bytes_reused, ROWS[1].len() as u64);
+        assert_eq!(
+            summary.payload_bytes_read,
+            (ROWS[0].len() + ROWS[2].len()) as u64
+        );
+    });
+}
+
+#[test]
+fn oversized_records_use_fallback_and_callback_error_prevents_next_window() {
+    let folder = Folder::new();
+    let big = format!(
+        r#"{{"id":"large","text":"needle"}}{}"#,
+        " ".repeat(300 * 1024)
+    );
+    let mut loader = fixture(&folder, &[&big]);
+    let second = folder.0.join("other");
+    fs::write(&second, ROWS[0]).unwrap();
+    loader
+        .locations
+        .push((second.clone(), 0..ROWS[0].len() as u64));
+    runtime().block_on(async {
+        let files = FileCollection::build(loader, Settings::default(), workers(1))
+            .await
+            .unwrap();
+        let query = Query::parse(r#""needle""#).unwrap();
+        let page = check_page(&files, query, FileDelivery::Bytes, &[&big, ROWS[0]], &[0]).await;
+        assert_eq!(page.payload_bytes_read, big.len() as u64);
+        assert_eq!(page.payload_bytes_reused, 0);
+
+        // The first missing record occupies a whole window. Opening the second would fail.
+        fs::write(second, "changed").unwrap();
+        let mut calls = 0;
+        let result = files
+            .execute(Query::default(), FileDelivery::Bytes, |result| {
+                calls += 1;
+                assert_eq!(result.hit.id, "large");
+                assert_eq!(result.payload, Some(big.as_bytes()));
+                Err("stop")
+            })
+            .await;
+        assert_eq!(result, Err(ExecuteError::Callback("stop")));
+        assert_eq!(calls, 1);
+    });
+}

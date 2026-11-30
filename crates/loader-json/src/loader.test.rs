@@ -1,5 +1,5 @@
 use super::*;
-use obj_core::{CaseSensitivity, IndexTarget, Query, Term};
+use obj_core::{CaseSensitivity, FileDelivery, IndexTarget, Query, Term};
 use std::{
     convert::Infallible,
     fs,
@@ -39,8 +39,8 @@ async fn ids<'a>(
 ) -> Vec<&'a str> {
     let mut ids = Vec::new();
     let summary = collection
-        .execute(query, |hit| {
-            ids.push(hit.id);
+        .execute(query, FileDelivery::Locator, |result| {
+            ids.push(result.hit.id);
             Ok::<_, Infallible>(())
         })
         .await
@@ -272,5 +272,42 @@ fn field_restriction_is_local_to_conjunctive_text_evidence() {
                 );
             }
         }
+    });
+}
+
+#[test]
+fn scanned_payloads_decode_into_matching_documents_without_reopening() {
+    let dir = Directory::new();
+    let expected = [
+        serde_json::json!({"value": "needle", "number": 3}),
+        serde_json::json!(["needle", 4]),
+    ];
+    dir.write("a.json", &expected[0].to_string());
+    dir.write("b.json", "null");
+    dir.write("c.json", &expected[1].to_string());
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let files = dir
+            .loader()
+            .load(Settings::default(), BuildOptions::default())
+            .await
+            .unwrap();
+        let mut values = Vec::<serde_json::Value>::new();
+        let summary = files
+            .execute(
+                Query::parse(r#""needle""#).unwrap(),
+                FileDelivery::Bytes,
+                |result| {
+                    values.push(obj_core::helpers::json_from_slice(result.payload.unwrap())?);
+                    Ok::<_, serde_json::Error>(())
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(values, expected);
+        assert!(summary.payload_bytes_reused > 0);
+        assert_eq!(
+            (summary.delivery_files_opened, summary.payload_bytes_read),
+            (0, 0)
+        );
     });
 }

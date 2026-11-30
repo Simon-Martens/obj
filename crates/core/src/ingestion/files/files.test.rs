@@ -227,15 +227,17 @@ fn file_queries_match_direct_order_counts_and_pages() {
                             })
                             .unwrap();
                         let mut actual = Vec::new();
+                        let file_summary = files
+                            .execute(query.clone(), FileDelivery::Locator, |h| {
+                                assert!(h.payload.is_none());
+                                actual.push(h.hit.ordinal);
+                                Ok::<_, ()>(())
+                            })
+                            .await
+                            .unwrap();
                         assert_eq!(
-                            files
-                                .execute(query.clone(), |h| {
-                                    actual.push(h.ordinal);
-                                    Ok::<_, ()>(())
-                                })
-                                .await
-                                .unwrap(),
-                            summary
+                            (file_summary.total, file_summary.emitted),
+                            (summary.total, summary.emitted)
                         );
                         assert_eq!(actual, expected);
                     }
@@ -289,8 +291,8 @@ fn interleaved_segments_page_in_logical_path_order() {
                 };
                 let mut page = Vec::new();
                 let summary = files
-                    .execute(query, |h| {
-                        page.push((h.id, h.ordinal, h.handle));
+                    .execute(query, FileDelivery::Locator, |h| {
+                        page.push((h.hit.id, h.hit.ordinal, h.hit.handle));
                         Ok::<_, ()>(())
                     })
                     .await
@@ -326,7 +328,7 @@ fn exact_index_and_sort_need_no_source_and_stale_scans_fail() {
         });
         assert_eq!(
             files
-                .execute(exact, |_| Ok::<_, ()>(()))
+                .execute(exact.clone(), FileDelivery::Locator, |_| Ok::<_, ()>(()))
                 .await
                 .unwrap()
                 .total,
@@ -334,7 +336,17 @@ fn exact_index_and_sort_need_no_source_and_stale_scans_fail() {
         );
         assert!(matches!(
             files
-                .execute(Query::parse(r#""Faust""#).unwrap(), |_| Ok::<_, ()>(()))
+                .execute(exact, FileDelivery::Bytes, |_| Ok::<_, ()>(()))
+                .await,
+            Err(ExecuteError::Query(Error::StaleSource(_)))
+        ));
+        assert!(matches!(
+            files
+                .execute(
+                    Query::parse(r#""Faust""#).unwrap(),
+                    FileDelivery::Locator,
+                    |_| Ok::<_, ()>(())
+                )
                 .await,
             Err(ExecuteError::Query(Error::StaleSource(_)))
         ));
@@ -370,12 +382,18 @@ fn invalid_sources_are_quarantined_without_partial_records() {
             .unwrap();
         assert!(matches!(
             files
-                .execute(Query::parse(r#""Faust""#).unwrap(), |_| Ok::<_, ()>(()))
+                .execute(
+                    Query::parse(r#""Faust""#).unwrap(),
+                    FileDelivery::Locator,
+                    |_| Ok::<_, ()>(())
+                )
                 .await,
             Err(ExecuteError::Query(Error::Reader(_)))
         ));
         assert_eq!(
-            files.execute(Query::default(), |_| Err("stop")).await,
+            files
+                .execute(Query::default(), FileDelivery::Locator, |_| Err("stop"))
+                .await,
             Err(ExecuteError::Callback("stop"))
         );
     });
@@ -437,10 +455,14 @@ fn unequal_file_groups_open_once_and_keep_absolute_ordinals() {
         }
         let mut hits = Vec::new();
         files
-            .execute(Query::parse("flag = true").unwrap(), |h| {
-                hits.push(h.ordinal);
-                Ok::<_, ()>(())
-            })
+            .execute(
+                Query::parse("flag = true").unwrap(),
+                FileDelivery::Locator,
+                |h| {
+                    hits.push(h.hit.ordinal);
+                    Ok::<_, ()>(())
+                },
+            )
             .await
             .unwrap();
         assert_eq!(hits, [0, 2, u64::from(RECORDS_PER_SEGMENT) + 3]);
@@ -467,10 +489,14 @@ fn parallel_callbacks_borrow_the_same_mapping_and_keep_discovery_order() {
             fn send<T: Send>(future: T) -> T {
                 future
             }
-            send(files.execute(Query::parse(r#""a""#).unwrap(), |h| {
-                ids.push(h.id.to_owned());
-                Ok::<_, ()>(())
-            }))
+            send(files.execute(
+                Query::parse(r#""a""#).unwrap(),
+                FileDelivery::Locator,
+                |h| {
+                    ids.push(h.hit.id.to_owned());
+                    Ok::<_, ()>(())
+                },
+            ))
             .await
             .unwrap();
             assert_eq!(ids, ["a", "b"]);
@@ -530,10 +556,14 @@ fn reordered_ranges_oversized_records_and_bigram_false_positives() {
             .unwrap();
             let mut hits = Vec::new();
             files
-                .execute(Query::parse(r#"!("abc")"#).unwrap(), |hit| {
-                    hits.push(hit.id);
-                    Ok::<_, ()>(())
-                })
+                .execute(
+                    Query::parse(r#"!("abc")"#).unwrap(),
+                    FileDelivery::Locator,
+                    |hit| {
+                        hits.push(hit.hit.id);
+                        Ok::<_, ()>(())
+                    },
+                )
                 .await
                 .unwrap();
             assert_eq!(hits, ["large", "false"]);
@@ -564,8 +594,8 @@ fn compound_filter_and_computed_order_share_one_decode_per_candidate() {
         });
         let mut ids = Vec::new();
         files
-            .execute(query, |hit| {
-                ids.push(hit.id);
+            .execute(query, FileDelivery::Locator, |hit| {
+                ids.push(hit.hit.id);
                 Ok::<_, ()>(())
             })
             .await
@@ -599,7 +629,7 @@ fn computed_sort_opens_proven_matches_only_when_page_needs_them() {
         for (offset, expected) in [(3, vec![1, 3]), (2, vec![0, 1, 2, 3])] {
             query.offset = offset;
             let summary = files
-                .execute(query.clone(), |_| Ok::<_, ()>(()))
+                .execute(query.clone(), FileDelivery::Locator, |_| Ok::<_, ()>(()))
                 .await
                 .unwrap();
             assert_eq!(summary.total, 3);
@@ -609,3 +639,6 @@ fn computed_sort_opens_proven_matches_only_when_page_needs_them() {
         }
     });
 }
+
+#[path = "delivery.test.rs"]
+mod delivery;
