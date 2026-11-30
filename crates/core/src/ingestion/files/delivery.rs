@@ -1,8 +1,7 @@
 //! Exact-range payloads borrowed for the duration of one page callback.
 use super::{FileCatalog, FileHit, read, workers};
 use crate::ExecuteError;
-use read::RetainedPayload;
-use std::collections::HashMap;
+use read::{RetainedEntry, WorkerRetained};
 
 /// Payload delivery mode for [`FileCollection::execute`](crate::FileCollection::execute).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -54,79 +53,147 @@ pub struct FileQuerySummary {
     pub payload_bytes_read: u64,
 }
 
-/// A page slot holds retained bytes or points into the next reader window.
-enum PageSlot<'a> {
-    Retained(usize, &'a [u8]),
-    Missing(usize, usize),
+/// Payload resolved for one position on the output page.
+struct PageRetained {
+    worker: usize,
+    entry: RetainedEntry,
+}
+
+impl PageRetained {
+    fn slice<'a>(&'a self, workers: &'a [WorkerRetained]) -> &'a [u8] {
+        workers[self.worker].slice(&self.entry)
+    }
+}
+
+fn extract_page_retained(
+    page: &[usize],
+    workers: &mut [WorkerRetained],
+) -> Vec<Option<PageRetained>> {
+    if workers.is_empty() {
+        return Vec::new();
+    }
+    let mut arena_used = vec![false; workers.len()];
+    let mut retained = Vec::with_capacity(page.len());
+    for &ordinal in page {
+        retained.push(workers.iter_mut().enumerate().find_map(|(worker, store)| {
+            let entry = store.remove(ordinal)?;
+            arena_used[worker] |= matches!(entry, RetainedEntry::Arena(_));
+            Some(PageRetained { worker, entry })
+        }));
+    }
+    // Drop off-page mappings, owned bytes and unused arenas before any delivery I/O.
+    for (store, used) in workers.iter_mut().zip(arena_used) {
+        store.clear_entries();
+        if !used {
+            store.drop_arena();
+        }
+    }
+    retained
+}
+
+/// Source of bytes for one page position inside a bounded delivery window.
+enum PageSlot {
+    Retained(usize),
+    Missing { page_pos: usize, slot: usize },
 }
 
 impl FileCatalog {
+    fn plan_delivery_window(
+        &self,
+        page: &[usize],
+        start: usize,
+        retained: &[Option<PageRetained>],
+        plan: &mut Vec<PageSlot>,
+        missing: &mut Vec<usize>,
+    ) {
+        plan.clear();
+        missing.clear();
+        let mut budget = 0;
+        for (offset, &ordinal) in page[start..].iter().take(read::BATCH).enumerate() {
+            let page_pos = start + offset;
+            if retained.get(page_pos).and_then(Option::as_ref).is_some() {
+                plan.push(PageSlot::Retained(page_pos));
+            } else {
+                let loc = self.sources.row(ordinal).loc;
+                let Some(next) =
+                    read::window_budget(budget, loc.end - loc.start, missing.is_empty())
+                else {
+                    break;
+                };
+                plan.push(PageSlot::Missing {
+                    page_pos,
+                    slot: missing.len(),
+                });
+                missing.push(ordinal);
+                budget = next;
+                if budget > read::WINDOW {
+                    break;
+                }
+            }
+        }
+    }
+
     pub(crate) async fn deliver_bytes<E>(
         &self,
-        mut page: &[usize],
-        mut maps: Vec<HashMap<usize, RetainedPayload>>,
+        page: &[usize],
+        mut workers: Vec<WorkerRetained>,
         summary: &mut FileQuerySummary,
         mut emit: impl FnMut(usize, &[u8]) -> Result<(), ExecuteError<E>>,
     ) -> Result<(), ExecuteError<E>> {
-        let mut retained = HashMap::new();
-        for ordinal in page.iter() {
-            if let Some(payload) = maps.iter_mut().find_map(|map| map.remove(ordinal)) {
-                retained.insert(*ordinal, payload);
-            }
-        }
-        // Release off-page bytes and mappings before opening another source.
-        drop(maps);
+        assert!(!page.is_empty());
+        assert_eq!(summary.emitted, page.len() as u64);
+        let retained = extract_page_retained(page, &mut workers);
+        let mut expected_bytes = 0;
+        let mut emit = |pos: usize, bytes: &[u8]| {
+            let ordinal = page[pos];
+            let loc = self.sources.row(ordinal).loc;
+            assert_eq!(bytes.len() as u64, loc.end - loc.start);
+            expected_bytes += loc.end - loc.start;
+            emit(ordinal, bytes)
+        };
 
         let mut reader = read::Reader::default();
         let jobs = workers::Jobs::single();
         let mut plan = Vec::new();
         let mut missing = Vec::new();
-        while let Some((&ordinal, rest)) = page.split_first() {
-            if let Some(payload) = retained.get(&ordinal) {
-                let bytes = payload.as_slice();
-                emit(ordinal, bytes)?;
+        let mut pos = 0;
+        while pos < page.len() {
+            if let Some(hit) = retained.get(pos).and_then(Option::as_ref) {
+                let bytes = hit.slice(&workers);
+                emit(pos, bytes)?;
                 summary.payload_bytes_reused += bytes.len() as u64;
-                page = rest;
+                pos += 1;
                 continue;
             }
-
-            plan.clear();
-            missing.clear();
-            let mut budget = 0;
-            for &ordinal in page.iter().take(read::BATCH) {
-                if let Some(payload) = retained.get(&ordinal) {
-                    plan.push(PageSlot::Retained(ordinal, payload.as_slice()));
-                } else {
-                    let loc = self.sources.row(ordinal).loc;
-                    let Some(next) =
-                        read::window_budget(budget, loc.end - loc.start, missing.is_empty())
-                    else {
-                        break;
-                    };
-                    budget = next;
-                    plan.push(PageSlot::Missing(ordinal, missing.len()));
-                    missing.push(ordinal);
-                }
-            }
-            // A window begins with a missing hit. Even an oversized first record fits alone.
+            self.plan_delivery_window(page, pos, &retained, &mut plan, &mut missing);
+            assert!(!missing.is_empty());
             let window = reader.window(&self.sources, &missing, &jobs).await?;
             assert_eq!(window.count, missing.len());
             for slot in &plan {
                 match *slot {
-                    PageSlot::Retained(ordinal, bytes) => {
-                        emit(ordinal, bytes)?;
+                    PageSlot::Retained(pos) => {
+                        let bytes = retained[pos].as_ref().unwrap().slice(&workers);
+                        emit(pos, bytes)?;
                         summary.payload_bytes_reused += bytes.len() as u64;
                     }
-                    PageSlot::Missing(ordinal, slot) => {
+                    PageSlot::Missing { page_pos, slot } => {
                         let bytes = window.reader.bytes(slot);
-                        emit(ordinal, bytes)?;
+                        emit(page_pos, bytes)?;
                         summary.payload_bytes_read += bytes.len() as u64;
                     }
                 }
             }
-            page = &page[plan.len()..];
+            pos += plan.len();
         }
         summary.delivery_files_opened = reader.take_files_opened();
+        assert_eq!(
+            summary.payload_bytes_reused + summary.payload_bytes_read,
+            expected_bytes
+        );
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "page_retained.test.rs"]
+mod tests;
