@@ -333,3 +333,7 @@ mod tombstone_tests;
 #[cfg(test)]
 #[path = "delta.test.rs"]
 mod delta_tests;
+
+#[cfg(test)]
+#[path = "persist.test.rs"]
+mod persist_tests;

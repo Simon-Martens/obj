@@ -241,7 +241,6 @@ impl Packed {
     }
 
     #[cfg(all(test, feature = "file-ingestion"))]
-    #[allow(dead_code)]
     pub(crate) fn is_mapped(&self) -> bool {
         self.bytes.is_mapped()
     }

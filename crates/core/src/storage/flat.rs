@@ -80,7 +80,6 @@ impl FlatBytes {
     }
 
     #[cfg(all(test, feature = "file-ingestion"))]
-    #[allow(dead_code)]
     pub(crate) fn is_mapped(&self) -> bool {
         matches!(self, Self::Mapped { .. })
     }
@@ -616,7 +615,6 @@ impl FlatFieldStore {
     }
 
     #[cfg(all(test, feature = "file-ingestion"))]
-    #[allow(dead_code)]
     pub(crate) fn is_mapped(&self) -> bool {
         self.bytes.is_mapped()
     }

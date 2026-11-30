@@ -970,7 +970,7 @@ fn open_from_cache<L: FileLoader>(
 }
 
 impl<L: FileLoader> FileCollection<L> {
-    fn write_cache(&self, cache_dir: &Path) -> Result<SystemTime, Error> {
+    fn write_cache(&self, cache_dir: &Path, overwrite_segments: bool) -> Result<SystemTime, Error> {
         fs::create_dir_all(cache_dir)?;
         let saved_at = SystemTime::now();
         let mut live_ids = HashSet::with_capacity(self.catalog.sources.chunks.len());
@@ -978,7 +978,7 @@ impl<L: FileLoader> FileCollection<L> {
             assert!(segment.disk_id > 0);
             live_ids.insert(segment.disk_id);
             let path = segment_file_path(cache_dir, segment.disk_id);
-            if !path.exists() {
+            if overwrite_segments || !path.exists() {
                 let bytes = serialize_segment(segment)?;
                 write_atomic(&path, &bytes, false)?;
             }
@@ -997,7 +997,7 @@ impl<L: FileLoader> FileCollection<L> {
     pub fn save(&self, cache_dir: impl AsRef<Path>) -> Result<(), Error> {
         let dir = cache_dir.as_ref();
         assert!(!dir.as_os_str().is_empty());
-        let _saved_at = self.write_cache(dir)?;
+        let _saved_at = self.write_cache(dir, false)?;
         assert!(dir.join("manifest.bin").exists());
         Ok(())
     }
@@ -1023,7 +1023,7 @@ impl<L: FileLoader> FileCollection<L> {
                     .ok()
                     .expect("unique loader on rebuild");
                 let mut col = Self::build(loader, settings, options).await?;
-                let saved_at = col.write_cache(dir)?;
+                let saved_at = col.write_cache(dir, true)?;
                 Arc::make_mut(&mut col.catalog).saved_at = Some(saved_at);
                 assert_eq!(col.saved_at(), Some(saved_at));
                 Ok((col, OpenOutcome::Rebuilt(reason)))
