@@ -13,7 +13,7 @@ use std::{
     num::NonZeroUsize,
     path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 /// Private temporary directory removed on drop, even when an assertion fails.
@@ -48,18 +48,42 @@ impl Drop for TestDir {
     }
 }
 
+/// Shared loader counter recording `FileLoader::records()` disk parses.
+#[derive(Default)]
+struct OpenTracker {
+    disk_opens: AtomicUsize,
+}
+
+impl OpenTracker {
+    fn reset(&self) {
+        self.disk_opens.store(0, Ordering::SeqCst);
+    }
+
+    fn disk_opens(&self) -> usize {
+        self.disk_opens.load(Ordering::SeqCst)
+    }
+}
+
 /// Directory-scanning JSON/JSONL loader supporting inline records and deterministic path order.
 struct PersistJsonLoader {
     dir: PathBuf,
     path_order: bool,
+    tracker: Arc<OpenTracker>,
 }
 
 impl PersistJsonLoader {
     fn new(dir: &TestDir) -> Self {
-        Self {
+        Self::with_tracker(dir).0
+    }
+
+    fn with_tracker(dir: &TestDir) -> (Self, Arc<OpenTracker>) {
+        let tracker = Arc::new(OpenTracker::default());
+        let loader = Self {
             dir: dir.0.clone(),
             path_order: true,
-        }
+            tracker: tracker.clone(),
+        };
+        (loader, tracker)
     }
 }
 
@@ -114,6 +138,7 @@ impl FileLoader for PersistJsonLoader {
         _: &mut String,
         emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
+        self.tracker.disk_opens.fetch_add(1, Ordering::SeqCst);
         emit_jsonl(input, None, emit)
     }
 
@@ -1455,5 +1480,185 @@ fn inline_add_and_add_record_persist_across_reopen_and_refresh() {
             &disk_docs,
         )
         .await;
+    });
+}
+
+/// Set `path`'s modification timestamp and return the filesystem's recorded value.
+fn set_mtime(path: &Path, time: SystemTime) -> SystemTime {
+    fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+    let recorded = fs::metadata(path).unwrap().modified().unwrap();
+    assert!(path.is_file());
+    assert!(recorded >= SystemTime::UNIX_EPOCH);
+    recorded
+}
+
+/// Apply 2 edits, 2 metadata-only touches, 1 addition, and 1 deletion on disk.
+fn apply_lifecycle_disk_mutations(data: &TestDir, docs: &[(PathBuf, String)], past: SystemTime) {
+    let edit_mtime = past + Duration::from_secs(15);
+    let touch_mtime = past + Duration::from_secs(10);
+
+    let upd_a = make_simple_doc("doc-010", "modified", 901, 5, "delta_lifecycle_tok a");
+    let upd_b = make_simple_doc("doc-075", "modified", 902, 6, "delta_lifecycle_tok b");
+    fs::write(&docs[10].0, upd_a.as_bytes()).unwrap();
+    fs::write(&docs[75].0, upd_b.as_bytes()).unwrap();
+    set_mtime(&docs[10].0, edit_mtime);
+    set_mtime(&docs[75].0, edit_mtime);
+
+    assert_ne!(set_mtime(&docs[20].0, touch_mtime), past);
+    assert_ne!(set_mtime(&docs[80].0, touch_mtime), past);
+
+    let added = make_simple_doc("doc-100", "added", 903, 7, "delta_lifecycle_tok new");
+    let added_path = data.write("f100.json", added.as_bytes());
+    set_mtime(&added_path, edit_mtime);
+
+    fs::remove_file(&docs[50].0).unwrap();
+    assert!(!docs[50].0.exists());
+}
+
+fn hit_content_key(hit: OwnedHit) -> (String, PathBuf, Range<u64>, FileVersion, Option<Vec<u8>>) {
+    assert!(!hit.id.is_empty());
+    assert!(!hit.path.as_os_str().is_empty());
+    (hit.id, hit.path, hit.range, hit.version, hit.payload)
+}
+
+async fn assert_content_parity_vs_fresh(
+    fresh: &FileCollection<PersistJsonLoader>,
+    actual: &FileCollection<PersistJsonLoader>,
+) {
+    assert_eq!(actual.catalog().len(), fresh.catalog().len());
+    assert!(actual.catalog().metadata("doc-050").is_empty());
+    let queries = [
+        (Query::default(), false),
+        (Query::parse(r#"group = "modified""#).unwrap(), false),
+        (Query::parse(r#"group = "added""#).unwrap(), false),
+        (Query::parse(r#"group = "alpha""#).unwrap(), false),
+        (Query::parse("score >= 0").unwrap(), false),
+        (Query::parse(r#""needle""#).unwrap(), false),
+        (Query::parse(r#""delta_lifecycle_tok""#).unwrap(), false),
+        (
+            Query {
+                sort: Some(Sort {
+                    path: field("score"),
+                    direction: SortDirection::Ascending,
+                }),
+                ..Query::default()
+            },
+            true,
+        ),
+        (
+            Query {
+                sort: Some(Sort {
+                    path: field("rank"),
+                    direction: SortDirection::Descending,
+                }),
+                ..Query::default()
+            },
+            true,
+        ),
+    ];
+    for (query, ordered) in queries {
+        for delivery in [FileDelivery::Locator, FileDelivery::Bytes] {
+            let (exp_hits, exp_sum) = run_query(fresh, query.clone(), delivery).await;
+            let (act_hits, act_sum) = run_query(actual, query.clone(), delivery).await;
+            assert_eq!(act_sum.total, exp_sum.total);
+            assert_eq!(act_sum.emitted, exp_sum.emitted);
+            let mut exp: Vec<_> = exp_hits.into_iter().map(hit_content_key).collect();
+            let mut act: Vec<_> = act_hits.into_iter().map(hit_content_key).collect();
+            if !ordered {
+                exp.sort_by(|a, b| a.0.cmp(&b.0));
+                act.sort_by(|a, b| a.0.cmp(&b.0));
+            }
+            assert_eq!(act, exp);
+        }
+    }
+}
+
+async fn open_cached_with_tracker(
+    data: &TestDir,
+    cache: &TestDir,
+) -> (FileCollection<PersistJsonLoader>, Arc<OpenTracker>) {
+    let (loader, tracker) = PersistJsonLoader::with_tracker(data);
+    let (col, outcome) = FileCollection::open_or_build(
+        loader,
+        base_settings(),
+        opts(1, Some(64)),
+        &cache.0,
+        CacheOptions {
+            verify_segment_checksums: true,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome, OpenOutcome::LoadedFromCache);
+    assert_eq!(tracker.disk_opens(), 0);
+    (col, tracker)
+}
+
+#[test]
+fn persisted_open_refresh_touch_edit_add_delete_save_reopen() {
+    let data = TestDir::new("m5-lifecycle-data");
+    let cache = TestDir::new("m5-lifecycle-cache");
+    let docs = write_numbered_docs(&data, 100);
+    let past = SystemTime::now() - Duration::from_secs(30);
+    for (path, _) in &docs {
+        set_mtime(path, past);
+    }
+
+    runtime().block_on(async {
+        let initial = FileCollection::build(
+            PersistJsonLoader::new(&data),
+            base_settings(),
+            opts(1, Some(64)),
+        )
+        .await
+        .unwrap();
+        initial.save(&cache.0).unwrap();
+
+        apply_lifecycle_disk_mutations(&data, &docs, past);
+
+        let (mut reopened1, tracker1) = open_cached_with_tracker(&data, &cache).await;
+        tracker1.reset();
+        let s1 = reopened1.refresh().await.unwrap();
+        assert_eq!(
+            (
+                s1.files_unchanged,
+                s1.files_metadata_only,
+                s1.files_updated,
+                s1.files_added,
+                s1.files_removed,
+            ),
+            (95, 2, 2, 1, 1)
+        );
+        assert_eq!(tracker1.disk_opens(), 3);
+        reopened1.save(&cache.0).unwrap();
+
+        let (mut reopened2, tracker2) = open_cached_with_tracker(&data, &cache).await;
+        assert_all_segments_mapped(&reopened2, true);
+        let fresh = FileCollection::build(
+            PersistJsonLoader::new(&data),
+            base_settings(),
+            opts(1, Some(64)),
+        )
+        .await
+        .unwrap();
+        assert_content_parity_vs_fresh(&fresh, &reopened2).await;
+
+        let s2 = reopened2.refresh().await.unwrap();
+        assert_eq!(
+            (
+                s2.files_unchanged,
+                s2.files_metadata_only,
+                s2.files_updated,
+                s2.files_added,
+                s2.files_removed,
+            ),
+            (100, 0, 0, 0, 0)
+        );
+        assert_eq!(tracker2.disk_opens(), 0);
     });
 }

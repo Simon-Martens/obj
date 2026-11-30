@@ -139,3 +139,7 @@ pub(super) fn walk_metadata(
     assert!(out.len() <= paths.len());
     Ok(out)
 }
+
+#[cfg(test)]
+#[path = "discovery_macos.test.rs"]
+mod discovery_macos_tests;
