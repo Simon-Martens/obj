@@ -9,6 +9,9 @@ pub(crate) fn dispatch<T: Send, S>(
     init: impl Fn() -> S + Sync,
     build: impl Fn(&mut S, SegmentRange) -> Result<T, Error> + Sync,
 ) -> Result<(Vec<T>, usize), Error> {
+    if segments.is_empty() {
+        return Ok((Vec::new(), 0));
+    }
     if workers <= 1 {
         let mut state = init();
         return Ok((

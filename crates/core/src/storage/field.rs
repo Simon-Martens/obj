@@ -61,25 +61,25 @@ impl FieldSegment {
             crate::Event::Bool(b) => ScalarKey::Bool(b),
             crate::Event::Number(n) => ScalarKey::Number(crate::model::NumberKey::parse(n)?),
             crate::Event::Text(s) => {
-                let reuse = buffer.capacity() != 0;
-                buffer.clear();
-                buffer.push_str(s);
-                let key = ScalarKey::String(std::mem::take(buffer));
-                if reuse && self.writable().insert_existing(&key, slot)? {
-                    if let ScalarKey::String(s) = key {
-                        *buffer = s;
+                if buffer.capacity() > 0 {
+                    buffer.clear();
+                    buffer.push_str(s);
+                    let key = ScalarKey::String(std::mem::take(buffer));
+                    let found = self.writable().insert_existing(&key, slot)?;
+                    let ScalarKey::String(probe) = key else {
+                        unreachable!("probe is a string")
+                    };
+                    *buffer = probe;
+                    if found {
+                        return Ok(());
                     }
-                    return Ok(());
                 }
-                let ScalarKey::String(mut text) = key else {
-                    unreachable!()
-                };
-                if reuse {
-                    text.shrink_to_fit();
-                }
-                let len = text.len();
-                if self.writable().insert(ScalarKey::String(text), slot)? {
-                    buffer.reserve(len);
+                // Give the dictionary an exact-sized string and retain the reusable probe.
+                if self
+                    .writable()
+                    .insert(ScalarKey::String(s.to_owned()), slot)?
+                {
+                    buffer.reserve(s.len().max(16));
                 }
                 return Ok(());
             }
@@ -134,9 +134,7 @@ impl IndexBackend for FieldIndex {
                 let value = p.literal().ok_or(ScanReason::UnsupportedComparison)?;
                 // Postings only prove existence. An empty wildcard selection can
                 // satisfy All even when this dictionary has no posting for the row.
-                if (p.quantifier == crate::Quantifier::All && p.path.0.contains(&PathStep::Each))
-                    || (p.comparison.is_range() && matches!(value, BoundValue::Bool(_)))
-                {
+                if p.quantifier == crate::Quantifier::All && p.path.0.contains(&PathStep::Each) {
                     return Err(ScanReason::UnsupportedComparison);
                 }
                 (&p.comparison, value)
@@ -248,9 +246,13 @@ fn range_bounds(key: &ScalarKey, comparison: Comparison) -> KeyBounds<'_, Scalar
     // The empty string starts its own key range.
     static EMPTY_STRING: ScalarKey = ScalarKey::String(String::new());
     let (first, last) = match key {
+        ScalarKey::Bool(_) => (
+            Included(&ScalarKey::Bool(false)),
+            Included(&ScalarKey::Bool(true)),
+        ),
         ScalarKey::Number(_) => (Excluded(&ScalarKey::Bool(true)), Excluded(&EMPTY_STRING)),
         ScalarKey::String(_) => (Included(&EMPTY_STRING), Excluded(&ScalarKey::EmptyArray)),
-        _ => unreachable!("bind restricts ranges to numbers and strings"),
+        _ => unreachable!("range requires an ordered scalar"),
     };
     match comparison {
         Comparison::Lt => (first, Excluded(key)),

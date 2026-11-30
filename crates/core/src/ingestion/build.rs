@@ -135,7 +135,7 @@ impl<'a, R> Collection<'a, R> {
                     .iter()
                     .map(|s| builder.build(records.range(s.ordinals()), measure))
                     .collect::<Result<_, _>>()?;
-                Ok((built, usize::from(!segments.is_empty())))
+                Ok((built, 1))
             },
         )
     }
@@ -172,7 +172,7 @@ impl<'a, R> Collection<'a, R> {
         let segments = segmentation::layout(records.rows.len(), segment_size)?;
         let has_indexes = settings.auto_fts || !settings.fields.is_empty();
         let measure = report.is_some();
-        let (built, workers) = if has_indexes {
+        let (built, workers) = if has_indexes && !segments.is_empty() {
             build(&segments, &settings, measure)?
         } else {
             (Vec::new(), 0)

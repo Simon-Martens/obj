@@ -75,12 +75,16 @@ impl NumberKey {
             .rev()
             .take_while(|&digit| digit == b'0')
             .count();
-        let coefficient = digits
-            .skip(leading_zeroes)
-            .take(length - leading_zeroes - trailing_zeroes)
-            .map(char::from)
-            .collect::<String>()
-            .into_boxed_str();
+        let significant_digits = length - leading_zeroes - trailing_zeroes;
+        let mut coefficient = String::with_capacity(significant_digits);
+        coefficient.extend(
+            digits
+                .skip(leading_zeroes)
+                .take(significant_digits)
+                .map(char::from),
+        );
+        debug_assert_eq!(coefficient.len(), significant_digits);
+        let coefficient = coefficient.into_boxed_str();
         let exponent =
             i64::try_from(i128::from(exponent) - fraction.len() as i128 + trailing_zeroes as i128)
                 .map_err(|_| NumberError::ExponentOutOfRange)?;

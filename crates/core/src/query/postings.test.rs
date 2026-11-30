@@ -185,3 +185,39 @@ fn a_container_in_an_excluded_record_allows_computed_order() {
     };
     assert_eq!(run(&indexed, &query).1, [2, 1]);
 }
+
+#[test]
+fn indexed_boolean_ranges_stop_at_boolean_keys() {
+    use crate::diagnostics::AccessRoute;
+
+    let records = [
+        json!(null),
+        json!(false),
+        json!(true),
+        json!(0),
+        json!("false"),
+    ];
+    let indexed = Collection::build(
+        &records,
+        Settings {
+            fields: vec![Path::default()],
+            auto_fts: false,
+        },
+    )
+    .unwrap();
+    for (filter, expected) in [
+        ("@root < false", &[][..]),
+        ("@root <= false", &[1]),
+        ("@root > false", &[2]),
+        ("@root < true", &[1]),
+        ("@root >= true", &[2]),
+        ("@root > true", &[]),
+    ] {
+        let query = Query::parse(filter).unwrap();
+        assert!(matches!(
+            indexed.explain(&query).unwrap().terms[0].route,
+            AccessRoute::Exact { .. }
+        ));
+        assert_eq!(run(&indexed, &query).1, expected, "{filter}");
+    }
+}

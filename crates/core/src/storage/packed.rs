@@ -6,7 +6,7 @@ use super::{Slots, bigram::GramBlock};
 #[derive(Default)]
 pub(super) struct Packed {
     keys: Vec<u16>,
-    ends: Vec<usize>,
+    ends: Vec<u32>,
     data: Vec<u8>,
     dense_bytes: usize,
 }
@@ -48,7 +48,8 @@ impl Packed {
             }
         }
         self.keys.push(key);
-        self.ends.push(self.data.len());
+        self.ends
+            .push(u32::try_from(self.data.len()).expect("segment bigram arena exceeds u32"));
     }
 
     pub(super) fn seal(&mut self) {
@@ -59,7 +60,7 @@ impl Packed {
 
     fn column(&self, index: usize) -> Column<'_> {
         let start = index.checked_sub(1).map_or(0, |i| self.ends[i]);
-        let bytes = &self.data[start..self.ends[index]];
+        let bytes = &self.data[start as usize..self.ends[index] as usize];
         if bytes.len() == self.dense_bytes {
             Column::Dense(bytes)
         } else {

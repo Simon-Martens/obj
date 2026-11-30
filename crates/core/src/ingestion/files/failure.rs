@@ -36,13 +36,21 @@ impl FailedFile {
         bytes: Option<&[u8]>,
     ) -> Self {
         let grams = bytes.map(|bytes| {
-            let mut grams = std::collections::BTreeSet::new();
+            // Two channels of u16 keys bound the number left after each compaction.
+            const COMPACT_AT: usize = 4 * (1 << u16::BITS);
+            let mut grams = Vec::new();
             for chunk in bytes.utf8_chunks() {
                 folded_pairs(chunk.valid(), |gram| {
-                    grams.insert(gram);
+                    grams.push(gram);
+                    if grams.len() == COMPACT_AT {
+                        grams.sort_unstable();
+                        grams.dedup();
+                    }
                 });
             }
-            Arc::from(grams.into_iter().collect::<Vec<_>>())
+            grams.sort_unstable();
+            grams.dedup();
+            Arc::from(grams)
         });
         Self {
             path,

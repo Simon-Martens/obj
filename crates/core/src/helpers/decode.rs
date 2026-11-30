@@ -42,7 +42,8 @@ pub fn xml_text(text: &str) -> io::Result<Cow<'_, str>> {
     let Some((prefix, tail)) = text.split_once('&') else {
         return Ok(Cow::Borrowed(text));
     };
-    let mut out = String::from(prefix);
+    let mut out = String::with_capacity(text.len());
+    out.push_str(prefix);
     for part in tail.split('&') {
         let (name, plain) = part
             .split_once(';')

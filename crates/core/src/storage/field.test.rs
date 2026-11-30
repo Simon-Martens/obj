@@ -76,6 +76,7 @@ fn a_short_new_key_does_not_keep_the_previous_long_probe_buffer() {
             .scalar(slot as u32, crate::Event::Text(text), &mut buffer)
             .unwrap();
     }
+    assert!(buffer.capacity() > 0);
     let mut entries = field.store.range((Unbounded, Unbounded)).unwrap();
     assert!(entries.next().unwrap().unwrap().slots.iter().eq([0, 1, 2]));
     let short = entries.next().unwrap().unwrap();
