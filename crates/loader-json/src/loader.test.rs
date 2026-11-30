@@ -311,3 +311,89 @@ fn scanned_payloads_decode_into_matching_documents_without_reopening() {
         );
     });
 }
+
+async fn assert_inline_payload(
+    col: &FileCollection<JsonLoader>,
+    query: &str,
+    expected_id: &str,
+    expected_bytes: &[u8],
+) {
+    let mut payloads = Vec::new();
+    let sum = col
+        .execute(Query::parse(query).unwrap(), FileDelivery::Bytes, |r| {
+            payloads.push((r.hit.id.to_owned(), r.payload.unwrap().to_vec()));
+            Ok::<_, Infallible>(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(sum.delivery_files_opened, 0);
+    assert_eq!(
+        payloads,
+        vec![(expected_id.to_owned(), expected_bytes.to_vec())]
+    );
+}
+
+async fn assert_compacted_json_collection(
+    col: &mut FileCollection<JsonLoader>,
+    remove_path: PathBuf,
+    mem: &[u8],
+) {
+    assert_eq!(col.remove_file(remove_path), Some(1));
+    let policy = obj_core::ingestion::CompactPolicy {
+        min_deleted_ratio: 0.2,
+        max_small_segments: 1,
+    };
+    let compacted = col.compact(policy).await.unwrap();
+    assert!(compacted.segments_after < compacted.segments_before);
+    assert_eq!(col.deleted_records(), 0);
+    assert_eq!(
+        ids(col, Query::parse(r#"group = "alpha""#).unwrap()).await,
+        vec!["a", "b", "inline-1"]
+    );
+    assert_inline_payload(col, r#""inline_live""#, "inline-1", mem).await;
+}
+
+#[test]
+fn json_loader_inline_add_delta_refresh_and_compact_end_to_end() {
+    let dir = Directory::new();
+    dir.write("a.json", r#"{"group":"alpha","year":2020,"note":"orig_a"}"#);
+    dir.write("b.json", r#"{"group":"beta","year":2021,"note":"orig_b"}"#);
+    let schema = Settings {
+        fields: vec!["group".parse().unwrap(), "year".parse().unwrap()],
+        auto_fts: true,
+    };
+    let options = BuildOptions {
+        segment_records: Some(64),
+        ..BuildOptions::default()
+    };
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let mut col = dir.loader().load(schema, options).await.unwrap();
+        let mem = r#"{"group":"alpha","year":2025,"note":"inline_live"}"#;
+        assert_eq!(col.add(mem.as_bytes(), "inline-1").await.unwrap().len(), 1);
+        dir.write(
+            "c.json",
+            r#"{"group":"alpha","year":2022,"note":"added_c"}"#,
+        );
+        let added = col.add_file(dir.0.join("c.json")).await.unwrap();
+        assert_eq!(added.files_added, 1);
+        dir.write("a.json", r#"{"group":"alpha","year":2023,"note":"upd_a"}"#);
+        let updated = col.update_file(dir.0.join("a.json")).await.unwrap();
+        assert_eq!(updated.files_updated, 1);
+        dir.write(
+            "b.json",
+            r#"{"group":"alpha","year":2024,"note":"ref_b_v2"}"#,
+        );
+        dir.write("d.json", r#"{"group":"beta","year":2026,"note":"ref_d"}"#);
+        let refreshed = col.refresh().await.unwrap();
+        assert_eq!(
+            (
+                refreshed.files_unchanged,
+                refreshed.files_updated,
+                refreshed.files_added
+            ),
+            (2, 1, 1)
+        );
+        assert_eq!(col.catalog().len(), 5);
+        assert_compacted_json_collection(&mut col, dir.0.join("c.json"), mem.as_bytes()).await;
+    });
+}

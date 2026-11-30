@@ -326,3 +326,7 @@ mod publication_tests;
 #[cfg(test)]
 #[path = "tombstones.test.rs"]
 mod tombstone_tests;
+
+#[cfg(test)]
+#[path = "delta.test.rs"]
+mod delta_tests;
