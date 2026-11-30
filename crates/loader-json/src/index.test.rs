@@ -599,3 +599,57 @@ fn json_index_open_never_auto_refreshes_or_auto_compacts() {
         assert_explicit_refresh_and_compact(&mut reopened, &edited).await;
     });
 }
+
+#[test]
+fn json_index_clone_isolates_snapshot_during_refresh() {
+    let ws = Workspace::new("clone-snapshot");
+    let p0 = ws.write("data/a.json", r#"{"group":"v1","n":1,"body":"alpha"}"#);
+    let _p1 = ws.write("data/b.json", r#"{"group":"v1","n":2,"body":"beta"}"#);
+    let settings = Settings {
+        fields: vec![field("group"), field("n")],
+        auto_fts: true,
+    };
+    runtime().block_on(async {
+        let mut live = JsonIndex::new();
+        live.build_collection(
+            "docs",
+            JsonLoader::new(ws.path("data")).unwrap(),
+            settings,
+            BuildOptions::default(),
+        )
+        .await
+        .unwrap();
+
+        // Clone an O(1) snapshot, then mutate disk and refresh only the clone.
+        let mut refreshed = live.clone();
+        assert_eq!(refreshed.revision(), live.revision());
+        fs::write(&p0, r#"{"group":"v2","n":1,"body":"gamma_updated"}"#).unwrap();
+        let summary = refreshed
+            .collection_mut("docs")
+            .unwrap()
+            .refresh()
+            .await
+            .unwrap();
+        assert_eq!(summary.files_updated, 1);
+
+        // Original published snapshot still sees v1; refreshed clone sees v2.
+        let old_v1 = run_locator_ids(
+            live.collection("docs").unwrap(),
+            Query::parse(r#"group = "v1""#).unwrap(),
+        )
+        .await;
+        let old_v2 = run_locator_ids(
+            live.collection("docs").unwrap(),
+            Query::parse(r#"group = "v2""#).unwrap(),
+        )
+        .await;
+        let new_v2 = run_locator_ids(
+            refreshed.collection("docs").unwrap(),
+            Query::parse(r#"group = "v2""#).unwrap(),
+        )
+        .await;
+        assert_eq!(old_v1.len(), 2);
+        assert!(old_v2.is_empty());
+        assert_eq!(new_v2.len(), 1);
+    });
+}

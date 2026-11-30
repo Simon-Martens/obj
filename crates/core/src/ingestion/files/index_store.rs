@@ -42,13 +42,19 @@ pub trait IndexLoader: FileLoader + Sized {
     fn source_dir(&self) -> &Path;
 
     /// Serialize loader-specific configuration (e.g. `recursive`, `extensions`) into `out`.
-    fn encode_config(&self, out: &mut Vec<u8>) -> Result<(), Error>;
+    /// Defaults to empty config bytes for loaders that need only `source_dir`.
+    fn encode_config(&self, _out: &mut Vec<u8>) -> Result<(), Error> {
+        Ok(())
+    }
 
     /// Reconstruct the loader from a resolved source directory and saved config bytes.
     fn decode_config(source_dir: PathBuf, config: &[u8]) -> Result<Self, Error>;
 }
 
 /// Multi-collection persistent index holding named [`FileCollection`]s under one directory.
+///
+/// Cloning a `FileIndex` is an O(1) copy-on-write snapshot (`Arc`-backed per collection), enabling
+/// lock-free concurrent queries on one snapshot while refreshing or mutating a clone.
 ///
 /// - Way 1: Create via [`FileIndex::new`], add collections (`build_collection` / `insert_collection`),
 ///   then call [`FileIndex::save`] (creates `index_dir` if absent).
@@ -57,6 +63,15 @@ pub trait IndexLoader: FileLoader + Sized {
 pub struct FileIndex<L: IndexLoader> {
     collections: BTreeMap<String, FileCollection<L>>,
     revision: u64,
+}
+
+impl<L: IndexLoader> Clone for FileIndex<L> {
+    fn clone(&self) -> Self {
+        Self {
+            collections: self.collections.clone(),
+            revision: self.revision,
+        }
+    }
 }
 
 impl<L: IndexLoader> Default for FileIndex<L> {
