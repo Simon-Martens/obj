@@ -53,3 +53,17 @@ fn set_operations_preserve_membership_across_representations() {
     assert!(matches!(partial, Slots::Sparse(_)));
     assert!(partial.iter().eq((0..65).chain([u32::MAX])));
 }
+
+#[test]
+fn appending_at_the_density_boundary_does_not_repack_each_word() {
+    let mut posting = Slots::default();
+    for slot in (31..4096).step_by(32) {
+        posting.insert(slot);
+        if slot >= 63 {
+            assert!(matches!(posting, Slots::Dense { .. }));
+        }
+    }
+    posting.insert(u32::MAX);
+    assert!(matches!(posting, Slots::Sparse(_)));
+    assert!(posting.iter().eq((31..4096).step_by(32).chain([u32::MAX])));
+}

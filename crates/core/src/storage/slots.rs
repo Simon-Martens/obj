@@ -135,8 +135,10 @@ impl Slots {
             Self::Dense { words, members } => {
                 let size = word_count(s);
                 if size > words.len() {
-                    // An isolated high ID must not grow a huge bitmap.
-                    if !prefers_words(*members + 1, size) {
+                    // Leave room for another word before switching back. At one ID per
+                    // 32 slots, a strict byte crossover would repack twice every 64 inserts.
+                    // An isolated high ID still stays sparse.
+                    if size as u64 > *members + 1 {
                         *self = Self::Sparse(self.iter().chain([s]).collect());
                         return;
                     }
