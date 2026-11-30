@@ -236,3 +236,7 @@ impl FileLoader for JsonLoader {
 #[cfg(test)]
 #[path = "loader.test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "index.test.rs"]
+mod index_tests;

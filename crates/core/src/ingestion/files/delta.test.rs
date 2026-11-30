@@ -1264,16 +1264,15 @@ async fn build_save_and_reopen(
     built.save(&cache.0).unwrap();
 
     let (loader2, tracker) = CountingJsonLoader::new(data, true);
-    let (col, outcome) = FileCollection::open_or_build(
+    let col = FileCollection::open(
         loader2,
         delta_settings(),
         opts(1, Some(64)),
         &cache.0,
         CacheOptions::default(),
     )
-    .await
     .unwrap();
-    assert_eq!(outcome, OpenOutcome::LoadedFromCache);
+    assert_eq!(tracker.disk_opens(), 0);
     assert!(col.saved_at().is_some());
     (col, tracker)
 }
