@@ -70,4 +70,6 @@ pub use query::{
 
 pub use ingestion::Records;
 #[cfg(feature = "file-ingestion")]
-pub use ingestion::{FileCatalog, FileCollection, FileLoader};
+pub use ingestion::{
+    FileCatalog, FileCollection, FileDelivery, FileLoader, FileQuerySummary, FileResult,
+};
