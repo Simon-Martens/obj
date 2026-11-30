@@ -1,5 +1,6 @@
 //! Full file-backed run of the prototype's 150 Musenalm requests.
 //! Pass `--build-only` to measure discovery and ingestion without running queries.
+//! Pass `--delete-bench` to measure file tombstoning and compare 0% vs 10% tombstoned queries.
 //! Compare five scanned pages with `--scan-bytes` (native) and `--scan-client` (client reads).
 mod adapter;
 #[path = "../musenalm/fixture.rs"]
@@ -7,7 +8,7 @@ mod fixture;
 use obj_core::{
     BuildOptions, CaseSensitivity, Error, FieldBackend, FileCollection, FileDelivery, FileLoader,
     FileQuerySummary, FtsBackend, Query, Record, Sort, SortDirection, Term,
-    ingestion::{FileHit, FileInput, ScanQuery, ScanResult},
+    ingestion::{FileHit, FileInput, FileStatus, ScanQuery, ScanResult},
 };
 use obj_loader_json::JsonLoader;
 use serde::Deserialize;
@@ -16,6 +17,7 @@ use std::{
     collections::BTreeMap,
     fs,
     hint::black_box,
+    path::PathBuf,
     sync::{
         Arc, OnceLock,
         atomic::{AtomicU64, Ordering},
@@ -436,6 +438,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         return Ok(());
     }
+    if options.delete_bench {
+        return run_delete_bench(&runtime, &cases, &mut collections, &scans);
+    }
     let query_start = Instant::now();
     let mut results = Vec::new();
     for c in &cases {
@@ -459,24 +464,227 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+const REMOVE_MICROBENCH_FILES: usize = 1_000;
+const TOMBSTONE_STRIDE: usize = 10;
+
+/// Aggregated timings and per-query totals from one full 150-query pass.
+struct QueryPassSummary {
+    pass_ms: f64,
+    indexed_20q_ms: f64,
+    fts_29q_ms: f64,
+    totals: Vec<u64>,
+    all_page_sizes_ok: bool,
+    first_bad_page: Option<String>,
+}
+
+/// Measurements from tombstoning 10% of indexed files across all collections.
+struct TombstoneRun {
+    elapsed_ms: f64,
+    files: u64,
+    records: u64,
+}
+
+fn page_size_ok(case: &Case, sample: &Value) -> bool {
+    let Some(total) = sample["total"].as_u64() else {
+        return false;
+    };
+    sample["emitted"].as_u64() == Some(total.saturating_sub(case.offset).min(case.limit))
+}
+
 fn validate_sample(case: &Case, sample: &mut Value, counts: &Value) {
     sample["expected"] = counts["counts"][&case.id].clone();
-    sample["page_size_ok"] = json!(
-        sample["emitted"].as_u64()
-            == Some(
-                sample["total"]
-                    .as_u64()
-                    .unwrap()
-                    .saturating_sub(case.offset)
-                    .min(case.limit)
-            )
-    );
+    sample["page_size_ok"] = json!(page_size_ok(case, sample));
     sample["count_ok"] = json!(sample["total"] == sample["expected"]);
+}
+
+fn query_number(id: &str) -> Option<u32> {
+    id.strip_prefix('Q')?.parse().ok()
+}
+
+fn is_indexed_20q(id: &str) -> bool {
+    matches!(query_number(id), Some(44..=60 | 134..=136))
+}
+
+fn is_fts_29q(id: &str) -> bool {
+    matches!(query_number(id), Some(1..=29))
+}
+
+fn indexed_file_paths(col: &FileCollection<TimedLoader>) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = col
+        .files()
+        .filter(|entry| matches!(entry.status, FileStatus::Indexed(_)))
+        .map(|entry| entry.path.to_path_buf())
+        .collect();
+    paths.sort();
+    paths
+}
+
+fn run_query_pass(
+    runtime: &tokio::runtime::Runtime,
+    cases: &[Case],
+    collections: &Collections,
+    scans: &ScanTimes,
+) -> Result<QueryPassSummary, Box<dyn std::error::Error>> {
+    let started = Instant::now();
+    let mut indexed_20q_ms = 0.0;
+    let mut fts_29q_ms = 0.0;
+    let mut totals = Vec::with_capacity(cases.len());
+    let mut first_bad_page = None;
+    for c in cases {
+        let sample = runtime
+            .block_on(run(c, collections, false))
+            .map_err(|e| std::io::Error::other(format!("{}: {e}", c.id)))?;
+        scans.worker_ns.swap(0, Ordering::Relaxed);
+        let elapsed = sample["ms"].as_f64().expect("query sample has ms");
+        let total = sample["total"].as_u64().expect("query sample has total");
+        if !page_size_ok(c, &sample) && first_bad_page.is_none() {
+            first_bad_page = Some(c.id.clone());
+        }
+        if is_indexed_20q(&c.id) {
+            indexed_20q_ms += elapsed;
+        }
+        if is_fts_29q(&c.id) {
+            fts_29q_ms += elapsed;
+        }
+        totals.push(total);
+    }
+    let pass_ms = ms(started.elapsed());
+    assert_eq!(totals.len(), cases.len());
+    Ok(QueryPassSummary {
+        pass_ms,
+        indexed_20q_ms,
+        fts_29q_ms,
+        totals,
+        all_page_sizes_ok: first_bad_page.is_none(),
+        first_bad_page,
+    })
+}
+
+fn bench_remove_1000(contents: &FileCollection<TimedLoader>) -> (f64, u64) {
+    let paths = indexed_file_paths(contents);
+    assert!(
+        paths.len() >= REMOVE_MICROBENCH_FILES,
+        "expected at least {REMOVE_MICROBENCH_FILES} indexed files in contents, got {}",
+        paths.len()
+    );
+    let mut cloned = contents.clone();
+    let started = Instant::now();
+    let mut records = 0u64;
+    for path in &paths[..REMOVE_MICROBENCH_FILES] {
+        let deleted = cloned
+            .remove_file(path)
+            .expect("indexed file should be active on remove_file");
+        assert!(deleted >= 1, "expected at least 1 deleted record per file");
+        records += deleted;
+    }
+    let elapsed_ms = ms(started.elapsed());
+    assert_eq!(cloned.deleted_records(), records);
+    (elapsed_ms, records)
+}
+
+fn tombstone_ten_percent(collections: &mut Collections) -> TombstoneRun {
+    let targets: Vec<(String, Vec<PathBuf>)> = collections
+        .iter()
+        .map(|(name, col)| {
+            let paths = indexed_file_paths(col)
+                .into_iter()
+                .step_by(TOMBSTONE_STRIDE)
+                .collect();
+            (name.clone(), paths)
+        })
+        .collect();
+    let started = Instant::now();
+    let mut files = 0u64;
+    let mut records = 0u64;
+    for (name, paths) in &targets {
+        let col = collections
+            .get_mut(name)
+            .expect("collection exists during tombstoning");
+        for path in paths {
+            let deleted = col
+                .remove_file(path)
+                .expect("selected indexed file should be active");
+            files += 1;
+            records += deleted;
+        }
+    }
+    let elapsed_ms = ms(started.elapsed());
+    let total_deleted: u64 = collections
+        .values()
+        .map(FileCollection::deleted_records)
+        .sum();
+    assert_eq!(total_deleted, records);
+    TombstoneRun {
+        elapsed_ms,
+        files,
+        records,
+    }
+}
+
+fn run_delete_bench(
+    runtime: &tokio::runtime::Runtime,
+    cases: &[Case],
+    collections: &mut Collections,
+    scans: &ScanTimes,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let baseline_records: u64 = collections.values().map(|c| c.catalog().len() as u64).sum();
+    let baseline = run_query_pass(runtime, cases, collections, scans)?;
+    assert!(
+        baseline.all_page_sizes_ok,
+        "baseline page_size_ok failed on {}",
+        baseline.first_bad_page.as_deref().unwrap_or("unknown")
+    );
+    let contents = collections
+        .get("contents")
+        .ok_or("missing contents collection for --delete-bench")?;
+    let (remove_1000_files_ms, remove_1000_records) = bench_remove_1000(contents);
+    let tombstones = tombstone_ten_percent(collections);
+    let live_after: u64 = collections.values().map(|c| c.catalog().len() as u64).sum();
+    assert_eq!(live_after + tombstones.records, baseline_records);
+    let tombstoned = run_query_pass(runtime, cases, collections, scans)?;
+    let first_non_monotonic = cases
+        .iter()
+        .zip(baseline.totals.iter().zip(&tombstoned.totals))
+        .find(|(_, (before, after))| after > before)
+        .map(|(c, (before, after))| format!("{} ({after} > {before})", c.id));
+    let all_page_sizes_ok = baseline.all_page_sizes_ok && tombstoned.all_page_sizes_ok;
+    let all_totals_monotonic = first_non_monotonic.is_none();
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({
+            "baseline_records": baseline_records,
+            "tombstoned_records": tombstones.records,
+            "tombstoned_files": tombstones.files,
+            "remove_1000_files_ms": remove_1000_files_ms,
+            "remove_1000_records": remove_1000_records,
+            "remove_10pct_ms": tombstones.elapsed_ms,
+            "baseline_query_pass_ms": baseline.pass_ms,
+            "tombstoned_query_pass_ms": tombstoned.pass_ms,
+            "baseline_indexed_20q_ms": baseline.indexed_20q_ms,
+            "tombstoned_indexed_20q_ms": tombstoned.indexed_20q_ms,
+            "baseline_fts_29q_ms": baseline.fts_29q_ms,
+            "tombstoned_fts_29q_ms": tombstoned.fts_29q_ms,
+            "all_page_sizes_ok": all_page_sizes_ok,
+            "all_totals_monotonic": all_totals_monotonic,
+        }))?
+    );
+    assert!(
+        tombstoned.all_page_sizes_ok,
+        "tombstoned page_size_ok failed on {}",
+        tombstoned.first_bad_page.as_deref().unwrap_or("unknown")
+    );
+    assert!(
+        all_totals_monotonic,
+        "tombstoned query total exceeded baseline on {}",
+        first_non_monotonic.as_deref().unwrap_or("unknown")
+    );
+    Ok(())
 }
 
 /// Command-line benchmark mode and index build options.
 struct BenchOptions {
     build_only: bool,
+    delete_bench: bool,
     client_read: bool,
     scan_comparison: bool,
     build: BuildOptions,
@@ -485,6 +693,7 @@ struct BenchOptions {
 fn benchmark_options() -> Result<BenchOptions, Box<dyn std::error::Error>> {
     let mut opts = BenchOptions {
         build_only: false,
+        delete_bench: false,
         client_read: false,
         scan_comparison: false,
         build: BuildOptions::default(),
@@ -493,6 +702,7 @@ fn benchmark_options() -> Result<BenchOptions, Box<dyn std::error::Error>> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--build-only" => opts.build_only = true,
+            "--delete-bench" => opts.delete_bench = true,
             "--scan-client" => {
                 opts.client_read = true;
                 opts.scan_comparison = true;
@@ -508,13 +718,19 @@ fn benchmark_options() -> Result<BenchOptions, Box<dyn std::error::Error>> {
             }
             _ => {
                 return Err(concat!(
-                    "usage: bench_musenalm_json [--build-only|--scan-client|--scan-bytes] ",
+                    "usage: bench_musenalm_json [--build-only|--delete-bench|--scan-client|--scan-bytes] ",
                     "[--field-backend flat|btree] [--fts-backend packed|btree] ",
                     "[--segment-records N] [--segment-bytes N]",
                 )
                 .into());
             }
         }
+    }
+    if opts.delete_bench && (opts.build_only || opts.scan_comparison) {
+        return Err(
+            "--delete-bench cannot be combined with --build-only, --scan-client, or --scan-bytes"
+                .into(),
+        );
     }
     Ok(opts)
 }
