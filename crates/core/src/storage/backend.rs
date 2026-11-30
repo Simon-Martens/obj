@@ -1,0 +1,139 @@
+//! Crate-internal index backends and prepared query probes.
+use std::{borrow::Cow, sync::OnceLock};
+
+use super::{Cursor, Slots, bigram::Gram, field::FieldIndex, text::TextIndex};
+use crate::{
+    Comparison, Error,
+    diagnostics::{IndexInventory, ScanReason},
+    model::ScalarKey,
+    query::{
+        term::{BoundTerm, BoundValue},
+        text::Needle,
+    },
+};
+
+/// One collection-wide index implementation spanning its covered segments.
+pub(crate) enum Backend {
+    Field(FieldIndex),
+    Text(TextIndex),
+    #[cfg(test)]
+    Stub(TestTextBackend),
+}
+
+/// Test-only whole-record backend exercising multi-index fallback and exact vs candidate routes.
+#[cfg(test)]
+pub(crate) struct TestTextBackend {
+    pub(crate) exact_needle: &'static str,
+    pub(crate) exact_slots: Slots,
+    pub(crate) candidate_needle: &'static str,
+    pub(crate) candidate_slots: Slots,
+}
+
+/// One term bound to one backend without heap-allocating lookup or verifier closures.
+pub(crate) enum Prepared<'a> {
+    Field {
+        index: &'a FieldIndex,
+        comparison: Comparison,
+        value: &'a BoundValue<'a>,
+        key: OnceLock<ScalarKey>,
+        verify: bool,
+    },
+    Text {
+        index: &'a TextIndex,
+        needle: &'a Needle<'a>,
+        grams: OnceLock<Vec<Gram>>,
+    },
+    #[cfg(test)]
+    Stub { slots: &'a Slots, verify: bool },
+}
+
+impl Backend {
+    pub(crate) fn prepare<'a>(
+        &'a self,
+        term: &'a BoundTerm<'a>,
+    ) -> Result<Prepared<'a>, ScanReason> {
+        match self {
+            Self::Field(index) => index.prepare(term),
+            Self::Text(index) => index.prepare(term),
+            #[cfg(test)]
+            Self::Stub(stub) => {
+                let BoundTerm::Fts(needle) = term else {
+                    return Err(ScanReason::UnsupportedComparison);
+                };
+                if needle.case != crate::CaseSensitivity::Sensitive {
+                    return Err(ScanReason::UnsupportedComparison);
+                }
+                if needle.literal == stub.exact_needle {
+                    Ok(Prepared::Stub {
+                        slots: &stub.exact_slots,
+                        verify: false,
+                    })
+                } else if needle.literal == stub.candidate_needle {
+                    Ok(Prepared::Stub {
+                        slots: &stub.candidate_slots,
+                        verify: true,
+                    })
+                } else {
+                    Err(ScanReason::UnsupportedComparison)
+                }
+            }
+        }
+    }
+
+    pub(crate) fn ordered(&self, segment: usize) -> Result<Cursor<'_, ScalarKey>, Error> {
+        match self {
+            Self::Field(index) => index.ordered(segment),
+            _ => Err(Error::Storage(
+                "backend does not provide ordered reads".into(),
+            )),
+        }
+    }
+
+    pub(crate) fn tally(&self, inventory: &mut IndexInventory) -> Result<(), Error> {
+        match self {
+            Self::Field(index) => index.tally(inventory),
+            Self::Text(index) => index.tally(inventory),
+            #[cfg(test)]
+            Self::Stub(stub) => {
+                inventory.distinct_keys = 2;
+                inventory.posting_memberships = stub.exact_slots.len() + stub.candidate_slots.len();
+                Ok(())
+            }
+        }
+    }
+}
+
+impl<'a> Prepared<'a> {
+    pub(crate) fn needs_verify(&self) -> bool {
+        match self {
+            Self::Field { verify, .. } => *verify,
+            Self::Text { .. } => true,
+            #[cfg(test)]
+            Self::Stub { verify, .. } => *verify,
+        }
+    }
+
+    /// Input bounds the slots useful to the caller. Diagnostics request an unrestricted posting.
+    pub(crate) fn lookup(
+        &self,
+        segment: usize,
+        input: Option<&Slots>,
+    ) -> Result<Option<Cow<'a, Slots>>, Error> {
+        match self {
+            Self::Field {
+                index,
+                comparison,
+                value,
+                key,
+                ..
+            } => index.lookup(segment, *comparison, value, key, input),
+            Self::Text {
+                index,
+                needle,
+                grams,
+            } => index.lookup(segment, needle, grams, input),
+            #[cfg(test)]
+            Self::Stub { slots, .. } => Ok((segment == 0).then_some(Cow::Borrowed(slots))),
+        }
+    }
+}

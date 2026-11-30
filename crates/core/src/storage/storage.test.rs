@@ -1,12 +1,12 @@
 use std::{borrow::Cow, io, ops::Bound};
 
-use super::{Cursor, DictionaryBackend, KeyBounds, Posting, Slots, Store};
+use super::{DictionaryBackend, KeyBounds, Slots};
 
 /// A sorted vector backend that returns owned read results.
-pub(super) struct Sorted<Key>(pub(super) Vec<(Key, Slots)>);
+pub(crate) struct Sorted<Key>(pub(super) Vec<(Key, Slots)>);
 
-impl<Key: Clone + Ord + Send + Sync> Store<Key> for Sorted<Key> {
-    fn insert(&mut self, key: Key, slot: u32) -> io::Result<bool> {
+impl<Key: Clone + Ord> Sorted<Key> {
+    pub(super) fn insert(&mut self, key: Key, slot: u32) -> io::Result<bool> {
         let search = self
             .0
             .binary_search_by(|(candidate, _)| candidate.cmp(&key));
@@ -21,7 +21,7 @@ impl<Key: Clone + Ord + Send + Sync> Store<Key> for Sorted<Key> {
         Ok(search.is_ok())
     }
 
-    fn insert_existing(&mut self, key: &Key, slot: u32) -> io::Result<bool> {
+    pub(super) fn insert_existing(&mut self, key: &Key, slot: u32) -> io::Result<bool> {
         if let Ok(i) = self.0.binary_search_by(|(candidate, _)| candidate.cmp(key)) {
             self.0[i].1.insert(slot);
             return Ok(true);
@@ -29,7 +29,7 @@ impl<Key: Clone + Ord + Send + Sync> Store<Key> for Sorted<Key> {
         Ok(false)
     }
 
-    fn get(&self, key: &Key) -> io::Result<Option<Cow<'_, Slots>>> {
+    pub(super) fn get(&self, key: &Key) -> io::Result<Option<Cow<'_, Slots>>> {
         Ok(self
             .0
             .binary_search_by(|(candidate, _)| candidate.cmp(key))
@@ -37,7 +37,10 @@ impl<Key: Clone + Ord + Send + Sync> Store<Key> for Sorted<Key> {
             .map(|index| Cow::Owned(self.0[index].1.clone())))
     }
 
-    fn range(&self, (low, high): KeyBounds<'_, Key>) -> io::Result<Cursor<'_, Key>> {
+    pub(super) fn range(
+        &self,
+        (low, high): KeyBounds<'_, Key>,
+    ) -> std::slice::Iter<'_, (Key, Slots)> {
         let start = self.0.partition_point(|(key, _)| match low {
             Bound::Included(low) => key < low,
             Bound::Excluded(low) => key <= low,
@@ -48,12 +51,7 @@ impl<Key: Clone + Ord + Send + Sync> Store<Key> for Sorted<Key> {
             Bound::Excluded(high) => key < high,
             Bound::Unbounded => true,
         });
-        Ok(Box::new(self.0[start..end].iter().map(|(key, slots)| {
-            Ok(Posting {
-                key: Cow::Owned(key.clone()),
-                slots: Cow::Owned(slots.clone()),
-            })
-        })))
+        self.0[start..end].iter()
     }
 }
 

@@ -204,7 +204,7 @@ impl Sources {
 
 /// Immutable record view at one published revision.
 pub struct FileCatalog {
-    pub(crate) sources: Arc<Sources>,
+    pub(crate) sources: Sources,
     pub(super) routes: Arc<RwLock<Routes>>,
     pub(super) revision: u64,
     pub(super) path_order: bool,

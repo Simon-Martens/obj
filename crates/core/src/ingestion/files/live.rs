@@ -279,7 +279,7 @@ impl Publisher {
             state,
             failures,
             catalog: Arc::new(FileCatalog {
-                sources: Arc::new(sources),
+                sources,
                 routes: self.routes.clone(),
                 path_order: self.path_order,
                 revision,

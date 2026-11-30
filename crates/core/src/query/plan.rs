@@ -22,9 +22,7 @@ pub(super) struct PlannedTerm<'query> {
 impl PlannedTerm<'_> {
     pub(super) fn route(&self) -> AccessRoute {
         match &self.access {
-            Ok((index, query)) if query.check.is_some() => {
-                AccessRoute::Candidates { index: *index }
-            }
+            Ok((index, query)) if query.needs_verify() => AccessRoute::Candidates { index: *index },
             Ok((index, _)) => AccessRoute::Exact { index: *index },
             Err(reason) => AccessRoute::Scan(*reason),
         }

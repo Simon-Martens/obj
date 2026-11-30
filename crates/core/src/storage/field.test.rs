@@ -2,33 +2,8 @@ use crate::{Collection, Error, Path, Settings, model::ScalarKey};
 use serde_json::json;
 #[test]
 fn a_covered_storage_read_error_is_propagated() {
-    use std::{borrow::Cow, convert::Infallible, io};
-
-    use crate::{
-        Comparison, ExecuteError, Query, Term,
-        storage::{Cursor, KeyBounds, Slots, Store},
-    };
-
-    /// Simulates a reader error after an index has been built and advertised.
-    struct ReadFailure;
-
-    impl Store<ScalarKey> for ReadFailure {
-        fn insert(&mut self, _: ScalarKey, _: u32) -> io::Result<bool> {
-            unreachable!("test store simulates an error from a sealed reader")
-        }
-
-        fn insert_existing(&mut self, _: &ScalarKey, _: u32) -> io::Result<bool> {
-            unreachable!("test store is already sealed")
-        }
-
-        fn get(&self, _: &ScalarKey) -> io::Result<Option<Cow<'_, Slots>>> {
-            Err(io::Error::other("failed point read"))
-        }
-
-        fn range(&self, _: KeyBounds<'_, ScalarKey>) -> io::Result<Cursor<'_, ScalarKey>> {
-            Err(io::Error::other("failed range read"))
-        }
-    }
+    use crate::{Comparison, ExecuteError, Query, Term, storage::Store};
+    use std::convert::Infallible;
 
     let records = [json!(1)];
     let root = Path::default();
@@ -39,7 +14,7 @@ fn a_covered_storage_read_error_is_propagated() {
     let mut collection = Collection::build(&records, settings).unwrap();
     let mut backend = super::FieldIndex::new(1);
     backend.push(super::FieldSegment {
-        store: std::sync::Arc::new(ReadFailure),
+        store: std::sync::Arc::new(Store::Failing("failed point read")),
         scalar_order: true,
         has_implicit_array: false,
         has_terminal_array: false,
@@ -90,45 +65,11 @@ fn a_short_new_key_does_not_keep_the_previous_long_probe_buffer() {
     assert!(short.slots.iter().eq([3]));
 }
 
-/// Counts range cursor entries as the caller consumes them.
-struct CountingStore {
-    inner: crate::storage::Memory<ScalarKey>,
-    visited: std::sync::atomic::AtomicUsize,
-}
-
-impl crate::storage::Store<ScalarKey> for CountingStore {
-    fn insert(&mut self, key: ScalarKey, slot: u32) -> std::io::Result<bool> {
-        self.inner.insert(key, slot)
-    }
-
-    fn insert_existing(&mut self, key: &ScalarKey, slot: u32) -> std::io::Result<bool> {
-        self.inner.insert_existing(key, slot)
-    }
-
-    fn get(&self, key: &ScalarKey) -> std::io::Result<Option<std::borrow::Cow<'_, super::Slots>>> {
-        self.inner.get(key)
-    }
-
-    fn range(
-        &self,
-        bounds: super::KeyBounds<'_, ScalarKey>,
-    ) -> std::io::Result<super::Cursor<'_, ScalarKey>> {
-        Ok(Box::new(self.inner.range(bounds)?.inspect(|_| {
-            self.visited
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        })))
-    }
-}
-
 #[test]
 fn bounded_range_cursor_stops_after_matching_every_requested_slot() {
     use super::{Slots, Store, field_probe};
-    use std::sync::atomic::Ordering;
 
-    let mut store = CountingStore {
-        inner: crate::storage::Memory(Default::default()),
-        visited: Default::default(),
-    };
+    let mut store = Store::counting();
     // Slot 1 occurs under two keys. Seeing it twice cannot satisfy the other requested slot.
     for (text, slot) in [("a", 1), ("b", 1), ("c", 130), ("d", 2)] {
         store.insert(ScalarKey::String(text.into()), slot).unwrap();
@@ -144,6 +85,6 @@ fn bounded_range_cursor_stops_after_matching_every_requested_slot() {
         let lower = ScalarKey::String("a".into());
         let result = field_probe(&store, crate::Comparison::Ge, &lower, Some(&input)).unwrap();
         assert!(result.iter().eq(expected_slots.iter().copied()));
-        assert_eq!(store.visited.swap(0, Ordering::Relaxed), expected_visits);
+        assert_eq!(store.take_visits(), expected_visits);
     }
 }

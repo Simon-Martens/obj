@@ -222,10 +222,11 @@ impl Reader {
 
     pub(crate) async fn window<'reader, 'job>(
         &'reader mut self,
-        sources: &Arc<Sources>,
+        catalog: &Arc<super::FileCatalog>,
         ordinals: &[usize],
         jobs: &'job super::workers::Jobs,
     ) -> Result<Window<'reader, 'job>, Error> {
+        let sources = &catalog.sources;
         self.jobs.clear();
         self.maps.clear();
         self.buffer.clear();
@@ -259,9 +260,9 @@ impl Reader {
             Some(jobs.budget.read().await)
         };
         let mut reader = std::mem::take(self);
-        let sources = sources.clone();
+        let catalog = catalog.clone();
         *self = tokio::task::spawn_blocking(move || {
-            reader.fill_batch(&sources)?;
+            reader.fill_batch(&catalog.sources)?;
             Ok::<_, Error>(reader)
         })
         .await

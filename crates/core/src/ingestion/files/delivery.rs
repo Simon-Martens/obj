@@ -134,7 +134,7 @@ impl FileCatalog {
     }
 
     pub(crate) async fn deliver_bytes<E>(
-        &self,
+        self: &std::sync::Arc<Self>,
         page: &[usize],
         mut workers: Vec<WorkerRetained>,
         summary: &mut FileQuerySummary,
@@ -167,7 +167,7 @@ impl FileCatalog {
             }
             self.plan_delivery_window(page, pos, &retained, &mut plan, &mut missing);
             assert!(!missing.is_empty());
-            let window = reader.window(&self.sources, &missing, &jobs).await?;
+            let window = reader.window(self, &missing, &jobs).await?;
             assert_eq!(window.count, missing.len());
             for slot in &plan {
                 match *slot {

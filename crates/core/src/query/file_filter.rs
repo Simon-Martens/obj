@@ -205,7 +205,8 @@ fn segment_evidence(
                 if input.as_deref().is_some_and(Slots::is_empty) {
                     break;
                 }
-                let slots = (prepared.lookup)(segment, input.as_deref())?
+                let slots = prepared
+                    .lookup(segment, input.as_deref())?
                     .ok_or_else(|| Error::Storage("missing covered segment".into()))?
                     .into_owned();
                 if positive_conjunction && slots.is_empty() {
@@ -215,7 +216,7 @@ fn segment_evidence(
                     // This result includes the prefix used as input to the index.
                     prefix = terms.len();
                 }
-                if prepared.check.is_some() {
+                if prepared.needs_verify() {
                     Evidence::Candidates(slots)
                 } else {
                     Evidence::Exact(slots)

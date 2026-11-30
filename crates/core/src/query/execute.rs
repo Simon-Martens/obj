@@ -156,9 +156,7 @@ impl<'a, R> Collection<'a, R> {
         folded: &mut String,
         mut work: Option<&mut TermWork>,
     ) -> Result<(), Error> {
-        let scan =
-            |row: &dyn crate::Record, scratch: &mut String| plan.predicate.matches(row, scratch);
-        let check: &crate::storage::Check<'_> = if route.index().is_some() {
+        if route.index().is_some() {
             let (_, prepared) = plan
                 .access
                 .as_ref()
@@ -166,8 +164,9 @@ impl<'a, R> Collection<'a, R> {
             // Diagnostic index_hits counts the unrestricted per-segment posting.
             let input = (work.is_none() && hits.slots.len() < u64::from(hits.segment.count()))
                 .then_some(&hits.slots);
-            let slots =
-                (prepared.lookup)(hits.segment.index() as usize, input)?.ok_or_else(|| {
+            let slots = prepared
+                .lookup(hits.segment.index() as usize, input)?
+                .ok_or_else(|| {
                     Error::Storage("index backend has no data for a covered segment".into())
                 })?;
             if let Some(work) = work.as_deref_mut() {
@@ -178,14 +177,11 @@ impl<'a, R> Collection<'a, R> {
             } else {
                 hits.slots.intersect(&slots);
             }
-            let Some(check) = &prepared.check else {
+            if !prepared.needs_verify() {
                 return Ok(());
-            };
-            check.as_ref()
-        } else {
-            &scan
-        };
-        let matched = self.verify(check, hits.segment, &hits.slots, folded)?;
+            }
+        }
+        let matched = self.verify(plan.predicate, hits.segment, &hits.slots, folded)?;
         if let Some(work) = work {
             match route {
                 AccessRoute::Scan(_) => work.records_scanned = hits.slots.len(),
@@ -202,7 +198,7 @@ impl<'a, R> Collection<'a, R> {
 
     fn verify(
         &self,
-        check: &crate::storage::Check<'_>,
+        predicate: &super::term::BoundTerm<'_>,
         segment: SegmentRange,
         slots: &Slots,
         folded: &mut String,
@@ -210,7 +206,7 @@ impl<'a, R> Collection<'a, R> {
         let mut matched = Slots::default();
         for slot in slots.iter() {
             let ordinal = segment.ordinal(slot);
-            if check(&self.records.view(ordinal), folded)? {
+            if predicate.matches(&self.records.view(ordinal), folded)? {
                 matched.insert(slot);
             }
         }

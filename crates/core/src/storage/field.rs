@@ -1,4 +1,4 @@
-use super::{Cursor, IndexBackend, KeyBounds, Prepared, Slots, Store};
+use super::{Backend, Cursor, KeyBounds, Prepared, Slots, Store};
 use crate::{
     Comparison, Error, Path, PathStep,
     diagnostics::{IndexInventory, ScanReason},
@@ -16,7 +16,7 @@ use std::{
 /// One worker's field dictionary and its observed ordering capability.
 #[derive(Clone)]
 pub(super) struct FieldSegment {
-    pub(super) store: Arc<dyn Store<ScalarKey>>,
+    pub(super) store: Arc<Store<ScalarKey>>,
     pub(super) scalar_order: bool,
     // Key traversal through an ancestor array can reach values skipped by the index.
     has_implicit_array: bool,
@@ -35,7 +35,7 @@ impl FieldSegment {
     }
 
     // Only sealed dictionaries are shared with snapshots.
-    fn writable(&mut self) -> &mut (dyn Store<ScalarKey> + 'static) {
+    fn writable(&mut self) -> &mut Store<ScalarKey> {
         Arc::get_mut(&mut self.store).expect("open segment has one owner")
     }
 
@@ -97,8 +97,8 @@ impl FieldSegment {
 }
 
 /// Ordered field postings, one dictionary per covered segment.
-pub(super) struct FieldIndex {
-    stores: Vec<Arc<dyn Store<ScalarKey>>>,
+pub(crate) struct FieldIndex {
+    stores: Vec<Arc<Store<ScalarKey>>>,
     scalar_order: bool,
     has_implicit_array: bool,
     has_terminal_array: bool,
@@ -131,12 +131,13 @@ impl FieldIndex {
             covered_segments: self.stores.len() as u32,
             covered_slots,
         };
-        Index::new(info, self)
+        Index::new(info, Backend::Field(self))
     }
-}
 
-impl IndexBackend for FieldIndex {
-    fn prepare<'a>(&'a self, term: &'a BoundTerm<'_>) -> Result<Prepared<'a>, ScanReason> {
+    pub(super) fn prepare<'a>(
+        &'a self,
+        term: &'a BoundTerm<'a>,
+    ) -> Result<Prepared<'a>, ScanReason> {
         let BoundTerm::Predicate(predicate) = term else {
             return Err(ScanReason::UnsupportedComparison);
         };
@@ -164,30 +165,37 @@ impl IndexBackend for FieldIndex {
             _ => false,
         };
         // The dictionary's key representation is only needed on the first actual lookup.
-        let key = std::sync::OnceLock::new();
-        let mut query = Prepared {
-            lookup: Box::new(move |segment, input| {
-                self.stores
-                    .get(segment)
-                    .map(|store| {
-                        field_probe(
-                            store.as_ref(),
-                            comparison,
-                            key.get_or_init(|| posting_key(value)),
-                            input,
-                        )
-                    })
-                    .transpose()
-            }),
-            check: None,
-        };
-        if verify {
-            query.check = Some(Box::new(|row, scratch| term.matches(row, scratch)));
-        }
-        Ok(query)
+        Ok(Prepared::Field {
+            index: self,
+            comparison,
+            value,
+            key: std::sync::OnceLock::new(),
+            verify,
+        })
     }
 
-    fn ordered(&self, segment: usize) -> Result<Cursor<'_, ScalarKey>, Error> {
+    pub(super) fn lookup<'a>(
+        &'a self,
+        segment: usize,
+        comparison: Comparison,
+        value: &BoundValue<'_>,
+        key: &std::sync::OnceLock<ScalarKey>,
+        input: Option<&Slots>,
+    ) -> Result<Option<Cow<'a, Slots>>, Error> {
+        self.stores
+            .get(segment)
+            .map(|store| {
+                field_probe(
+                    store.as_ref(),
+                    comparison,
+                    key.get_or_init(|| posting_key(value)),
+                    input,
+                )
+            })
+            .transpose()
+    }
+
+    pub(super) fn ordered(&self, segment: usize) -> Result<Cursor<'_, ScalarKey>, Error> {
         let store = self
             .stores
             .get(segment)
@@ -195,7 +203,7 @@ impl IndexBackend for FieldIndex {
         Ok(store.range((Unbounded, Unbounded))?)
     }
 
-    fn tally(&self, inventory: &mut IndexInventory) -> Result<(), Error> {
+    pub(super) fn tally(&self, inventory: &mut IndexInventory) -> Result<(), Error> {
         let mut keys = BTreeSet::new();
         for store in &self.stores {
             for entry in store.range((Unbounded, Unbounded))? {
@@ -238,7 +246,7 @@ fn posting_key(value: &BoundValue<'_>) -> ScalarKey {
 }
 
 fn field_probe<'index>(
-    store: &'index dyn Store<ScalarKey>,
+    store: &'index Store<ScalarKey>,
     comparison: Comparison,
     key: &ScalarKey,
     input: Option<&Slots>,

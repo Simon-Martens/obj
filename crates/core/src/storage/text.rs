@@ -1,17 +1,17 @@
 use super::{
-    IndexBackend, Prepared,
+    Backend, Prepared, Slots,
     bigram::{self, BigramIndex},
 };
 use crate::{
     Error,
     diagnostics::{IndexInventory, ScanReason},
     index::{Index, IndexInfo, IndexTarget},
-    query::term::BoundTerm,
+    query::{term::BoundTerm, text::Needle},
 };
-use std::{collections::BTreeSet, sync::OnceLock};
+use std::{borrow::Cow, collections::BTreeSet, sync::OnceLock};
 
 /// Whole-record text postings across the collection's covered segments.
-pub(super) struct TextIndex(pub(super) Vec<std::sync::Arc<BigramIndex>>);
+pub(crate) struct TextIndex(pub(super) Vec<std::sync::Arc<BigramIndex>>);
 
 impl TextIndex {
     pub(super) fn seal(self, covered_slots: u64) -> Index {
@@ -24,33 +24,42 @@ impl TextIndex {
             covered_segments: self.0.len() as u32,
             covered_slots,
         };
-        Index::new(info, self)
+        Index::new(info, Backend::Text(self))
     }
-}
 
-impl IndexBackend for TextIndex {
-    fn prepare<'a>(&'a self, term: &'a BoundTerm<'_>) -> Result<Prepared<'a>, ScanReason> {
+    pub(super) fn prepare<'a>(
+        &'a self,
+        term: &'a BoundTerm<'a>,
+    ) -> Result<Prepared<'a>, ScanReason> {
         let BoundTerm::Fts(needle) = term else {
             return Err(ScanReason::UnsupportedComparison);
         };
         if needle.folded().len() < 2 {
             return Err(ScanReason::ShortNeedle);
         }
-        let grams = OnceLock::new();
-        Ok(Prepared {
-            lookup: Box::new(move |segment, input| {
-                Ok(self.0.get(segment).map(|store| {
-                    store.candidates(
-                        grams.get_or_init(|| bigram::query_keys(needle.folded())),
-                        input,
-                    )
-                }))
-            }),
-            check: Some(Box::new(|row, scratch| needle.matches(row, scratch))),
+        Ok(Prepared::Text {
+            index: self,
+            needle,
+            grams: OnceLock::new(),
         })
     }
 
-    fn tally(&self, inventory: &mut IndexInventory) -> Result<(), Error> {
+    pub(super) fn lookup<'a>(
+        &'a self,
+        segment: usize,
+        needle: &Needle<'_>,
+        grams: &OnceLock<Vec<bigram::Gram>>,
+        input: Option<&Slots>,
+    ) -> Result<Option<Cow<'a, Slots>>, Error> {
+        Ok(self.0.get(segment).map(|store| {
+            store.candidates(
+                grams.get_or_init(|| bigram::query_keys(needle.folded())),
+                input,
+            )
+        }))
+    }
+
+    pub(super) fn tally(&self, inventory: &mut IndexInventory) -> Result<(), Error> {
         let mut keys = BTreeSet::new();
         for segment in &self.0 {
             segment.visit(|key, column| {

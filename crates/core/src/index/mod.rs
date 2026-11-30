@@ -5,7 +5,7 @@ use crate::{
     diagnostics::{IndexInventory, ScanReason},
     model::ScalarKey,
     query::term::BoundTerm,
-    storage::{Cursor, IndexBackend, Prepared},
+    storage::{Backend, Cursor, Prepared},
 };
 
 /// The selection indexed by one logical index instance.
@@ -33,15 +33,12 @@ pub struct IndexInfo {
 /// One collection-wide index couples its metadata to a storage backend.
 pub(crate) struct Index {
     pub(crate) info: IndexInfo,
-    backend: Box<dyn IndexBackend>,
+    backend: Backend,
 }
 
 impl Index {
-    pub(crate) fn new(info: IndexInfo, backend: impl IndexBackend + 'static) -> Self {
-        Self {
-            info,
-            backend: Box::new(backend),
-        }
+    pub(crate) fn new(info: IndexInfo, backend: Backend) -> Self {
+        Self { info, backend }
     }
 
     pub(crate) fn can_order(&self, path: &Path, segment_count: usize) -> bool {
@@ -56,7 +53,7 @@ impl Index {
 
     pub(crate) fn prepare<'a>(
         &'a self,
-        term: &'a BoundTerm<'_>,
+        term: &'a BoundTerm<'a>,
     ) -> Result<Prepared<'a>, ScanReason> {
         self.backend.prepare(term)
     }

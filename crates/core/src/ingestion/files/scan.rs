@@ -327,7 +327,7 @@ impl<L: FileLoader> ScanPass<L> {
             let mut rest =
                 &self.ordinals[i * self.size..((i + 1) * self.size).min(self.ordinals.len())];
             while !rest.is_empty() {
-                let window = reader.window(&self.catalog.sources, rest, &jobs).await?;
+                let window = reader.window(&self.catalog, rest, &jobs).await?;
                 let (group, tail) = rest.split_at(window.count);
                 for (j, &ordinal) in group.iter().enumerate() {
                     let hit = self.catalog.hit(ordinal);

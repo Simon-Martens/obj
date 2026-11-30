@@ -45,15 +45,9 @@ fn segments_share_slots_and_cover_records_even_with_missing_fields() {
         };
         let predicate = crate::query::term::BoundTerm::bind(&term).unwrap();
         let probe = collection.indexes[0].prepare(&predicate).unwrap();
-        assert!(probe.check.is_none());
+        assert!(!probe.needs_verify());
         for segment in 0..2 {
-            assert!(
-                (probe.lookup)(segment, None)
-                    .unwrap()
-                    .unwrap()
-                    .iter()
-                    .eq([0])
-            );
+            assert!(probe.lookup(segment, None).unwrap().unwrap().iter().eq([0]));
         }
     }
 }
@@ -273,68 +267,21 @@ fn invalid_local_slot_cannot_address_the_next_segment() {
 fn whole_record_backends_choose_their_own_queries_and_verification() {
     use crate::{
         CaseSensitivity, Query, Term,
-        diagnostics::{AccessRoute, IndexInventory, ScanReason},
-        model::record::any_span,
-        query::term::BoundTerm,
-        storage::{IndexBackend, Prepared, Slots},
+        diagnostics::AccessRoute,
+        storage::{Backend, Slots, TestTextBackend},
     };
-    use std::{
-        borrow::Cow,
-        sync::{
-            Arc,
-            atomic::{AtomicUsize, Ordering},
-        },
-    };
-
-    // A character posting proves a single-character query and filters a prefix
-    // of a longer literal. This example precomputes the postings for two rows.
-    struct Characters {
-        x: Slots,
-        z: Slots,
-        checks: Arc<AtomicUsize>,
-    }
-    impl IndexBackend for Characters {
-        fn prepare<'a>(&'a self, term: &'a BoundTerm<'_>) -> Result<Prepared<'a>, ScanReason> {
-            let BoundTerm::Fts(needle) = term else {
-                return Err(ScanReason::UnsupportedComparison);
-            };
-            let posting = match (needle.case, needle.literal) {
-                (CaseSensitivity::Sensitive, "x") => &self.x,
-                (CaseSensitivity::Sensitive, "ze") => &self.z,
-                _ => return Err(ScanReason::UnsupportedComparison),
-            };
-            let mut prepared = Prepared {
-                lookup: Box::new(move |segment, _input| {
-                    Ok((segment == 0).then_some(Cow::Borrowed(posting)))
-                }),
-                check: None,
-            };
-            if needle.literal == "ze" {
-                prepared.check = Some(Box::new(move |row, _| {
-                    self.checks.fetch_add(1, Ordering::Relaxed);
-                    any_span(row, 0, &mut |s| s.contains("ze"))
-                }));
-            }
-            Ok(prepared)
-        }
-        fn tally(&self, inventory: &mut IndexInventory) -> Result<(), Error> {
-            inventory.distinct_keys = 2;
-            inventory.posting_memberships = self.x.len() + self.z.len();
-            Ok(())
-        }
-    }
 
     let rows = [json!("xz"), json!("zebra")];
     let mut collection = Collection::build(&rows, Settings::default()).unwrap();
     let info = collection.indexes[0].info.clone();
     let mut x = Slots::default();
     x.insert(0);
-    let checks = Arc::new(AtomicUsize::new(0));
-    let backend = Characters {
-        x,
-        z: Slots::all(2),
-        checks: checks.clone(),
-    };
+    let backend = Backend::Stub(TestTextBackend {
+        exact_needle: "x",
+        exact_slots: x,
+        candidate_needle: "ze",
+        candidate_slots: Slots::all(2),
+    });
     collection.indexes.push(super::Index::new(info, backend));
     let run = |collection: &Collection<'_, serde_json::Value>, needle: &str| {
         let query = Query {
@@ -361,7 +308,6 @@ fn whole_record_backends_choose_their_own_queries_and_verification() {
         AccessRoute::Exact { index: 1 }
     );
     assert_eq!(report.work_by_term[0].candidates_checked, 0);
-    assert_eq!(checks.load(Ordering::Relaxed), 0);
     collection.indexes.reverse();
     let (hits, report) = run(&collection, "ze");
     assert_eq!(hits, [1]);
@@ -370,5 +316,5 @@ fn whole_record_backends_choose_their_own_queries_and_verification() {
         AccessRoute::Candidates { index: 0 }
     );
     assert_eq!(report.work_by_term[0].candidates_rejected, 1);
-    assert_eq!(checks.load(Ordering::Relaxed), 2);
+    assert_eq!(report.work_by_term[0].candidates_checked, 2);
 }

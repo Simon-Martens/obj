@@ -812,19 +812,19 @@ fn truncating_an_open_file_between_scan_windows_reports_the_stale_path() {
         let files = FileCollection::build(loader, Settings::default(), workers(1))
             .await
             .unwrap();
-        let sources = &files.catalog().sources;
+        let catalog = &files.catalog;
         let mut reader = read::Reader::default();
         let jobs = workers::Jobs::single();
         let ordinals: Vec<_> = (0..lines.len()).collect();
         {
-            let first = reader.window(sources, &ordinals, &jobs).await.unwrap();
+            let first = reader.window(catalog, &ordinals, &jobs).await.unwrap();
             assert_eq!(first.count, read::BATCH);
             assert_eq!(first.reader.bytes(0), ROWS[0].as_bytes());
         }
         assert_eq!(reader.take_files_opened(), 1);
         fs::write(&path, b"").unwrap();
         let second = reader
-            .window(sources, &ordinals[read::BATCH..], &jobs)
+            .window(catalog, &ordinals[read::BATCH..], &jobs)
             .await;
         assert!(matches!(second, Err(Error::StaleSource(changed)) if changed == path));
     });
