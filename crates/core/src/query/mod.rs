@@ -55,8 +55,7 @@ pub enum Operand<'a> {
     Field(Path),
 }
 
-/// Public syntax tree. Compare retains the original explicit-path, any-occurrence
-/// semantics. Predicate implements the prototype's quantified filter operators.
+/// Boolean expressions over quantified field predicates and full-text searches.
 #[derive(serde::Deserialize, Clone, Debug, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub enum Term<'a> {
@@ -68,11 +67,6 @@ pub enum Term<'a> {
         comparison: Comparison,
         quantifier: Quantifier,
         operand: Operand<'a>,
-    },
-    Compare {
-        path: Path,
-        comparison: Comparison,
-        literal: Literal<'a>,
     },
     Fts {
         needle: String,

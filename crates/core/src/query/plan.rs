@@ -189,13 +189,11 @@ fn choose_access<'a>(
     term: &'a BoundTerm<'_>,
 ) -> Result<(usize, Prepared<'a>), ScanReason> {
     let mut fallback = match term {
-        BoundTerm::Compare { .. } => ScanReason::UnindexedPath,
         BoundTerm::Predicate(_) => ScanReason::UnindexedPath,
         BoundTerm::Fts(_) => ScanReason::TextIndexDisabled,
     };
     for (id, index) in indexes.iter().enumerate() {
         let matches = match (&index.info.target, term) {
-            (IndexTarget::Field(field), BoundTerm::Compare { path, .. }) => field == *path,
             (IndexTarget::Field(field), BoundTerm::Predicate(p)) => field == p.path,
             (IndexTarget::WholeRecord, BoundTerm::Fts(_)) => true,
             _ => false,

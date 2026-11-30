@@ -37,10 +37,11 @@ fn segments_share_slots_and_cover_records_even_with_missing_fields() {
         assert!(collection.indexes().all(|index| index.covered_slots == 3));
         assert!(collection.indexes().all(|index| !index.scalar_order));
 
-        let term = crate::Term::Compare {
+        let term = crate::Term::Predicate {
             path: tags(),
             comparison: crate::Comparison::Eq,
-            literal: "ger".into(),
+            quantifier: crate::Quantifier::Any,
+            operand: crate::Operand::Literal("ger".into()),
         };
         let predicate = crate::query::term::BoundTerm::bind(&term).unwrap();
         let probe = collection.indexes[0].prepare(&predicate).unwrap();
@@ -101,10 +102,11 @@ fn an_uncovered_segment_scans_and_prevents_index_order() {
     collection.indexes = prefix.indexes;
 
     let query = Query {
-        terms: vec![Term::Compare {
+        terms: vec![Term::Predicate {
             path: path.clone(),
             comparison: Comparison::Eq,
-            literal: 1.into(),
+            quantifier: crate::Quantifier::Any,
+            operand: crate::Operand::Literal(1.into()),
         }],
         sort: Some(Sort {
             path,

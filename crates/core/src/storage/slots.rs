@@ -104,12 +104,16 @@ impl Slots {
                 .is_some_and(|w| w & bit(s) != 0),
         }
     }
-    pub(crate) fn serialized_bytes(&self) -> u64 {
-        // Public inventory uses portable Roaring size independent of the physical set layout.
-        roaring::RoaringBitmap::from_sorted_iter(self.iter())
-            .unwrap()
-            .serialized_size() as u64
+
+    /// Logical bytes occupied by slot IDs or bitmap words, excluding spare capacity.
+    pub(crate) fn payload_bytes(&self) -> u64 {
+        match self {
+            Self::One(_) => size_of::<u32>() as u64,
+            Self::Sparse(ids) => size_of_val(ids.as_slice()) as u64,
+            Self::Dense { words, .. } => size_of_val(words.as_slice()) as u64,
+        }
     }
+
     pub(crate) fn insert(&mut self, s: u32) {
         match self {
             Self::Sparse(ids) if ids.is_empty() => *self = Self::One(s),

@@ -1,8 +1,8 @@
 use std::cmp::Ordering;
 
-use crate::{Event, Literal, Record};
+use crate::{Literal, Record};
 
-use crate::{Path, model::NumberKey};
+use crate::model::NumberKey;
 
 use super::{Comparison, Error, Term, text::Needle};
 
@@ -19,11 +19,6 @@ pub(crate) enum BoundValue<'a> {
 
 /// A predicate validated once, with its literal prepared for repeated comparison.
 pub(crate) enum BoundTerm<'query> {
-    Compare {
-        path: &'query Path,
-        comparison: Comparison,
-        value: BoundValue<'query>,
-    },
     Predicate(super::predicate::Predicate<'query>),
     Fts(Needle<'query>),
 }
@@ -31,23 +26,6 @@ pub(crate) enum BoundTerm<'query> {
 impl<'query> BoundTerm<'query> {
     pub(crate) fn bind(term: &'query Term) -> Result<Self, Error> {
         Ok(match term {
-            Term::Compare {
-                path,
-                comparison,
-                literal,
-            } => {
-                if comparison.is_range()
-                    && !matches!(literal, Literal::Number(_) | Literal::String(_))
-                {
-                    return Err(Error::InvalidRangeLiteral);
-                }
-                let value = BoundValue::new(literal, *comparison)?;
-                Self::Compare {
-                    path,
-                    comparison: *comparison,
-                    value,
-                }
-            }
             Term::And(_) | Term::Or(_) | Term::Not(_) => unreachable!("planner binds leaves"),
             Term::Predicate {
                 path,
@@ -66,20 +44,6 @@ impl<'query> BoundTerm<'query> {
 
     pub(crate) fn matches(&self, record: &dyn Record, folded: &mut String) -> Result<bool, Error> {
         match self {
-            Self::Compare {
-                path,
-                comparison,
-                value,
-            } => {
-                let mut found = false;
-                path.visit(record, |selected| {
-                    if !found {
-                        found = selected_matches(selected, *comparison, value, false)?;
-                    }
-                    Ok(())
-                })?;
-                Ok(found)
-            }
             Self::Predicate(p) => p.matches(record),
             Self::Fts(needle) => needle.matches(record, folded),
         }
@@ -129,35 +93,4 @@ impl Comparison {
             _ => unreachable!("contains uses pattern matching"),
         }
     }
-}
-
-pub(super) fn selected_matches(
-    selected: &dyn Record,
-    comparison: Comparison,
-    value: &BoundValue<'_>,
-    prototype: bool,
-) -> Result<bool, Error> {
-    if let BoundValue::Container(literal) = value {
-        return Ok(literal.equals(selected)? == (comparison == Comparison::Eq));
-    }
-    let mut result =
-        comparison == Comparison::Ne && (!prototype || matches!(value, BoundValue::Null));
-    selected.read(&mut |event| {
-        let order = match (event, value) {
-            (Event::Text(text), BoundValue::Pattern(pattern)) => {
-                result = pattern.matches(text) == (comparison == Comparison::Contains);
-                return Ok(());
-            }
-            (Event::Number(n), BoundValue::Number(right)) => NumberKey::parse(n)?.cmp(right),
-            (Event::Text(s), BoundValue::Text(right)) => s.cmp(right),
-            (Event::Null, BoundValue::Null) if !comparison.is_range() => Ordering::Equal,
-            (Event::Bool(left), BoundValue::Bool(right)) => left.cmp(right),
-            _ => return Ok(()),
-        };
-        if !comparison.is_contains() {
-            result = comparison.matches_order(order);
-        }
-        Ok(())
-    })?;
-    Ok(result)
 }

@@ -18,33 +18,39 @@ use std::{
 pub(super) struct FieldSegment {
     pub(super) store: Arc<dyn Store<ScalarKey>>,
     pub(super) scalar_order: bool,
-    // True when explicit traversal covers every value the filter walker would expand.
-    explicit_values_complete: bool,
+    // Key traversal through an ancestor array can reach values skipped by the index.
+    has_implicit_array: bool,
+    // Scalar predicates flatten a terminal array, while the index stores its shape.
+    has_terminal_array: bool,
 }
+
 impl FieldSegment {
     pub(super) fn new(backend: super::DictionaryBackend) -> Self {
         Self {
-            store: Arc::from(backend.create()),
+            store: backend.create(),
             scalar_order: true,
-            explicit_values_complete: true,
+            has_implicit_array: false,
+            has_terminal_array: false,
         }
     }
+
     // Only sealed dictionaries are shared with snapshots.
     fn writable(&mut self) -> &mut (dyn Store<ScalarKey> + 'static) {
         Arc::get_mut(&mut self.store).expect("open segment has one owner")
     }
+
     #[cfg(feature = "file-ingestion")]
     pub(super) fn insert(&mut self, slot: u32, key: ScalarKey) -> Result<(), Error> {
         self.writable().insert(key, slot)?;
         Ok(())
     }
+
     pub(super) fn implicit_array(&mut self) {
-        self.explicit_values_complete = false;
+        self.has_implicit_array = true;
     }
 
     pub(super) fn container(&mut self, slot: u32, key: ScalarKey) -> Result<(), Error> {
-        self.explicit_values_complete &=
-            !matches!(key, ScalarKey::NonEmptyArray | ScalarKey::EmptyArray);
+        self.has_terminal_array |= matches!(key, ScalarKey::NonEmptyArray | ScalarKey::EmptyArray);
         self.scalar_order = false;
         self.writable().insert(key, slot)?;
         Ok(())
@@ -89,12 +95,13 @@ impl FieldSegment {
         Ok(())
     }
 }
+
 /// Ordered field postings, one dictionary per covered segment.
 pub(super) struct FieldIndex {
     stores: Vec<Arc<dyn Store<ScalarKey>>>,
     scalar_order: bool,
-    // True when explicit traversal covers every value the filter walker would expand.
-    explicit_values_complete: bool,
+    has_implicit_array: bool,
+    has_terminal_array: bool,
 }
 
 impl FieldIndex {
@@ -102,14 +109,18 @@ impl FieldIndex {
         Self {
             stores: Vec::with_capacity(segment_count),
             scalar_order: true,
-            explicit_values_complete: true,
+            has_implicit_array: false,
+            has_terminal_array: false,
         }
     }
+
     pub(super) fn push(&mut self, segment: FieldSegment) {
         self.stores.push(segment.store);
         self.scalar_order &= segment.scalar_order;
-        self.explicit_values_complete &= segment.explicit_values_complete;
+        self.has_implicit_array |= segment.has_implicit_array;
+        self.has_terminal_array |= segment.has_terminal_array;
     }
+
     pub(super) fn seal(self, path: Path, covered_slots: u64) -> Index {
         let info = IndexInfo {
             scalar_order: self.scalar_order && !path.0.contains(&PathStep::Each),
@@ -126,22 +137,25 @@ impl FieldIndex {
 
 impl IndexBackend for FieldIndex {
     fn prepare<'a>(&'a self, term: &'a BoundTerm<'_>) -> Result<Prepared<'a>, ScanReason> {
-        let (comparison, value) = match term {
-            BoundTerm::Compare {
-                comparison, value, ..
-            } => (comparison, value),
-            BoundTerm::Predicate(p) if self.explicit_values_complete => {
-                let value = p.literal().ok_or(ScanReason::UnsupportedComparison)?;
-                // Postings only prove existence. An empty wildcard selection can
-                // satisfy All even when this dictionary has no posting for the row.
-                if p.quantifier == crate::Quantifier::All && p.path.0.contains(&PathStep::Each) {
-                    return Err(ScanReason::UnsupportedComparison);
-                }
-                (&p.comparison, value)
-            }
-            _ => return Err(ScanReason::UnsupportedComparison),
+        let BoundTerm::Predicate(predicate) = term else {
+            return Err(ScanReason::UnsupportedComparison);
         };
-        if *comparison != Comparison::Eq && !comparison.is_range() {
+        let value = predicate
+            .literal()
+            .ok_or(ScanReason::UnsupportedComparison)?;
+        if self.has_implicit_array
+            || (self.has_terminal_array && !matches!(value, BoundValue::Container(_)))
+        {
+            return Err(ScanReason::UnsupportedComparison);
+        }
+        // Empty wildcard selections satisfy All without a dictionary posting.
+        if predicate.quantifier == crate::Quantifier::All
+            && predicate.path.0.contains(&PathStep::Each)
+        {
+            return Err(ScanReason::UnsupportedComparison);
+        }
+        let comparison = predicate.comparison;
+        if comparison != Comparison::Eq && !comparison.is_range() {
             return Err(ScanReason::UnsupportedComparison);
         }
         let verify = match value {
@@ -158,7 +172,7 @@ impl IndexBackend for FieldIndex {
                     .map(|store| {
                         field_probe(
                             store.as_ref(),
-                            *comparison,
+                            comparison,
                             key.get_or_init(|| posting_key(value)),
                         )
                     })
@@ -187,7 +201,7 @@ impl IndexBackend for FieldIndex {
                 let entry = entry?;
                 inventory.posting_memberships += entry.slots.len();
                 inventory.payload_bytes +=
-                    field_key_bytes(&entry.key) + entry.slots.serialized_bytes();
+                    field_key_bytes(&entry.key) + entry.slots.payload_bytes();
                 keys.insert(entry.key);
             }
         }

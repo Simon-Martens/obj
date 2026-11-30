@@ -7,46 +7,44 @@ use crate::storage::DictionaryBackend;
 
 #[test]
 fn bulk_postings_match_folded_utf8_windows_across_word_boundaries() {
-    for backend in [DictionaryBackend::Memory, DictionaryBackend::Sorted] {
-        let mut builder = BigramBuilder::new(backend);
-        for count in [0, 1, 63, 64, 65, 3, 127, 128, 129] {
-            let mut expected = BTreeMap::<Gram, BTreeSet<u32>>::new();
-            for slot in 0..count {
-                let spans: &[&str] = match slot % 5 {
-                    _ if count == 3 => &[],
-                    0 => &["aaaAa", "a", "a", "Σς", "𝄞", "\u{10ffff}", "\0ß"],
-                    1 => &["Aßİ𐐀", "ﬃ"],
-                    2 => &["1808", "08"],
-                    3 => &["", "🙂"],
-                    _ => &[],
-                };
-                for span in spans {
-                    builder.add_span(slot, span);
-                }
-                builder.finish_record(slot);
-                for span in spans {
-                    let folded: String = span
-                        .case_fold_with(Variant::Full, Locale::NonTurkic)
-                        .collect();
-                    for width in [2, 3] {
-                        for window in folded.as_bytes().windows(width) {
-                            let pair = u16::from_be_bytes([window[0], window[width - 1]]);
-                            let key = if width == 2 {
-                                Gram::Adjacent(pair)
-                            } else {
-                                Gram::SkipOne(pair)
-                            };
-                            expected.entry(key).or_default().insert(slot);
-                        }
+    let mut builder = BigramBuilder::new();
+    for count in [0, 1, 63, 64, 65, 3, 127, 128, 129] {
+        let mut expected = BTreeMap::<Gram, BTreeSet<u32>>::new();
+        for slot in 0..count {
+            let spans: &[&str] = match slot % 5 {
+                _ if count == 3 => &[],
+                0 => &["aaaAa", "a", "a", "Σς", "𝄞", "\u{10ffff}", "\0ß"],
+                1 => &["Aßİ𐐀", "ﬃ"],
+                2 => &["1808", "08"],
+                3 => &["", "🙂"],
+                _ => &[],
+            };
+            for span in spans {
+                builder.add_span(slot, span);
+            }
+            builder.finish_record(slot);
+            for span in spans {
+                let folded: String = span
+                    .case_fold_with(Variant::Full, Locale::NonTurkic)
+                    .collect();
+                for width in [2, 3] {
+                    for window in folded.as_bytes().windows(width) {
+                        let pair = u16::from_be_bytes([window[0], window[width - 1]]);
+                        let key = if width == 2 {
+                            Gram::Adjacent(pair)
+                        } else {
+                            Gram::SkipOne(pair)
+                        };
+                        expected.entry(key).or_default().insert(slot);
                     }
                 }
             }
-            let index = builder.finish(count);
-            index.visit(|key, slots| {
-                assert!(slots.iter().eq(expected.remove(&key).unwrap()));
-            });
-            assert!(expected.is_empty());
         }
+        let index = builder.finish(count);
+        index.visit(|key, column| {
+            assert!(column.slots().iter().eq(expected.remove(&key).unwrap()));
+        });
+        assert!(expected.is_empty());
     }
 }
 
@@ -88,41 +86,39 @@ fn only_indexed_execution_prepares_a_text_probe_once_per_term() {
 #[test]
 fn bounded_batches_merge_overlapping_slots_and_later_words() {
     use super::{BLOCKS_MAX, Channel, PAIR_COUNT};
-    for backend in [DictionaryBackend::Memory, DictionaryBackend::Sorted] {
-        let mut channel = Channel::new(backend);
-        for pair in 0..u16::MAX {
+    let mut channel = Channel::new();
+    for pair in 0..u16::MAX {
+        channel.add(pair, 1);
+    }
+    channel.add(0, 3);
+    channel.flush(0);
+    let pairs = PAIR_COUNT / 2;
+    let words = 2 * BLOCKS_MAX / pairs + 1;
+    for word in 1..=words {
+        for pair in 0..pairs as u16 {
             channel.add(pair, 1);
         }
-        channel.add(0, 3);
-        channel.flush(0);
-        let pairs = PAIR_COUNT / 2;
-        let words = 2 * BLOCKS_MAX / pairs + 1;
-        for word in 1..=words {
-            for pair in 0..pairs as u16 {
-                channel.add(pair, 1);
-            }
-            if word == words {
-                channel.add(u16::MAX, 1);
-            }
-            channel.flush(word as u32 * 64);
-            assert!(channel.blocks.len() <= BLOCKS_MAX);
+        if word == words {
+            channel.add(u16::MAX, 1);
         }
-        let postings = channel.finish(words as u32 * 64 + 1);
-        for pair in 0..=u16::MAX {
-            let slots = postings.posting(pair).unwrap().slots();
-            let mut expected = if pair == u16::MAX {
-                vec![words as u32 * 64]
-            } else {
-                vec![0]
-            };
-            if pair == 0 {
-                expected.push(1);
-            }
-            if usize::from(pair) < pairs {
-                expected.extend((1..=words as u32).map(|word| 64 * word));
-            }
-            assert!(slots.iter().eq(expected));
+        channel.flush(word as u32 * 64);
+        assert!(channel.blocks.len() <= BLOCKS_MAX);
+    }
+    let postings = channel.finish(words as u32 * 64 + 1);
+    for pair in 0..=u16::MAX {
+        let slots = postings.posting(pair).unwrap().slots();
+        let mut expected = if pair == u16::MAX {
+            vec![words as u32 * 64]
+        } else {
+            vec![0]
+        };
+        if pair == 0 {
+            expected.push(1);
         }
+        if usize::from(pair) < pairs {
+            expected.extend((1..=words as u32).map(|word| 64 * word));
+        }
+        assert!(slots.iter().eq(expected));
     }
 }
 
@@ -149,6 +145,11 @@ fn packed_encodings_and_intersections_match_record_sets() {
             })
             .collect();
         packed.push(&blocks);
+        let mut spilled = Packed::new(count);
+        spilled.push_slots(key as u16, &super::Slots::from_sorted(set.iter().copied()));
+        let spilled_column = spilled.posting(key as u16).unwrap();
+        assert!(spilled_column.slots().iter().eq(set.iter().copied()));
+        assert_eq!(matches!(spilled_column, Column::Dense(_)), key < 2);
         let column = packed.posting(key as u16).unwrap();
         assert_eq!(matches!(column, Column::Dense(_)), key < 2);
         assert!(column.slots().iter().eq(set.iter().copied()));
@@ -165,6 +166,12 @@ fn packed_encodings_and_intersections_match_record_sets() {
         }
     }
     assert!(packed.posting(u16::MAX).is_none());
+}
+
+#[test]
+fn packed_encoding_handles_size_ties_and_the_largest_slot() {
+    use super::{Column, GramBlock, Packed};
+
     let mut tie = Packed::new(64);
     tie.push(&[GramBlock {
         pair: u16::MAX,
@@ -214,7 +221,7 @@ fn packed_encodings_and_intersections_match_record_sets() {
 
 #[test]
 fn generated_gram_queries_match_independent_candidate_sets() {
-    let mut builder = BigramBuilder::new(DictionaryBackend::Memory);
+    let mut builder = BigramBuilder::new();
     let mut expected = BTreeMap::<Gram, BTreeSet<u32>>::new();
     let mut random = 7u32;
     for slot in 0..1025 {
@@ -257,7 +264,7 @@ fn generated_gram_queries_match_independent_candidate_sets() {
 #[test]
 fn text_probes_restrict_dense_sparse_and_missing_pairs_to_field_slots() {
     use super::Slots;
-    let mut b = BigramBuilder::new(DictionaryBackend::Memory);
+    let mut b = BigramBuilder::new();
     for i in 0..4096 {
         b.add_span(
             i,

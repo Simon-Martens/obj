@@ -19,10 +19,11 @@ fn path(key: &str) -> Path {
 
 fn query_label(label: &str) -> Query<'_> {
     Query {
-        terms: vec![Term::Compare {
+        terms: vec![Term::Predicate {
             path: path("label"),
             comparison: Comparison::Eq,
-            literal: label.into(),
+            quantifier: crate::Quantifier::Any,
+            operand: crate::Operand::Literal(label.into()),
         }],
         ..Query::default()
     }
@@ -79,15 +80,17 @@ fn serde_struct_lends_its_original_text_and_returns_the_original_record() {
         let collection = Collection::build(&rows, settings).unwrap();
         let mut query = query_label(&name);
         query.terms.extend([
-            Term::Compare {
+            Term::Predicate {
                 path: path("year"),
                 comparison: Comparison::Eq,
-                literal: 1808.into(),
+                quantifier: crate::Quantifier::Any,
+                operand: crate::Operand::Literal(1808.into()),
             },
-            Term::Compare {
+            Term::Predicate {
                 path: tags,
                 comparison: Comparison::Eq,
-                literal: "ger".into(),
+                quantifier: crate::Quantifier::Any,
+                operand: crate::Operand::Literal("ger".into()),
             },
             Term::Fts {
                 needle: "1808".into(),
@@ -215,10 +218,11 @@ fn single_threaded_serde_records_can_be_built_and_queried() {
     )
     .unwrap();
     let query = Query {
-        terms: vec![Term::Compare {
+        terms: vec![Term::Predicate {
             path: Path::default(),
             comparison: Comparison::Eq,
-            literal: 1808.into(),
+            quantifier: crate::Quantifier::Any,
+            operand: crate::Operand::Literal(1808.into()),
         }],
         ..Query::default()
     };

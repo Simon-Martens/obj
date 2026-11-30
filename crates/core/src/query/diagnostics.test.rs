@@ -205,7 +205,11 @@ fn build_inventory_reports_keys_and_posting_memberships() {
         assert_eq!(inventory.distinct_keys, 2);
         assert_eq!(inventory.posting_memberships, 3);
         assert_eq!(inventory.info.covered_slots, 4);
-        assert!(inventory.payload_bytes > 16);
+        let expected_bytes = match info.target {
+            crate::IndexTarget::Field(_) => 18,
+            crate::IndexTarget::WholeRecord => 7,
+        };
+        assert_eq!(inventory.payload_bytes, expected_bytes);
     }
 }
 

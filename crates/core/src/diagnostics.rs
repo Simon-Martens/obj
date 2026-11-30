@@ -22,7 +22,7 @@ pub struct BuildDiagnostics {
 ///
 /// Adjacent and skip-1 occurrences of the same pair are distinct keys.
 /// Memberships and payload bytes are summed across segment dictionaries. Each
-/// stored entry contributes its logical key bytes and portable serialized Roaring bytes.
+/// stored entry contributes its logical key bytes and stored posting bytes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct IndexInventory {
     pub info: IndexInfo,

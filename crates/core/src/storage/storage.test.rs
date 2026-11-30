@@ -1,24 +1,9 @@
 use std::{borrow::Cow, io, ops::Bound};
 
-use super::{Cursor, DictionaryBackend, GramDictionary, KeyBounds, Posting, Slots, Store};
+use super::{Cursor, DictionaryBackend, KeyBounds, Posting, Slots, Store};
 
 /// A sorted vector backend that returns owned read results.
 pub(super) struct Sorted<Key>(pub(super) Vec<(Key, Slots)>);
-
-impl GramDictionary for Sorted<u16> {
-    fn merge(&mut self, key: u16, slots: Slots) {
-        match self.0.binary_search_by_key(&key, |(key, _)| *key) {
-            Ok(index) => self.0[index].1.union(&slots),
-            Err(index) => self.0.insert(index, (key, slots)),
-        }
-    }
-
-    fn visit(&self, emit: &mut dyn FnMut(u16, &Slots)) {
-        for (key, slots) in &self.0 {
-            emit(*key, slots);
-        }
-    }
-}
 
 impl<Key: Clone + Ord + Send + Sync> Store<Key> for Sorted<Key> {
     fn insert(&mut self, key: Key, slot: u32) -> io::Result<bool> {
@@ -77,6 +62,7 @@ fn both_backends_support_point_reads_and_bidirectional_ranges() {
     use Bound::{Excluded, Included, Unbounded};
     for backend in [DictionaryBackend::Memory, DictionaryBackend::Sorted] {
         let mut store = backend.create::<u32>();
+        let store = std::sync::Arc::get_mut(&mut store).unwrap();
         for (key, slot) in [(30, 4), (10, 2), (20, 1), (10, 0), (10, 2), (40, 3)] {
             store.insert(key, slot).unwrap();
         }
