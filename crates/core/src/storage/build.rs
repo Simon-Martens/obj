@@ -7,6 +7,7 @@ use crate::Records;
 use super::{
     bigram::{BigramBuilder, BigramIndex},
     field::{FieldIndex, FieldSegment},
+    flat::FlatFieldBuilder,
     text::TextIndex,
 };
 use crate::{
@@ -29,15 +30,28 @@ pub(crate) struct SegmentBuilder<'a> {
     routes: super::walk::Routes<'a>,
     field_count: usize,
     backend: DictionaryBackend,
+    field_builders: Vec<FlatFieldBuilder>,
     text: Option<BigramBuilder>,
 }
 
 impl<'a> SegmentBuilder<'a> {
     pub(crate) fn new(settings: &'a Settings, backend: DictionaryBackend) -> Self {
+        let field_builders = if backend == DictionaryBackend::Flat {
+            (0..settings.fields.len())
+                .map(|_| FlatFieldBuilder::default())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        assert!(
+            backend != DictionaryBackend::Flat || field_builders.len() == settings.fields.len()
+        );
+        assert!(backend == DictionaryBackend::Flat || field_builders.is_empty());
         Self {
             routes: super::walk::Routes::new(settings),
             field_count: settings.fields.len(),
             backend,
+            field_builders,
             text: settings.auto_fts.then(BigramBuilder::new),
         }
     }
@@ -55,10 +69,28 @@ impl<'a> SegmentBuilder<'a> {
     }
 
     pub(crate) fn start(&mut self) -> SegmentIndexes {
+        for builder in &mut self.field_builders {
+            builder.reset();
+        }
         if let Some(text) = &mut self.text {
             text.reset();
         }
-        self.empty_indexes()
+        assert_eq!(self.staging_bytes(), 0);
+        let batch = self.empty_indexes();
+        assert_eq!(batch.count, 0);
+        batch
+    }
+
+    /// Bytes currently staged across flat field builders for the open segment.
+    pub(crate) fn staging_bytes(&self) -> usize {
+        assert!(self.field_builders.is_empty() || self.field_builders.len() == self.field_count);
+        let bytes = self
+            .field_builders
+            .iter()
+            .map(FlatFieldBuilder::staging_bytes)
+            .sum();
+        assert!(self.backend == DictionaryBackend::Flat || bytes == 0);
+        bytes
     }
 
     pub(crate) fn empty_indexes(&self) -> SegmentIndexes {
@@ -80,8 +112,17 @@ impl<'a> SegmentBuilder<'a> {
         record: &dyn crate::Record,
         measure: bool,
     ) -> Result<(), Error> {
-        self.routes.add(batch, &mut self.text, record, measure)?;
+        let before = batch.count;
+        self.routes.add(
+            batch,
+            &mut self.field_builders,
+            &mut self.text,
+            record,
+            measure,
+        )?;
         batch.count += 1;
+        assert_eq!(batch.count, before + 1);
+        assert_eq!(batch.fields.len(), self.field_count);
         Ok(())
     }
 
@@ -102,15 +143,25 @@ impl<'a> SegmentBuilder<'a> {
         batch: &mut SegmentIndexes,
         row: super::Projection,
     ) -> Result<(), Error> {
-        row.apply(batch, &mut self.text)
+        assert_eq!(batch.fields.len(), self.field_count);
+        let before = batch.count;
+        row.apply(batch, &mut self.field_builders, &mut self.text)?;
+        assert_eq!(batch.count, before + 1);
+        Ok(())
     }
     pub(crate) fn finish(&mut self, mut batch: SegmentIndexes, measure: bool) -> SegmentIndexes {
+        assert_eq!(batch.fields.len(), self.field_count);
+        assert!(self.field_builders.is_empty() || self.field_builders.len() == self.field_count);
         let started = measure.then(Instant::now);
+        for (field, builder) in batch.fields.iter_mut().zip(&mut self.field_builders) {
+            field.seal_flat(builder.finish());
+        }
         batch.text = self
             .text
             .as_mut()
             .map(|builder| std::sync::Arc::new(builder.finish(batch.count)));
         batch.finalization_ns = started.map_or(0, |start| start.elapsed().as_nanos());
+        assert_eq!(self.staging_bytes(), 0);
         batch
     }
 }

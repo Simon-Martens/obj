@@ -1,0 +1,376 @@
+use std::ops::Bound::{Excluded, Included, Unbounded};
+
+use serde_json::json;
+
+use super::*;
+use crate::{
+    BuildOptions, Collection, Comparison, FieldBackend, Path, PathStep, Query, Settings, Sort,
+    SortDirection, Term,
+};
+
+fn num(token: &str) -> ScalarKey {
+    ScalarKey::Number(NumberKey::parse(token).unwrap())
+}
+
+fn encoded(key: &ScalarKey) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    encode_key(key, &mut bytes);
+    bytes
+}
+
+fn all_sample_keys() -> Vec<ScalarKey> {
+    vec![
+        ScalarKey::Null,
+        ScalarKey::Bool(false),
+        ScalarKey::Bool(true),
+        num("-1e1000000"),
+        num("-100"),
+        num("-10"),
+        num("-2"),
+        num("-1.5"),
+        num("-1"),
+        num("-0.001"),
+        num("-0.0"),
+        num("0"),
+        num("0.0001"),
+        num("0.5"),
+        num("1"),
+        num("1.0"),
+        num("1.25"),
+        num("1e2"),
+        num("100"),
+        num("100.0000001"),
+        num("9.99e999999"),
+        ScalarKey::String(String::new()),
+        ScalarKey::String("\0".into()),
+        ScalarKey::String("A".into()),
+        ScalarKey::String("a".into()),
+        ScalarKey::String("aa".into()),
+        ScalarKey::String("b".into()),
+        ScalarKey::String("Straße".into()),
+        ScalarKey::String("😀".into()),
+        ScalarKey::EmptyArray,
+        ScalarKey::NonEmptyArray,
+        ScalarKey::EmptyObject,
+        ScalarKey::NonEmptyObject,
+    ]
+}
+
+#[test]
+fn scalar_key_encoding_and_comparators_match_ord_for_all_variants() {
+    let keys = all_sample_keys();
+    let wire: Vec<Vec<u8>> = keys.iter().map(encoded).collect();
+
+    assert_eq!(encoded(&num("-0.0")), encoded(&num("0")));
+    assert_eq!(encoded(&num("100")), encoded(&num("1e2")));
+
+    for (i, a) in keys.iter().enumerate() {
+        assert_eq!(decode_key(&wire[i]), *a);
+        for (j, b) in keys.iter().enumerate() {
+            let expected = a.cmp(b);
+            assert_eq!(cmp_encoded(&wire[i], &wire[j]), expected);
+            assert_eq!(cmp_encoded_to_key(&wire[i], b), expected);
+        }
+    }
+}
+
+fn assert_slots_round_trip(slots: &[u32], expected_tag: u8) {
+    let mut wire = Vec::new();
+    encode_slots(slots, &mut wire);
+    assert_eq!(wire[0], expected_tag);
+
+    let decoded = decode_slots(&wire);
+    let actual: Vec<u32> = decoded.iter().collect();
+    assert_eq!(actual, slots);
+
+    for &slot in slots.iter().take(64).chain(slots.iter().rev().take(64)) {
+        assert!(slots_contains(&wire, slot));
+    }
+    let last = *slots.last().unwrap();
+    assert!(!slots_contains(&wire, last.saturating_add(1)));
+    assert!(!slots_contains(&wire, u32::MAX));
+}
+
+#[test]
+fn slots_encoding_round_trips_one_sparse_and_dense_and_probes() {
+    assert_slots_round_trip(&[0], POSTING_ONE);
+    assert_slots_round_trip(&[65_535], POSTING_ONE);
+
+    assert_slots_round_trip(&[0, 1], POSTING_SPARSE);
+    assert_slots_round_trip(&[0, 127, 128, 16_384, 65_535], POSTING_SPARSE);
+    let spread: Vec<u32> = (0..50).map(|i| i * 500 + 3).collect();
+    assert_slots_round_trip(&spread, POSTING_SPARSE);
+
+    let contiguous: Vec<u32> = (0..4096).collect();
+    assert_slots_round_trip(&contiguous, POSTING_DENSE);
+    let alternating: Vec<u32> = (0..4096).step_by(2).collect();
+    assert_slots_round_trip(&alternating, POSTING_DENSE);
+    let full_segment: Vec<u32> = (0..65_536).collect();
+    assert_slots_round_trip(&full_segment, POSTING_DENSE);
+
+    let mut wire = Vec::new();
+    encode_slots(&alternating, &mut wire);
+    assert!(slots_contains(&wire, 0));
+    assert!(!slots_contains(&wire, 1));
+    assert!(slots_contains(&wire, 4094));
+    assert!(!slots_contains(&wire, 4095));
+}
+
+#[test]
+fn flat_builder_deduplicates_and_reuses_capacity_across_segments() {
+    let mut builder = FlatFieldBuilder::default();
+    let empty = builder.finish();
+    assert_eq!(empty.len(), 0);
+    assert!(empty.as_raw_bytes().is_empty());
+
+    builder.push_event(5, Event::Text("ger")).unwrap();
+    builder.push_event(5, Event::Text("ger")).unwrap();
+    builder.push_event(2, Event::Text("ger")).unwrap();
+    builder.push_event(0, Event::Null).unwrap();
+    builder.push_event(1, Event::Bool(true)).unwrap();
+    builder.push_event(3, Event::Number("1e2")).unwrap();
+    builder.push_key(3, &num("100"));
+    assert!(
+        builder
+            .push_event(9, Event::Number("1e99999999999999999999"))
+            .is_err()
+    );
+
+    let sealed = builder.finish();
+    assert_eq!(sealed.len(), 4);
+    assert!(!sealed.as_raw_bytes().is_empty());
+    assert_eq!(builder.staging_bytes(), 0);
+    assert!(
+        sealed
+            .get(&ScalarKey::String("ger".into()))
+            .unwrap()
+            .iter()
+            .eq([2, 5])
+    );
+    assert!(sealed.get(&num("100")).unwrap().iter().eq([3]));
+
+    // Warm up on fixed-size records, then verify zero capacity growth across segments.
+    let mut reused = FlatFieldBuilder::default();
+    for round in 0..4 {
+        for slot in 0..128u32 {
+            let label = format!("key-{:04}", slot % 32);
+            reused.push_event(slot, Event::Text(&label)).unwrap();
+        }
+        let store = reused.finish();
+        assert_eq!(store.len(), 32);
+        if round == 0 {
+            let warmed = reused.capacities();
+            assert!(warmed.0 > 0 && warmed.1 > 0);
+        } else {
+            let after = reused.capacities();
+            reused.push_event(0, Event::Text("key-0000")).unwrap();
+            assert_eq!(reused.capacities(), after);
+            reused.reset();
+        }
+    }
+}
+
+#[test]
+fn flat_cursor_handles_forward_reverse_mixed_and_empty_bounds() {
+    let empty = FlatFieldStore::empty();
+    assert!(empty.get(&ScalarKey::Null).is_none());
+    assert_eq!(empty.range((Unbounded, Unbounded)).count(), 0);
+    assert!(!empty.range_contains((Unbounded, Unbounded), 0));
+
+    let mut builder = FlatFieldBuilder::default();
+    for (slot, label) in [(10, "a"), (20, "b"), (30, "c"), (40, "d"), (50, "e")] {
+        builder.push_event(slot, Event::Text(label)).unwrap();
+    }
+    let store = builder.finish();
+
+    let ka = ScalarKey::String("a".into());
+    let kb = ScalarKey::String("b".into());
+    let kd = ScalarKey::String("d".into());
+    let ke = ScalarKey::String("e".into());
+
+    let forward: Vec<_> = store
+        .range((Unbounded, Unbounded))
+        .map(|entry| entry.key.into_owned())
+        .collect();
+    let reverse: Vec<_> = store
+        .range((Unbounded, Unbounded))
+        .rev()
+        .map(|entry| entry.key.into_owned())
+        .collect();
+    assert_eq!(forward.len(), 5);
+    assert_eq!(reverse.into_iter().rev().collect::<Vec<_>>(), forward);
+
+    let mut mixed = store.range((Excluded(&ka), Included(&kd)));
+    assert_eq!(*mixed.next().unwrap().key, kb);
+    assert_eq!(*mixed.next_back().unwrap().key, kd);
+    assert_eq!(*mixed.next().unwrap().key, ScalarKey::String("c".into()));
+    assert!(mixed.next().is_none());
+    assert!(mixed.next_back().is_none());
+
+    assert_eq!(store.range((Included(&kb), Excluded(&kb))).count(), 0);
+    assert_eq!(store.range((Excluded(&kb), Included(&kb))).count(), 0);
+    assert_eq!(store.range((Included(&ke), Included(&ka))).count(), 0);
+    assert!(store.range_contains((Included(&kb), Included(&kd)), 30));
+    assert!(!store.range_contains((Included(&kb), Included(&kd)), 10));
+}
+
+fn parity_records() -> Vec<serde_json::Value> {
+    (0..180)
+        .map(|i| {
+            let group = match i {
+                1 => "single",
+                0 | 130 => "sparse",
+                _ => "dense",
+            };
+            let score = match i % 7 {
+                0 => json!(null),
+                1 => json!(false),
+                2 => json!(true),
+                3 => json!(-10 + (i as i64)),
+                4 => json!((i as f64) / 4.0),
+                5 => json!(format!("item-{i:03}-Straße")),
+                _ => json!([i, i + 1]),
+            };
+            json!({
+                "group": group,
+                "rank": i % 29,
+                "score": score,
+                "language": if i % 3 == 0 {
+                    json!(["ger", "ger", "eng"])
+                } else {
+                    json!(["fra"])
+                },
+            })
+        })
+        .collect()
+}
+
+fn execute_ordinals(collection: &Collection<'_, serde_json::Value>, query: &Query<'_>) -> Vec<u64> {
+    let mut hits = Vec::new();
+    collection
+        .execute(query, |hit| {
+            hits.push(hit.ordinal);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    hits
+}
+
+#[test]
+fn flat_and_btree_backends_agree_on_queries_sorts_and_inventory() {
+    let rows = parity_records();
+    let settings = Settings {
+        fields: ["group", "rank", "score", "language[*]"]
+            .map(|p| p.parse().unwrap())
+            .to_vec(),
+        auto_fts: false,
+    };
+    let build = |field_backend| {
+        Collection::build_with_diagnostics_and_options(
+            &rows,
+            settings.clone(),
+            BuildOptions {
+                segment_records: Some(64),
+                field_backend,
+                ..BuildOptions::default()
+            },
+        )
+        .unwrap()
+    };
+    let (flat, flat_diag) = build(FieldBackend::Flat);
+    let (btree, btree_diag) = build(FieldBackend::BTree);
+
+    assert_eq!(flat_diag.indexes.len(), btree_diag.indexes.len());
+    for (a, b) in flat_diag.indexes.iter().zip(&btree_diag.indexes) {
+        assert_eq!(a.info, b.info);
+        assert_eq!(a.distinct_keys, b.distinct_keys);
+        assert_eq!(a.posting_memberships, b.posting_memberships);
+    }
+
+    let filters = [
+        "rank = 5",
+        "rank < 5",
+        "rank <= 5",
+        "rank > 20",
+        "rank >= 20",
+        "group = 'single' && rank >= 0",
+        "group = 'sparse' && rank >= 0",
+        "group = 'dense' && rank <= 10",
+        "language[*] ?= 'ger'",
+        "language[*] ?>= 'fra'",
+        "score = null",
+        "score = true",
+        "score >= 10",
+    ];
+    let rank_path = Path(vec![PathStep::Key("rank".into())]);
+    for filter in filters {
+        let mut query = Query::parse(filter).unwrap();
+        assert_eq!(
+            execute_ordinals(&flat, &query),
+            execute_ordinals(&btree, &query)
+        );
+        for direction in [SortDirection::Ascending, SortDirection::Descending] {
+            query.sort = Some(Sort {
+                path: rank_path.clone(),
+                direction,
+            });
+            assert_eq!(
+                execute_ordinals(&flat, &query),
+                execute_ordinals(&btree, &query)
+            );
+        }
+    }
+}
+
+#[test]
+fn custom_segment_records_and_invalid_options_are_enforced() {
+    let rows: Vec<_> = (0..130).map(|i| json!({"v": i})).collect();
+    let settings = Settings {
+        fields: vec![Path(vec![PathStep::Key("v".into())])],
+        auto_fts: false,
+    };
+    let query = Query {
+        terms: vec![Term::Predicate {
+            path: Path(vec![PathStep::Key("v".into())]),
+            comparison: Comparison::Ge,
+            quantifier: crate::Quantifier::Any,
+            operand: crate::Operand::Literal(100.into()),
+        }],
+        ..Query::default()
+    };
+
+    for (size, expected_segments) in [(64, 3), (4096, 1), (16_384, 1), (65_536, 1)] {
+        let (collection, report) = Collection::build_with_diagnostics_and_options(
+            &rows,
+            settings.clone(),
+            BuildOptions {
+                segment_records: Some(size),
+                ..BuildOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(report.segments, expected_segments);
+        assert_eq!(execute_ordinals(&collection, &query).len(), 30);
+    }
+
+    for invalid in [Some(0), Some(100), Some(65_600)] {
+        let result = Collection::build_with_options(
+            &rows,
+            settings.clone(),
+            BuildOptions {
+                segment_records: invalid,
+                ..BuildOptions::default()
+            },
+        );
+        assert!(matches!(result, Err(Error::Storage(_))));
+    }
+    let zero_bytes = Collection::build_with_options(
+        &rows,
+        settings,
+        BuildOptions {
+            segment_bytes: Some(0),
+            ..BuildOptions::default()
+        },
+    );
+    assert!(matches!(zero_bytes, Err(Error::Storage(_))));
+}

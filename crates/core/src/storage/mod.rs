@@ -4,6 +4,7 @@ mod backend;
 pub(crate) mod bigram;
 mod build;
 mod field;
+pub(crate) mod flat;
 mod packed;
 #[cfg(feature = "file-ingestion")]
 mod projection;
@@ -20,12 +21,14 @@ pub(crate) use build::{SegmentBuilder, SegmentIndexes};
 
 use std::{borrow::Cow, collections::BTreeMap, io, ops::Bound, sync::Arc};
 
+use crate::model::ScalarKey;
 pub(crate) use slots::{SlotIter, Slots};
 
 pub(crate) type KeyBounds<'key, Key> = (Bound<&'key Key>, Bound<&'key Key>);
 /// Ordered posting cursor over one segment dictionary.
-pub(crate) enum Cursor<'store, Key: Clone> {
+pub(crate) enum Cursor<'store, Key: Clone = ScalarKey> {
     Memory(std::collections::btree_map::Range<'store, Key, Slots>),
+    Flat(flat::FlatCursor<'store>),
     #[cfg(test)]
     Sorted(std::slice::Iter<'store, (Key, Slots)>),
     #[cfg(test)]
@@ -36,13 +39,13 @@ pub(crate) enum Cursor<'store, Key: Clone> {
 }
 
 /// One ordered key and its posting. The backend can borrow or decode an entry.
-pub(crate) struct Posting<'store, Key: Clone> {
+pub(crate) struct Posting<'store, Key: Clone = ScalarKey> {
     pub(crate) key: Cow<'store, Key>,
     pub(crate) slots: Cow<'store, Slots>,
 }
 
-impl<'store, Key: Clone> Cursor<'store, Key> {
-    fn advance(&mut self, reverse: bool) -> Option<io::Result<Posting<'store, Key>>> {
+impl<'store> Cursor<'store, ScalarKey> {
+    fn advance(&mut self, reverse: bool) -> Option<io::Result<Posting<'store, ScalarKey>>> {
         let (key, slots) = match self {
             Self::Memory(iter) => {
                 if reverse {
@@ -50,6 +53,15 @@ impl<'store, Key: Clone> Cursor<'store, Key> {
                 } else {
                     iter.next()
                 }?
+            }
+            Self::Flat(iter) => {
+                let entry = if reverse {
+                    iter.next_back()
+                } else {
+                    iter.next()
+                }?;
+                assert!(!entry.slots.is_empty());
+                return Some(Ok(entry));
             }
             #[cfg(test)]
             Self::Sorted(iter) => {
@@ -74,6 +86,7 @@ impl<'store, Key: Clone> Cursor<'store, Key> {
                 entry
             }
         };
+        assert!(!slots.is_empty());
         Some(Ok(Posting {
             key: Cow::Borrowed(key),
             slots: Cow::Borrowed(slots),
@@ -81,15 +94,15 @@ impl<'store, Key: Clone> Cursor<'store, Key> {
     }
 }
 
-impl<'store, Key: Clone> Iterator for Cursor<'store, Key> {
-    type Item = io::Result<Posting<'store, Key>>;
+impl<'store> Iterator for Cursor<'store, ScalarKey> {
+    type Item = io::Result<Posting<'store, ScalarKey>>;
 
     fn next(&mut self) -> Option<Self::Item> {
         self.advance(false)
     }
 }
 
-impl<Key: Clone> DoubleEndedIterator for Cursor<'_, Key> {
+impl DoubleEndedIterator for Cursor<'_, ScalarKey> {
     fn next_back(&mut self) -> Option<Self::Item> {
         self.advance(true)
     }
@@ -98,8 +111,9 @@ impl<Key: Clone> DoubleEndedIterator for Cursor<'_, Key> {
 /// Per-segment ordered posting dictionary. Wrapped in `Arc<Store<Key>>` so
 /// sealed segments share ownership with snapshots and remain a thin pointer
 /// for future atomic swaps to disk-backed variants.
-pub(crate) enum Store<Key> {
+pub(crate) enum Store<Key = ScalarKey> {
     Memory(Memory<Key>),
+    Flat(flat::FlatFieldStore),
     #[cfg(test)]
     Sorted(tests::Sorted<Key>),
     #[cfg(test)]
@@ -111,7 +125,10 @@ pub(crate) enum Store<Key> {
     },
 }
 
-const _: () = assert!(size_of::<Arc<Store<crate::model::ScalarKey>>>() == size_of::<usize>());
+const _: () = {
+    assert!(size_of::<Arc<Store>>() == size_of::<usize>());
+    assert!(size_of::<Arc<Store<ScalarKey>>>() == size_of::<usize>());
+};
 
 /// A per-segment ordered dictionary and its compressed postings.
 pub(crate) struct Memory<Key>(BTreeMap<Key, Slots>);
@@ -151,10 +168,11 @@ impl<Key: Ord> Memory<Key> {
     }
 }
 
-impl<Key: Clone + Ord> Store<Key> {
-    pub(crate) fn insert(&mut self, key: Key, slot: u32) -> io::Result<bool> {
+impl Store<ScalarKey> {
+    pub(crate) fn insert(&mut self, key: ScalarKey, slot: u32) -> io::Result<bool> {
         match self {
             Self::Memory(inner) => inner.insert(key, slot),
+            Self::Flat(_) => unreachable!("flat store is immutable once sealed"),
             #[cfg(test)]
             Self::Counting { inner, .. } => inner.insert(key, slot),
             #[cfg(test)]
@@ -164,9 +182,10 @@ impl<Key: Clone + Ord> Store<Key> {
         }
     }
 
-    pub(crate) fn insert_existing(&mut self, key: &Key, slot: u32) -> io::Result<bool> {
+    pub(crate) fn insert_existing(&mut self, key: &ScalarKey, slot: u32) -> io::Result<bool> {
         match self {
             Self::Memory(inner) => inner.insert_existing(key, slot),
+            Self::Flat(_) => unreachable!("flat store is immutable once sealed"),
             #[cfg(test)]
             Self::Counting { inner, .. } => inner.insert_existing(key, slot),
             #[cfg(test)]
@@ -176,9 +195,10 @@ impl<Key: Clone + Ord> Store<Key> {
         }
     }
 
-    pub(crate) fn get(&self, key: &Key) -> io::Result<Option<Cow<'_, Slots>>> {
+    pub(crate) fn get(&self, key: &ScalarKey) -> io::Result<Option<Cow<'_, Slots>>> {
         match self {
             Self::Memory(inner) => inner.get(key),
+            Self::Flat(inner) => Ok(inner.get(key).map(Cow::Owned)),
             #[cfg(test)]
             Self::Counting { inner, .. } => inner.get(key),
             #[cfg(test)]
@@ -188,9 +208,13 @@ impl<Key: Clone + Ord> Store<Key> {
         }
     }
 
-    pub(crate) fn range(&self, bounds: KeyBounds<'_, Key>) -> io::Result<Cursor<'_, Key>> {
+    pub(crate) fn range(
+        &self,
+        bounds: KeyBounds<'_, ScalarKey>,
+    ) -> io::Result<Cursor<'_, ScalarKey>> {
         Ok(match self {
             Self::Memory(inner) => Cursor::Memory(inner.range(bounds)),
+            Self::Flat(inner) => Cursor::Flat(inner.range(bounds)),
             #[cfg(test)]
             Self::Counting { inner, visited } => Cursor::Counting {
                 inner: inner.range(bounds),
@@ -221,20 +245,39 @@ impl<Key: Clone + Ord> Store<Key> {
 }
 
 /// Select the physical read and write implementation at construction.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum DictionaryBackend {
     Memory,
+    Flat,
     #[cfg(test)]
     Sorted,
 }
 
 impl DictionaryBackend {
-    pub(crate) fn create<Key: Clone + Ord>(self) -> Arc<Store<Key>> {
-        match self {
+    /// Map the public `FieldBackend` setting to the internal dictionary implementation.
+    pub(crate) fn from_field_backend(backend: crate::FieldBackend) -> Self {
+        let selected = match backend {
+            crate::FieldBackend::Flat => Self::Flat,
+            crate::FieldBackend::BTree => Self::Memory,
+        };
+        assert_eq!(selected == Self::Flat, backend == crate::FieldBackend::Flat);
+        assert_eq!(
+            selected == Self::Memory,
+            backend == crate::FieldBackend::BTree
+        );
+        selected
+    }
+
+    pub(crate) fn create(self) -> Arc<Store<ScalarKey>> {
+        let store = match self {
             Self::Memory => Arc::new(Store::Memory(Memory(BTreeMap::new()))),
+            Self::Flat => Arc::new(Store::Flat(flat::FlatFieldStore::empty())),
             #[cfg(test)]
             Self::Sorted => Arc::new(Store::Sorted(tests::Sorted(Vec::new()))),
-        }
+        };
+        assert_eq!(Arc::strong_count(&store), 1);
+        assert_eq!(matches!(*store, Store::Flat(_)), self == Self::Flat);
+        store
     }
 }
 

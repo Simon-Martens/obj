@@ -49,9 +49,27 @@ impl FieldSegment {
         self.has_implicit_array = true;
     }
 
-    pub(super) fn container(&mut self, slot: u32, key: ScalarKey) -> Result<(), Error> {
+    pub(super) fn mark_container(&mut self, key: &ScalarKey) {
+        assert!(matches!(
+            key,
+            ScalarKey::EmptyArray
+                | ScalarKey::NonEmptyArray
+                | ScalarKey::EmptyObject
+                | ScalarKey::NonEmptyObject
+        ));
         self.has_terminal_array |= matches!(key, ScalarKey::NonEmptyArray | ScalarKey::EmptyArray);
         self.scalar_order = false;
+        assert!(!self.scalar_order);
+    }
+
+    pub(super) fn seal_flat(&mut self, store: super::flat::FlatFieldStore) {
+        assert!(matches!(*self.store, Store::Flat(_)));
+        self.store = Arc::new(Store::Flat(store));
+        assert_eq!(Arc::strong_count(&self.store), 1);
+    }
+
+    pub(super) fn container(&mut self, slot: u32, key: ScalarKey) -> Result<(), Error> {
+        self.mark_container(&key);
         self.writable().insert(key, slot)?;
         Ok(())
     }
@@ -251,6 +269,7 @@ fn field_probe<'index>(
     key: &ScalarKey,
     input: Option<&Slots>,
 ) -> Result<Cow<'index, Slots>, Error> {
+    assert!(comparison == Comparison::Eq || comparison.is_range());
     if comparison == Comparison::Eq {
         return Ok(store
             .get(key)?
@@ -259,8 +278,18 @@ fn field_probe<'index>(
     if input.is_some_and(Slots::is_empty) {
         return Ok(Cow::Owned(Slots::default()));
     }
+    let bounds = range_bounds(key, comparison);
+    if let (Store::Flat(flat), Some(Slots::One(target))) = (store, input) {
+        let matched = if flat.range_contains(bounds, *target) {
+            Slots::One(*target)
+        } else {
+            Slots::default()
+        };
+        assert!(matched.len() <= 1);
+        return Ok(Cow::Owned(matched));
+    }
 
-    let entries = store.range(range_bounds(key, comparison))?;
+    let entries = store.range(bounds)?;
     let mut slots = Slots::default();
     match input {
         Some(Slots::One(target)) => {
@@ -292,6 +321,7 @@ fn field_probe<'index>(
             }
         }
     }
+    assert!(input.is_none_or(|mask| slots.len() <= mask.len()));
     Ok(Cow::Owned(slots))
 }
 
