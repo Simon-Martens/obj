@@ -31,6 +31,7 @@ pub struct IndexInfo {
 }
 
 /// One collection-wide index couples its metadata to a storage backend.
+#[derive(Clone)]
 pub(crate) struct Index {
     pub(crate) info: IndexInfo,
     backend: Backend,

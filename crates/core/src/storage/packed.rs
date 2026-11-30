@@ -1,20 +1,48 @@
-//! Immutable columns of segment-local bigram memberships.
-use super::{Slots, bigram::GramBlock};
+//! Immutable columns of segment-local bigram memberships, backed by owned or `mmap`ped bytes.
+use std::sync::Arc;
 
-/// One directory per bigram channel. Successive ends delimit columns in the byte arena.
-/// A column exactly as long as a full bitset is dense. Every sparse column is shorter.
+use super::{Slots, bigram::GramBlock, flat::FlatBytes};
+#[cfg(feature = "file-ingestion")]
+use crate::Error;
+
+const KEY_BYTES: usize = size_of::<u16>();
+const END_BYTES: usize = size_of::<u32>();
+
+const _: () = {
+    assert!(KEY_BYTES == 2);
+    assert!(END_BYTES == 4);
+};
+
+/// Mutable builder accumulating sorted bigram columns before sealing into one flat `Packed` buffer.
 #[derive(Default)]
-pub(super) struct Packed {
+pub(super) struct PackedBuilder {
     keys: Vec<u16>,
     ends: Vec<u32>,
     data: Vec<u8>,
     dense_bytes: usize,
 }
 
-impl Packed {
+/// Immutable bigram channel backed by either owned memory or an `mmap`ped segment file.
+///
+/// Layout inside `bytes`:
+/// - `keys`: `count` little-endian `u16` sorted bigram keys
+/// - `ends`: `count` little-endian `u32` end offsets into `data`
+/// - `data`: concatenated sparse LEB128 or dense bitset columns
+#[derive(Clone)]
+pub(crate) struct Packed {
+    bytes: FlatBytes,
+    count: u32,
+    ends_start: usize,
+    data_start: usize,
+    dense_bytes: usize,
+}
+
+impl PackedBuilder {
     pub(super) fn new(count: u32) -> Self {
+        let dense_bytes = count.div_ceil(64) as usize * 8;
+        assert!(dense_bytes.is_multiple_of(8));
         Self {
-            dense_bytes: count.div_ceil(64) as usize * 8,
+            dense_bytes,
             ..Self::default()
         }
     }
@@ -99,15 +127,144 @@ impl Packed {
             .push(u32::try_from(self.data.len()).expect("segment bigram arena exceeds u32"));
     }
 
-    pub(super) fn seal(&mut self) {
-        self.data.shrink_to_fit();
-        self.ends.shrink_to_fit();
-        self.keys.shrink_to_fit();
+    /// Pack keys, ends, and data into one contiguous little-endian `FlatBytes` buffer.
+    pub(super) fn seal(self) -> Packed {
+        assert_eq!(self.keys.len(), self.ends.len());
+        if self.keys.is_empty() {
+            assert!(self.data.is_empty());
+            return Packed::empty(self.dense_bytes);
+        }
+        let count = u32::try_from(self.keys.len()).expect("bigram count exceeds u32");
+        let ends_start = self.keys.len() * KEY_BYTES;
+        let data_start = ends_start + self.ends.len() * END_BYTES;
+        let total = data_start + self.data.len();
+        let mut buf = Vec::with_capacity(total);
+        for key in &self.keys {
+            buf.extend_from_slice(&key.to_le_bytes());
+        }
+        for end in &self.ends {
+            buf.extend_from_slice(&end.to_le_bytes());
+        }
+        buf.extend_from_slice(&self.data);
+        assert_eq!(buf.len(), total);
+        Packed {
+            bytes: FlatBytes::Owned(Arc::from(buf)),
+            count,
+            ends_start,
+            data_start,
+            dense_bytes: self.dense_bytes,
+        }
+    }
+}
+
+impl Packed {
+    pub(super) fn empty(dense_bytes: usize) -> Self {
+        assert!(dense_bytes.is_multiple_of(8));
+        Self {
+            bytes: FlatBytes::Owned(Arc::from([])),
+            count: 0,
+            ends_start: 0,
+            data_start: 0,
+            dense_bytes,
+        }
+    }
+
+    /// Reconstruct a validated `Packed` channel over owned or `mmap`ped bytes without copying.
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn from_bytes(
+        bytes: FlatBytes,
+        count: u32,
+        dense_bytes: usize,
+    ) -> Result<Self, Error> {
+        if !dense_bytes.is_multiple_of(8) {
+            return Err(Error::Storage(
+                "packed FTS dense_bytes not 8-byte aligned".into(),
+            ));
+        }
+        let slice = bytes.as_slice();
+        if count == 0 {
+            if !slice.is_empty() {
+                return Err(Error::Storage("corrupt empty packed FTS channel".into()));
+            }
+            return Ok(Self {
+                bytes,
+                count: 0,
+                ends_start: 0,
+                data_start: 0,
+                dense_bytes,
+            });
+        }
+        let ends_start = (count as usize)
+            .checked_mul(KEY_BYTES)
+            .ok_or_else(|| Error::Storage("packed FTS key count overflow".into()))?;
+        let ends_len = (count as usize)
+            .checked_mul(END_BYTES)
+            .ok_or_else(|| Error::Storage("packed FTS end count overflow".into()))?;
+        let data_start = ends_start
+            .checked_add(ends_len)
+            .ok_or_else(|| Error::Storage("packed FTS data offset overflow".into()))?;
+        if data_start > slice.len() {
+            return Err(Error::Storage("packed FTS directory truncated".into()));
+        }
+        let last_off = ends_start + (count as usize - 1) * END_BYTES;
+        let last_end =
+            u32::from_le_bytes(slice[last_off..last_off + 4].try_into().unwrap()) as usize;
+        if last_end != slice.len() - data_start {
+            return Err(Error::Storage("packed FTS data length mismatch".into()));
+        }
+        Ok(Self {
+            bytes,
+            count,
+            ends_start,
+            data_start,
+            dense_bytes,
+        })
+    }
+
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn as_raw_bytes(&self) -> &[u8] {
+        let slice = self.bytes.as_slice();
+        assert_eq!(self.count == 0, slice.is_empty());
+        slice
+    }
+
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn len(&self) -> u32 {
+        assert!(self.data_start <= self.bytes.len());
+        self.count
+    }
+
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn dense_bytes(&self) -> usize {
+        assert!(self.dense_bytes.is_multiple_of(8));
+        self.dense_bytes
+    }
+
+    #[cfg(all(test, feature = "file-ingestion"))]
+    pub(crate) fn is_mapped(&self) -> bool {
+        self.bytes.is_mapped()
+    }
+
+    fn key_at(&self, index: usize) -> u16 {
+        assert!(index < self.count as usize);
+        let buf = self.bytes.as_slice();
+        let off = index * KEY_BYTES;
+        u16::from_le_bytes(buf[off..off + KEY_BYTES].try_into().unwrap())
+    }
+
+    fn end_at(&self, index: usize) -> usize {
+        assert!(index < self.count as usize);
+        let buf = self.bytes.as_slice();
+        let off = self.ends_start + index * END_BYTES;
+        u32::from_le_bytes(buf[off..off + END_BYTES].try_into().unwrap()) as usize
     }
 
     fn column(&self, index: usize) -> Column<'_> {
-        let start = index.checked_sub(1).map_or(0, |i| self.ends[i]);
-        let bytes = &self.data[start as usize..self.ends[index] as usize];
+        let start = index.checked_sub(1).map_or(0, |i| self.end_at(i));
+        let end = self.end_at(index);
+        assert!(start <= end);
+        let buf = self.bytes.as_slice();
+        let bytes = &buf[self.data_start + start..self.data_start + end];
         if bytes.len() == self.dense_bytes {
             Column::Dense(bytes)
         } else {
@@ -116,13 +273,23 @@ impl Packed {
     }
 
     pub(super) fn posting(&self, key: u16) -> Option<Column<'_>> {
-        Some(self.column(self.keys.binary_search(&key).ok()?))
+        let mut lo = 0usize;
+        let mut hi = self.count as usize;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            match self.key_at(mid).cmp(&key) {
+                std::cmp::Ordering::Less => lo = mid + 1,
+                std::cmp::Ordering::Greater => hi = mid,
+                std::cmp::Ordering::Equal => return Some(self.column(mid)),
+            }
+        }
+        None
     }
 
     /// Visit stored column bytes without materializing their postings.
     pub(super) fn visit(&self, mut emit: impl FnMut(u16, Column<'_>)) {
-        for (i, &key) in self.keys.iter().enumerate() {
-            emit(key, self.column(i));
+        for i in 0..self.count as usize {
+            emit(self.key_at(i), self.column(i));
         }
     }
 }

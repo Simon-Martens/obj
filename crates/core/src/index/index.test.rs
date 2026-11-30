@@ -162,6 +162,7 @@ fn worker_caps_preserve_exact_dictionaries_and_coverage() {
                 backend,
                 BuildOptions {
                     max_workers: NonZeroUsize::new(cap),
+                    ..BuildOptions::default()
                 },
                 Some(&mut report),
             )
@@ -238,7 +239,10 @@ fn diagnostics_count_workers_only_for_indexed_segments() {
                 fields: vec![],
                 auto_fts,
             },
-            BuildOptions { max_workers },
+            BuildOptions {
+                max_workers,
+                ..BuildOptions::default()
+            },
         )
         .unwrap()
         .1

@@ -153,6 +153,7 @@ fn fixture(folder: &Folder, lines: &[&str]) -> JsonLoader {
 fn workers(n: usize) -> BuildOptions {
     BuildOptions {
         max_workers: NonZeroUsize::new(n),
+        ..BuildOptions::default()
     }
 }
 fn field(name: &str) -> crate::Path {
@@ -879,5 +880,94 @@ fn searching_an_oversized_failed_file_detects_truncation() {
             .search_failed("NEEDLE", CaseSensitivity::Insensitive)
             .await;
         assert!(matches!(result, Err(Error::StaleSource(changed)) if changed == path));
+    });
+}
+
+#[test]
+fn file_build_rejects_invalid_segment_limits() {
+    let settings = Settings {
+        fields: vec![field("tag")],
+        auto_fts: false,
+    };
+    runtime().block_on(async {
+        for invalid in [Some(0), Some(100), Some(65_600)] {
+            let options = BuildOptions {
+                segment_records: invalid,
+                ..workers(1)
+            };
+            let result =
+                FileCollection::build(JsonLoader::default(), settings.clone(), options).await;
+            assert!(matches!(result, Err(Error::Storage(_))));
+        }
+        let zero_bytes = BuildOptions {
+            segment_bytes: Some(0),
+            ..workers(1)
+        };
+        assert!(matches!(
+            FileCollection::build(JsonLoader::default(), settings, zero_bytes).await,
+            Err(Error::Storage(_))
+        ));
+    });
+}
+
+#[test]
+fn byte_budget_sealing_and_custom_segment_records_preserve_catalog_and_queries() {
+    let folder = Folder::new();
+    let pad = "x".repeat(600);
+    let mut loader = JsonLoader::default();
+    let mut file_a = String::new();
+    let path_a = folder.0.join("a.jsonl");
+    for i in 0..90usize {
+        let start = file_a.len() as u64;
+        file_a.push_str(&format!(
+            r#"{{"id":"a-{i}","tag":"{pad}-{:02}","group":{}}}"#,
+            i % 5,
+            i % 3
+        ));
+        loader
+            .locations
+            .push((path_a.clone(), start..file_a.len() as u64));
+    }
+    fs::write(&path_a, &file_a).unwrap();
+
+    let path_b = folder.0.join("b.jsonl");
+    let file_b = format!(r#"{{"id":"b-0","tag":"{pad}-00","group":0}}"#);
+    fs::write(&path_b, &file_b).unwrap();
+    loader
+        .locations
+        .push((path_b.clone(), 0..file_b.len() as u64));
+
+    let settings = Settings {
+        fields: vec![field("tag"), field("group")],
+        auto_fts: false,
+    };
+    let options = BuildOptions {
+        segment_records: Some(64),
+        segment_bytes: Some(4096),
+        field_backend: crate::FieldBackend::Flat,
+        ..workers(1)
+    };
+    runtime().block_on(async {
+        let files = FileCollection::build(loader, settings, options)
+            .await
+            .unwrap();
+        // 90 records with ~600-byte keys exceed 4096 bytes every ~7 records, sealing many segments.
+        assert!(files.segments.len() > 10);
+        assert_eq!(files.catalog().len(), 91);
+        for (ordinal, (path, range)) in files.loader.locations.iter().enumerate() {
+            let id = files.catalog().record_id(path, range.clone()).unwrap();
+            assert_eq!(files.catalog().metadata(id)[0].ordinal, ordinal as u64);
+        }
+        let query = Query::parse(&format!(r#"tag = "{pad}-00" && group = 0"#)).unwrap();
+        let mut hits = Vec::new();
+        let summary = files
+            .execute(query, FileDelivery::Locator, |result| {
+                hits.push(result.hit.ordinal);
+                Ok::<_, ()>(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(summary.total, 7);
+        assert_eq!(hits, [0, 15, 30, 45, 60, 75, 90]);
     });
 }

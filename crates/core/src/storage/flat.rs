@@ -1,0 +1,1058 @@
+//! Flat, immutable per-segment field dictionary and reusable direct builder.
+//!
+//! Sealed `FlatFieldStore` instances pack sorted `ScalarKey` bytes and gap/bitset
+//! `Slots` postings into one contiguous little-endian byte buffer with zero `unsafe`.
+
+use std::{borrow::Cow, cmp::Ordering, ops::Bound, sync::Arc};
+
+use crate::{
+    Error, Event,
+    model::{NumberKey, ScalarKey},
+};
+
+use super::{KeyBounds, Posting, Slots};
+
+const TAG_NULL: u8 = 0;
+const TAG_BOOL: u8 = 1;
+const TAG_NUMBER: u8 = 2;
+const TAG_STRING: u8 = 3;
+const TAG_EMPTY_ARRAY: u8 = 4;
+const TAG_NON_EMPTY_ARRAY: u8 = 5;
+const TAG_EMPTY_OBJECT: u8 = 6;
+const TAG_NON_EMPTY_OBJECT: u8 = 7;
+
+const NUMBER_HEADER_BYTES: usize = 1 + 1 + size_of::<i64>();
+
+const POSTING_ONE: u8 = 0;
+const POSTING_SPARSE: u8 = 1;
+const POSTING_DENSE: u8 = 2;
+
+const POSTING_ONE_BYTES: usize = 1 + size_of::<u32>();
+const POSTING_DENSE_HEADER_BYTES: usize = 1 + size_of::<u32>();
+const ENTRY_BYTES: usize = size_of::<(u32, u32, u32)>();
+
+const _: () = {
+    assert!(TAG_NULL < TAG_BOOL);
+    assert!(TAG_BOOL < TAG_NUMBER);
+    assert!(TAG_NUMBER < TAG_STRING);
+    assert!(TAG_STRING < TAG_EMPTY_ARRAY);
+    assert!(TAG_EMPTY_ARRAY < TAG_NON_EMPTY_ARRAY);
+    assert!(TAG_NON_EMPTY_ARRAY < TAG_EMPTY_OBJECT);
+    assert!(TAG_EMPTY_OBJECT < TAG_NON_EMPTY_OBJECT);
+    assert!(NUMBER_HEADER_BYTES == 10);
+    assert!(POSTING_ONE_BYTES == 5);
+    assert!(POSTING_DENSE_HEADER_BYTES == 5);
+    assert!(ENTRY_BYTES == 12);
+    assert!(size_of::<u32>() == 4);
+    assert!(size_of::<u64>() == 8);
+};
+
+/// Contiguous byte buffer backing an immutable sealed index section,
+/// either heap-owned or zero-copy sliced from an immutable `mmap`ped segment file.
+#[derive(Clone)]
+pub(crate) enum FlatBytes {
+    Owned(Arc<[u8]>),
+    #[cfg(feature = "file-ingestion")]
+    Mapped {
+        map: Arc<memmap2::Mmap>,
+        range: std::ops::Range<usize>,
+    },
+}
+
+impl FlatBytes {
+    pub(crate) fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Owned(bytes) => {
+                assert!(bytes.len() <= isize::MAX as usize);
+                bytes
+            }
+            #[cfg(feature = "file-ingestion")]
+            Self::Mapped { map, range } => {
+                assert!(range.start <= range.end && range.end <= map.len());
+                &map[range.clone()]
+            }
+        }
+    }
+
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    #[cfg(all(test, feature = "file-ingestion"))]
+    pub(crate) fn is_mapped(&self) -> bool {
+        matches!(self, Self::Mapped { .. })
+    }
+}
+
+/// Sealed, immutable sorted field dictionary backed by flat little-endian arrays.
+///
+/// Layout inside `bytes`:
+/// - `key_ends`: `count` little-endian `u32` end offsets into `key_data`
+/// - `key_data`: concatenated encoded `ScalarKey` slices
+/// - `posting_ends`: `count` little-endian `u32` end offsets into `posting_data`
+/// - `posting_data`: concatenated encoded `Slots` slices
+#[derive(Clone)]
+pub(crate) struct FlatFieldStore {
+    bytes: FlatBytes,
+    count: u32,
+    key_ends_start: usize,
+    key_data_start: usize,
+    posting_ends_start: usize,
+    posting_data_start: usize,
+}
+
+/// Bidirectional cursor yielding decoded `(ScalarKey, Slots)` entries from a `FlatFieldStore`.
+pub(crate) struct FlatCursor<'store> {
+    store: &'store FlatFieldStore,
+    lo: usize,
+    hi: usize,
+}
+
+/// Reusable per-worker staging buffers for one indexed field.
+/// Cleared without releasing capacity when each segment seals.
+#[derive(Default)]
+pub(crate) struct FlatFieldBuilder {
+    /// Concatenated encoded `ScalarKey` bytes for every occurrence in the open segment.
+    raw_keys: Vec<u8>,
+    /// `(key_start, key_end, slot)` triples sorted and grouped on seal.
+    entries: Vec<(u32, u32, u32)>,
+}
+
+fn key_tag(key: &ScalarKey) -> u8 {
+    let tag = match key {
+        ScalarKey::Null => TAG_NULL,
+        ScalarKey::Bool(_) => TAG_BOOL,
+        ScalarKey::Number(_) => TAG_NUMBER,
+        ScalarKey::String(_) => TAG_STRING,
+        ScalarKey::EmptyArray => TAG_EMPTY_ARRAY,
+        ScalarKey::NonEmptyArray => TAG_NON_EMPTY_ARRAY,
+        ScalarKey::EmptyObject => TAG_EMPTY_OBJECT,
+        ScalarKey::NonEmptyObject => TAG_NON_EMPTY_OBJECT,
+    };
+    assert!(tag <= TAG_NON_EMPTY_OBJECT);
+    assert_eq!(tag == TAG_NULL, matches!(key, ScalarKey::Null));
+    tag
+}
+
+fn encode_number(number: &NumberKey, out: &mut Vec<u8>) {
+    let start = out.len();
+    let (negative, exponent, coefficient) = number.parts();
+    out.push(TAG_NUMBER);
+    out.push(u8::from(negative));
+    out.extend_from_slice(&exponent.to_le_bytes());
+    out.extend_from_slice(coefficient.as_bytes());
+    assert_eq!(out[start], TAG_NUMBER);
+    assert_eq!(out.len() - start, NUMBER_HEADER_BYTES + coefficient.len());
+}
+
+/// Encode a `ScalarKey` into its canonical tag-prefixed wire representation.
+pub(crate) fn encode_key(key: &ScalarKey, out: &mut Vec<u8>) {
+    let start = out.len();
+    match key {
+        ScalarKey::Null => out.push(TAG_NULL),
+        ScalarKey::Bool(value) => {
+            out.push(TAG_BOOL);
+            out.push(u8::from(*value));
+        }
+        ScalarKey::Number(number) => encode_number(number, out),
+        ScalarKey::String(text) => {
+            out.push(TAG_STRING);
+            out.extend_from_slice(text.as_bytes());
+        }
+        ScalarKey::EmptyArray => out.push(TAG_EMPTY_ARRAY),
+        ScalarKey::NonEmptyArray => out.push(TAG_NON_EMPTY_ARRAY),
+        ScalarKey::EmptyObject => out.push(TAG_EMPTY_OBJECT),
+        ScalarKey::NonEmptyObject => out.push(TAG_NON_EMPTY_OBJECT),
+    }
+    assert!(out.len() > start);
+    assert_eq!(out[start], key_tag(key));
+}
+
+/// Encode a scalar `Event` directly into wire bytes without allocating a `String`.
+pub(crate) fn encode_event(event: Event<'_>, out: &mut Vec<u8>) -> Result<(), Error> {
+    let start = out.len();
+    match event {
+        Event::Null => out.push(TAG_NULL),
+        Event::Bool(value) => {
+            out.push(TAG_BOOL);
+            out.push(u8::from(value));
+        }
+        Event::Number(token) => {
+            let number = NumberKey::parse(token)?;
+            encode_number(&number, out);
+        }
+        Event::Text(text) => {
+            out.push(TAG_STRING);
+            out.extend_from_slice(text.as_bytes());
+        }
+        _ => unreachable!("expected scalar event"),
+    }
+    assert!(out.len() > start);
+    assert!(out[start] <= TAG_STRING);
+    Ok(())
+}
+
+fn decode_number_parts(encoded: &[u8]) -> (bool, i64, &str) {
+    assert!(encoded.len() >= NUMBER_HEADER_BYTES);
+    assert_eq!(encoded[0], TAG_NUMBER);
+    assert!(encoded[1] <= 1);
+    let negative = encoded[1] != 0;
+    let exponent_bytes: [u8; 8] = encoded[2..NUMBER_HEADER_BYTES].try_into().unwrap();
+    let exponent = i64::from_le_bytes(exponent_bytes);
+    let coefficient = std::str::from_utf8(&encoded[NUMBER_HEADER_BYTES..])
+        .expect("encoded number coefficient is valid ASCII");
+    (negative, exponent, coefficient)
+}
+
+/// Compare two encoded `ScalarKey` slices identically to `ScalarKey::cmp` without allocating.
+pub(crate) fn cmp_encoded(a: &[u8], b: &[u8]) -> Ordering {
+    assert!(!a.is_empty());
+    assert!(!b.is_empty());
+    let tag_order = a[0].cmp(&b[0]);
+    if tag_order.is_ne() {
+        return tag_order;
+    }
+    match a[0] {
+        TAG_NULL | TAG_EMPTY_ARRAY | TAG_NON_EMPTY_ARRAY | TAG_EMPTY_OBJECT
+        | TAG_NON_EMPTY_OBJECT => {
+            assert_eq!(a.len(), 1);
+            assert_eq!(b.len(), 1);
+            Ordering::Equal
+        }
+        TAG_BOOL => {
+            assert_eq!(a.len(), 2);
+            assert_eq!(b.len(), 2);
+            assert!(a[1] <= 1);
+            assert!(b[1] <= 1);
+            a[1].cmp(&b[1])
+        }
+        TAG_NUMBER => NumberKey::cmp_parts(decode_number_parts(a), decode_number_parts(b)),
+        TAG_STRING => a[1..].cmp(&b[1..]),
+        _ => unreachable!("invalid encoded ScalarKey tag"),
+    }
+}
+
+/// Compare an encoded `ScalarKey` slice against a decoded target key without allocating.
+pub(crate) fn cmp_encoded_to_key(encoded: &[u8], target: &ScalarKey) -> Ordering {
+    assert!(!encoded.is_empty());
+    assert!(encoded[0] <= TAG_NON_EMPTY_OBJECT);
+    let tag_order = encoded[0].cmp(&key_tag(target));
+    if tag_order.is_ne() {
+        return tag_order;
+    }
+    match target {
+        ScalarKey::Null
+        | ScalarKey::EmptyArray
+        | ScalarKey::NonEmptyArray
+        | ScalarKey::EmptyObject
+        | ScalarKey::NonEmptyObject => {
+            assert_eq!(encoded.len(), 1);
+            Ordering::Equal
+        }
+        ScalarKey::Bool(value) => {
+            assert_eq!(encoded.len(), 2);
+            assert!(encoded[1] <= 1);
+            (encoded[1] != 0).cmp(value)
+        }
+        ScalarKey::Number(number) => {
+            NumberKey::cmp_parts(decode_number_parts(encoded), number.parts())
+        }
+        ScalarKey::String(text) => encoded[1..].cmp(text.as_bytes()),
+    }
+}
+
+/// Decode an encoded `ScalarKey` slice back into an owned `ScalarKey`.
+pub(crate) fn decode_key(encoded: &[u8]) -> ScalarKey {
+    assert!(!encoded.is_empty());
+    assert!(encoded[0] <= TAG_NON_EMPTY_OBJECT);
+    match encoded[0] {
+        TAG_NULL => {
+            assert_eq!(encoded.len(), 1);
+            ScalarKey::Null
+        }
+        TAG_BOOL => {
+            assert_eq!(encoded.len(), 2);
+            assert!(encoded[1] <= 1);
+            ScalarKey::Bool(encoded[1] != 0)
+        }
+        TAG_NUMBER => {
+            let (negative, exponent, coefficient) = decode_number_parts(encoded);
+            ScalarKey::Number(NumberKey::from_normalized_parts(
+                negative,
+                exponent,
+                coefficient,
+            ))
+        }
+        TAG_STRING => ScalarKey::String(
+            std::str::from_utf8(&encoded[1..])
+                .expect("encoded string key is valid UTF-8")
+                .to_owned(),
+        ),
+        TAG_EMPTY_ARRAY => {
+            assert_eq!(encoded.len(), 1);
+            ScalarKey::EmptyArray
+        }
+        TAG_NON_EMPTY_ARRAY => {
+            assert_eq!(encoded.len(), 1);
+            ScalarKey::NonEmptyArray
+        }
+        TAG_EMPTY_OBJECT => {
+            assert_eq!(encoded.len(), 1);
+            ScalarKey::EmptyObject
+        }
+        TAG_NON_EMPTY_OBJECT => {
+            assert_eq!(encoded.len(), 1);
+            ScalarKey::NonEmptyObject
+        }
+        _ => unreachable!("invalid encoded ScalarKey tag"),
+    }
+}
+
+fn encode_leb128(mut value: u32, out: &mut Vec<u8>) {
+    let start = out.len();
+    while value >= 128 {
+        out.push((value as u8) | 128);
+        value >>= 7;
+    }
+    out.push(value as u8);
+    let written = out.len() - start;
+    assert!(written >= 1);
+    assert!(written <= 5);
+}
+
+fn try_encode_sparse(slots: &[u32], dense_bytes: usize, out: &mut Vec<u8>) -> bool {
+    assert!(slots.len() > 1);
+    assert!(dense_bytes > POSTING_DENSE_HEADER_BYTES);
+    // Each gap occupies at least one byte plus the 1-byte sparse tag.
+    if 1 + slots.len() >= dense_bytes {
+        return false;
+    }
+    let start = out.len();
+    out.push(POSTING_SPARSE);
+    let mut previous = 0u32;
+    for (index, &slot) in slots.iter().enumerate() {
+        assert!(index == 0 || slot > previous);
+        encode_leb128(slot - previous, out);
+        previous = slot;
+        if out.len() - start >= dense_bytes {
+            out.truncate(start);
+            return false;
+        }
+    }
+    assert!(out.len() - start < dense_bytes);
+    true
+}
+
+/// Encode a non-empty strictly-increasing slice of slot IDs into wire bytes.
+/// Picks sparse LEB128 gaps only when strictly smaller than the dense bitset encoding.
+pub(crate) fn encode_slots(slots: &[u32], out: &mut Vec<u8>) {
+    assert!(!slots.is_empty());
+    let start = out.len();
+    if slots.len() == 1 {
+        out.push(POSTING_ONE);
+        out.extend_from_slice(&slots[0].to_le_bytes());
+        assert_eq!(out.len() - start, POSTING_ONE_BYTES);
+        return;
+    }
+    let last_slot = *slots.last().unwrap();
+    let dense_words = (last_slot / 64) as usize + 1;
+    let dense_bytes = POSTING_DENSE_HEADER_BYTES + dense_words * size_of::<u64>();
+    if try_encode_sparse(slots, dense_bytes, out) {
+        return;
+    }
+    out.push(POSTING_DENSE);
+    let count = u32::try_from(slots.len()).expect("slot count exceeds u32");
+    out.extend_from_slice(&count.to_le_bytes());
+    let words_start = out.len();
+    out.resize(words_start + dense_words * size_of::<u64>(), 0);
+    for (index, &slot) in slots.iter().enumerate() {
+        assert!(index == 0 || slot > slots[index - 1]);
+        out[words_start + (slot / 8) as usize] |= 1u8 << (slot % 8);
+    }
+    assert_eq!(out.len() - start, dense_bytes);
+}
+
+fn read_leb128(bytes: &mut &[u8]) -> u32 {
+    assert!(!bytes.is_empty());
+    let mut gap = 0u32;
+    let mut shift = 0u32;
+    loop {
+        let (&byte, rest) = bytes
+            .split_first()
+            .expect("truncated LEB128 gap in encoded posting");
+        *bytes = rest;
+        assert!(shift <= 28);
+        gap |= u32::from(byte & 0x7f) << shift;
+        if byte < 128 {
+            return gap;
+        }
+        shift += 7;
+    }
+}
+
+fn decode_sparse_slots(mut payload: &[u8]) -> Slots {
+    assert!(!payload.is_empty());
+    let mut ids = Vec::new();
+    let mut slot = 0u32;
+    let mut first = true;
+    while !payload.is_empty() {
+        let gap = read_leb128(&mut payload);
+        assert!(first || gap > 0);
+        slot = slot.checked_add(gap).expect("decoded slot overflow");
+        ids.push(slot);
+        first = false;
+    }
+    assert!(payload.is_empty());
+    assert!(ids.len() > 1);
+    Slots::from_sorted(ids.into_iter())
+}
+
+fn decode_dense_slots(bytes: &[u8]) -> Slots {
+    assert!(bytes.len() >= POSTING_DENSE_HEADER_BYTES + size_of::<u64>());
+    let payload = &bytes[POSTING_DENSE_HEADER_BYTES..];
+    assert_eq!(payload.len() % size_of::<u64>(), 0);
+    let count = u32::from_le_bytes(bytes[1..POSTING_DENSE_HEADER_BYTES].try_into().unwrap());
+    assert!(count > 1);
+    let words: Vec<u64> = payload
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|word| u64::from_le_bytes(*word))
+        .collect();
+    assert!(words.last().is_some_and(|&word| word != 0));
+    let members: u64 = words.iter().map(|word| u64::from(word.count_ones())).sum();
+    assert_eq!(members, u64::from(count));
+    Slots::Dense { words, members }
+}
+
+/// Decode wire-encoded posting bytes into a `Slots` set.
+pub(crate) fn decode_slots(bytes: &[u8]) -> Slots {
+    assert!(!bytes.is_empty());
+    let slots = match bytes[0] {
+        POSTING_ONE => {
+            assert_eq!(bytes.len(), POSTING_ONE_BYTES);
+            let slot = u32::from_le_bytes(bytes[1..POSTING_ONE_BYTES].try_into().unwrap());
+            Slots::One(slot)
+        }
+        POSTING_SPARSE => decode_sparse_slots(&bytes[1..]),
+        POSTING_DENSE => decode_dense_slots(bytes),
+        _ => unreachable!("invalid encoded Slots tag"),
+    };
+    assert!(!slots.is_empty());
+    slots
+}
+
+fn sparse_contains(mut payload: &[u8], target: u32) -> bool {
+    assert!(!payload.is_empty());
+    let mut slot = 0u32;
+    let mut first = true;
+    while !payload.is_empty() {
+        let gap = read_leb128(&mut payload);
+        assert!(first || gap > 0);
+        slot = slot.checked_add(gap).expect("decoded slot overflow");
+        if slot == target {
+            return true;
+        }
+        if slot > target {
+            return false;
+        }
+        first = false;
+    }
+    false
+}
+
+#[cfg(feature = "file-ingestion")]
+fn try_decode_sparse_slots(mut rest: &[u8], limit: u32) -> Result<Slots, Error> {
+    if rest.is_empty() {
+        return Err(Error::Storage("empty sparse Slots payload".into()));
+    }
+    let mut slots = Vec::new();
+    let mut prev = 0u32;
+    let mut first = true;
+    while !rest.is_empty() {
+        let mut gap = 0u32;
+        let mut shift = 0u32;
+        loop {
+            let Some((&byte, tail)) = rest.split_first() else {
+                return Err(Error::Storage("truncated LEB128 gap in Slots".into()));
+            };
+            rest = tail;
+            if shift >= 32 {
+                return Err(Error::Storage("overflowing LEB128 gap in Slots".into()));
+            }
+            gap |= u32::from(byte & 0x7f) << shift;
+            if byte < 0x80 {
+                break;
+            }
+            shift += 7;
+        }
+        let next = prev
+            .checked_add(gap)
+            .ok_or_else(|| Error::Storage("slot overflow in persisted Slots".into()))?;
+        if (!first && next <= prev) || next >= limit {
+            return Err(Error::Storage(
+                "unsorted or out-of-range persisted slot".into(),
+            ));
+        }
+        slots.push(next);
+        prev = next;
+        first = false;
+    }
+    assert!(!slots.is_empty());
+    Ok(Slots::from_sorted(slots.into_iter()))
+}
+
+/// Checked decoder for persisted `Slots` blobs; returns `Err` instead of panicking on corruption.
+#[cfg(feature = "file-ingestion")]
+pub(crate) fn try_decode_slots(bytes: &[u8], limit: u32) -> Result<Slots, Error> {
+    if bytes.is_empty() {
+        return Err(Error::Storage("empty encoded Slots payload".into()));
+    }
+    match bytes[0] {
+        POSTING_ONE => {
+            if bytes.len() != POSTING_ONE_BYTES {
+                return Err(Error::Storage("corrupt singleton Slots length".into()));
+            }
+            let slot = u32::from_le_bytes(bytes[1..POSTING_ONE_BYTES].try_into().unwrap());
+            if slot >= limit {
+                return Err(Error::Storage("persisted slot out of segment range".into()));
+            }
+            Ok(Slots::One(slot))
+        }
+        POSTING_SPARSE => try_decode_sparse_slots(&bytes[1..], limit),
+        POSTING_DENSE => {
+            if bytes.len() < POSTING_DENSE_HEADER_BYTES {
+                return Err(Error::Storage("truncated dense Slots header".into()));
+            }
+            let count =
+                u32::from_le_bytes(bytes[1..POSTING_DENSE_HEADER_BYTES].try_into().unwrap());
+            let payload = &bytes[POSTING_DENSE_HEADER_BYTES..];
+            if !payload.len().is_multiple_of(size_of::<u64>()) || payload.is_empty() {
+                return Err(Error::Storage("corrupt dense Slots word payload".into()));
+            }
+            let words: Vec<u64> = payload
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(|w| u64::from_le_bytes(*w))
+                .collect();
+            let slots = Slots::from_words(words);
+            if slots.len() != u64::from(count) || slots.iter().any(|s| s >= limit) {
+                return Err(Error::Storage("dense Slots count or range mismatch".into()));
+            }
+            Ok(slots)
+        }
+        _ => Err(Error::Storage("unknown encoded Slots tag".into())),
+    }
+}
+
+/// Probe membership in wire-encoded posting bytes without heap allocation.
+pub(crate) fn slots_contains(bytes: &[u8], target: u32) -> bool {
+    assert!(!bytes.is_empty());
+    assert!(bytes[0] <= POSTING_DENSE);
+    match bytes[0] {
+        POSTING_ONE => {
+            assert_eq!(bytes.len(), POSTING_ONE_BYTES);
+            u32::from_le_bytes(bytes[1..POSTING_ONE_BYTES].try_into().unwrap()) == target
+        }
+        POSTING_SPARSE => sparse_contains(&bytes[1..], target),
+        POSTING_DENSE => {
+            let payload = &bytes[POSTING_DENSE_HEADER_BYTES..];
+            assert_eq!(payload.len() % size_of::<u64>(), 0);
+            let byte_offset = (target / 64) as usize * size_of::<u64>();
+            if byte_offset >= payload.len() {
+                return false;
+            }
+            let word =
+                u64::from_le_bytes(payload[byte_offset..byte_offset + 8].try_into().unwrap());
+            word & (1u64 << (target % 64)) != 0
+        }
+        _ => unreachable!("invalid encoded Slots tag"),
+    }
+}
+
+impl FlatFieldStore {
+    /// Create an empty sealed flat dictionary.
+    pub(crate) fn empty() -> Self {
+        let store = Self {
+            bytes: FlatBytes::Owned(Arc::from([])),
+            count: 0,
+            key_ends_start: 0,
+            key_data_start: 0,
+            posting_ends_start: 0,
+            posting_data_start: 0,
+        };
+        assert_eq!(store.count, 0);
+        assert!(store.bytes.as_slice().is_empty());
+        store
+    }
+
+    pub(crate) fn len(&self) -> u32 {
+        assert!(self.key_ends_start <= self.key_data_start);
+        assert!(self.posting_ends_start <= self.posting_data_start);
+        self.count
+    }
+
+    pub(crate) fn as_raw_bytes(&self) -> &[u8] {
+        let slice = self.bytes.as_slice();
+        assert!(self.posting_data_start <= slice.len());
+        assert_eq!(self.count == 0, slice.is_empty());
+        slice
+    }
+
+    /// Section offsets `(count, key_data_start, posting_ends_start, posting_data_start)`.
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn layout(&self) -> (u32, usize, usize, usize) {
+        assert_eq!(self.key_ends_start, 0);
+        assert!(self.posting_data_start <= self.bytes.len());
+        (
+            self.count,
+            self.key_data_start,
+            self.posting_ends_start,
+            self.posting_data_start,
+        )
+    }
+
+    #[cfg(all(test, feature = "file-ingestion"))]
+    pub(crate) fn is_mapped(&self) -> bool {
+        self.bytes.is_mapped()
+    }
+
+    /// Reconstruct a validated `FlatFieldStore` over owned or `mmap`ped bytes without copying.
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn from_bytes(
+        bytes: FlatBytes,
+        count: u32,
+        key_data_start: usize,
+        posting_ends_start: usize,
+        posting_data_start: usize,
+    ) -> Result<Self, Error> {
+        let slice = bytes.as_slice();
+        if count == 0 {
+            if !slice.is_empty()
+                || key_data_start != 0
+                || posting_ends_start != 0
+                || posting_data_start != 0
+            {
+                return Err(Error::Storage("corrupt empty flat field store".into()));
+            }
+            return Ok(Self {
+                bytes,
+                count: 0,
+                key_ends_start: 0,
+                key_data_start: 0,
+                posting_ends_start: 0,
+                posting_data_start: 0,
+            });
+        }
+        let ends_bytes = (count as usize)
+            .checked_mul(size_of::<u32>())
+            .ok_or_else(|| Error::Storage("flat field key count overflow".into()))?;
+        let expected_posting_data = posting_ends_start
+            .checked_add(ends_bytes)
+            .ok_or_else(|| Error::Storage("flat field posting offset overflow".into()))?;
+        if key_data_start != ends_bytes
+            || key_data_start >= posting_ends_start
+            || posting_data_start != expected_posting_data
+            || posting_data_start >= slice.len()
+        {
+            return Err(Error::Storage(
+                "flat field store offsets out of bounds".into(),
+            ));
+        }
+        let last = (count as usize - 1) * size_of::<u32>();
+        let last_key_end = Self::u32_at(slice, last);
+        let last_posting_end = Self::u32_at(slice, posting_ends_start + last);
+        if last_key_end != posting_ends_start - key_data_start
+            || last_posting_end != slice.len() - posting_data_start
+        {
+            return Err(Error::Storage(
+                "flat field store section lengths mismatch".into(),
+            ));
+        }
+        Ok(Self {
+            bytes,
+            count,
+            key_ends_start: 0,
+            key_data_start,
+            posting_ends_start,
+            posting_data_start,
+        })
+    }
+
+    /// Convert an in-memory `BTreeMap` field store into an owned `FlatFieldStore` for persistence.
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn from_memory_map(map: &std::collections::BTreeMap<ScalarKey, Slots>) -> Self {
+        if map.is_empty() {
+            return Self::empty();
+        }
+        let mut key_ends = Vec::with_capacity(map.len());
+        let mut key_data = Vec::new();
+        let mut posting_ends = Vec::with_capacity(map.len());
+        let mut posting_data = Vec::new();
+        let mut slots_buf = Vec::new();
+        for (key, slots) in map {
+            encode_key(key, &mut key_data);
+            key_ends.push(u32::try_from(key_data.len()).expect("flat key data exceeds u32"));
+            slots_buf.clear();
+            slots_buf.extend(slots.iter());
+            encode_slots(&slots_buf, &mut posting_data);
+            posting_ends
+                .push(u32::try_from(posting_data.len()).expect("flat posting data exceeds u32"));
+        }
+        let store =
+            FlatFieldBuilder::pack_sections(&key_ends, &key_data, &posting_ends, &posting_data);
+        assert_eq!(store.len() as usize, map.len());
+        store
+    }
+
+    fn u32_at(buf: &[u8], offset: usize) -> usize {
+        assert!(offset <= buf.len());
+        assert!(buf.len() - offset >= size_of::<u32>());
+        let raw: [u8; 4] = buf[offset..offset + 4].try_into().unwrap();
+        u32::from_le_bytes(raw) as usize
+    }
+
+    fn key_slice(&self, index: usize) -> &[u8] {
+        assert!(index < self.count as usize);
+        let buf = self.bytes.as_slice();
+        let start = if index == 0 {
+            0
+        } else {
+            Self::u32_at(buf, self.key_ends_start + (index - 1) * size_of::<u32>())
+        };
+        let end = Self::u32_at(buf, self.key_ends_start + index * size_of::<u32>());
+        assert!(start < end);
+        &buf[self.key_data_start + start..self.key_data_start + end]
+    }
+
+    fn posting_slice(&self, index: usize) -> &[u8] {
+        assert!(index < self.count as usize);
+        let buf = self.bytes.as_slice();
+        let start = if index == 0 {
+            0
+        } else {
+            Self::u32_at(
+                buf,
+                self.posting_ends_start + (index - 1) * size_of::<u32>(),
+            )
+        };
+        let end = Self::u32_at(buf, self.posting_ends_start + index * size_of::<u32>());
+        assert!(start < end);
+        &buf[self.posting_data_start + start..self.posting_data_start + end]
+    }
+
+    fn partition_point(&self, mut pred: impl FnMut(&[u8]) -> bool) -> usize {
+        let count = self.count as usize;
+        let mut lo = 0usize;
+        let mut hi = count;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if pred(self.key_slice(mid)) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        assert!(lo <= count);
+        assert_eq!(lo, hi);
+        lo
+    }
+
+    fn resolve_bounds(&self, (low, high): KeyBounds<'_, ScalarKey>) -> (usize, usize) {
+        let start = match low {
+            Bound::Unbounded => 0,
+            Bound::Included(bound) => {
+                self.partition_point(|key| cmp_encoded_to_key(key, bound).is_lt())
+            }
+            Bound::Excluded(bound) => {
+                self.partition_point(|key| cmp_encoded_to_key(key, bound).is_le())
+            }
+        };
+        let end = match high {
+            Bound::Unbounded => self.count as usize,
+            Bound::Included(bound) => {
+                self.partition_point(|key| cmp_encoded_to_key(key, bound).is_le())
+            }
+            Bound::Excluded(bound) => {
+                self.partition_point(|key| cmp_encoded_to_key(key, bound).is_lt())
+            }
+        };
+        let end = end.max(start);
+        assert!(start <= end);
+        assert!(end <= self.count as usize);
+        (start, end)
+    }
+
+    /// Binary search for `target` without allocating; decode only the matched posting.
+    pub(crate) fn get(&self, target: &ScalarKey) -> Option<Slots> {
+        let count = self.count as usize;
+        let mut lo = 0usize;
+        let mut hi = count;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            match cmp_encoded_to_key(self.key_slice(mid), target) {
+                Ordering::Less => lo = mid + 1,
+                Ordering::Greater => hi = mid,
+                Ordering::Equal => {
+                    let slots = decode_slots(self.posting_slice(mid));
+                    assert!(!slots.is_empty());
+                    return Some(slots);
+                }
+            }
+        }
+        assert!(lo <= count);
+        assert_eq!(lo, hi);
+        None
+    }
+
+    /// Open a bidirectional cursor over all keys matching `bounds`.
+    pub(crate) fn range(&self, bounds: KeyBounds<'_, ScalarKey>) -> FlatCursor<'_> {
+        let (lo, hi) = self.resolve_bounds(bounds);
+        assert!(lo <= hi);
+        assert!(hi <= self.count as usize);
+        FlatCursor {
+            store: self,
+            lo,
+            hi,
+        }
+    }
+
+    /// Check whether `target` appears in any posting within `bounds` without allocating.
+    pub(crate) fn range_contains(&self, bounds: KeyBounds<'_, ScalarKey>, target: u32) -> bool {
+        let (lo, hi) = self.resolve_bounds(bounds);
+        assert!(lo <= hi);
+        assert!(hi <= self.count as usize);
+        for index in lo..hi {
+            if slots_contains(self.posting_slice(index), target) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+impl<'store> FlatCursor<'store> {
+    fn decode_entry(&self, index: usize) -> Posting<'store, ScalarKey> {
+        assert!(index < self.store.count as usize);
+        let key = decode_key(self.store.key_slice(index));
+        let slots = decode_slots(self.store.posting_slice(index));
+        assert!(!slots.is_empty());
+        Posting {
+            key: Cow::Owned(key),
+            slots: Cow::Owned(slots),
+        }
+    }
+}
+
+impl<'store> Iterator for FlatCursor<'store> {
+    type Item = Posting<'store, ScalarKey>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        assert!(self.lo <= self.hi);
+        assert!(self.hi <= self.store.count as usize);
+        if self.lo == self.hi {
+            return None;
+        }
+        let index = self.lo;
+        self.lo += 1;
+        Some(self.decode_entry(index))
+    }
+}
+
+impl DoubleEndedIterator for FlatCursor<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        assert!(self.lo <= self.hi);
+        assert!(self.hi <= self.store.count as usize);
+        if self.lo == self.hi {
+            return None;
+        }
+        self.hi -= 1;
+        Some(self.decode_entry(self.hi))
+    }
+}
+
+impl FlatFieldBuilder {
+    /// Clear staged occurrences while keeping allocated capacities warm for the next segment.
+    pub(crate) fn reset(&mut self) {
+        self.raw_keys.clear();
+        self.entries.clear();
+        assert!(self.raw_keys.is_empty());
+        assert!(self.entries.is_empty());
+    }
+
+    /// Bytes currently staged across encoded keys and entry triples.
+    pub(crate) fn staging_bytes(&self) -> usize {
+        let entries_bytes = self
+            .entries
+            .len()
+            .checked_mul(ENTRY_BYTES)
+            .expect("staging entry byte count overflow");
+        let total = self
+            .raw_keys
+            .len()
+            .checked_add(entries_bytes)
+            .expect("staging byte count overflow");
+        assert!(total >= self.raw_keys.len());
+        assert!(total >= entries_bytes);
+        total
+    }
+
+    fn record_entry(&mut self, start: usize, slot: u32) {
+        let end = self.raw_keys.len();
+        assert!(start < end);
+        let start_u32 = u32::try_from(start).expect("segment field keys exceed u32");
+        let end_u32 = u32::try_from(end).expect("segment field keys exceed u32");
+        self.entries.push((start_u32, end_u32, slot));
+        assert!(start_u32 < end_u32);
+    }
+
+    /// Encode a scalar event directly into staging storage for `slot`.
+    pub(crate) fn push_event(&mut self, slot: u32, event: Event<'_>) -> Result<(), Error> {
+        let start = self.raw_keys.len();
+        if let Err(error) = encode_event(event, &mut self.raw_keys) {
+            self.raw_keys.truncate(start);
+            assert_eq!(self.raw_keys.len(), start);
+            return Err(error);
+        }
+        self.record_entry(start, slot);
+        assert!(!self.entries.is_empty());
+        Ok(())
+    }
+
+    /// Encode an already-materialized `ScalarKey` into staging storage for `slot`.
+    pub(crate) fn push_key(&mut self, slot: u32, key: &ScalarKey) {
+        let start = self.raw_keys.len();
+        encode_key(key, &mut self.raw_keys);
+        self.record_entry(start, slot);
+        assert!(!self.entries.is_empty());
+        assert!(self.raw_keys.len() > start);
+    }
+
+    fn collect_groups(
+        &self,
+        key_ends: &mut Vec<u32>,
+        key_data: &mut Vec<u8>,
+        posting_ends: &mut Vec<u32>,
+        posting_data: &mut Vec<u8>,
+    ) {
+        assert!(!self.entries.is_empty());
+        let mut group_slots = Vec::new();
+        let mut i = 0usize;
+        while i < self.entries.len() {
+            let (first_start, first_end, first_slot) = self.entries[i];
+            let group_key = &self.raw_keys[first_start as usize..first_end as usize];
+            group_slots.clear();
+            group_slots.push(first_slot);
+            i += 1;
+            while i < self.entries.len() {
+                let (start, end, slot) = self.entries[i];
+                let candidate = &self.raw_keys[start as usize..end as usize];
+                if group_key != candidate {
+                    debug_assert!(cmp_encoded(group_key, candidate).is_lt());
+                    break;
+                }
+                debug_assert!(cmp_encoded(group_key, candidate).is_eq());
+                // Deduplicate repeated (key, slot) occurrences from multivalued fields.
+                let last_slot = *group_slots.last().unwrap();
+                if last_slot != slot {
+                    assert!(last_slot < slot);
+                    group_slots.push(slot);
+                }
+                i += 1;
+            }
+            key_data.extend_from_slice(group_key);
+            key_ends.push(u32::try_from(key_data.len()).expect("flat key data exceeds u32"));
+            encode_slots(&group_slots, posting_data);
+            posting_ends
+                .push(u32::try_from(posting_data.len()).expect("flat posting data exceeds u32"));
+        }
+        assert_eq!(key_ends.len(), posting_ends.len());
+    }
+
+    fn pack_sections(
+        key_ends: &[u32],
+        key_data: &[u8],
+        posting_ends: &[u32],
+        posting_data: &[u8],
+    ) -> FlatFieldStore {
+        assert_eq!(key_ends.len(), posting_ends.len());
+        assert!(!key_ends.is_empty());
+        let count = u32::try_from(key_ends.len()).expect("flat store key count exceeds u32");
+        let ends_bytes = std::mem::size_of_val(key_ends);
+        let key_ends_start = 0usize;
+        let key_data_start = key_ends_start + ends_bytes;
+        let posting_ends_start = key_data_start + key_data.len();
+        let posting_data_start = posting_ends_start + ends_bytes;
+        let total_bytes = posting_data_start + posting_data.len();
+
+        let mut buf = Vec::with_capacity(total_bytes);
+        for &end in key_ends {
+            buf.extend_from_slice(&end.to_le_bytes());
+        }
+        buf.extend_from_slice(key_data);
+        for &end in posting_ends {
+            buf.extend_from_slice(&end.to_le_bytes());
+        }
+        buf.extend_from_slice(posting_data);
+
+        assert_eq!(buf.len(), total_bytes);
+        assert_eq!(buf.len(), posting_data_start + posting_data.len());
+        FlatFieldStore {
+            bytes: FlatBytes::Owned(Arc::from(buf)),
+            count,
+            key_ends_start,
+            key_data_start,
+            posting_ends_start,
+            posting_data_start,
+        }
+    }
+
+    /// Sort staged entries, deduplicate `(key, slot)` pairs, seal a `FlatFieldStore`, and reset.
+    pub(crate) fn finish(&mut self) -> FlatFieldStore {
+        if self.entries.is_empty() {
+            self.reset();
+            assert_eq!(self.staging_bytes(), 0);
+            return FlatFieldStore::empty();
+        }
+        let raw_keys = &self.raw_keys;
+        self.entries.sort_unstable_by(|a, b| {
+            cmp_encoded(
+                &raw_keys[a.0 as usize..a.1 as usize],
+                &raw_keys[b.0 as usize..b.1 as usize],
+            )
+            .then_with(|| a.2.cmp(&b.2))
+        });
+
+        let mut key_ends = Vec::new();
+        let mut key_data = Vec::new();
+        let mut posting_ends = Vec::new();
+        let mut posting_data = Vec::new();
+        self.collect_groups(
+            &mut key_ends,
+            &mut key_data,
+            &mut posting_ends,
+            &mut posting_data,
+        );
+        let distinct_keys = u32::try_from(key_ends.len()).expect("distinct keys exceed u32");
+        let store = Self::pack_sections(&key_ends, &key_data, &posting_ends, &posting_data);
+        self.reset();
+
+        assert_eq!(store.len(), distinct_keys);
+        assert!(!store.as_raw_bytes().is_empty());
+        assert_eq!(self.staging_bytes(), 0);
+        store
+    }
+
+    #[cfg(test)]
+    pub(crate) fn capacities(&self) -> (usize, usize) {
+        assert!(self.raw_keys.len() <= self.raw_keys.capacity());
+        assert!(self.entries.len() <= self.entries.capacity());
+        (self.raw_keys.capacity(), self.entries.capacity())
+    }
+}
+
+#[cfg(test)]
+#[path = "flat.test.rs"]
+mod tests;

@@ -1,0 +1,655 @@
+//! End-to-end tests for multi-collection persistent `JsonIndex` (`FileIndex<JsonLoader>`).
+use super::*;
+use obj_core::{
+    CacheOptions, CompactPolicy, FileDelivery, FileQuerySummary, PathStep, Query, Sort,
+    SortDirection,
+};
+use serde_json::{Value, json};
+use std::{
+    convert::Infallible,
+    fs,
+    num::NonZeroUsize,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
+    time::{Duration, SystemTime},
+};
+
+/// Temporary workspace directory automatically deleted on drop.
+struct Workspace(PathBuf);
+
+impl Workspace {
+    fn new(tag: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "obj-json-index-{tag}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        assert!(dir.is_dir());
+        assert!(!dir.as_os_str().is_empty());
+        Self(dir)
+    }
+
+    fn path(&self, rel: &str) -> PathBuf {
+        assert!(!rel.is_empty());
+        let path = self.0.join(rel);
+        assert!(path.starts_with(&self.0));
+        path
+    }
+
+    fn write(&self, rel: &str, text: &str) -> PathBuf {
+        let path = self.path(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        assert!(path.is_file());
+        assert_eq!(fs::metadata(&path).unwrap().len(), text.len() as u64);
+        path
+    }
+}
+
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Owned snapshot of one delivered JSON search hit for exact parity checks.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct HitSnapshot {
+    id: String,
+    path: PathBuf,
+    payload: Vec<u8>,
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(2)
+        .build()
+        .unwrap();
+    assert!(rt.metrics().num_workers() >= 1);
+    assert_eq!(rt.metrics().num_workers(), 2);
+    rt
+}
+
+fn field(name: &str) -> obj_core::Path {
+    assert!(!name.is_empty());
+    let path = obj_core::Path(vec![PathStep::Key(name.into())]);
+    assert_eq!(path.0.len(), 1);
+    path
+}
+
+fn set_mtime(path: &Path, time: SystemTime) {
+    fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+    assert!(path.is_file());
+    assert!(fs::metadata(path).unwrap().modified().unwrap() >= SystemTime::UNIX_EPOCH);
+}
+
+async fn run_bytes(
+    col: &FileCollection<JsonLoader>,
+    query: Query<'static>,
+) -> (Vec<HitSnapshot>, FileQuerySummary) {
+    let mut hits = Vec::new();
+    let summary = col
+        .execute(query, FileDelivery::Bytes, |res| {
+            hits.push(HitSnapshot {
+                id: res.hit.id.to_owned(),
+                path: res.hit.path.to_path_buf(),
+                payload: res.payload.unwrap().to_vec(),
+            });
+            Ok::<_, Infallible>(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(summary.emitted, hits.len() as u64);
+    assert_eq!(summary.revision, col.revision());
+    (hits, summary)
+}
+
+async fn run_locator_ids(col: &FileCollection<JsonLoader>, query: Query<'static>) -> Vec<String> {
+    let mut ids = Vec::new();
+    let summary = col
+        .execute(query, FileDelivery::Locator, |res| {
+            ids.push(res.hit.id.to_owned());
+            Ok::<_, Infallible>(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(summary.emitted, ids.len() as u64);
+    assert_eq!(summary.revision, col.revision());
+    ids
+}
+
+async fn assert_parity(
+    expected: &FileCollection<JsonLoader>,
+    actual: &FileCollection<JsonLoader>,
+    queries: &[Query<'static>],
+) {
+    assert_eq!(actual.settings(), expected.settings());
+    assert_eq!(actual.revision(), expected.revision());
+    for query in queries {
+        let (exp_hits, exp_sum) = run_bytes(expected, query.clone()).await;
+        let (act_hits, act_sum) = run_bytes(actual, query.clone()).await;
+        assert_eq!(act_sum.total, exp_sum.total);
+        assert_eq!(act_hits, exp_hits);
+    }
+}
+
+fn seed_three_collections(ws: &Workspace) {
+    ws.write(
+        "data/agents/a1.json",
+        &json!({"name": "Goethe", "born": 1749, "bio": "Weimar poet"}).to_string(),
+    );
+    ws.write(
+        "data/agents/a2.json",
+        &json!({"name": "Schiller", "born": 1759, "bio": "Jena dramatist"}).to_string(),
+    );
+    ws.write(
+        "data/entries/e1.json",
+        &json!({"year": 1796, "title": "Almanach top"}).to_string(),
+    );
+    ws.write(
+        "data/entries/sub/e2.record",
+        &json!({"year": 1798, "title": "Nested record ballad"}).to_string(),
+    );
+    ws.write("data/entries/sub/ignored.txt", "not indexed");
+    ws.write(
+        "data/contents/c1.json",
+        &json!({"kind": "poem", "pages": 12, "text": "Faust prologue"}).to_string(),
+    );
+    ws.write(
+        "data/contents/c2.json",
+        &json!({"kind": "essay", "pages": 4, "text": "Aesthetic letters"}).to_string(),
+    );
+    assert!(ws.path("data/entries/sub/e2.record").is_file());
+    assert!(ws.path("data/contents/c2.json").is_file());
+}
+
+async fn build_three_collection_index(ws: &Workspace) -> JsonIndex {
+    let mut idx = JsonIndex::new();
+    let agents_settings = Settings {
+        fields: vec![field("name"), field("born")],
+        auto_fts: true,
+    };
+    let entries_settings = Settings {
+        fields: vec![field("year")],
+        auto_fts: true,
+    };
+    let contents_settings = Settings {
+        fields: vec![field("kind"), field("pages")],
+        auto_fts: false,
+    };
+    idx.build_collection(
+        "agents",
+        JsonLoader::new(ws.path("data/agents")).unwrap(),
+        agents_settings,
+        BuildOptions::default(),
+    )
+    .await
+    .unwrap();
+    idx.build_collection(
+        "entries",
+        JsonLoader::new(ws.path("data/entries"))
+            .unwrap()
+            .recursive(true)
+            .extensions(["json", "record"])
+            .unwrap(),
+        entries_settings,
+        BuildOptions::default(),
+    )
+    .await
+    .unwrap();
+    idx.build_collection(
+        "contents",
+        JsonLoader::new(ws.path("data/contents")).unwrap(),
+        contents_settings,
+        BuildOptions::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(idx.len(), 3);
+    assert_eq!(idx.revision(), 3);
+    idx
+}
+
+async fn assert_three_collection_parity(orig: &JsonIndex, reopened: &JsonIndex) {
+    assert_eq!(reopened.len(), 3);
+    assert_eq!(reopened.revision(), orig.revision());
+    let sort_born = Query {
+        sort: Some(Sort {
+            path: field("born"),
+            direction: SortDirection::Descending,
+        }),
+        ..Query::default()
+    };
+    assert_parity(
+        orig.collection("agents").unwrap(),
+        reopened.collection("agents").unwrap(),
+        &[
+            Query::default(),
+            Query::parse(r#"born >= 1750"#).unwrap(),
+            Query::parse(r#""Weimar""#).unwrap(),
+            sort_born,
+        ],
+    )
+    .await;
+    assert_parity(
+        orig.collection("entries").unwrap(),
+        reopened.collection("entries").unwrap(),
+        &[
+            Query::default(),
+            Query::parse("year = 1798").unwrap(),
+            Query::parse(r#""ballad""#).unwrap(),
+        ],
+    )
+    .await;
+    assert_parity(
+        orig.collection("contents").unwrap(),
+        reopened.collection("contents").unwrap(),
+        &[Query::default(), Query::parse(r#"kind = "poem""#).unwrap()],
+    )
+    .await;
+}
+
+#[test]
+fn json_index_way1_and_way2_three_collections_parity() {
+    let ws = Workspace::new("three-col");
+    seed_three_collections(&ws);
+    let index_dir = ws.path("brand_new/my.index");
+    assert!(!index_dir.exists());
+
+    runtime().block_on(async {
+        let orig = build_three_collection_index(&ws).await;
+        orig.save(&index_dir).unwrap();
+        assert!(index_dir.join("index.bin").is_file());
+        for name in ["agents", "entries", "contents"] {
+            assert!(index_dir.join("collections").join(name).is_dir());
+        }
+
+        // Way 2: synchronous open with zero Settings or source_dirs supplied.
+        let mut reopened =
+            JsonIndex::open(&index_dir, BuildOptions::default(), CacheOptions::default()).unwrap();
+        assert_three_collection_parity(&orig, &reopened).await;
+
+        // Verify persisted recursive + extensions config works on refresh after open.
+        ws.write(
+            "data/entries/deep/e3.record",
+            &json!({"year": 1800, "title": "Deep record"}).to_string(),
+        );
+        ws.write("data/entries/deep/skip.txt", "skip me");
+        let refreshed = reopened
+            .collection_mut("entries")
+            .unwrap()
+            .refresh()
+            .await
+            .unwrap();
+        assert_eq!(refreshed.files_added, 1);
+        let (hits, _) = run_bytes(
+            reopened.collection("entries").unwrap(),
+            Query::parse("year = 1800").unwrap(),
+        )
+        .await;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, "deep/e3");
+    });
+}
+
+async fn assert_relocated_paths_and_noop_refresh(
+    reopened: &mut JsonIndex,
+    moved_ws: &Path,
+    expected_a: &[u8],
+    expected_b: &[u8],
+) {
+    let path_a = moved_ws.join("data/a/a1.json");
+    let path_b = moved_ws.join("data/b/b1.json");
+
+    let col_a = reopened.collection("a").unwrap();
+    let files_a: Vec<PathBuf> = col_a.files().map(|e| e.path.to_path_buf()).collect();
+    assert_eq!(files_a, vec![path_a.clone()]);
+    let (hits_a, _) = run_bytes(col_a, Query::default()).await;
+    assert_eq!(hits_a.len(), 1);
+    assert_eq!(hits_a[0].path, path_a);
+    assert_eq!(hits_a[0].payload, expected_a);
+
+    let col_b = reopened.collection("b").unwrap();
+    let (hits_b, _) = run_bytes(col_b, Query::default()).await;
+    assert_eq!(hits_b.len(), 1);
+    assert_eq!(hits_b[0].path, path_b);
+    assert_eq!(hits_b[0].payload, expected_b);
+
+    for name in ["a", "b"] {
+        let noop = reopened
+            .collection_mut(name)
+            .unwrap()
+            .refresh()
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                noop.files_unchanged,
+                noop.files_added,
+                noop.files_updated,
+                noop.files_removed,
+            ),
+            (1, 0, 0, 0)
+        );
+    }
+}
+
+async fn assert_relocated_edit_refresh_and_resave(
+    reopened: &mut JsonIndex,
+    moved_ws: &Path,
+    moved_index: &Path,
+) {
+    let edited_a = json!({"tag": "edited", "v": 99, "note": "moved_edit_tok"}).to_string();
+    let moved_a = moved_ws.join("data/a/a1.json");
+    fs::write(&moved_a, edited_a.as_bytes()).unwrap();
+    let s = reopened
+        .collection_mut("a")
+        .unwrap()
+        .refresh()
+        .await
+        .unwrap();
+    assert_eq!((s.files_updated, s.files_unchanged), (1, 0));
+    reopened.save(moved_index).unwrap();
+
+    let final_idx = JsonIndex::open(
+        moved_index,
+        BuildOptions::default(),
+        CacheOptions::default(),
+    )
+    .unwrap();
+    let (hits, _) = run_bytes(
+        final_idx.collection("a").unwrap(),
+        Query::parse(r#"tag = "edited""#).unwrap(),
+    )
+    .await;
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].path, moved_a);
+    assert_eq!(hits[0].payload, edited_a.as_bytes());
+}
+
+#[test]
+fn json_index_full_workspace_relocation_refresh_and_resave() {
+    let root = Workspace::new("relocate");
+    let orig_ws = root.path("workspace");
+    let moved_ws = root.path("moved_workspace");
+    let doc_a = json!({"tag": "alpha", "v": 1, "note": "orig_a"}).to_string();
+    let doc_b = json!({"tag": "beta", "v": 2, "note": "orig_b"}).to_string();
+    let p_a = root.write("workspace/data/a/a1.json", &doc_a);
+    let p_b = root.write("workspace/data/b/b1.json", &doc_b);
+    let past = SystemTime::now() - Duration::from_secs(30);
+    set_mtime(&p_a, past);
+    set_mtime(&p_b, past);
+    let settings = Settings {
+        fields: vec![field("tag"), field("v")],
+        auto_fts: true,
+    };
+
+    runtime().block_on(async {
+        let mut idx = JsonIndex::new();
+        idx.build_collection(
+            "a",
+            JsonLoader::new(orig_ws.join("data/a")).unwrap(),
+            settings.clone(),
+            BuildOptions::default(),
+        )
+        .await
+        .unwrap();
+        idx.build_collection(
+            "b",
+            JsonLoader::new(orig_ws.join("data/b")).unwrap(),
+            settings,
+            BuildOptions::default(),
+        )
+        .await
+        .unwrap();
+        idx.save(orig_ws.join("my.index")).unwrap();
+
+        fs::rename(&orig_ws, &moved_ws).unwrap();
+        assert!(!orig_ws.exists());
+        assert!(moved_ws.is_dir());
+        let moved_index = moved_ws.join("my.index");
+        let mut reopened = JsonIndex::open(
+            &moved_index,
+            BuildOptions::default(),
+            CacheOptions::default(),
+        )
+        .unwrap();
+        assert_relocated_paths_and_noop_refresh(
+            &mut reopened,
+            &moved_ws,
+            doc_a.as_bytes(),
+            doc_b.as_bytes(),
+        )
+        .await;
+        assert_relocated_edit_refresh_and_resave(&mut reopened, &moved_ws, &moved_index).await;
+    });
+}
+
+async fn assert_inline_records_persisted(
+    col: &FileCollection<JsonLoader>,
+    add_doc: &str,
+    rec_doc: &str,
+) {
+    let (hits, sum) = run_bytes(col, Query::parse(r#"group = "mem""#).unwrap()).await;
+    assert_eq!(sum.total, 2);
+    assert_eq!(sum.delivery_files_opened, 0);
+    assert_eq!(hits[0].payload, add_doc.as_bytes());
+    assert_eq!(hits[1].payload, rec_doc.as_bytes());
+
+    let (fts_hits, fts_sum) =
+        run_bytes(col, Query::parse(r#""inline_json_idx_tok""#).unwrap()).await;
+    assert_eq!(fts_sum.total, 2);
+    assert_eq!(fts_sum.delivery_files_opened, 0);
+    assert_eq!(fts_hits.len(), 2);
+}
+
+#[test]
+fn json_index_inline_add_and_add_record_persist_and_survive_refresh() {
+    let ws = Workspace::new("inline");
+    let disk_path = ws.write(
+        "data/d1.json",
+        &json!({"group": "disk", "body": "disk_body"}).to_string(),
+    );
+    let index_dir = ws.path("my.index");
+    let settings = Settings {
+        fields: vec![field("group")],
+        auto_fts: true,
+    };
+
+    runtime().block_on(async {
+        let mut idx = JsonIndex::new();
+        let col = idx
+            .build_collection(
+                "docs",
+                JsonLoader::new(ws.path("data")).unwrap(),
+                settings,
+                BuildOptions::default(),
+            )
+            .await
+            .unwrap();
+        let add_doc = json!({"group": "mem", "body": "inline_json_idx_tok add"}).to_string();
+        let rec_doc = json!({"group": "mem", "body": "inline_json_idx_tok rec"}).to_string();
+        let rec_val: Value = serde_json::from_str(&rec_doc).unwrap();
+        assert_eq!(
+            col.add(add_doc.as_bytes(), "in-add").await.unwrap().len(),
+            1
+        );
+        col.add_record("in-rec", rec_doc.as_bytes(), &rec_val)
+            .unwrap();
+        idx.save(&index_dir).unwrap();
+
+        let mut reopened =
+            JsonIndex::open(&index_dir, BuildOptions::default(), CacheOptions::default()).unwrap();
+        assert_inline_records_persisted(reopened.collection("docs").unwrap(), &add_doc, &rec_doc)
+            .await;
+
+        let upd_disk = json!({"group": "disk_upd", "body": "disk_body_edited"}).to_string();
+        fs::write(&disk_path, upd_disk.as_bytes()).unwrap();
+        let refreshed = reopened
+            .collection_mut("docs")
+            .unwrap()
+            .refresh()
+            .await
+            .unwrap();
+        assert_eq!((refreshed.files_updated, refreshed.files_removed), (1, 0));
+        assert_inline_records_persisted(reopened.collection("docs").unwrap(), &add_doc, &rec_doc)
+            .await;
+    });
+}
+
+async fn assert_explicit_refresh_and_compact(reopened: &mut JsonIndex, edited: &str) {
+    let col = reopened.collection("items").unwrap();
+    assert_eq!(col.deleted_records(), 64);
+    assert!(
+        run_locator_ids(col, Query::parse(r#"group = "updated_on_disk""#).unwrap())
+            .await
+            .is_empty()
+    );
+    let cached = run_locator_ids(
+        col,
+        Query {
+            terms: vec![
+                obj_core::parse_filter(r#"group = "orig""#).unwrap(),
+                obj_core::parse_filter("n = 0").unwrap(),
+            ],
+            ..Query::default()
+        },
+    )
+    .await;
+    assert_eq!(cached, vec!["f000"]);
+
+    let r = reopened
+        .collection_mut("items")
+        .unwrap()
+        .refresh()
+        .await
+        .unwrap();
+    assert_eq!(r.files_updated, 1);
+    let (new_hits, _) = run_bytes(
+        reopened.collection("items").unwrap(),
+        Query::parse(r#"group = "updated_on_disk""#).unwrap(),
+    )
+    .await;
+    assert_eq!(new_hits.len(), 1);
+    assert_eq!(new_hits[0].payload, edited.as_bytes());
+    assert_eq!(reopened.collection("items").unwrap().deleted_records(), 65);
+
+    let c = reopened
+        .collection_mut("items")
+        .unwrap()
+        .compact(CompactPolicy::default())
+        .await
+        .unwrap();
+    assert_eq!(c.tombstones_reclaimed, 64);
+    assert_eq!(c.segments_after, c.segments_before - 1);
+    assert_eq!(reopened.collection("items").unwrap().deleted_records(), 1);
+}
+
+#[test]
+fn json_index_open_never_auto_refreshes_or_auto_compacts() {
+    let ws = Workspace::new("no-auto");
+    let mut paths = Vec::new();
+    for i in 0..128 {
+        let doc = json!({"group": "orig", "n": i, "body": format!("cached_tok_{i}")}).to_string();
+        paths.push(ws.write(&format!("data/f{i:03}.json"), &doc));
+    }
+    let index_dir = ws.path("my.index");
+    let build_opts = BuildOptions {
+        max_workers: NonZeroUsize::new(1),
+        segment_records: Some(64),
+        ..BuildOptions::default()
+    };
+    let settings = Settings {
+        fields: vec![field("group"), field("n")],
+        auto_fts: true,
+    };
+
+    runtime().block_on(async {
+        let mut idx = JsonIndex::new();
+        let col = idx
+            .build_collection(
+                "items",
+                JsonLoader::new(ws.path("data")).unwrap(),
+                settings,
+                build_opts,
+            )
+            .await
+            .unwrap();
+        // Tombstone all 64 records in segment 1 and delete them on disk.
+        for path in &paths[64..128] {
+            assert_eq!(col.remove_file(path), Some(1));
+            fs::remove_file(path).unwrap();
+        }
+        assert_eq!(col.deleted_records(), 64);
+        idx.save(&index_dir).unwrap();
+
+        let edited = json!({"group": "updated_on_disk", "n": 0, "body": "fresh_tok_0"}).to_string();
+        fs::write(&paths[0], edited.as_bytes()).unwrap();
+
+        let mut reopened =
+            JsonIndex::open(&index_dir, build_opts, CacheOptions::default()).unwrap();
+        assert_explicit_refresh_and_compact(&mut reopened, &edited).await;
+    });
+}
+
+#[test]
+fn json_index_clone_isolates_snapshot_during_refresh() {
+    let ws = Workspace::new("clone-snapshot");
+    let p0 = ws.write("data/a.json", r#"{"group":"v1","n":1,"body":"alpha"}"#);
+    let _p1 = ws.write("data/b.json", r#"{"group":"v1","n":2,"body":"beta"}"#);
+    let settings = Settings {
+        fields: vec![field("group"), field("n")],
+        auto_fts: true,
+    };
+    runtime().block_on(async {
+        let mut live = JsonIndex::new();
+        live.build_collection(
+            "docs",
+            JsonLoader::new(ws.path("data")).unwrap(),
+            settings,
+            BuildOptions::default(),
+        )
+        .await
+        .unwrap();
+
+        // Clone an O(1) snapshot, then mutate disk and refresh only the clone.
+        let mut refreshed = live.clone();
+        assert_eq!(refreshed.revision(), live.revision());
+        fs::write(&p0, r#"{"group":"v2","n":1,"body":"gamma_updated"}"#).unwrap();
+        let summary = refreshed
+            .collection_mut("docs")
+            .unwrap()
+            .refresh()
+            .await
+            .unwrap();
+        assert_eq!(summary.files_updated, 1);
+
+        // Original published snapshot still sees v1; refreshed clone sees v2.
+        let old_v1 = run_locator_ids(
+            live.collection("docs").unwrap(),
+            Query::parse(r#"group = "v1""#).unwrap(),
+        )
+        .await;
+        let old_v2 = run_locator_ids(
+            live.collection("docs").unwrap(),
+            Query::parse(r#"group = "v2""#).unwrap(),
+        )
+        .await;
+        let new_v2 = run_locator_ids(
+            refreshed.collection("docs").unwrap(),
+            Query::parse(r#"group = "v2""#).unwrap(),
+        )
+        .await;
+        assert_eq!(old_v1.len(), 2);
+        assert!(old_v2.is_empty());
+        assert_eq!(new_v2.len(), 1);
+    });
+}

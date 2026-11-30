@@ -5,7 +5,7 @@ use crate::{
     diagnostics::BuildDiagnostics,
     index::Index,
     ingestion,
-    segmentation::{self, RECORDS_PER_SEGMENT, SegmentRange},
+    segmentation::{self, SegmentRange},
     storage::{DictionaryBackend, SegmentBuilder, SegmentIndexes},
 };
 use std::time::Instant;
@@ -22,11 +22,15 @@ impl<'a, R: Sync> Collection<'a, R> {
         settings: Settings,
         options: BuildOptions,
     ) -> Result<Self, Error> {
+        let segment_records = options.resolve_segment_records()?;
+        let _ = options.resolve_segment_bytes()?;
+        assert!(segment_records > 0);
+        assert!(segment_records.is_multiple_of(64));
         Self::construct(
             records,
             settings,
-            RECORDS_PER_SEGMENT,
-            DictionaryBackend::Memory,
+            segment_records,
+            DictionaryBackend::from_field_backend(options.field_backend),
             options,
             None,
         )
@@ -46,12 +50,16 @@ impl<'a, R: Sync> Collection<'a, R> {
         settings: Settings,
         options: BuildOptions,
     ) -> Result<(Self, BuildDiagnostics), Error> {
+        let segment_records = options.resolve_segment_records()?;
+        let _ = options.resolve_segment_bytes()?;
+        assert!(segment_records > 0);
+        assert!(segment_records.is_multiple_of(64));
         Self::measure_build(|report| {
             Self::construct(
                 records,
                 settings,
-                RECORDS_PER_SEGMENT,
-                DictionaryBackend::Memory,
+                segment_records,
+                DictionaryBackend::from_field_backend(options.field_backend),
                 options,
                 Some(report),
             )
@@ -83,6 +91,10 @@ impl<'a, R: Sync> Collection<'a, R> {
         options: BuildOptions,
         report: Option<&mut BuildDiagnostics>,
     ) -> Result<Self, Error> {
+        let resolved_records = options.resolve_segment_records()?;
+        let resolved_bytes = options.resolve_segment_bytes()?;
+        assert!(resolved_records > 0);
+        assert!(resolved_bytes > 0);
         let records = records.into();
         Self::construct_with(
             records,
@@ -93,7 +105,7 @@ impl<'a, R: Sync> Collection<'a, R> {
                 ingestion::dispatch(
                     segments,
                     options.workers(segments.len()),
-                    || SegmentBuilder::new(settings, backend),
+                    || SegmentBuilder::new(settings, backend, options.fts_backend),
                     |builder, segment| builder.build(records.range(segment.ordinals()), measure),
                 )
             },
@@ -123,14 +135,19 @@ impl<'a, R> Collection<'a, R> {
         settings: Settings,
         report: Option<&mut BuildDiagnostics>,
     ) -> Result<Self, Error> {
+        let options = BuildOptions::default();
+        let segment_records = options.resolve_segment_records()?;
+        let backend = DictionaryBackend::from_field_backend(options.field_backend);
         let records = records.into();
+        assert!(segment_records > 0);
+        assert!(segment_records.is_multiple_of(64));
         Self::construct_with(
             records,
             settings,
-            RECORDS_PER_SEGMENT,
+            segment_records,
             report,
             |segments, settings, measure| {
-                let mut builder = SegmentBuilder::new(settings, DictionaryBackend::Memory);
+                let mut builder = SegmentBuilder::new(settings, backend, options.fts_backend);
                 let built = segments
                     .iter()
                     .map(|s| builder.build(records.range(s.ordinals()), measure))

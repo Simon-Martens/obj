@@ -1,14 +1,25 @@
 //! Asynchronous loader callbacks over borrowed file ranges.
 mod build;
 mod catalog;
+mod compact;
 mod delivery;
+mod delta;
 mod failure;
+mod index_store;
 mod input;
 mod live;
+mod persist;
+mod persist_codec;
+mod relpath;
+pub use compact::{CompactPolicy, CompactSummary};
 pub use delivery::{FileDelivery, FileQuerySummary, FileResult};
+pub use delta::{DiscoveredFile, FileMutation, RefreshSummary};
 pub use failure::{FailedFile, FailureKind};
+pub use index_store::{FileIndex, IndexLoader};
 pub use live::{BuildProgress, BuildState, FileChanges, FileEntry, FileStatus, LiveBuild};
+pub use persist::{CacheOptions, OpenError};
 mod read;
+mod tombstones;
 mod workers;
 
 use crate::{
@@ -52,6 +63,23 @@ pub trait FileLoader: Send + Sync + 'static {
         scratch: &mut Self::Scratch,
         emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> impl Future<Output = Result<(), Error>> + Send;
+    /// Discover source files with their current `(len, modified, created)` metadata
+    /// without reading file contents. Defaults to calling `discover` + `std::fs::metadata`.
+    fn discover_metadata(&self) -> impl Future<Output = Result<Vec<DiscoveredFile>, Error>> + Send {
+        delta::default_discover_metadata(self)
+    }
+    /// Parse an in-memory payload for `FileCollection::add(payload, id)`.
+    /// Defaults to calling `records` with a synthetic path derived from `id`.
+    fn inline_records(
+        &self,
+        id: &str,
+        input: FileInput<'_>,
+        scratch: &mut Self::Scratch,
+        emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+    ) -> impl Future<Output = Result<(), Error>> + Send {
+        let _ = id;
+        self.records(input, scratch, emit)
+    }
     /// Decode the candidate once, then evaluate its predicates and ordering using the same record.
     fn scan(
         &self,
@@ -98,11 +126,29 @@ impl Discovery {
 pub struct FileCollection<L> {
     pub(crate) loader: Arc<L>,
     pub(crate) catalog: Arc<FileCatalog>,
+    pub(super) settings: Settings,
+    pub(super) options: BuildOptions,
     pub(crate) indexes: Vec<Index>,
     pub(crate) segments: Vec<SegmentRange>,
     pub(crate) workers: usize,
     state: BuildState,
     failures: Vec<FailedFile>,
+}
+
+impl<L> Clone for FileCollection<L> {
+    fn clone(&self) -> Self {
+        Self {
+            loader: self.loader.clone(),
+            catalog: self.catalog.clone(),
+            settings: self.settings.clone(),
+            options: self.options,
+            indexes: self.indexes.clone(),
+            segments: self.segments.clone(),
+            workers: self.workers,
+            state: self.state.clone(),
+            failures: self.failures.clone(),
+        }
+    }
 }
 
 impl<L: FileLoader> FileCollection<L> {
@@ -121,8 +167,97 @@ impl<L: FileLoader> FileCollection<L> {
     }
     /// File metadata and statuses as of this snapshot, including empty and failed sources.
     pub fn files(&self) -> impl Iterator<Item = FileEntry> + '_ {
-        let table = &self.catalog.sources.files;
-        (0..table.len()).filter_map(|i| table[i].entry(i, self.revision()))
+        let len = self.catalog.sources.files.len();
+        (0..len).filter_map(|i| self.catalog.file_entry(i))
+    }
+    /// Logically delete one record by its stable handle.
+    /// Returns `true` if the handle existed and was live, `false` if out of range or already deleted.
+    pub fn delete_handle(&mut self, handle: RecordHandle) -> bool {
+        let Some(range) = self.segments.get(handle.segment) else {
+            return false;
+        };
+        if handle.slot >= range.count() {
+            return false;
+        }
+        let catalog = Arc::make_mut(&mut self.catalog);
+        let before = catalog.tombstones.deleted_count();
+        let deleted = catalog.tombstones.mark_deleted(handle, range.count());
+        if deleted {
+            catalog.revision += 1;
+            assert_eq!(catalog.tombstones.deleted_count(), before + 1);
+        } else {
+            assert_eq!(catalog.tombstones.deleted_count(), before);
+        }
+        deleted
+    }
+    /// Logically delete all live records matching `id`.
+    /// Returns the number of newly deleted records (0 if none exist or all were already deleted).
+    pub fn delete_by_id(&mut self, id: &str) -> u64 {
+        let rows = self.catalog.rows_for_id(id);
+        if rows.is_empty() {
+            return 0;
+        }
+        let catalog = Arc::make_mut(&mut self.catalog);
+        let before = catalog.tombstones.deleted_count();
+        let mut newly_deleted = 0u64;
+        for row in rows {
+            let handle = catalog.sources.handle(row);
+            let slots = catalog.sources.ranges[handle.segment].count();
+            if catalog.tombstones.mark_deleted(handle, slots) {
+                newly_deleted += 1;
+            }
+        }
+        if newly_deleted > 0 {
+            catalog.revision += 1;
+        }
+        assert_eq!(catalog.tombstones.deleted_count(), before + newly_deleted);
+        newly_deleted
+    }
+    /// Logically delete an entire indexed or failed file and all records it emitted.
+    /// Returns the number of newly deleted records (`None` if `path` is not an active file).
+    pub fn remove_file(&mut self, path: impl AsRef<Path>) -> Option<u64> {
+        let path = path.as_ref();
+        let file = *self.catalog.routes.read().unwrap().paths.get(path)?;
+        if file >= self.catalog.sources.files.len() || self.catalog.tombstones.is_file_removed(file)
+        {
+            return None;
+        }
+        let placed = self
+            .catalog
+            .placement(file)
+            .map(|p| p.first..p.first + p.count);
+        if let Some(range) = placed {
+            let catalog = Arc::make_mut(&mut self.catalog);
+            let newly_deleted = catalog
+                .tombstones
+                .mark_range(&catalog.sources.ranges, range);
+            assert!(catalog.tombstones.mark_file_removed(file));
+            catalog.revision += 1;
+            return Some(newly_deleted);
+        }
+        let failed = self.catalog.sources.files[file]
+            .failure
+            .get()
+            .is_some_and(|entry| entry.0 <= self.catalog.source_revision);
+        if !failed {
+            return None;
+        }
+        let catalog = Arc::make_mut(&mut self.catalog);
+        assert!(catalog.tombstones.mark_file_removed(file));
+        catalog.revision += 1;
+        self.failures.retain(|entry| entry.path.as_ref() != path);
+        assert!(
+            self.failures
+                .iter()
+                .all(|entry| entry.path.as_ref() != path)
+        );
+        Some(0)
+    }
+    /// Number of tombstoned (logically deleted) record slots still present in sealed segments.
+    pub fn deleted_records(&self) -> u64 {
+        let deleted = self.catalog.tombstones.deleted_count();
+        assert!(deleted <= self.catalog.physical_len() as u64);
+        deleted
     }
     pub fn failed_files(&self) -> &[FailedFile] {
         &self.failures
@@ -193,3 +328,19 @@ mod tests;
 #[cfg(test)]
 #[path = "publication.test.rs"]
 mod publication_tests;
+
+#[cfg(test)]
+#[path = "tombstones.test.rs"]
+mod tombstone_tests;
+
+#[cfg(test)]
+#[path = "delta.test.rs"]
+mod delta_tests;
+
+#[cfg(test)]
+#[path = "persist.test.rs"]
+mod persist_tests;
+
+#[cfg(test)]
+#[path = "index_store.test.rs"]
+mod index_store_tests;

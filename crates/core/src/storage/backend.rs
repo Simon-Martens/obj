@@ -13,6 +13,7 @@ use crate::{
 };
 
 /// One collection-wide index implementation spanning its covered segments.
+#[derive(Clone)]
 pub(crate) enum Backend {
     Field(FieldIndex),
     Text(TextIndex),
@@ -22,6 +23,7 @@ pub(crate) enum Backend {
 
 /// Test-only whole-record backend exercising multi-index fallback and exact vs candidate routes.
 #[cfg(test)]
+#[derive(Clone)]
 pub(crate) struct TestTextBackend {
     pub(crate) exact_needle: &'static str,
     pub(crate) exact_slots: Slots,

@@ -17,53 +17,65 @@ fn serial_and_parallel_workers_seal_identical_postings_in_segment_order() {
         ],
         auto_fts: true,
     };
-    for backend in [DictionaryBackend::Memory, DictionaryBackend::Sorted] {
-        let build = |workers| {
-            ingestion::dispatch(
-                &ranges,
-                workers,
-                || SegmentBuilder::new(&settings, backend),
-                |builder, segment| builder.build(records.range(segment.ordinals()), false),
-            )
-            .unwrap()
-            .0
-        };
-        let entries = |field: &FieldSegment| {
-            field
-                .store
-                .range((Unbounded, Unbounded))
+    for backend in [
+        DictionaryBackend::Memory,
+        DictionaryBackend::Flat,
+        DictionaryBackend::Sorted,
+    ] {
+        for fts_backend in [FtsBackend::Packed, FtsBackend::BTree] {
+            let build = |workers| {
+                ingestion::dispatch(
+                    &ranges,
+                    workers,
+                    || SegmentBuilder::new(&settings, backend, fts_backend),
+                    |builder, segment| builder.build(records.range(segment.ordinals()), false),
+                )
                 .unwrap()
-                .map(|entry| {
-                    let entry = entry.unwrap();
-                    (
-                        entry.key.into_owned(),
-                        entry.slots.iter().collect::<Vec<_>>(),
-                    )
-                })
-                .collect::<Vec<_>>()
-        };
-        let grams = |text: &BigramIndex| {
-            let mut pairs = BTreeMap::new();
-            text.visit(|key, column| {
-                pairs.insert(key, column.slots().iter().collect::<Vec<_>>());
-            });
-            pairs
-        };
-        let serial = build(1);
-        let parallel = build(2);
-        assert_eq!(serial.len(), parallel.len());
-        for (a, b) in serial.iter().zip(&parallel) {
-            assert_eq!(a.count, b.count);
-            assert_eq!(a.fields.len(), b.fields.len());
-            for (left, right) in a.fields.iter().zip(&b.fields) {
-                assert_eq!(entries(left), entries(right));
+                .0
+            };
+            let serial = build(1);
+            let parallel = build(2);
+            assert_eq!(serial.len(), parallel.len());
+            for (a, b) in serial.iter().zip(&parallel) {
+                assert_segments_equal(a, b);
             }
-            assert_eq!(
-                grams(a.text.as_ref().unwrap()),
-                grams(b.text.as_ref().unwrap())
-            );
         }
     }
+}
+
+fn assert_segments_equal(a: &SegmentIndexes, b: &SegmentIndexes) {
+    assert_eq!(a.count, b.count);
+    assert_eq!(a.fields.len(), b.fields.len());
+    for (left, right) in a.fields.iter().zip(&b.fields) {
+        assert_eq!(field_entries(left), field_entries(right));
+    }
+    assert_eq!(
+        bigram_entries(a.text.as_ref().unwrap()),
+        bigram_entries(b.text.as_ref().unwrap())
+    );
+}
+
+fn field_entries(field: &FieldSegment) -> Vec<(crate::model::ScalarKey, Vec<u32>)> {
+    field
+        .store
+        .range((Unbounded, Unbounded))
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            (
+                entry.key.into_owned(),
+                entry.slots.iter().collect::<Vec<_>>(),
+            )
+        })
+        .collect()
+}
+
+fn bigram_entries(text: &BigramIndex) -> BTreeMap<crate::storage::bigram::Gram, Vec<u32>> {
+    let mut pairs = BTreeMap::new();
+    text.visit(|key, column| {
+        pairs.insert(key, column.slots().iter().collect::<Vec<_>>());
+    });
+    pairs
 }
 
 #[test]
@@ -107,7 +119,7 @@ fn overlapping_fields_and_text_read_each_value_once() {
             .collect(),
         auto_fts: true,
     };
-    let mut builder = SegmentBuilder::new(&settings, DictionaryBackend::Memory);
+    let mut builder = SegmentBuilder::new(&settings, DictionaryBackend::Memory, FtsBackend::Packed);
     let mut batch = builder.start();
     builder.add(&mut batch, &root, false).unwrap();
     assert!(
@@ -133,7 +145,7 @@ fn restarting_a_failed_segment_discards_all_partial_text_postings() {
         fields: vec![Path::default()],
         auto_fts: true,
     };
-    let mut builder = SegmentBuilder::new(&settings, DictionaryBackend::Memory);
+    let mut builder = SegmentBuilder::new(&settings, DictionaryBackend::Memory, FtsBackend::Packed);
     // Fill a whole 64-row block and leave another word partially populated.
     let mut failed = vec![Literal::from("stale"); 65];
     failed.push(Literal::Number("1e999999999999999999999".into()));
@@ -165,7 +177,7 @@ fn indexing_array_shape_stops_at_the_first_element() {
         fields: vec!["places".parse().unwrap()],
         auto_fts: false,
     };
-    let mut builder = SegmentBuilder::new(&settings, DictionaryBackend::Memory);
+    let mut builder = SegmentBuilder::new(&settings, DictionaryBackend::Memory, FtsBackend::Packed);
     let mut batch = builder.start();
     builder.add(&mut batch, &row, false).unwrap();
     assert_eq!(counted.events(), 2);
@@ -175,4 +187,106 @@ fn indexing_array_shape_stops_at_the_first_element() {
         .unwrap()
         .unwrap();
     assert!(posting.iter().eq([0]));
+}
+
+#[test]
+fn restarting_a_failed_flat_segment_discards_partial_field_postings() {
+    use crate::{Literal, model::ScalarKey};
+
+    let settings = Settings {
+        fields: vec![Path::default()],
+        auto_fts: false,
+    };
+    let mut builder = SegmentBuilder::new(&settings, DictionaryBackend::Flat, FtsBackend::Packed);
+    let failed = vec![
+        Literal::from("stale"),
+        Literal::Number("1e999999999999999999999".into()),
+    ];
+    assert!(builder.build(Records::from(&failed), false).is_err());
+
+    let rows = [Literal::from("fresh")];
+    let sealed = builder.build(Records::from(&rows), false).unwrap();
+    let store = &sealed.fields[0].store;
+    assert!(
+        store
+            .get(&ScalarKey::String("stale".into()))
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .get(&ScalarKey::String("fresh".into()))
+            .unwrap()
+            .unwrap()
+            .iter()
+            .eq([0])
+    );
+}
+
+#[test]
+fn collection_backend_matrix_produces_identical_query_results() {
+    use crate::{
+        BuildOptions, CaseSensitivity, Collection, FieldBackend, Query, Sort, SortDirection, Term,
+    };
+
+    let rows: Vec<_> = (0..150)
+        .map(|i| {
+            json!({
+                "bucket": i % 7,
+                "rank": (i * 37) % 100,
+                "title": format!("Almanach {:03} Straße {}", i, if i % 5 == 0 { "Leipzig" } else { "Berlin" }),
+            })
+        })
+        .collect();
+    let settings = Settings {
+        fields: vec![
+            "bucket".parse().unwrap(),
+            "rank".parse().unwrap(),
+            "title".parse().unwrap(),
+        ],
+        auto_fts: true,
+    };
+    let mut sorted = Query::parse("bucket >= 2 && bucket <= 4").unwrap();
+    sorted.sort = Some(Sort {
+        path: "rank".parse().unwrap(),
+        direction: SortDirection::Descending,
+    });
+    let mut fts = Query::default();
+    fts.terms.push(Term::Fts {
+        needle: "Straße Leipzig".into(),
+        case: CaseSensitivity::Insensitive,
+    });
+    let queries = [Query::parse("bucket = 3").unwrap(), sorted, fts];
+    let run = |field_backend, fts_backend, segment_records| {
+        let options = BuildOptions {
+            field_backend,
+            fts_backend,
+            segment_records: Some(segment_records),
+            ..BuildOptions::default()
+        };
+        let collection =
+            Collection::build_with_options(Records::from(&rows), settings.clone(), options)
+                .unwrap();
+        queries
+            .iter()
+            .map(|query| {
+                let mut hits = Vec::new();
+                let summary = collection
+                    .execute(query, |hit| {
+                        hits.push(hit.ordinal);
+                        Ok::<_, ()>(())
+                    })
+                    .unwrap();
+                (summary.total, hits)
+            })
+            .collect::<Vec<_>>()
+    };
+    let baseline = run(FieldBackend::BTree, FtsBackend::Packed, 64);
+    for field_backend in [FieldBackend::Flat, FieldBackend::BTree] {
+        for fts_backend in [FtsBackend::Packed, FtsBackend::BTree] {
+            for segment_records in [64, 128] {
+                assert_eq!(run(field_backend, fts_backend, segment_records), baseline);
+            }
+        }
+    }
 }

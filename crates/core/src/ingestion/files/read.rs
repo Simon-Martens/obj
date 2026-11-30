@@ -294,16 +294,16 @@ impl Reader {
                 end = end.max(r.end);
                 next += 1;
             }
-            self.fill(row, end, source, sources.mapped)
-                .map_err(|error| match error {
-                    Error::Storage(s) => Error::Storage(format!(
-                        "{} [{}..{end}]: {s}",
-                        source.path.display(),
-                        row.start
-                    )),
-                    e => e,
-                })?;
-            let mapped = self.current.as_ref().unwrap().2.is_some();
+            let mapped =
+                self.fill(row, end, source, sources.mapped)
+                    .map_err(|error| match error {
+                        Error::Storage(s) => Error::Storage(format!(
+                            "{} [{}..{end}]: {s}",
+                            source.path.display(),
+                            row.start
+                        )),
+                        e => e,
+                    })?;
             let base = if mapped {
                 row.start as usize
             } else {
@@ -337,7 +337,23 @@ impl Reader {
         end: u64,
         source: &Source,
         mapped: bool,
-    ) -> Result<(), Error> {
+    ) -> Result<bool, Error> {
+        if let Some(inline) = &source.inline_bytes {
+            let start_off = usize::try_from(row.start)
+                .map_err(|_| Error::Reader("range exceeds address space".into()))?;
+            let end_off = usize::try_from(end)
+                .map_err(|_| Error::Reader("range exceeds address space".into()))?;
+            if end_off > inline.len() {
+                return Err(Error::Reader(format!(
+                    "{}: range ends at {end_off}, length {}",
+                    source.path.display(),
+                    inline.len()
+                )));
+            }
+            assert!(start_off <= end_off);
+            self.buffer.extend_from_slice(&inline[start_off..end_off]);
+            return Ok(false);
+        }
         let fresh = self.current.as_ref().is_none_or(|(i, _, _)| *i != row.file);
         if fresh {
             self.open(row.file, source, mapped)?;
@@ -355,6 +371,7 @@ impl Reader {
             if self.maps.last().is_none_or(|last| !Arc::ptr_eq(last, map)) {
                 self.maps.push(map.clone());
             }
+            Ok(true)
         } else {
             let length = usize::try_from(end - row.start)
                 .map_err(|_| Error::Reader("range exceeds address space".into()))?;
@@ -372,8 +389,8 @@ impl Reader {
                 self.buffer.truncate(start);
                 return Err(error);
             }
+            Ok(false)
         }
-        Ok(())
     }
 }
 

@@ -1,7 +1,28 @@
 //! Publication is serialized briefly; parsing, reads and index sealing run outside the lock.
 use super::{catalog::*, failure::FailedFile, *};
-use std::sync::{Mutex, OnceLock, RwLock};
+use std::{
+    sync::{
+        Mutex, OnceLock, RwLock,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{SystemTime, UNIX_EPOCH},
+};
 use tokio::sync::watch;
+
+static NEXT_COLLECTION_UID_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+/// Generate a non-zero per-collection lineage UID unique across builds in the same or separate runs.
+pub(super) fn next_collection_uid() -> u64 {
+    let seq = NEXT_COLLECTION_UID_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64);
+    let mixed =
+        (nanos ^ seq.wrapping_mul(0x9e37_79b9_7f4a_7c15)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    let uid = (mixed ^ (mixed >> 31)) | 1;
+    assert_ne!(uid, 0);
+    uid
+}
 
 /// Completion state at one revision. A failed or cancelled build retains its last publications.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,7 +72,10 @@ pub struct BuildProgress {
 pub(super) struct State {
     visible_files: usize,
     pub revision: u64,
+    pub next_segment_id: u64,
+    pub collection_uid: u64,
     pub state: BuildState,
+    pub completed_at: Option<SystemTime>,
     pub files: FileTable,
     final_bases: Option<Arc<FileOrder>>,
     pub chunks: Vec<Arc<Segment>>,
@@ -79,8 +103,11 @@ impl Publisher {
             tail_growth_files: Mutex::default(),
             state: Mutex::new(State {
                 revision: 0,
+                next_segment_id: 1,
+                collection_uid: next_collection_uid(),
                 visible_files: 0,
                 state: BuildState::Building,
+                completed_at: None,
                 files: FileTable::default(),
                 final_bases: None,
                 chunks: vec![],
@@ -170,12 +197,18 @@ impl Publisher {
         let mut first = s.ranges.last().map_or(0, |r| r.ordinals().end);
         let mut next_row = first;
         let mut routes = self.routes.write().unwrap();
-        for segment in segments {
+        for mut segment in segments {
             assert_eq!(segment.rows.len(), segment.indexes.count as usize);
             for row in &segment.rows {
                 routes.index_id(&row.id, next_row);
                 next_row += 1;
             }
+            let disk_id = s.next_segment_id;
+            s.next_segment_id += 1;
+            Arc::get_mut(&mut segment)
+                .expect("freshly sealed segment has one owner")
+                .disk_id = disk_id;
+            assert!(segment.disk_id > 0);
             segmentation::append(&mut s.ranges, segment.indexes.count)?;
             s.chunks.push(segment);
         }
@@ -185,8 +218,12 @@ impl Publisher {
             file: id,
             count,
             range_order,
+            content_hash,
         } in files
         {
+            if let Some(hash) = content_hash {
+                let _ = s.files[id].content_hash.set(hash);
+            }
             assert!(
                 s.files[id]
                     .placed
@@ -213,9 +250,11 @@ impl Publisher {
         } else {
             None
         };
+        let completed_at = (status == BuildState::Complete).then(SystemTime::now);
         let mut s = self.state.lock().unwrap();
         if s.state == BuildState::Building {
             s.state = status;
+            s.completed_at = completed_at;
             s.final_bases = bases;
             self.advance(&mut s, []);
         }
@@ -250,7 +289,16 @@ impl Publisher {
         }
     }
     pub fn snapshot<L: FileLoader>(&self, loader: Arc<L>) -> FileCollection<L> {
-        let (sources, revision, state, failures, bases) = {
+        let (
+            sources,
+            revision,
+            next_segment_id,
+            collection_uid,
+            state,
+            completed_at,
+            failures,
+            bases,
+        ) = {
             let s = self.state.lock().unwrap();
             (
                 Sources {
@@ -260,7 +308,10 @@ impl Publisher {
                     mapped: self.mapped,
                 },
                 s.revision,
+                s.next_segment_id,
+                s.collection_uid,
                 s.state.clone(),
+                s.completed_at,
                 s.failures.clone(),
                 s.final_bases.clone(),
             )
@@ -271,9 +322,12 @@ impl Publisher {
             None,
         );
         let segments = sources.ranges.clone();
+        let tombstones = tombstones::Tombstones::new(segments.len());
         FileCollection {
             workers: self.options.workers(usize::MAX).max(1),
             loader,
+            settings: self.settings.clone(),
+            options: self.options,
             indexes,
             segments,
             state,
@@ -283,7 +337,12 @@ impl Publisher {
                 routes: self.routes.clone(),
                 path_order: self.path_order,
                 revision,
+                source_revision: revision,
+                next_segment_id,
+                collection_uid,
+                saved_at: completed_at,
                 bases: bases.map(OnceLock::from).unwrap_or_default(),
+                tombstones,
             }),
         }
     }
@@ -302,6 +361,10 @@ impl<L: FileLoader> LiveBuild<L> {
         mapped: bool,
     ) -> Result<Self, Error> {
         crate::collection::validate_fields(&settings.fields)?;
+        let segment_records = options.resolve_segment_records()?;
+        let segment_bytes = options.resolve_segment_bytes()?;
+        assert!(segment_records > 0);
+        assert!(segment_bytes > 0);
         let publisher = Arc::new(Publisher::new(
             settings,
             options,

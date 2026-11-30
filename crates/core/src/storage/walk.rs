@@ -1,7 +1,7 @@
 //! Route one shallow visit per logical value to every interested index.
 #[cfg(feature = "file-ingestion")]
 use super::projection::{FieldOp, Projection};
-use super::{bigram::BigramBuilder, build::SegmentIndexes};
+use super::{bigram::BigramBuilder, build::SegmentIndexes, flat::FlatFieldBuilder};
 use crate::{Error, Event, Path, PathStep, Record, Settings, model::ScalarKey};
 use std::{
     collections::HashMap,
@@ -83,6 +83,7 @@ impl<'a> Routes<'a> {
         Walker {
             routes: self,
             batch,
+            field_builders: &mut [],
             text,
             measure: false,
             capture: Some(out),
@@ -92,10 +93,13 @@ impl<'a> Routes<'a> {
     pub fn add(
         &mut self,
         batch: &mut SegmentIndexes,
+        field_builders: &mut [FlatFieldBuilder],
         text: &mut Option<BigramBuilder>,
         record: &dyn Record,
         measure: bool,
     ) -> Result<(), Error> {
+        assert!(field_builders.is_empty() || field_builders.len() == batch.fields.len());
+        assert_eq!(self.buffers.len(), batch.fields.len());
         if self.buffers.is_empty() && text.is_none() {
             return Ok(());
         }
@@ -106,6 +110,7 @@ impl<'a> Routes<'a> {
         Walker {
             routes: self,
             batch,
+            field_builders,
             text,
             measure,
             #[cfg(feature = "file-ingestion")]
@@ -133,6 +138,7 @@ impl<'a> Routes<'a> {
 struct Walker<'a, 's> {
     routes: &'a mut Routes<'s>,
     batch: &'a mut SegmentIndexes,
+    field_builders: &'a mut [FlatFieldBuilder],
     text: &'a mut Option<BigramBuilder>,
     measure: bool,
     #[cfg(feature = "file-ingestion")]
@@ -204,14 +210,23 @@ impl Walker<'_, '_> {
     }
 
     fn index_shape(&mut self, active: Range<usize>, key: &ScalarKey) -> Result<(), Error> {
+        assert!(
+            self.field_builders.is_empty() || self.field_builders.len() == self.batch.fields.len()
+        );
         for index in active {
             if let Some(field) = self.routes.nodes[self.routes.active[index]].target {
+                assert!(field < self.batch.fields.len());
                 #[cfg(feature = "file-ingestion")]
                 if let Some(out) = &mut self.capture {
                     out.fields.push(FieldOp::Shape(field, key.clone()));
                     continue;
                 }
-                self.batch.fields[field].container(self.batch.count, key.clone())?;
+                if let Some(builder) = self.field_builders.get_mut(field) {
+                    self.batch.fields[field].mark_container(key);
+                    builder.push_key(self.batch.count, key);
+                } else {
+                    self.batch.fields[field].container(self.batch.count, key.clone())?;
+                }
             }
         }
         Ok(())
@@ -273,6 +288,9 @@ impl Walker<'_, '_> {
     }
 
     fn index_scalar(&mut self, active: Range<usize>, scalar: Event<'_>) -> Result<(), Error> {
+        assert!(
+            self.field_builders.is_empty() || self.field_builders.len() == self.batch.fields.len()
+        );
         if let (Some(text), Event::Text(span) | Event::Number(span)) = (&mut self.text, scalar) {
             let start = self.measure.then(Instant::now);
             #[cfg(feature = "file-ingestion")]
@@ -291,16 +309,21 @@ impl Walker<'_, '_> {
         }
         for index in active {
             if let Some(field) = self.routes.nodes[self.routes.active[index]].target {
+                assert!(field < self.batch.fields.len());
                 #[cfg(feature = "file-ingestion")]
                 if let Some(out) = &mut self.capture {
                     out.scalar(field, scalar)?;
                     continue;
                 }
-                self.batch.fields[field].scalar(
-                    self.batch.count,
-                    scalar,
-                    &mut self.routes.buffers[field],
-                )?;
+                if let Some(builder) = self.field_builders.get_mut(field) {
+                    builder.push_event(self.batch.count, scalar)?;
+                } else {
+                    self.batch.fields[field].scalar(
+                        self.batch.count,
+                        scalar,
+                        &mut self.routes.buffers[field],
+                    )?;
+                }
             }
         }
         Ok(())

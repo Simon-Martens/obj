@@ -27,9 +27,12 @@ pub(super) struct FileExtent {
     pub file: usize,
     pub count: usize,
     pub range_order: Option<Box<[usize]>>,
+    /// Deterministic 64-bit content fingerprint captured while reading the source bytes.
+    pub content_hash: Option<u64>,
 }
 
 /// A file's immutable published extent in physical segment order.
+#[derive(Clone)]
 pub(super) struct Placement {
     pub first: usize,
     pub count: usize,
@@ -38,9 +41,13 @@ pub(super) struct Placement {
 }
 
 /// One shared source, including metadata for failures before the first record.
+/// Disk-backed sources have `inline_bytes = None`; file-less in-memory sources hold `Some(bytes)`.
 pub(super) struct Source {
     pub path: Arc<Path>,
+    pub inline_bytes: Option<Arc<[u8]>>,
     pub version: OnceLock<FileVersion>,
+    /// 64-bit content fingerprint captured during ingestion for 2-tier `refresh()` verification.
+    pub content_hash: OnceLock<u64>,
     pub mapping: Mutex<Weak<memmap2::Mmap>>,
     pub opened: OnceLock<u64>,
     pub placed: OnceLock<Placement>,
@@ -50,12 +57,86 @@ impl Source {
     pub fn new(path: Arc<Path>) -> Self {
         Self {
             path,
+            inline_bytes: None,
             version: Default::default(),
+            content_hash: Default::default(),
             mapping: Default::default(),
             opened: Default::default(),
             placed: Default::default(),
             failure: Default::default(),
         }
+    }
+
+    /// Create a file-less in-memory source backed directly by `bytes`.
+    pub fn new_inline(path: Arc<Path>, bytes: Arc<[u8]>) -> Self {
+        assert!(!path.as_os_str().is_empty());
+        let source = Self {
+            path,
+            inline_bytes: Some(bytes),
+            version: Default::default(),
+            content_hash: Default::default(),
+            mapping: Default::default(),
+            opened: Default::default(),
+            placed: Default::default(),
+            failure: Default::default(),
+        };
+        assert!(source.is_inline());
+        source
+    }
+
+    pub fn is_inline(&self) -> bool {
+        self.inline_bytes.is_some()
+    }
+
+    /// Clone initialized metadata into an independent `Source` without sharing tail page slots.
+    pub fn clone_snapshot(&self) -> Self {
+        let cloned = Self {
+            path: self.path.clone(),
+            inline_bytes: self.inline_bytes.clone(),
+            version: self
+                .version
+                .get()
+                .copied()
+                .map(OnceLock::from)
+                .unwrap_or_default(),
+            content_hash: self
+                .content_hash
+                .get()
+                .copied()
+                .map(OnceLock::from)
+                .unwrap_or_default(),
+            mapping: Mutex::default(),
+            opened: self
+                .opened
+                .get()
+                .copied()
+                .map(OnceLock::from)
+                .unwrap_or_default(),
+            placed: self
+                .placed
+                .get()
+                .cloned()
+                .map(OnceLock::from)
+                .unwrap_or_default(),
+            failure: self
+                .failure
+                .get()
+                .cloned()
+                .map(OnceLock::from)
+                .unwrap_or_default(),
+        };
+        assert_eq!(cloned.is_inline(), self.is_inline());
+        assert_eq!(cloned.path, self.path);
+        cloned
+    }
+
+    /// Clone this source with a refreshed `FileVersion` (preserving `content_hash` and placement).
+    pub fn clone_with_version(&self, version: FileVersion) -> Self {
+        let mut cloned = self.clone_snapshot();
+        cloned.version = OnceLock::from(version);
+        assert_eq!(cloned.version.get().copied(), Some(version));
+        assert_eq!(cloned.path, self.path);
+        cloned
     }
 }
 
@@ -75,12 +156,14 @@ pub(super) struct Row {
 
 /// Sealed catalog and search dictionaries sharing one slot space.
 pub(super) struct Segment {
+    /// Stable monotonic segment file ID (`seg_{disk_id:08}.idx`), `0` only while unpublished.
+    pub disk_id: u64,
     pub rows: Vec<Row>,
     pub indexes: SegmentIndexes,
 }
 
 /// Append-only routes shared across revisions. Publication fences every lookup.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Routes {
     pub paths: HashMap<Arc<Path>, usize>,
     /// Physical row of the first publication for each loader ID.
@@ -89,6 +172,14 @@ pub(super) struct Routes {
     additional: HashMap<usize, Vec<usize>>,
 }
 impl Routes {
+    pub(super) fn with_capacity(paths: usize, ids: usize) -> Self {
+        Self {
+            paths: HashMap::with_capacity(paths),
+            first_by_id: HashMap::with_capacity(ids),
+            additional: HashMap::new(),
+        }
+    }
+
     pub(super) fn index_id(&mut self, id: &Arc<str>, row: usize) {
         match self.first_by_id.entry(id.clone()) {
             std::collections::hash_map::Entry::Vacant(entry) => {
@@ -134,6 +225,68 @@ impl FileTable {
         let slot = &self.pages[self.len / Self::PAGE][self.len % Self::PAGE];
         assert!(slot.set(source).is_ok());
         self.len += 1;
+    }
+
+    /// Push a source onto a possibly-shared snapshot table, detaching a shared partial tail page
+    /// so independent snapshots mutating concurrently never collide on the same `OnceLock` slot.
+    pub fn push_detached(&mut self, source: Source) {
+        if !self.len.is_multiple_of(Self::PAGE) {
+            self.detach_tail();
+        }
+        self.push(source);
+    }
+
+    fn detach_tail(&mut self) {
+        let used = self.len % Self::PAGE;
+        assert!(used > 0 && used < Self::PAGE);
+        let last = self.pages.last_mut().expect("nonempty tail page");
+        if Arc::strong_count(last) <= 1 {
+            return;
+        }
+        let mut fresh = Vec::with_capacity(Self::PAGE);
+        for slot in &last[..used] {
+            let cell = OnceLock::new();
+            if let Some(source) = slot.get() {
+                assert!(cell.set(source.clone_snapshot()).is_ok());
+            }
+            fresh.push(cell);
+        }
+        fresh.resize_with(Self::PAGE, OnceLock::new);
+        assert_eq!(fresh.len(), Self::PAGE);
+        *last = fresh.into();
+    }
+
+    /// Snapshot-safely replace recorded `FileVersion` metadata for the given file IDs.
+    /// Affected pages are copy-on-written so previously cloned snapshots keep their old versions.
+    pub fn update_versions(&mut self, updates: &[(usize, FileVersion)]) {
+        if updates.is_empty() {
+            return;
+        }
+        let mut by_page: HashMap<usize, Vec<(usize, FileVersion)>> = HashMap::new();
+        for &(id, version) in updates {
+            assert!(id < self.len);
+            by_page
+                .entry(id / Self::PAGE)
+                .or_default()
+                .push((id % Self::PAGE, version));
+        }
+        for (page_idx, page_updates) in by_page {
+            let existing = &self.pages[page_idx];
+            let mut fresh = Vec::with_capacity(Self::PAGE);
+            for slot in existing.iter() {
+                let cell = OnceLock::new();
+                if let Some(source) = slot.get() {
+                    assert!(cell.set(source.clone_snapshot()).is_ok());
+                }
+                fresh.push(cell);
+            }
+            for (slot_idx, version) in page_updates {
+                let old = existing[slot_idx].get().expect("initialized source slot");
+                fresh[slot_idx] = OnceLock::from(old.clone_with_version(version));
+            }
+            assert_eq!(fresh.len(), Self::PAGE);
+            self.pages[page_idx] = fresh.into();
+        }
     }
 
     pub fn get(&self, i: usize) -> Option<&Source> {
@@ -196,6 +349,7 @@ impl Source {
     }
 }
 /// Physical segment order is independent of logical loader order.
+#[derive(Clone)]
 pub(crate) struct Sources {
     pub(super) files: FileTable,
     pub(super) chunks: Vec<Arc<Segment>>,
@@ -220,14 +374,26 @@ impl Sources {
 }
 
 /// Immutable record view at one published revision.
+#[derive(Clone)]
 pub struct FileCatalog {
     pub(crate) sources: Sources,
     pub(super) routes: Arc<RwLock<Routes>>,
+    /// Logical snapshot revision, incremented on publication and in-memory deletions.
     pub(super) revision: u64,
+    /// Immutable publication fence into shared `FileTable` source entries.
+    pub(super) source_revision: u64,
+    /// Next monotonic segment file ID (`seg_<id>.idx`) to assign on publication or compaction.
+    pub(super) next_segment_id: u64,
+    /// Unique lineage ID distinguishing this collection from unrelated builds saved to the same dir.
+    pub(super) collection_uid: u64,
+    /// Wall clock recorded when this collection was last persisted (Milestone 4/5).
+    pub(super) saved_at: Option<SystemTime>,
     pub(super) path_order: bool,
     pub(super) bases: OnceLock<Arc<FileOrder>>,
+    pub(crate) tombstones: tombstones::Tombstones,
 }
-/// Metadata for a record; ordinal is dense within this snapshot, handle survives later snapshots.
+/// Metadata for a record; ordinal is monotonic in logical input order within this snapshot
+/// (dense when no records are deleted), and handle survives later snapshots.
 #[derive(Debug, Clone)]
 pub struct FileHit<'a> {
     pub ordinal: u64,
@@ -238,19 +404,78 @@ pub struct FileHit<'a> {
     pub version: FileVersion,
 }
 impl FileCatalog {
+    /// Total published physical slots across all sealed segments, including tombstones.
+    pub(crate) fn physical_len(&self) -> usize {
+        let len = self.sources.ranges.last().map_or(0, |s| s.ordinals().end);
+        assert!(self.tombstones.deleted_count() as usize <= len);
+        len
+    }
+    /// Number of tombstoned (logically deleted) slots in this snapshot.
+    pub fn deleted_len(&self) -> usize {
+        let deleted = self.tombstones.deleted_count() as usize;
+        assert!(deleted <= self.physical_len());
+        deleted
+    }
+    /// Number of live (non-deleted) records in this snapshot.
     pub fn len(&self) -> usize {
-        self.sources.ranges.last().map_or(0, |s| s.ordinals().end)
+        let physical = self.physical_len();
+        let deleted = self.tombstones.deleted_count() as usize;
+        assert!(deleted <= physical);
+        physical - deleted
     }
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    fn placement(&self, f: usize) -> Option<&Placement> {
+    pub(super) fn placement(&self, f: usize) -> Option<&Placement> {
+        if self.tombstones.is_file_removed(f) {
+            return None;
+        }
         self.sources
             .files
             .get(f)?
             .placed
             .get()
-            .filter(|p| p.revision <= self.revision)
+            .filter(|p| p.revision <= self.source_revision)
+    }
+    pub(super) fn rows_for_id(&self, id: &str) -> Vec<usize> {
+        let limit = self.physical_len();
+        let routes = self.routes.read().unwrap();
+        let Some(&first) = routes.first_by_id.get(id).filter(|&&row| row < limit) else {
+            return Vec::new();
+        };
+        let mut rows = vec![first];
+        if let Some(extra) = routes.additional.get(&first) {
+            let visible = extra.partition_point(|&row| row < limit);
+            rows.extend_from_slice(&extra[..visible]);
+        }
+        assert!(rows.iter().all(|&row| row < limit));
+        rows
+    }
+    pub(super) fn file_entry(&self, file: usize) -> Option<FileEntry> {
+        assert!(file < self.sources.files.len());
+        if self.tombstones.is_file_removed(file) {
+            return None;
+        }
+        let source = &self.sources.files[file];
+        if source.is_inline() {
+            return None;
+        }
+        let mut entry = source.entry(file, self.source_revision)?;
+        if !self.tombstones.is_empty()
+            && let FileStatus::Indexed(count) = entry.status
+        {
+            let placement = source
+                .placed
+                .get()
+                .expect("indexed file entry has placement");
+            let deleted = self.tombstones.deleted_in_range(
+                &self.sources.ranges,
+                placement.first..placement.first + count,
+            );
+            assert!(deleted <= count);
+            entry.status = FileStatus::Indexed(count - deleted);
+        }
+        Some(entry)
     }
     pub fn record_id(&self, path: &Path, range: Range<u64>) -> Option<&str> {
         let file = *self.routes.read().unwrap().paths.get(path)?;
@@ -261,38 +486,40 @@ impl FileCatalog {
         let mut right = p.count;
         while left < right {
             let mid = left + (right - left) / 2;
-            let row = self.sources.row(p.first + offset(mid));
+            let physical = p.first + offset(mid);
+            let row = self.sources.row(physical);
             match (row.loc.start, row.loc.end).cmp(&key) {
                 std::cmp::Ordering::Less => left = mid + 1,
                 std::cmp::Ordering::Greater => right = mid,
-                std::cmp::Ordering::Equal => return Some(&row.id),
+                std::cmp::Ordering::Equal => {
+                    if self.tombstones.is_deleted(self.sources.handle(physical)) {
+                        return None;
+                    }
+                    return Some(&row.id);
+                }
             }
         }
         None
     }
-    /// All published records with this loader ID, in this snapshot's logical input order.
+    /// All live published records with this loader ID, in this snapshot's logical input order.
     pub fn metadata(&self, id: &str) -> Vec<FileHit<'_>> {
-        let limit = self.len();
-        let (first, additional) = {
-            let routes = self.routes.read().unwrap();
-            let Some(&first) = routes.first_by_id.get(id).filter(|&&row| row < limit) else {
-                return Vec::new();
-            };
-            let additional = routes.additional.get(&first).map_or_else(Vec::new, |rows| {
-                let visible = rows.partition_point(|&row| row < limit);
-                rows[..visible].to_vec()
-            });
-            (first, additional)
-        };
-        let mut hits = Vec::with_capacity(1 + additional.len());
-        hits.push(self.hit(first));
-        hits.extend(additional.into_iter().map(|row| self.hit(row)));
+        let rows = self.rows_for_id(id);
+        let mut hits = Vec::with_capacity(rows.len());
+        for row in rows {
+            if !self.tombstones.is_deleted(self.sources.handle(row)) {
+                hits.push(self.hit(row));
+            }
+        }
         hits.sort_unstable_by_key(|hit| hit.ordinal);
+        assert!(hits.len() <= self.len());
         hits
     }
     pub fn resolve(&self, h: RecordHandle) -> Option<FileHit<'_>> {
         let range = self.sources.ranges.get(h.segment)?;
-        (h.slot < range.count()).then(|| self.hit(range.ordinal(h.slot)))
+        if h.slot >= range.count() || self.tombstones.is_deleted(h) {
+            return None;
+        }
+        Some(self.hit(range.ordinal(h.slot)))
     }
 
     pub(crate) fn ordinal(&self, physical: usize) -> usize {
@@ -309,30 +536,41 @@ impl FileCatalog {
     }
 
     fn order(&self) -> &FileOrder {
-        self.bases
-            .get_or_init(|| self.sources.files.order(self.revision, self.path_order))
+        self.bases.get_or_init(|| {
+            self.sources
+                .files
+                .order(self.source_revision, self.path_order)
+        })
     }
 
-    /// Walk each contiguous extent with one initial segment lookup per nonempty file.
+    /// Walk each contiguous extent with one initial segment lookup per nonempty live file.
     pub(crate) fn input_record_handles(&self) -> impl Iterator<Item = (usize, RecordHandle)> + '_ {
-        self.order().files.iter().flat_map(move |&file| {
-            let placement = self.sources.files[file]
-                .placed
-                .get()
-                .expect("published file");
-            let range = placement.first..placement.first + placement.count;
-            let mut handle = (!range.is_empty()).then(|| self.sources.handle(range.start));
-            range.map(move |physical| {
-                let cursor = handle.as_mut().expect("nonempty file extent");
-                let current = *cursor;
-                cursor.slot += 1;
-                if cursor.slot == self.sources.ranges[cursor.segment].count() {
-                    cursor.segment += 1;
-                    cursor.slot = 0;
-                }
-                (physical, current)
+        let has_tombstones = !self.tombstones.is_empty();
+        self.order()
+            .files
+            .iter()
+            .filter(|&&file| !self.tombstones.is_file_removed(file))
+            .flat_map(move |&file| {
+                let placement = self.sources.files[file]
+                    .placed
+                    .get()
+                    .expect("published file");
+                let range = placement.first..placement.first + placement.count;
+                let mut handle = (!range.is_empty()).then(|| self.sources.handle(range.start));
+                range.filter_map(move |physical| {
+                    let cursor = handle.as_mut().expect("nonempty file extent");
+                    let current = *cursor;
+                    cursor.slot += 1;
+                    if cursor.slot == self.sources.ranges[cursor.segment].count() {
+                        cursor.segment += 1;
+                        cursor.slot = 0;
+                    }
+                    if has_tombstones && self.tombstones.is_deleted(current) {
+                        return None;
+                    }
+                    Some((physical, current))
+                })
             })
-        })
     }
 
     pub(crate) fn hit(&self, i: usize) -> FileHit<'_> {

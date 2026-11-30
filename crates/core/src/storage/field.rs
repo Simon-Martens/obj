@@ -15,7 +15,7 @@ use std::{
 
 /// One worker's field dictionary and its observed ordering capability.
 #[derive(Clone)]
-pub(super) struct FieldSegment {
+pub(crate) struct FieldSegment {
     pub(super) store: Arc<Store<ScalarKey>>,
     pub(super) scalar_order: bool,
     // Key traversal through an ancestor array can reach values skipped by the index.
@@ -25,6 +25,32 @@ pub(super) struct FieldSegment {
 }
 
 impl FieldSegment {
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn flags_byte(&self) -> u8 {
+        let flags = u8::from(self.scalar_order)
+            | (u8::from(self.has_implicit_array) << 1)
+            | (u8::from(self.has_terminal_array) << 2);
+        assert!(flags <= 0b111);
+        flags
+    }
+
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn from_persisted(store: super::flat::FlatFieldStore, flags: u8) -> Self {
+        assert!(flags <= 0b111);
+        let segment = Self {
+            store: Arc::new(Store::Flat(store)),
+            scalar_order: (flags & 1) != 0,
+            has_implicit_array: (flags & 2) != 0,
+            has_terminal_array: (flags & 4) != 0,
+        };
+        assert_eq!(segment.flags_byte(), flags);
+        segment
+    }
+
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn store_ref(&self) -> &Store<ScalarKey> {
+        &self.store
+    }
     pub(super) fn new(backend: super::DictionaryBackend) -> Self {
         Self {
             store: backend.create(),
@@ -49,9 +75,27 @@ impl FieldSegment {
         self.has_implicit_array = true;
     }
 
-    pub(super) fn container(&mut self, slot: u32, key: ScalarKey) -> Result<(), Error> {
+    pub(super) fn mark_container(&mut self, key: &ScalarKey) {
+        assert!(matches!(
+            key,
+            ScalarKey::EmptyArray
+                | ScalarKey::NonEmptyArray
+                | ScalarKey::EmptyObject
+                | ScalarKey::NonEmptyObject
+        ));
         self.has_terminal_array |= matches!(key, ScalarKey::NonEmptyArray | ScalarKey::EmptyArray);
         self.scalar_order = false;
+        assert!(!self.scalar_order);
+    }
+
+    pub(super) fn seal_flat(&mut self, store: super::flat::FlatFieldStore) {
+        assert!(matches!(*self.store, Store::Flat(_)));
+        self.store = Arc::new(Store::Flat(store));
+        assert_eq!(Arc::strong_count(&self.store), 1);
+    }
+
+    pub(super) fn container(&mut self, slot: u32, key: ScalarKey) -> Result<(), Error> {
+        self.mark_container(&key);
         self.writable().insert(key, slot)?;
         Ok(())
     }
@@ -97,6 +141,7 @@ impl FieldSegment {
 }
 
 /// Ordered field postings, one dictionary per covered segment.
+#[derive(Clone)]
 pub(crate) struct FieldIndex {
     stores: Vec<Arc<Store<ScalarKey>>>,
     scalar_order: bool,
@@ -251,6 +296,7 @@ fn field_probe<'index>(
     key: &ScalarKey,
     input: Option<&Slots>,
 ) -> Result<Cow<'index, Slots>, Error> {
+    assert!(comparison == Comparison::Eq || comparison.is_range());
     if comparison == Comparison::Eq {
         return Ok(store
             .get(key)?
@@ -259,8 +305,18 @@ fn field_probe<'index>(
     if input.is_some_and(Slots::is_empty) {
         return Ok(Cow::Owned(Slots::default()));
     }
+    let bounds = range_bounds(key, comparison);
+    if let (Store::Flat(flat), Some(Slots::One(target))) = (store, input) {
+        let matched = if flat.range_contains(bounds, *target) {
+            Slots::One(*target)
+        } else {
+            Slots::default()
+        };
+        assert!(matched.len() <= 1);
+        return Ok(Cow::Owned(matched));
+    }
 
-    let entries = store.range(range_bounds(key, comparison))?;
+    let entries = store.range(bounds)?;
     let mut slots = Slots::default();
     match input {
         Some(Slots::One(target)) => {
@@ -292,6 +348,7 @@ fn field_probe<'index>(
             }
         }
     }
+    assert!(input.is_none_or(|mask| slots.len() <= mask.len()));
     Ok(Cow::Owned(slots))
 }
 

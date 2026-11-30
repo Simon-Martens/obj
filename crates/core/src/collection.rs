@@ -21,11 +21,40 @@ impl Default for Settings {
     }
 }
 
-/// Limits parallel construction for a single collection.
+/// Physical per-segment dictionary representation for field indexes.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum FieldBackend {
+    /// Direct flat sorted byte arena (`FlatFieldStore`), built without `BTreeMap`.
+    #[default]
+    Flat,
+    /// Legacy in-memory `BTreeMap<ScalarKey, Slots>` backend retained for benchmarking.
+    BTree,
+}
+
+/// Physical per-segment posting representation for whole-record bigram FTS.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum FtsBackend {
+    /// Packed sparse LEB128 / dense bitset columns (`Packed`).
+    #[default]
+    Packed,
+    /// Legacy `BTreeMap<u16, Slots>` bigram channels retained for benchmarking.
+    BTree,
+}
+
+/// Construction limits and backend selection for a single collection.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct BuildOptions {
     /// Defaults to available CPUs. One selects inline construction.
     pub max_workers: Option<NonZeroUsize>,
+    /// Maximum records per sealed segment. `None` uses `RECORDS_PER_SEGMENT` (4,096).
+    /// Must be a positive multiple of 64 and at most 65,536.
+    pub segment_records: Option<u32>,
+    /// Maximum field-staging bytes before sealing a segment early. `None` uses 8 MiB.
+    pub segment_bytes: Option<usize>,
+    /// Field-index dictionary backend.
+    pub field_backend: FieldBackend,
+    /// Whole-record bigram FTS storage backend.
+    pub fts_backend: FtsBackend,
 }
 
 impl BuildOptions {
@@ -35,6 +64,34 @@ impl BuildOptions {
             return limit;
         }
         limit.min(thread::available_parallelism().map_or(1, NonZeroUsize::get))
+    }
+
+    pub(crate) fn resolve_segment_records(self) -> Result<u32, Error> {
+        let records = self
+            .segment_records
+            .unwrap_or(crate::segmentation::RECORDS_PER_SEGMENT);
+        if records == 0
+            || !records.is_multiple_of(64)
+            || records > crate::segmentation::SEGMENT_RECORDS_MAX
+        {
+            return Err(Error::Storage(
+                "segment_records must be a nonzero multiple of 64 up to 65536".into(),
+            ));
+        }
+        assert!(records.is_multiple_of(64));
+        assert!(records <= crate::segmentation::SEGMENT_RECORDS_MAX);
+        Ok(records)
+    }
+
+    pub(crate) fn resolve_segment_bytes(self) -> Result<usize, Error> {
+        let bytes = self
+            .segment_bytes
+            .unwrap_or(crate::segmentation::SEGMENT_BYTES_MAX);
+        if bytes == 0 {
+            return Err(Error::Storage("segment_bytes must be nonzero".into()));
+        }
+        assert!(bytes > 0);
+        Ok(bytes)
     }
 }
 

@@ -1,10 +1,11 @@
 //! Owned index contributions for a single borrowed record before its file commits.
-use super::{bigram::BigramBuilder, build::SegmentIndexes};
+use super::{bigram::BigramBuilder, build::SegmentIndexes, flat::FlatFieldBuilder};
 use crate::{
     Error, Event,
     model::{NumberKey, ScalarKey},
 };
 
+/// Deferred field index update emitted during record projection.
 pub(super) enum FieldOp {
     Implicit(usize),
     Shape(usize, ScalarKey),
@@ -31,13 +32,29 @@ impl Projection {
     pub(super) fn apply(
         self,
         batch: &mut SegmentIndexes,
+        field_builders: &mut [FlatFieldBuilder],
         text: &mut Option<BigramBuilder>,
     ) -> Result<(), Error> {
+        assert!(field_builders.is_empty() || field_builders.len() == batch.fields.len());
+        let before_count = batch.count;
         for op in self.fields {
             match op {
                 FieldOp::Implicit(f) => batch.fields[f].implicit_array(),
-                FieldOp::Shape(f, key) => batch.fields[f].container(batch.count, key)?,
-                FieldOp::Scalar(f, key) => batch.fields[f].insert(batch.count, key)?,
+                FieldOp::Shape(f, key) => {
+                    if let Some(builder) = field_builders.get_mut(f) {
+                        batch.fields[f].mark_container(&key);
+                        builder.push_key(batch.count, &key);
+                    } else {
+                        batch.fields[f].container(batch.count, key)?;
+                    }
+                }
+                FieldOp::Scalar(f, key) => {
+                    if let Some(builder) = field_builders.get_mut(f) {
+                        builder.push_key(batch.count, &key);
+                    } else {
+                        batch.fields[f].insert(batch.count, key)?;
+                    }
+                }
             }
         }
         if let Some(text) = text {
@@ -47,6 +64,7 @@ impl Projection {
             text.finish_record(batch.count);
         }
         batch.count += 1;
+        assert_eq!(batch.count, before_count + 1);
         Ok(())
     }
 }

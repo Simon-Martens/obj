@@ -13,12 +13,15 @@
 //! # Ok(()) }
 //! ```
 mod discovery;
+mod index;
 mod scan;
+
+pub use index::JsonIndex;
 
 use obj_core::{
     BuildOptions, Error, FileCollection, FileLoader, Record, Settings,
     helpers::json_from_slice,
-    ingestion::{FileInput, ScanQuery, ScanResult},
+    ingestion::{DiscoveredFile, FileInput, ScanQuery, ScanResult},
 };
 use std::{
     ffi::OsString,
@@ -177,6 +180,18 @@ impl FileLoader for JsonLoader {
             })?;
         rx.await.map_err(|e| Error::Storage(e.to_string()))?
     }
+
+    async fn discover_metadata(&self) -> Result<Vec<DiscoveredFile>, Error> {
+        let directory = self.directory.clone();
+        let extensions = self.extensions.clone();
+        let recursive = self.recursive;
+        tokio::task::spawn_blocking(move || {
+            discovery::walk_metadata(directory, &extensions, recursive)
+        })
+        .await
+        .map_err(|e| Error::Reader(format!("JSON metadata worker: {e}")))?
+    }
+
     async fn records(
         &self,
         input: FileInput<'_>,
@@ -185,6 +200,17 @@ impl FileLoader for JsonLoader {
     ) -> Result<(), Error> {
         let row = parse(input.path, input.bytes)?;
         emit(0..input.version.len, self.id(input.path)?, &row)
+    }
+
+    async fn inline_records(
+        &self,
+        id: &str,
+        input: FileInput<'_>,
+        _: &mut String,
+        mut emit: impl FnMut(std::ops::Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+    ) -> Result<(), Error> {
+        let row = parse(input.path, input.bytes)?;
+        emit(0..input.version.len, id, &row)
     }
 
     async fn scan(
@@ -203,3 +229,7 @@ impl FileLoader for JsonLoader {
 #[cfg(test)]
 #[path = "loader.test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "index.test.rs"]
+mod index_tests;

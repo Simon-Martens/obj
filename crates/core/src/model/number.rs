@@ -43,6 +43,51 @@ impl NumberKey {
         9 + self.coefficient.len() as u64
     }
 
+    pub(crate) fn parts(&self) -> (bool, i64, &str) {
+        (self.negative, self.exponent, &self.coefficient)
+    }
+
+    /// Reconstruct a `NumberKey` from already-normalized wire fields.
+    pub(crate) fn from_normalized_parts(negative: bool, exponent: i64, coefficient: &str) -> Self {
+        assert!(coefficient.len() <= COEFFICIENT_DIGITS_MAX);
+        assert!(coefficient.bytes().all(|byte| byte.is_ascii_digit()));
+        assert!(!(coefficient.is_empty() && (negative || exponent != 0)));
+        assert!(
+            coefficient.is_empty()
+                || (!coefficient.starts_with('0') && !coefficient.ends_with('0'))
+        );
+        Self {
+            negative,
+            coefficient: coefficient.into(),
+            exponent,
+        }
+    }
+
+    /// Compare two normalized `(negative, exponent, coefficient)` triples without allocation.
+    pub(crate) fn cmp_parts(
+        (a_neg, a_exp, a_coeff): (bool, i64, &str),
+        (b_neg, b_exp, b_coeff): (bool, i64, &str),
+    ) -> Ordering {
+        debug_assert!(!(a_neg && a_coeff.is_empty()));
+        debug_assert!(!(b_neg && b_coeff.is_empty()));
+        if a_neg != b_neg {
+            return b_neg.cmp(&a_neg);
+        }
+        let order = match (a_coeff.is_empty(), b_coeff.is_empty()) {
+            (true, _) | (_, true) => b_coeff.is_empty().cmp(&a_coeff.is_empty()),
+            (false, false) => {
+                let magnitude = a_coeff.len() as i128 + i128::from(a_exp);
+                let other_magnitude = b_coeff.len() as i128 + i128::from(b_exp);
+                // With equal magnitudes, a proper prefix is smaller because the longer
+                // normalized coefficient eventually contains a nonzero digit.
+                magnitude
+                    .cmp(&other_magnitude)
+                    .then_with(|| a_coeff.cmp(b_coeff))
+            }
+        };
+        if a_neg { order.reverse() } else { order }
+    }
+
     // Adapted from Objekte's exact decimal parser and comparator.
     pub(crate) fn parse(token: &str) -> Result<Self, NumberError> {
         let (mantissa, negative) = match token.strip_prefix('-') {
@@ -99,31 +144,7 @@ impl NumberKey {
 
 impl Ord for NumberKey {
     fn cmp(&self, other: &Self) -> Ordering {
-        debug_assert!(!(self.negative && self.coefficient.is_empty()));
-        debug_assert!(!(other.negative && other.coefficient.is_empty()));
-        if self.negative != other.negative {
-            return other.negative.cmp(&self.negative);
-        }
-        let order = match (self.coefficient.is_empty(), other.coefficient.is_empty()) {
-            (true, _) | (_, true) => other
-                .coefficient
-                .is_empty()
-                .cmp(&self.coefficient.is_empty()),
-            (false, false) => {
-                let magnitude = self.coefficient.len() as i128 + i128::from(self.exponent);
-                let other_magnitude = other.coefficient.len() as i128 + i128::from(other.exponent);
-                // With equal magnitudes, a proper prefix is smaller because the longer
-                // normalized coefficient eventually contains a nonzero digit.
-                magnitude
-                    .cmp(&other_magnitude)
-                    .then_with(|| self.coefficient.cmp(&other.coefficient))
-            }
-        };
-        if self.negative {
-            order.reverse()
-        } else {
-            order
-        }
+        Self::cmp_parts(self.parts(), other.parts())
     }
 }
 
