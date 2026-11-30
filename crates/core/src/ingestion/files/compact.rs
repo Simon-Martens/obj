@@ -111,6 +111,7 @@ fn classify_segments(
 
 fn propagate_spanning_files(catalog: &FileCatalog, dirty: &mut [bool]) {
     let ranges = &catalog.sources.ranges;
+    let mut spanning = Vec::new();
     for file in 0..catalog.sources.files.len() {
         let Some(p) = catalog.placement(file) else {
             continue;
@@ -121,10 +122,25 @@ fn propagate_spanning_files(catalog: &FileCatalog, dirty: &mut [bool]) {
         let first_seg = ranges.partition_point(|r| r.ordinals().end <= p.first);
         let last_seg = ranges.partition_point(|r| r.ordinals().end < p.first + p.count);
         assert!(first_seg <= last_seg && last_seg < dirty.len());
-        if first_seg != last_seg && dirty[first_seg..=last_seg].iter().any(|&d| d) {
-            dirty[first_seg..=last_seg].fill(true);
+        if first_seg != last_seg {
+            spanning.push((first_seg, last_seg));
         }
     }
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &(first_seg, last_seg) in &spanning {
+            let slice = &mut dirty[first_seg..=last_seg];
+            if slice.iter().any(|&d| d) && slice.iter().any(|&d| !d) {
+                slice.fill(true);
+                changed = true;
+            }
+        }
+    }
+    assert!(spanning.iter().all(|&(a, b)| {
+        let slice = &dirty[a..=b];
+        slice.iter().all(|&d| d) || slice.iter().all(|&d| !d)
+    }));
 }
 
 fn collect_dirty_inputs(catalog: &FileCatalog, dirty: &[bool]) -> DirtyInputs {
