@@ -658,3 +658,67 @@ fn computed_sort_opens_proven_matches_only_when_page_needs_them() {
 
 #[path = "delivery.test.rs"]
 mod delivery;
+
+#[test]
+fn file_table_orders_normalized_siblings_and_parent_components() {
+    for names in [
+        ["/dir/a/", "/dir/a-b", "/dir//b", "/dir/./c"],
+        ["/dir/a", "/dir/..", "/dir//b", "/dir/./c"],
+    ] {
+        let mut table = catalog::FileTable::default();
+        let paths = names.map(Path::new);
+        for (first, path) in paths.iter().enumerate() {
+            let source = catalog::Source::new(Arc::from(*path));
+            source.placed.get_or_init(|| catalog::Placement {
+                first,
+                count: 1,
+                revision: 1,
+                range_order: None,
+            });
+            table.push(Arc::new(source));
+        }
+        let ordered = table.order(1, true);
+        let actual: Vec<_> = ordered.files.iter().map(|&file| paths[file]).collect();
+        let mut expected = paths;
+        expected.sort_unstable();
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn file_and_resident_sort_validate_the_same_pages() {
+    let folder = Folder::new();
+    let lines = [r#"{"id":"a","v":1}"#, r#"{"id":"b","v":[]}"#];
+    runtime().block_on(async {
+        let settings = Settings {
+            auto_fts: false,
+            fields: Vec::new(),
+        };
+        let rows = lines.map(|line| serde_json::from_str::<Value>(line).unwrap());
+        let direct = Collection::build(&rows, settings.clone()).unwrap();
+        let files = FileCollection::build(fixture(&folder, &lines), settings, workers(1))
+            .await
+            .unwrap();
+        for (offset, limit) in [(0, 0), (0, 1), (100, 1)] {
+            let query = Query {
+                offset,
+                limit: Some(limit),
+                sort: Some(Sort {
+                    path: field("v"),
+                    direction: SortDirection::Ascending,
+                }),
+                ..Query::default()
+            };
+            let resident = direct
+                .execute::<()>(&query, |_| panic!("unexpected resident hit"))
+                .map(|summary| (summary.total, summary.emitted));
+            let file = files
+                .execute::<()>(query, FileDelivery::Locator, |_| {
+                    panic!("unexpected file hit")
+                })
+                .await
+                .map(|summary| (summary.total, summary.emitted));
+            assert_eq!(resident, file);
+        }
+    });
+}

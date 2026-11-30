@@ -319,9 +319,13 @@ impl SerializeMap for Compound<'_, '_> {
         map_key(k, |key| (self.emit)(Event::Field(key, &v))).map_err(AdapterError::Record)
     }
     fn end(self) -> AdapterResult {
+        if self.pending.is_some() {
+            return Err(AdapterError::Message("map key without value".into()));
+        }
         Ok(())
     }
 }
+
 impl SerializeStruct for Compound<'_, '_> {
     type Ok = ();
     type Error = AdapterError;

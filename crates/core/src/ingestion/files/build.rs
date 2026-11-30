@@ -38,7 +38,7 @@ struct Batch<'a> {
 }
 impl<'a> Batch<'a> {
     fn new(settings: &'a Settings) -> Self {
-        let builder = SegmentBuilder::new(settings, DictionaryBackend::Memory);
+        let mut builder = SegmentBuilder::new(settings, DictionaryBackend::Memory);
         let index = builder.start();
         Self {
             builder,
@@ -52,7 +52,8 @@ impl<'a> Batch<'a> {
         if self.rows.is_empty() {
             return;
         }
-        let index = std::mem::replace(&mut self.index, self.builder.start());
+        // Finishing consumes the current bigram postings before the builder starts another batch.
+        let index = std::mem::replace(&mut self.index, self.builder.empty_indexes());
         self.segments.push(Arc::new(Segment {
             rows: std::mem::take(&mut self.rows),
             indexes: self.builder.finish(index, false),

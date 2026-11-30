@@ -64,6 +64,9 @@ impl<'a, R> Collection<'a, R> {
         let start = query.offset.min(total);
         let count = query.limit.unwrap_or(total).min(total - start);
         let page = start..start + count;
+        if page.is_empty() {
+            return Ok(QuerySummary { total, emitted: 0 });
+        }
         match plan.sort {
             SortRoute::InputOrder => {
                 self.emit_page(page, total, input_order(&matches).map(Ok), emit)
@@ -79,13 +82,10 @@ impl<'a, R> Collection<'a, R> {
             }
             SortRoute::Computed => {
                 let sort = query.sort.as_ref().expect("planned order requires sort");
-                let end = if page.is_empty() { 0 } else { page.end };
-                let ordinals = sort::computed_order(
-                    self.records,
-                    || input_order(&matches),
-                    sort,
-                    end as usize,
-                )?;
+                let end = page.end as usize;
+                assert!(end > 0);
+                let ordinals =
+                    sort::computed_order(self.records, || input_order(&matches), sort, end)?;
                 self.emit_page(page, total, ordinals, emit)
             }
         }
@@ -224,9 +224,7 @@ impl<'a, R> Collection<'a, R> {
         ordinals: impl Iterator<Item = Result<usize, Error>>,
         mut emit: impl FnMut(Hit<'a, R>) -> Result<(), E>,
     ) -> Result<QuerySummary, ExecuteError<E>> {
-        if page.is_empty() {
-            return Ok(QuerySummary { total, emitted: 0 });
-        }
+        assert!(!page.is_empty());
         let mut emitted = 0;
         for (index, ordinal) in ordinals.take(page.end as usize).enumerate() {
             let ordinal = ordinal?;

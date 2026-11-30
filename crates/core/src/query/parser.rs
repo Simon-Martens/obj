@@ -24,7 +24,24 @@ pub fn parse_filter_with<'a>(
     if !parser.rest().is_empty() {
         return Err(parser.error("unexpected text after filter"));
     }
+    // One pair of parentheses can enclose both an And and an Or in the compiled tree.
+    if !within_depth(&tree, 0) {
+        return Err(parser.error("filter nested too deeply"));
+    }
     Ok(tree)
+}
+
+fn within_depth(term: &Term<'_>, depth: usize) -> bool {
+    if depth > super::FILTER_DEPTH_MAX {
+        return false;
+    }
+    match term {
+        Term::And(terms) | Term::Or(terms) => {
+            terms.iter().all(|term| within_depth(term, depth + 1))
+        }
+        Term::Not(term) => within_depth(term, depth + 1),
+        _ => true,
+    }
 }
 
 /// Byte cursor at a UTF-8 boundary. Nesting is bounded for parsed and typed requests.
@@ -37,12 +54,14 @@ impl<'a> Parser<'_, 'a> {
     fn rest(&self) -> &str {
         &self.input[self.pos..]
     }
+
     fn error(&self, message: impl Into<String>) -> Error {
         Error::FilterSyntax {
             offset: self.pos,
             message: message.into(),
         }
     }
+
     fn space(&mut self) {
         loop {
             self.pos += self.rest().len() - self.rest().trim_start().len();
@@ -52,6 +71,7 @@ impl<'a> Parser<'_, 'a> {
             self.pos += self.rest().find('\n').unwrap_or(self.rest().len());
         }
     }
+
     fn eat(&mut self, token: &str) -> bool {
         if self.rest().starts_with(token) {
             self.pos += token.len();
@@ -60,11 +80,13 @@ impl<'a> Parser<'_, 'a> {
             false
         }
     }
+
     fn require(&mut self, token: &str) -> Result<(), Error> {
         self.eat(token)
             .then_some(())
             .ok_or_else(|| self.error(format!("expected {token}")))
     }
+
     fn or(&mut self, depth: usize) -> Result<Term<'a>, Error> {
         let first = self.and(depth)?;
         if !self.eat("||") {
@@ -78,6 +100,7 @@ impl<'a> Parser<'_, 'a> {
             }
         }
     }
+
     fn and(&mut self, depth: usize) -> Result<Term<'a>, Error> {
         let first = self.atom(depth)?;
         self.space();
@@ -93,8 +116,9 @@ impl<'a> Parser<'_, 'a> {
             }
         }
     }
+
     fn atom(&mut self, depth: usize) -> Result<Term<'a>, Error> {
-        if depth >= super::FILTER_DEPTH_MAX {
+        if depth > super::FILTER_DEPTH_MAX {
             return Err(self.error("filter nested too deeply"));
         }
         self.space();
@@ -113,7 +137,7 @@ impl<'a> Parser<'_, 'a> {
             return Err(self.error("expected ( after !"));
         }
         if self.rest().starts_with(['"', '\'']) {
-            let needle = self.string()?;
+            let needle = self.string(false)?;
             if needle.is_empty() {
                 return Err(Error::EmptyNeedle);
             }
@@ -148,9 +172,10 @@ impl<'a> Parser<'_, 'a> {
             path,
             comparison,
             quantifier,
-            operand: self.operand()?,
+            operand: self.operand(comparison.is_contains())?,
         })
     }
+
     fn word(&self) -> &str {
         let rest = self.rest();
         let end = rest
@@ -159,9 +184,10 @@ impl<'a> Parser<'_, 'a> {
         let word = &rest[..end];
         word.split_once("//").map_or(word, |(prefix, _)| prefix)
     }
-    fn operand(&mut self) -> Result<Operand<'a>, Error> {
+
+    fn operand(&mut self, pattern: bool) -> Result<Operand<'a>, Error> {
         if self.rest().starts_with(['"', '\'']) {
-            return Ok(Operand::Literal(self.string()?.into()));
+            return Ok(Operand::Literal(self.string(pattern)?.into()));
         }
         let word = self.word();
         if self.rest()[word.len()..].starts_with('[') {
@@ -194,7 +220,8 @@ impl<'a> Parser<'_, 'a> {
         self.pos += word.len();
         Ok(Operand::Literal(literal))
     }
-    fn string(&mut self) -> Result<String, Error> {
+
+    fn string(&mut self, pattern: bool) -> Result<String, Error> {
         let quote = self.rest().as_bytes()[0] as char;
         self.pos += 1;
         let mut text = String::new();
@@ -214,14 +241,15 @@ impl<'a> Parser<'_, 'a> {
                 .ok_or_else(|| self.error("unfinished escape"))?;
             self.pos += escaped.len_utf8();
             let decoded = match escaped {
+                '\\' | '%' if pattern => {
+                    // Preserve pattern escapes until the wildcard matcher splits its fragments.
+                    text.push('\\');
+                    escaped
+                }
                 '\\' | '"' | '\'' => escaped,
                 'n' => '\n',
                 'r' => '\r',
                 't' => '\t',
-                '%' => {
-                    text.push('\\');
-                    '%'
-                }
                 _ => return Err(self.error("unknown string escape")),
             };
             text.push(decoded);
@@ -269,7 +297,7 @@ impl<'a> Parser<'_, 'a> {
     fn path(&mut self) -> Result<Path, Error> {
         let mut steps = Vec::new();
         if self.rest().starts_with('@') {
-            if !self.eat("@root") {
+            if !self.eat("@root") || (!self.rest().starts_with('.') && !self.word().is_empty()) {
                 return Err(self.error("expected JSON record path"));
             }
         } else if !self.rest().starts_with('[') {
@@ -307,6 +335,7 @@ impl<'a> Parser<'_, 'a> {
         }
         Ok(Path(steps))
     }
+
     fn key(&mut self) -> Result<PathStep, Error> {
         let key = self.word().split('.').next().unwrap_or("");
         if key.is_empty() || key.starts_with(['$', '@']) {

@@ -133,9 +133,12 @@ impl FileTable {
             .collect();
         if path_order && files.len() > 1 {
             let parent = self[files[0]].path.parent();
-            if files.iter().all(|&i| self[i].path.parent() == parent) {
+            let shared_parent = files.iter().all(|&index| {
+                self[index].path.parent() == parent && self[index].path.file_name().is_some()
+            });
+            if shared_parent {
                 files.sort_unstable_by(|&a, &b| {
-                    self[a].path.as_os_str().cmp(self[b].path.as_os_str())
+                    self[a].path.file_name().cmp(&self[b].path.file_name())
                 });
             } else {
                 files.sort_unstable_by(|&a, &b| self[a].path.cmp(&self[b].path));

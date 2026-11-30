@@ -109,6 +109,14 @@ impl Literal<'_> {
 
     /// Compare children as they are visited. Object field order is immaterial.
     pub(crate) fn equals(&self, record: &dyn Record) -> Result<bool, Error> {
+        self.equals_at(record, 0)
+    }
+
+    fn equals_at(&self, record: &dyn Record, depth: usize) -> Result<bool, Error> {
+        if depth > super::record::DEPTH_MAX {
+            return Err(Error::DepthLimit);
+        }
+        let mut header_seen = false;
         let mut equal = true;
         let mut children = 0;
         let mut seen = BTreeSet::new();
@@ -116,35 +124,46 @@ impl Literal<'_> {
             if !equal {
                 return Ok(());
             }
-            equal = match (self, event) {
-                (Self::Null, Event::Null)
-                | (Self::Array(_), Event::Array)
-                | (Self::Object(_), Event::Object) => true,
-                (Self::Bool(a), Event::Bool(b)) => *a == b,
-                (Self::String(a), Event::Text(b)) => a == b,
-                (Self::Number(a), Event::Number(b)) => NumberKey::parse(a)? == NumberKey::parse(b)?,
-                (Self::Array(a), Event::Element(v)) => {
-                    children += 1;
-                    match a.get(children - 1) {
-                        Some(item) => item.equals(v)?,
-                        None => false,
+            equal = if !header_seen {
+                header_seen = true;
+                match (self, event) {
+                    (Self::Null, Event::Null)
+                    | (Self::Array(_), Event::Array)
+                    | (Self::Object(_), Event::Object) => true,
+                    (Self::Bool(left), Event::Bool(right)) => *left == right,
+                    (Self::String(left), Event::Text(right)) => left == right,
+                    (Self::Number(left), Event::Number(right)) => {
+                        // A field operand can come directly from a reader. Validate even a tie.
+                        let right_key = NumberKey::parse(right)?;
+                        left.as_ref() == right || NumberKey::parse(left)? == right_key
                     }
+                    _ => false,
                 }
-                (Self::Object(o), Event::Field(k, v)) => {
-                    children += 1;
-                    match o.get_key_value(k) {
-                        Some((name, item)) => seen.insert(name) && item.equals(v)?,
+            } else {
+                children += 1;
+                match (self, event) {
+                    (Self::Array(items), Event::Element(child)) => match items.get(children - 1) {
+                        Some(item) => item.equals_at(child, depth + 1)?,
                         None => false,
+                    },
+                    (Self::Object(fields), Event::Field(key, child)) => {
+                        match fields.get_key_value(key) {
+                            Some((name, item)) => {
+                                seen.insert(name) && item.equals_at(child, depth + 1)?
+                            }
+                            None => false,
+                        }
                     }
+                    _ => false,
                 }
-                _ => false,
             };
             Ok(())
         })?;
-        Ok(equal
+        Ok(header_seen
+            && equal
             && match self {
-                Self::Array(a) => a.len() == children,
-                Self::Object(o) => o.len() == children,
+                Self::Array(items) => items.len() == children,
+                Self::Object(fields) => fields.len() == children,
                 _ => true,
             })
     }

@@ -258,3 +258,24 @@ fn an_external_buffer_reader_preserves_original_row_handles() {
     assert_eq!(result.total, 1);
     assert_eq!(diagnostics.records, 2);
 }
+
+#[test]
+fn serde_map_with_a_dangling_key_reports_a_reader_error() {
+    use serde::ser::SerializeMap;
+
+    /// Emits a map key and finishes the map before providing its value.
+    struct IncompleteMap;
+
+    impl serde::Serialize for IncompleteMap {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let mut map = serializer.serialize_map(Some(1))?;
+            map.serialize_key("dangling")?;
+            map.end()
+        }
+    }
+
+    assert_eq!(
+        crate::Literal::from_record(&IncompleteMap),
+        Err(crate::Error::Reader("map key without value".into()))
+    );
+}

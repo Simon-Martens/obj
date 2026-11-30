@@ -113,7 +113,10 @@ impl<'a> Routes<'a> {
             }
         }
         if let Some(start) = start {
-            batch.field_ns += start.elapsed().as_nanos() - (batch.fts_ns - before);
+            batch.field_ns += start
+                .elapsed()
+                .as_nanos()
+                .saturating_sub(batch.fts_ns.saturating_sub(before));
         }
         Ok(())
     }

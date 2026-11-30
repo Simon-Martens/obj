@@ -54,7 +54,14 @@ impl<'a> SegmentBuilder<'a> {
         Ok(self.finish(batch, measure))
     }
 
-    pub(crate) fn start(&self) -> SegmentIndexes {
+    pub(crate) fn start(&mut self) -> SegmentIndexes {
+        if let Some(text) = &mut self.text {
+            text.reset();
+        }
+        self.empty_indexes()
+    }
+
+    pub(crate) fn empty_indexes(&self) -> SegmentIndexes {
         SegmentIndexes {
             fields: (0..self.field_count)
                 .map(|_| FieldSegment::new(self.backend))

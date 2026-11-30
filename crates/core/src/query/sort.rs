@@ -59,6 +59,7 @@ pub(super) fn computed_order<'a, R, I: Iterator<Item = usize> + 'a>(
     sort: &'a Sort,
     mut remaining: usize,
 ) -> Result<impl Iterator<Item = Result<usize, Error>> + 'a, Error> {
+    assert!(remaining > 0);
     let mut ranks = Vec::new();
     let fill = move |ranks: &mut Vec<Rank>, after: Option<&Rank>, size| {
         fill_window(ranks, after, size, records, matches(), sort)
@@ -164,9 +165,6 @@ fn fill_window<R>(
     let cmp = |a: &Rank, b: &Rank| compare(a, b, records, sort);
     for ordinal in matches {
         let item = rank(ordinal, &records.view(ordinal), sort)?;
-        if size == 0 {
-            continue;
-        }
         if let Some(last) = after
             && !cmp(&item, last)?.is_gt()
         {

@@ -1,6 +1,6 @@
 use std::{cmp::Ordering, error::Error, fmt};
 
-const COEFFICIENT_DIGITS_MAX: usize = 4096;
+pub(crate) const COEFFICIENT_DIGITS_MAX: usize = 4096;
 
 /// A JSON decimal normalized to a sign, coefficient and base-ten exponent.
 ///
