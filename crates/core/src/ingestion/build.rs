@@ -201,8 +201,10 @@ impl<'a, R> Collection<'a, R> {
         for seg in &built {
             seen.merge(&seg.seen);
         }
+        let field_types = settings.field_types.clone();
         let indexes = SegmentIndexes::assemble(settings, built, report);
         Ok(Self {
+            field_types,
             seen_paths: seen.to_paths(),
             records,
             segments,

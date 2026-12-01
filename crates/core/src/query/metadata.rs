@@ -86,13 +86,18 @@ impl Metadata {
         }
         let left_meta = p.left_meta?;
         let lit = p.literal()?;
-        if let BoundValue::Timestamp(ns) = lit {
+        if left_meta.is_timestamp() && !matches!(lit, BoundValue::Null) {
             let time = match left_meta {
                 MetadataField::FileModified => Some(hit.version.modified),
                 MetadataField::FileCreated => hit.version.created,
-                _ => unreachable!("bound file timestamp"),
+                _ => unreachable!(),
             };
-            return Some(time.is_some_and(|t| p.comparison.matches_order(nanos(t).cmp(ns))));
+            return Some(time.is_some_and(|t| {
+                lit.domain_match(
+                    crate::Event::Datetime(crate::DatetimeKey::from_system_time(t)),
+                    p.comparison,
+                ) == Some(true)
+            }));
         }
         let value = integer_value(left_meta, hit)?;
         Some(match lit {
@@ -160,12 +165,5 @@ fn time(t: SystemTime) -> Literal<'static> {
 }
 
 fn nanos(t: SystemTime) -> i128 {
-    match t.duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(d) => i128::try_from(d.as_nanos()).expect("timestamp fits in i128"),
-        Err(e) => {
-            let mag = i128::try_from(e.duration().as_nanos()).expect("timestamp fits in i128");
-            assert!(mag >= 0);
-            -mag
-        }
-    }
+    crate::DatetimeKey::from_system_time(t).0
 }

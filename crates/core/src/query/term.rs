@@ -12,8 +12,13 @@ pub(crate) enum BoundValue<'a> {
     Null,
     Bool(bool),
     Number(NumberKey),
-    #[cfg(feature = "file-ingestion")]
-    Timestamp(i128),
+    Date(crate::DateKey),
+    Time(crate::TimeKey),
+    Datetime(crate::DatetimeKey),
+    Ip(crate::IpKey),
+    DatePeriod(crate::DatePeriod),
+    Cidr(crate::CidrRange),
+
     Text(&'a str),
     Folded(String),
     Pattern(super::predicate::Pattern),
@@ -28,7 +33,15 @@ pub(crate) enum BoundTerm<'query> {
 }
 
 impl<'query> BoundTerm<'query> {
+    #[cfg(test)]
     pub(crate) fn bind(term: &'query Term) -> Result<Self, Error> {
+        Self::bind_with(term, &Default::default(), 0)
+    }
+    pub(crate) fn bind_with(
+        term: &'query Term,
+        types: &super::plan::FieldTypes,
+        now: i128,
+    ) -> Result<Self, Error> {
         Ok(match term {
             Term::And(_) | Term::Or(_) | Term::Not(_) => unreachable!("planner binds leaves"),
             Term::Predicate {
@@ -41,6 +54,11 @@ impl<'query> BoundTerm<'query> {
                 *comparison,
                 *quantifier,
                 operand,
+                path.data()
+                    .and_then(|p| types.get(p))
+                    .copied()
+                    .unwrap_or_default(),
+                now,
             )?),
             Term::ModifiedPredicate {
                 path,
@@ -75,6 +93,11 @@ impl<'query> BoundTerm<'query> {
 
 impl<'a> BoundValue<'a> {
     pub(super) fn new(literal: &'a Literal<'_>, comparison: Comparison) -> Result<Self, Error> {
+        if matches!(literal, Literal::Cidr(_))
+            && !matches!(comparison, Comparison::Eq | Comparison::Ne)
+        {
+            return Err(Error::InvalidPredicate("CIDR ranges support only = and !="));
+        }
         if comparison.is_contains() {
             if let Literal::String(s) = literal {
                 return Ok(Self::Pattern(super::predicate::Pattern::new(
@@ -87,6 +110,13 @@ impl<'a> BoundValue<'a> {
             ));
         }
         Ok(match literal {
+            Literal::Date(v) => Self::Date(*v),
+            Literal::Time(v) => Self::Time(*v),
+            Literal::Datetime(v) => Self::Datetime(*v),
+            Literal::DatePeriod(v) => Self::DatePeriod(*v),
+            Literal::Ip(v) => Self::Ip(*v),
+            Literal::Cidr(v) => Self::Cidr(*v),
+            Literal::TemporalMacro(_) => unreachable!("resolved at binding"),
             Literal::Null => BoundValue::Null,
             Literal::Bool(b) => BoundValue::Bool(*b),
             Literal::Number(n) => BoundValue::Number(NumberKey::parse(n)?),
@@ -133,5 +163,45 @@ impl Comparison {
             Self::Ge => order.is_ge(),
             _ => unreachable!("contains uses pattern matching"),
         }
+    }
+}
+
+impl BoundValue<'_> {
+    pub(crate) fn domain_match(&self, event: crate::Event, c: Comparison) -> Option<bool> {
+        use crate::{DatePeriod, Event, FieldType};
+        let ty = match self {
+            Self::Date(_) | Self::DatePeriod(_) => FieldType::Date,
+            Self::Datetime(_) => FieldType::Datetime,
+            Self::Time(_) => FieldType::Time,
+            Self::Ip(_) | Self::Cidr(_) => FieldType::Ip,
+            _ => return None,
+        };
+        let event = if let Event::Text(s) = event {
+            let parsed = ty.parse_event(s).or_else(|| {
+                (ty == FieldType::Date)
+                    .then(|| FieldType::Datetime.parse_event(s))
+                    .flatten()
+            });
+            let Some(v) = parsed else { return Some(false) };
+            v
+        } else {
+            event
+        };
+        let order = match (event, self) {
+            (Event::Date(a), Self::Date(b)) => a.cmp(b),
+            (Event::Date(a), Self::DatePeriod(p)) => p.cmp_date(a),
+            (Event::Datetime(a), Self::Date(b)) => {
+                DatePeriod { start: *b, end: *b }.cmp_datetime(a)
+            }
+            (Event::Datetime(a), Self::DatePeriod(p)) => p.cmp_datetime(a),
+            (Event::Datetime(a), Self::Datetime(b)) => a.cmp(b),
+            (Event::Time(a), Self::Time(b)) => a.cmp(b),
+            (Event::Ip(a), Self::Ip(b)) => a.cmp(b),
+            (Event::Ip(a), Self::Cidr(b)) if a.is_v4() == b.net.is_v4() => {
+                return Some(b.contains(a) == (c == Comparison::Eq));
+            }
+            _ => return Some(false),
+        };
+        Some(!c.is_contains() && c.matches_order(order))
     }
 }

@@ -18,7 +18,7 @@
 //! let rows = [Entry { title: "Faust", year: 1808 }];
 //! let year = Path(vec![PathStep::Key("year".into())]);
 //! let catalog = Collection::build(&rows, Settings {
-//!     fields: vec![year], auto_fts: true,
+//!     fields: vec![year], ..Settings::default()
 //! })?;
 //! let query = Query::parse(r#"year = 1808 && ("Faust" || "Goethe")"#)?;
 //! catalog.execute(&query, |hit| {
@@ -71,7 +71,8 @@ pub use index::{IndexInfo, IndexTarget};
 pub use collection::FieldType;
 pub use collection::{BuildOptions, Collection, FieldBackend, FtsBackend, Settings};
 pub use model::{
-    CidrRange, DateKey, DatePeriod, DatetimeKey, IpKey, TemporalAnchor, TemporalMacro, TimeKey,
+    CidrRange, DateKey, DatePeriod, DatetimeKey, IpKey, ResolvedTemporal, TemporalAnchor,
+    TemporalMacro, TimeKey, parse_duration_ns,
 };
 pub use model::{
     Event, Literal, NumberError, Path, PathStep, Record, SerializableValue, Value, Visitor,

@@ -23,8 +23,6 @@ pub use collation::{CollationStrength, CompiledCollation, SortCollation};
 mod sort;
 pub(crate) mod term;
 pub(crate) mod text;
-#[cfg(any(feature = "file-ingestion", test))]
-mod timestamp;
 
 pub(super) const FILTER_DEPTH_MAX: usize = 64;
 const _: () = assert!(FILTER_DEPTH_MAX > 0);
@@ -203,6 +201,13 @@ impl Term<'_> {
         fn operand(o: &Operand<'_>) -> Result<Operand<'static>, Error> {
             Ok(match o {
                 Operand::Field(f) => Operand::Field(f.clone()),
+                Operand::Literal(Literal::DatePeriod(v)) => {
+                    Operand::Literal(Literal::DatePeriod(*v))
+                }
+                Operand::Literal(Literal::TemporalMacro(v)) => {
+                    Operand::Literal(Literal::TemporalMacro(*v))
+                }
+                Operand::Literal(Literal::Cidr(v)) => Operand::Literal(Literal::Cidr(*v)),
                 Operand::Literal(v) => Operand::Literal(crate::Value::from_record(v)?),
             })
         }

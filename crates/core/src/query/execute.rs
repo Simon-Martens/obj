@@ -37,7 +37,7 @@ impl<'a, R> Collection<'a, R> {
         emit: impl FnMut(Hit<'a, R>) -> Result<(), E>,
     ) -> Result<QuerySummary, ExecuteError<E>> {
         cancel.check()?;
-        let terms = bind(query)?;
+        let terms = bind(query, &self.field_types)?;
         cancel.check()?;
         let plan = self.plan(query, &terms)?;
         self.execute_plan(cancel, query, &plan, None, emit)
@@ -53,7 +53,7 @@ impl<'a, R> Collection<'a, R> {
         if ordinal >= self.records.rows.len() as u64 {
             return Err(Error::InvalidRecordRange);
         }
-        super::evidence::PreparedEvidence::new(query, *options, false)?
+        super::evidence::PreparedEvidence::new(query, *options, false, &self.field_types)?
             .resident(&self.records.view(ordinal as usize))
     }
     /// Attach bounded evidence to the emitted page.
@@ -75,7 +75,8 @@ impl<'a, R> Collection<'a, R> {
         mut emit: impl FnMut(Hit<'a, R>) -> Result<(), E>,
     ) -> Result<QuerySummary, ExecuteError<E>> {
         cancel.check()?;
-        let prepared = super::evidence::PreparedEvidence::new(query, options, false)?;
+        let prepared =
+            super::evidence::PreparedEvidence::new(query, options, false, &self.field_types)?;
         if query.sort.iter().any(|s| s.path.metadata().is_some()) {
             return Err(Error::InvalidPredicate(
                 "metadata fields require a file-backed collection",
@@ -111,7 +112,7 @@ impl<'a, R> Collection<'a, R> {
     ) -> Result<QueryDiagnostics, ExecuteError<E>> {
         cancel.check()?;
         let started = Instant::now();
-        let terms = bind(query)?;
+        let terms = bind(query, &self.field_types)?;
         cancel.check()?;
         let plan = self.plan(query, &terms)?;
         let mut trace = Trace::new(plan.terms.len());
@@ -176,6 +177,7 @@ impl<'a, R> Collection<'a, R> {
                     input_order(&matches),
                     &query.sort,
                     &plan.compiled,
+                    &self.field_types,
                     end,
                 )?;
                 self.emit_page(cancel, page, total, ordinals, emit)
@@ -215,6 +217,7 @@ impl<'a, R> Collection<'a, R> {
                 bucket.ordinals.into_iter(),
                 &sorts[1..],
                 &compiled[1..],
+                &self.field_types,
                 bucket.skip + bucket.take,
             )?;
             for ordinal in order.skip(bucket.skip) {

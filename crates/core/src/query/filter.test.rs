@@ -310,8 +310,8 @@ fn malformed_deferred_and_trailing_input_fail_with_no_partial_filter() {
         "x = 2e-",
         "x = 0.1B",
         "x = 12MBad",
-        "x = 2026-01-01",
-        "x = @now",
+        "x = 2026-13-45",
+        "x = @unknown",
         "x:unknown = 'a'",
         "x = y:lower",
         "@now()",
@@ -1022,5 +1022,73 @@ fn modifiers_preserve_missing_values_shapes_and_unicode_across_index_routes() {
             Query::parse(bad).and_then(|q| indexed.explain(&q)).is_err(),
             "{bad}"
         );
+    }
+}
+
+#[test]
+fn typed_string_indexes_agree_with_scans_and_bind_quoted_operands() {
+    use crate::{Collection, DatetimeKey, FieldType, Query, Settings, diagnostics::AccessRoute};
+    let rows = [
+        serde_json::json!({"ts":"2026-03-01T01:00:00+02:00","ip":"10.1.2.3","day":"2024-02-29","at":"21:05","year":2026}),
+        serde_json::json!({"ts":"2026-03-31 23:59:59.999999999","ip":"::ffff:10.1.2.3","day":"2020-01-01","at":"07:01","year":2000}),
+        serde_json::json!({"ts":"dirty","ip":"127.0.0.1","day":"bad","at":"invalid"}),
+    ];
+    let mut settings = Settings::default();
+    for (s, ty) in [
+        ("ts", FieldType::Datetime),
+        ("day", FieldType::Date),
+        ("at", FieldType::Time),
+        ("ip", FieldType::Ip),
+    ] {
+        settings = settings.with_field_type(s.parse().unwrap(), ty);
+    }
+    let scan = Collection::build(&rows, settings.clone()).unwrap();
+    settings.fields = ["ts", "day", "at", "ip", "year"]
+        .map(|s| s.parse().unwrap())
+        .to_vec();
+    let idx = Collection::build(&rows, settings).unwrap();
+    for (f, n, exact) in [
+        ("ts = 2026-03", 1, true),
+        ("ts >= 2026-03-01", 1, true),
+        (r#"ts >= "2026-03-01 00:00:00""#, 1, true),
+        (r#"ts >= "2026-03-01""#, 1, true),
+        ("ts < 2026-03", 1, true),
+        ("ts <= 2026-03", 2, true),
+        ("ts > 2026-03", 0, true),
+        ("ts != 2026-03", 1, false),
+        ("day = 2024-02", 1, true),
+        ("at >= 19:00", 1, true),
+        ("at != 07:01", 1, true),
+        ("at <= 07:01", 1, true),
+        ("at < 07:01", 0, true),
+        ("at > 07:01", 1, true),
+        ("ts != 2026-03-31T23:59:59.999999999Z", 1, true),
+        ("ip != 10.1.2.3", 2, true),
+        ("ip < ::", 2, true),
+        ("ip >= ::", 1, true),
+        ("ip = 10.0.0.0/8", 1, true),
+        ("ip != 10.0.0.0/8", 1, false),
+        ("ip = ::ffff:10.1.2.3", 1, true),
+        ("year = @year", 1, true),
+        ("ts >= @monthStart && ts <= @monthEnd", 1, true),
+        ("ts >= @now - 7d", 2, true),
+        (r#"ts ~ "dirty""#, 1, false),
+    ] {
+        let mut q = Query::parse(f).unwrap();
+        q.now_utc_ns = Some(DatetimeKey::parse("2026-03-02 00:00:00").unwrap().0);
+        assert_eq!(
+            matches!(
+                idx.explain(&q).unwrap().terms[0].route,
+                AccessRoute::Exact { .. }
+            ),
+            exact,
+            "{f}"
+        );
+        for c in [&scan, &idx] {
+            let hits = c
+                .execute(&q, |_| Ok::<_, std::convert::Infallible>(()))
+                .unwrap();
+            assert_eq!(hits.total, n, "{f}");
+        }
     }
 }

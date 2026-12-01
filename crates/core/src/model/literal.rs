@@ -55,7 +55,7 @@ impl Serialize for SerializableValue<'_, '_> {
             Literal::Cidr(v) => {
                 serializer.serialize_str(&format!("{}/{}", v.net.format(), v.prefix_len))
             }
-            Literal::TemporalMacro(v) => v.serialize(serializer),
+            Literal::TemporalMacro(v) => serializer.collect_str(v),
             Literal::Null => serializer.serialize_unit(),
             Literal::Bool(v) => serializer.serialize_bool(*v),
             Literal::Number(n) => {

@@ -203,47 +203,51 @@ fn segment_counts(
     } else {
         Excluded(&ScalarKey::Null)
     };
-    let bounds = (low, Excluded(&ScalarKey::EmptyArray));
-    if let Store::Flat(store) = seg.store.as_ref() {
-        for (i, (key, posting)) in store.raw_range(bounds).enumerate() {
-            cancel.check_stride(i)?;
-            if req.prefix.is_some() {
-                let s = std::str::from_utf8(&key[1..]).expect("validated string key");
-                if prefix.sensitive.is_some_and(|p| !s.starts_with(p)) {
-                    break;
+    let domain_range = (Excluded(&ScalarKey::NonEmptyObject), Unbounded);
+    for bounds in std::iter::once((low, Excluded(&ScalarKey::EmptyArray)))
+        .chain(req.prefix.is_none().then_some(domain_range))
+    {
+        if let Store::Flat(store) = seg.store.as_ref() {
+            for (i, (key, posting)) in store.raw_range(bounds).enumerate() {
+                cancel.check_stride(i)?;
+                if req.prefix.is_some() {
+                    let s = std::str::from_utf8(&key[1..]).expect("validated string key");
+                    if prefix.sensitive.is_some_and(|p| !s.starts_with(p)) {
+                        break;
+                    }
+                    if !Prefix::matches_fold(s, prefix.folded.as_deref(), &mut prefix.scratch) {
+                        continue;
+                    }
                 }
-                if !Prefix::matches_fold(s, prefix.folded.as_deref(), &mut prefix.scratch) {
-                    continue;
-                }
-            }
-            let count =
-                flat::count_posting_records(posting, seg.count, seg.has_terminal_array, mask);
-            if count > 0 {
-                *totals.entry(flat::decode_key(key)).or_default() += count;
-            }
-        }
-    } else {
-        for (i, posting) in seg.store.range(bounds)?.enumerate() {
-            cancel.check_stride(i)?;
-            let posting = posting?;
-            if let ScalarKey::String(s) = posting.key.as_ref() {
-                if prefix.sensitive.is_some_and(|p| !s.starts_with(p)) {
-                    break;
-                }
-                if !Prefix::matches_fold(s, prefix.folded.as_deref(), &mut prefix.scratch) {
-                    continue;
+                let count =
+                    flat::count_posting_records(posting, seg.count, seg.has_terminal_array, mask);
+                if count > 0 {
+                    *totals.entry(flat::decode_key(key)).or_default() += count;
                 }
             }
-            let collapsed;
-            let rows = if seg.has_terminal_array {
-                collapsed = selected_slots(seg, &posting.slots, true);
-                &collapsed
-            } else {
-                posting.slots.as_ref()
-            };
-            let count = mask.map_or_else(|| rows.len(), |m| rows.intersect_len(m));
-            if count > 0 {
-                *totals.entry(posting.key.into_owned()).or_default() += count;
+        } else {
+            for (i, posting) in seg.store.range(bounds)?.enumerate() {
+                cancel.check_stride(i)?;
+                let posting = posting?;
+                if let ScalarKey::String(s) = posting.key.as_ref() {
+                    if prefix.sensitive.is_some_and(|p| !s.starts_with(p)) {
+                        break;
+                    }
+                    if !Prefix::matches_fold(s, prefix.folded.as_deref(), &mut prefix.scratch) {
+                        continue;
+                    }
+                }
+                let collapsed;
+                let rows = if seg.has_terminal_array {
+                    collapsed = selected_slots(seg, &posting.slots, true);
+                    &collapsed
+                } else {
+                    posting.slots.as_ref()
+                };
+                let count = mask.map_or_else(|| rows.len(), |m| rows.intersect_len(m));
+                if count > 0 {
+                    *totals.entry(posting.key.into_owned()).or_default() += count;
+                }
             }
         }
     }
@@ -294,6 +298,10 @@ fn page(
                 ScalarKey::Bool(b) => Value::Bool(b),
                 ScalarKey::Number(n) => Value::Number(n.to_json_string().into()),
                 ScalarKey::String(s) => Value::String(s.into()),
+                ScalarKey::Date(v) => Value::Date(v),
+                ScalarKey::Time(v) => Value::Time(v),
+                ScalarKey::Datetime(v) => Value::Datetime(v),
+                ScalarKey::Ip(v) => Value::Ip(v),
                 _ => unreachable!("facet bounds exclude containers"),
             };
             FacetBucket { value, count }
@@ -323,7 +331,7 @@ impl FacetPage {
                 .ok_or(Error::InvalidPredicate("facet scan count overflow"))?;
             for bucket in page.buckets {
                 let key = ScalarKey::from_value(&bucket.value)?;
-                if key >= ScalarKey::EmptyArray || bucket.count == 0 {
+                if key.is_container() || bucket.count == 0 {
                     return Err(Error::InvalidPredicate("invalid facet bucket"));
                 }
                 let count = totals.entry(key).or_default();
@@ -353,7 +361,8 @@ impl<R> Collection<'_, R> {
         cancel.check()?;
         let field = resolve(&self.indexes, self.segments.len(), &req.path)?;
         if let Some(q) = req.query {
-            let terms = super::plan::bind_terms(&q.terms, false)?;
+            let terms =
+                super::plan::bind_terms(&q.terms, false, &self.field_types, super::plan::clock(q))?;
             let plan = self.plan(&Query::default(), &terms)?;
             let hits = self.select(cancel, &plan, None)?;
             enumerate_facets(

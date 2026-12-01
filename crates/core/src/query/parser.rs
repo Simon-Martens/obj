@@ -421,7 +421,91 @@ impl<'a> Parser<'_, 'a> {
         word.split_once("//").map_or(word, |(prefix, _)| prefix)
     }
 
+    fn try_temporal_macro(&mut self) -> Result<Option<crate::TemporalMacro>, Error> {
+        if let Some(raw) = self.rest().strip_prefix('@') {
+            let len = raw
+                .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))
+                .unwrap_or(raw.len());
+            if let Some(anchor) = crate::TemporalAnchor::parse(&raw[..len]) {
+                self.pos += len + 1;
+                self.space();
+                let mut offset = 0i128;
+                while self.rest().starts_with(['+', '-']) {
+                    let negative = self.eat("-");
+                    if !negative {
+                        self.require("+")?;
+                    }
+                    self.space();
+                    let word = self
+                        .rest()
+                        .split(|c: char| !c.is_ascii_alphanumeric())
+                        .next()
+                        .unwrap_or("");
+                    let d = crate::model::parse_duration_ns(word)
+                        .ok_or_else(|| self.error("invalid duration"))?;
+                    offset = offset
+                        .checked_add(if negative { -d } else { d })
+                        .ok_or_else(|| self.error("duration overflow"))?;
+                    self.pos += word.len();
+                    self.space();
+                }
+                return Ok(Some(crate::TemporalMacro {
+                    anchor,
+                    offset_ns: offset,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    fn try_domain_literal(&mut self) -> Result<Option<Literal<'a>>, Error> {
+        let rest = self.rest();
+        if !rest
+            .as_bytes()
+            .first()
+            .is_some_and(|b| b.is_ascii_hexdigit() || *b == b':')
+        {
+            return Ok(None);
+        }
+        let token = rest
+            .split(|c: char| c.is_whitespace() || "(),!<>=~?&|[]'\"{}".contains(c))
+            .next()
+            .unwrap_or("");
+        let token = token.split_once("//").map_or(token, |(s, _)| s);
+        let v = if token.contains('/') {
+            crate::CidrRange::parse(token).map(Literal::Cidr)
+        } else if token.as_bytes().get(4) == Some(&b'-') {
+            crate::DatetimeKey::parse(token)
+                .map(Literal::Datetime)
+                .or_else(|| crate::DateKey::parse(token).map(Literal::Date))
+                .or_else(|| crate::DatePeriod::parse_year_month(token).map(Literal::DatePeriod))
+        } else if token.contains(':') || token.bytes().filter(|b| *b == b'.').count() == 3 {
+            crate::TimeKey::parse(token)
+                .map(Literal::Time)
+                .or_else(|| crate::IpKey::parse(token).map(Literal::Ip))
+        } else {
+            None
+        };
+        if v.is_some() {
+            self.pos += token.len();
+        } else if token
+            .get(..4)
+            .is_some_and(|s| s.bytes().all(|b| b.is_ascii_digit()))
+            && token.as_bytes().get(4) == Some(&b'-')
+            || token.contains('/')
+                && (token.contains(':') || token.starts_with(|c: char| c.is_ascii_digit()))
+        {
+            return Err(self.error("invalid temporal or IP literal"));
+        }
+        Ok(v)
+    }
     fn operand(&mut self, pattern: bool) -> Result<Operand<'a>, Error> {
+        if let Some(v) = self.try_temporal_macro()? {
+            return Ok(Operand::Literal(Literal::TemporalMacro(v)));
+        }
+        if let Some(v) = self.try_domain_literal()? {
+            return Ok(Operand::Literal(v));
+        }
         if self.rest().starts_with(['"', '\'']) {
             return Ok(Operand::Literal(self.string(pattern)?.into()));
         }

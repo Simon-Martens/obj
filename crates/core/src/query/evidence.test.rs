@@ -2,7 +2,7 @@ use super::*;
 use serde_json::json;
 fn check(filter: &str, row: serde_json::Value, opts: EvidenceOptions) -> MatchEvidence {
     let q = Query::parse(filter).unwrap();
-    PreparedEvidence::new(&q, opts, false)
+    PreparedEvidence::new(&q, opts, false, &Default::default())
         .unwrap()
         .resident(&row)
         .unwrap()
@@ -104,4 +104,78 @@ fn patterns_and_regex_report_exact_disjoint_ranges() {
     );
     assert_eq!(sibling.matches.len(), 1);
     assert_eq!(sibling.matches[0].target.to_string(), "a[0].b[1].x");
+}
+
+#[test]
+fn native_domain_values_share_fts_facets_sorting_and_evidence() {
+    use crate::{
+        Collection, DateKey, DatetimeKey, FacetRequest, FieldType, IpKey, Settings, TimeKey, Value,
+        diagnostics::{AccessRoute, SortRoute},
+    };
+    let path = crate::Path::default();
+    let rows = [
+        Value::Date(DateKey::parse("2026-01-01").unwrap()),
+        Value::Datetime(DatetimeKey::parse("2026-01-01 02:00:00").unwrap()),
+        Value::Ip(IpKey::parse("192.168.0.1").unwrap()),
+        Value::Time(TimeKey::parse("10:30").unwrap()),
+    ];
+    let cfg = Settings {
+        fields: vec![path.clone()],
+        ..Default::default()
+    };
+    for ty in [FieldType::Auto, FieldType::Date] {
+        let c = Collection::build(&rows, cfg.clone().with_field_type(path.clone(), ty)).unwrap();
+        let facets = c.facets(&FacetRequest::new(path.clone())).unwrap();
+        assert_eq!(facets.distinct_total, 4);
+        for value in &rows {
+            assert!(facets.buckets.iter().any(|b| &b.value == value));
+        }
+        for (f, n) in [("@root = 2026-01-01", 2), ("@root = 192.168.0.0/16", 1)] {
+            let q = Query::parse(f).unwrap();
+            assert!(matches!(
+                c.explain(&q).unwrap().terms[0].route,
+                AccessRoute::Exact { .. }
+            ));
+            assert_eq!(
+                c.execute(&q, |_| Ok::<_, std::convert::Infallible>(()))
+                    .unwrap()
+                    .total,
+                n
+            );
+        }
+        let sorted = Query::parse("SORT BY @root").unwrap();
+        assert!(matches!(
+            c.explain(&sorted).unwrap().sort,
+            SortRoute::Indexed { .. }
+        ));
+        for (f, n, frag) in [
+            (r#""2026-01""#, 2, "2026-01"),
+            (r"/192\.168\./", 1, "192.168."),
+        ] {
+            let q = Query::parse(f).unwrap();
+            let summary = c
+                .execute_with_evidence(&q, Default::default(), |hit| {
+                    let evidence = hit.evidence.unwrap();
+                    let m = &evidence.matches[0];
+                    let span = m.spans[0];
+                    assert_eq!(&m.value.as_ref().unwrap()[span.start..span.end], frag);
+                    Ok::<_, std::convert::Infallible>(())
+                })
+                .unwrap();
+            assert_eq!(summary.total, n);
+        }
+    }
+    let mixed = [rows[0].clone(), Value::from("2026-01-01")];
+    let c = Collection::build(&mixed, cfg).unwrap();
+    let q = Query::parse("@root = 2026-01-01").unwrap();
+    assert!(matches!(
+        c.explain(&q).unwrap().terms[0].route,
+        AccessRoute::Scan(_)
+    ));
+    assert_eq!(
+        c.execute(&q, |_| Ok::<_, std::convert::Infallible>(()))
+            .unwrap()
+            .total,
+        2
+    );
 }

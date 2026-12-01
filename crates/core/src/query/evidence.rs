@@ -107,10 +107,11 @@ impl PreparedEvidence<'_> {
         q: &'a Query,
         options: EvidenceOptions,
         file: bool,
+        types: &plan::FieldTypes,
     ) -> Result<PreparedEvidence<'a>, Error> {
         Ok(PreparedEvidence {
             tree: &q.terms,
-            bound: plan::bind_terms(&q.terms, file)?,
+            bound: plan::bind_terms(&q.terms, file, types, plan::clock(q))?,
             options,
         })
     }
@@ -222,8 +223,13 @@ impl Collector {
             Selection::All,
             &mut Path::default(),
             &mut |path, _, event| {
-                let (Event::Text(s) | Event::Number(s)) = event else {
-                    return Ok(false);
+                let domain = event.domain_text();
+                let s = match event {
+                    Event::Text(s) | Event::Number(s) => s,
+                    _ => match domain.as_deref() {
+                        Some(s) => s,
+                        None => return Ok(false),
+                    },
                 };
                 let limit = self.options.max_spans_per_match;
                 let (kind, (ranges, more)) = match leaf {
@@ -344,9 +350,10 @@ impl Collector {
         } else {
             MatchKind::Predicate
         };
+        let domain = event.domain_text();
         let text = match event {
             Event::Text(s) | Event::Number(s) => Some(s),
-            _ => None,
+            _ => domain.as_deref(),
         };
         let limit = self.options.max_spans_per_match;
         let (ranges, more) = match (event, p.literal(), p.comparison) {
@@ -461,7 +468,14 @@ fn walk(
                 return Ok(Break(()));
             }
             (
-                Event::Null | Event::Bool(_) | Event::Text(_) | Event::Number(_),
+                Event::Null
+                | Event::Bool(_)
+                | Event::Text(_)
+                | Event::Number(_)
+                | Event::Date(_)
+                | Event::Time(_)
+                | Event::Datetime(_)
+                | Event::Ip(_),
                 Selection::All | Selection::Field([], _),
             ) => {
                 stop = visit(path, row, event)?;

@@ -134,6 +134,9 @@ impl DateKey {
     pub fn parse(s: &str) -> Option<Self> {
         parse_date_days(s).map(|d| Self(d as i32))
     }
+    pub fn parse_year_month(s: &str) -> Option<DatePeriod> {
+        DatePeriod::parse_year_month(s)
+    }
     /// Inverse civil-day calculation using March-based 400-year Gregorian eras.
     pub fn to_ymd(self) -> (i32, u32, u32) {
         let z = i64::from(self.0) + UNIX_EPOCH_CIVIL_DAYS;
@@ -151,8 +154,7 @@ impl DateKey {
         )
     }
     pub fn format(self) -> String {
-        let (y, m, d) = self.to_ymd();
-        format!("{y:04}-{m:02}-{d:02}")
+        self.to_string()
     }
     pub fn start_of_day_utc_ns(self) -> i128 {
         i128::from(self.0) * DAY_NS
@@ -182,13 +184,7 @@ impl TimeKey {
         Some(Self((sec * 1_000_000_000 + n) as u64))
     }
     pub fn format(self) -> String {
-        let sec = self.0 / 1_000_000_000;
-        let n = self.0 % 1_000_000_000;
-        let mut s = format!("{:02}:{:02}:{:02}", sec / 3600, (sec / 60) % 60, sec % 60);
-        if n > 0 {
-            s.push_str(format!(".{n:09}").trim_end_matches('0'));
-        }
-        s
+        self.to_string()
     }
 }
 impl DatetimeKey {
@@ -210,15 +206,7 @@ impl DatetimeKey {
             .then_some(Self(value))
     }
     pub fn format(self) -> String {
-        let day = self.0.div_euclid(DAY_NS);
-        let Ok(day) = i32::try_from(day) else {
-            return self.0.to_string();
-        };
-        format!(
-            "{}T{}Z",
-            DateKey(day).format(),
-            TimeKey(self.0.rem_euclid(DAY_NS) as u64).format()
-        )
+        self.to_string()
     }
     pub fn parse_unix_seconds(s: &str) -> Option<Self> {
         s.parse::<i128>()
@@ -233,6 +221,44 @@ impl DatetimeKey {
         })
     }
 }
+impl std::fmt::Display for DateKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (y, m, d) = self.to_ymd();
+        write!(f, "{y:04}-{m:02}-{d:02}")
+    }
+}
+
+impl std::fmt::Display for TimeKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let sec = self.0 / 1_000_000_000;
+        write!(f, "{:02}:{:02}:{:02}", sec / 3600, sec / 60 % 60, sec % 60)?;
+        let mut fraction = self.0 % 1_000_000_000;
+        if fraction > 0 {
+            let mut width = 9;
+            while fraction.is_multiple_of(10) {
+                width -= 1;
+                fraction /= 10;
+            }
+            write!(f, ".{fraction:0width$}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::fmt::Display for DatetimeKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Ok(day) = i32::try_from(self.0.div_euclid(DAY_NS)) else {
+            return self.0.fmt(f);
+        };
+        write!(
+            f,
+            "{}T{}Z",
+            DateKey(day),
+            TimeKey(self.0.rem_euclid(DAY_NS) as u64)
+        )
+    }
+}
+
 /// Inclusive calendar interval with nanosecond-precise UTC bounds.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct DatePeriod {
@@ -319,31 +345,43 @@ pub enum TemporalAnchor {
 }
 impl TemporalAnchor {
     pub fn parse(name: &str) -> Option<Self> {
-        Some(match name.to_ascii_lowercase().as_str() {
-            "now" => Self::Now,
-            "todaystart" => Self::TodayStart,
-            "todayend" => Self::TodayEnd,
-            "weekstart" => Self::WeekStart,
-            "weekend" => Self::WeekEnd,
-            "monthstart" => Self::MonthStart,
-            "monthend" => Self::MonthEnd,
-            "yearstart" => Self::YearStart,
-            "yearend" => Self::YearEnd,
-            "today" => Self::Today,
-            "yesterday" => Self::Yesterday,
-            "tomorrow" => Self::Tomorrow,
-            "thisweek" => Self::ThisWeek,
-            "thismonth" => Self::ThisMonth,
-            "thisyear" => Self::ThisYear,
-            "year" => Self::Year,
-            "month" => Self::Month,
-            "day" => Self::Day,
-            "weekday" => Self::Weekday,
-            "hour" => Self::Hour,
-            "minute" => Self::Minute,
-            "second" => Self::Second,
-            _ => return None,
-        })
+        Self::NAMES
+            .iter()
+            .find(|(_, spelling)| name.eq_ignore_ascii_case(spelling))
+            .map(|(anchor, _)| *anchor)
+    }
+
+    const NAMES: &'static [(Self, &'static str)] = &[
+        (Self::Now, "now"),
+        (Self::TodayStart, "todayStart"),
+        (Self::TodayEnd, "todayEnd"),
+        (Self::WeekStart, "weekStart"),
+        (Self::WeekEnd, "weekEnd"),
+        (Self::MonthStart, "monthStart"),
+        (Self::MonthEnd, "monthEnd"),
+        (Self::YearStart, "yearStart"),
+        (Self::YearEnd, "yearEnd"),
+        (Self::Today, "today"),
+        (Self::Yesterday, "yesterday"),
+        (Self::Tomorrow, "tomorrow"),
+        (Self::ThisWeek, "thisWeek"),
+        (Self::ThisMonth, "thisMonth"),
+        (Self::ThisYear, "thisYear"),
+        (Self::Year, "year"),
+        (Self::Month, "month"),
+        (Self::Day, "day"),
+        (Self::Weekday, "weekday"),
+        (Self::Hour, "hour"),
+        (Self::Minute, "minute"),
+        (Self::Second, "second"),
+    ];
+
+    fn name(self) -> &'static str {
+        Self::NAMES
+            .iter()
+            .find(|(anchor, _)| *anchor == self)
+            .expect("all anchors named")
+            .1
     }
 }
 /// Anchor plus a fixed signed nanosecond duration.
@@ -353,6 +391,16 @@ pub struct TemporalMacro {
     #[serde(default)]
     pub offset_ns: i128,
 }
+impl std::fmt::Display for TemporalMacro {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "@{}", self.anchor.name())?;
+        if self.offset_ns != 0 {
+            write!(f, "{:+}ns", self.offset_ns)?;
+        }
+        Ok(())
+    }
+}
+
 /// Bound value shared by all comparisons within an execution.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ResolvedTemporal {

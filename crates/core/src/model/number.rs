@@ -86,7 +86,6 @@ impl NumberKey {
     }
 
     /// Construct a normalized `NumberKey` directly from a signed 128-bit integer without parsing.
-    #[cfg(feature = "file-ingestion")]
     pub(crate) fn from_i128(value: i128) -> Self {
         let mut buf = [0u8; 40];
         let (negative, exponent, coefficient) = integer_parts(value, &mut buf);
@@ -94,7 +93,6 @@ impl NumberKey {
     }
 
     /// Construct a normalized `NumberKey` directly from an unsigned 64-bit integer without parsing.
-    #[cfg(feature = "file-ingestion")]
     pub(crate) fn from_u64(value: u64) -> Self {
         Self::from_i128(i128::from(value))
     }

@@ -16,6 +16,15 @@ pub struct CidrRange {
     pub prefix_len: u8,
 }
 
+impl std::fmt::Display for IpKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            Self::V4(v) => Ipv4Addr::from(v).fmt(f),
+            Self::V6(v) => Ipv6Addr::from(v).fmt(f),
+        }
+    }
+}
+
 impl IpKey {
     pub fn parse(s: &str) -> Option<Self> {
         Some(match s.parse().ok()? {
@@ -24,10 +33,7 @@ impl IpKey {
         })
     }
     pub fn format(self) -> String {
-        match self {
-            Self::V4(v) => Ipv4Addr::from(v).to_string(),
-            Self::V6(v) => Ipv6Addr::from(v).to_string(),
-        }
+        self.to_string()
     }
     pub fn is_v4(self) -> bool {
         matches!(self, Self::V4(_))

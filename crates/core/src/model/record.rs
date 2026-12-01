@@ -41,15 +41,47 @@ pub enum Event<'a> {
     Field(&'a str, &'a dyn Record),
 }
 
+/// Every domain spelling fits in 64 ASCII bytes, including an out-of-calendar i128.
+pub(crate) struct DomainText {
+    bytes: [u8; 64],
+    len: usize,
+}
+
+impl std::fmt::Write for DomainText {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let end = self.len + s.len();
+        self.bytes
+            .get_mut(self.len..end)
+            .ok_or(std::fmt::Error)?
+            .copy_from_slice(s.as_bytes());
+        self.len = end;
+        Ok(())
+    }
+}
+
+impl std::ops::Deref for DomainText {
+    type Target = str;
+    fn deref(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..self.len]).expect("formatted UTF-8")
+    }
+}
+
 impl Event<'_> {
-    pub(crate) fn domain_text(self) -> Option<String> {
-        Some(match self {
-            Self::Date(v) => v.format(),
-            Self::Time(v) => v.format(),
-            Self::Datetime(v) => v.format(),
-            Self::Ip(v) => v.format(),
+    pub(crate) fn domain_text(self) -> Option<DomainText> {
+        use std::fmt::Write;
+        let mut text = DomainText {
+            bytes: [0; 64],
+            len: 0,
+        };
+        match self {
+            Self::Date(v) => write!(text, "{v}"),
+            Self::Time(v) => write!(text, "{v}"),
+            Self::Datetime(v) => write!(text, "{v}"),
+            Self::Ip(v) => write!(text, "{v}"),
             _ => return None,
-        })
+        }
+        .expect("domain spelling fits");
+        Some(text)
     }
     pub(crate) fn domain_key(self) -> Option<super::ScalarKey> {
         Some(match self {

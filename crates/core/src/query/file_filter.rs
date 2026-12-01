@@ -136,6 +136,8 @@ impl Expr {
 
 /// Query-wide immutable state owned by the asynchronous scan workers.
 pub(crate) struct FileFilter {
+    now: i128,
+    pub(super) types: super::plan::FieldTypes,
     pub(super) compiled: Arc<[super::collation::CompiledSort]>,
     pub(crate) cancel: crate::CancelToken,
     pub query: Arc<Query<'static>>,
@@ -147,12 +149,19 @@ pub(crate) struct FileFilter {
 }
 impl FileFilter {
     pub fn new<L: crate::FileLoader>(
-        query: Arc<Query<'static>>,
+        mut query: Arc<Query<'static>>,
         plan: &Plan<'_>,
         collection: &crate::FileCollection<L>,
         cancel: &crate::CancelToken,
     ) -> Result<Self, Error> {
         cancel.check()?;
+        if plan.has_macros {
+            // Workers reborrow their query. Replace relative operands with the
+            // values already resolved by the plan before sharing it with them.
+            let mut leaves = plan.terms.iter().map(|t| t.predicate);
+            freeze_operands(&mut Arc::make_mut(&mut query).terms, &mut leaves);
+            debug_assert!(leaves.next().is_none());
+        }
         let mut next = 0;
         let expr = Expr::All(
             query
@@ -202,6 +211,8 @@ impl FileFilter {
         assert!(collection_excluded || evidence.len() == collection.segments.len());
         Ok(Self {
             compiled: plan.compiled.clone(),
+            now: plan.now,
+            types: collection.settings().field_types.clone(),
             cancel: cancel.clone(),
             query,
             expr,
@@ -219,14 +230,16 @@ impl FileFilter {
             term: &'a Term,
             finders: &[Option<TextFinder>],
             out: &mut Vec<BoundTerm<'a>>,
+            types: &super::plan::FieldTypes,
+            now: i128,
         ) -> Result<(), Error> {
             match term {
                 Term::And(parts) | Term::Or(parts) => {
                     for part in parts {
-                        visit(part, finders, out)?;
+                        visit(part, finders, out, types, now)?;
                     }
                 }
-                Term::Not(inner) => visit(inner, finders, out)?,
+                Term::Not(inner) => visit(inner, finders, out, types, now)?,
                 Term::FtsRegex { .. } => {
                     let regex = finders[out.len()]
                         .as_ref()
@@ -234,19 +247,49 @@ impl FileFilter {
                         .expect("planned regex");
                     out.push(BoundTerm::Regex(regex.clone()));
                 }
-                _ => out.push(BoundTerm::bind(term)?),
+                _ => out.push(BoundTerm::bind_with(term, types, now)?),
             }
             Ok(())
         }
         let mut terms = Vec::with_capacity(self.finders.len());
         for term in &self.query.terms {
-            visit(term, &self.finders, &mut terms)?;
+            visit(term, &self.finders, &mut terms, &self.types, self.now)?;
         }
         Ok(terms)
     }
 
     pub fn bounds(&self, s: usize, count: u32) -> (Slots, Slots) {
         self.expr.bounds(&self.evidence[s], count)
+    }
+}
+
+fn freeze_operands<'a>(
+    terms: &mut [Term<'static>],
+    leaves: &mut impl Iterator<Item = &'a BoundTerm<'a>>,
+) {
+    use super::{Operand, term::BoundValue};
+    for term in terms {
+        match term {
+            Term::And(children) | Term::Or(children) => freeze_operands(children, leaves),
+            Term::Not(inner) => freeze_operands(std::slice::from_mut(inner.as_mut()), leaves),
+            term => {
+                let leaf = leaves.next().expect("bound term in source order");
+                if let Term::Predicate {
+                    operand: Operand::Literal(value),
+                    ..
+                } = term
+                    && matches!(value, crate::Literal::TemporalMacro(_))
+                    && let BoundTerm::Predicate(p) = leaf
+                {
+                    *value = match p.literal().expect("resolved temporal literal") {
+                        BoundValue::Datetime(v) => crate::Literal::Datetime(*v),
+                        BoundValue::DatePeriod(v) => crate::Literal::DatePeriod(*v),
+                        BoundValue::Number(v) => crate::Literal::Number(v.to_json_string().into()),
+                        _ => unreachable!("temporal resolution result"),
+                    };
+                }
+            }
+        }
     }
 }
 
@@ -561,7 +604,20 @@ impl ScanQuery<'_> {
                 }
                 sort.path.data().expect("data sort").visit(row, |value| {
                     let scalar = ScalarKey::from_value(value)?;
-                    if scalar >= ScalarKey::EmptyArray {
+                    let scalar = match scalar {
+                        ScalarKey::String(ref text)
+                            if let Some(v) = sort
+                                .path
+                                .data()
+                                .and_then(|p| self.filter.types.get(p))
+                                .and_then(|ty| ty.parse_event(text))
+                                .and_then(|e| e.domain_key()) =>
+                        {
+                            v
+                        }
+                        _ => scalar,
+                    };
+                    if scalar.is_container() {
                         return Err(Error::ContainerSortKey {
                             ordinal: self.hit.ordinal,
                         });

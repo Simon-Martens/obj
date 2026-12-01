@@ -9,7 +9,7 @@ fn metadata_time_literals_validate_dates_offsets_and_subseconds() {
         ("2000-02-29T00:00:00Z", 951782400000000000),
         ("2025-12-31T23:00:00-01:00", 1767225600000000000),
     ] {
-        assert_eq!(timestamp::literal(&s.into()).unwrap(), ns);
+        assert_eq!(crate::DatetimeKey::parse(s).unwrap().0, ns);
     }
     for s in [
         "1900-02-29T00:00:00Z",
@@ -19,7 +19,7 @@ fn metadata_time_literals_validate_dates_offsets_and_subseconds() {
         "1970-01-01T00:00:00+00:60",
         "1970-01-01T00:00:00",
     ] {
-        assert!(timestamp::literal(&s.into()).is_err(), "{s}");
+        assert!(crate::DatetimeKey::parse(s).is_none(), "{s}");
     }
 }
 

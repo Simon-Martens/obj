@@ -95,6 +95,8 @@ impl<'a> Predicate<'a> {
         comparison: Comparison,
         quantifier: Quantifier,
         operand: &'a Operand<'_>,
+        field_type: crate::FieldType,
+        now: i128,
     ) -> Result<Self, Error> {
         let path = target.data().unwrap_or(&ROOT);
         let left_meta = target.metadata();
@@ -103,7 +105,9 @@ impl<'a> Predicate<'a> {
             _ => None,
         };
         let right = match operand {
-            Operand::Literal(lit) => Right::Literal(bind_literal(lit, left_meta, comparison)?),
+            Operand::Literal(lit) => {
+                Right::Literal(bind_literal(lit, left_meta, comparison, field_type, now)?)
+            }
             Operand::Field(right) => bind_field_operand(path, right.data().unwrap_or(&ROOT))?,
         };
         Ok(Self {
@@ -482,25 +486,104 @@ fn bind_literal<'a>(
     lit: &'a Literal<'_>,
     left_meta: Option<crate::MetadataField>,
     comparison: Comparison,
+    field_type: crate::FieldType,
+    now: i128,
 ) -> Result<BoundValue<'a>, Error> {
-    if comparison.is_range()
+    use crate::{DatetimeKey, FieldType};
+    use BoundValue as B;
+    let timestamp = left_meta.is_some_and(|f| {
+        matches!(
+            f,
+            crate::MetadataField::FileModified | crate::MetadataField::FileCreated
+        )
+    });
+    if timestamp && comparison.is_contains() {
+        return Err(Error::InvalidPredicate("contains requires a text field"));
+    }
+    let ty = if timestamp {
+        FieldType::Datetime
+    } else {
+        field_type
+    };
+    if !comparison.is_contains()
+        && let Literal::String(s) = lit
+        && ty != FieldType::Auto
+    {
+        let v = typed_literal(ty, s)?;
+        return validate_domain(v, comparison);
+    }
+    if timestamp && let Literal::Number(s) = lit {
+        return DatetimeKey::parse_unix_seconds(s)
+            .map(B::Datetime)
+            .ok_or(Error::InvalidPredicate(
+                "expected Unix seconds or a datetime",
+            ));
+    }
+    let value = match lit {
+        Literal::TemporalMacro(_) if comparison.is_contains() => {
+            return Err(Error::InvalidPredicate(
+                "contains requires a string operand",
+            ));
+        }
+        Literal::TemporalMacro(m) => match m.resolve(now)? {
+            crate::model::ResolvedTemporal::Instant(v) => B::Datetime(v),
+            crate::model::ResolvedTemporal::Period(v) => B::DatePeriod(v),
+            crate::model::ResolvedTemporal::Integer(v) => {
+                B::Number(crate::model::NumberKey::from_u64(v))
+            }
+        },
+        _ => B::new(lit, comparison)?,
+    };
+    if timestamp
         && !matches!(
-            lit,
-            Literal::Bool(_) | Literal::String(_) | Literal::Number(_)
+            value,
+            B::Date(_) | B::DatePeriod(_) | B::Datetime(_) | B::Null
         )
     {
+        return Err(Error::InvalidPredicate(
+            "expected Unix seconds or a datetime",
+        ));
+    }
+    if comparison.is_range() && matches!(value, B::Null | B::Container(_)) {
         return Err(Error::InvalidRangeLiteral);
     }
-    #[cfg(feature = "file-ingestion")]
-    if left_meta.is_some_and(|field| field.is_timestamp()) && !matches!(lit, Literal::Null) {
-        if comparison.is_contains() {
-            return Err(Error::InvalidPredicate("contains requires a text field"));
-        }
-        return Ok(BoundValue::Timestamp(super::timestamp::literal(lit)?));
+    validate_domain(value, comparison)
+}
+fn typed_literal(ty: crate::FieldType, s: &str) -> Result<BoundValue<'static>, Error> {
+    use crate::{CidrRange, DateKey, DatePeriod, DatetimeKey, FieldType, IpKey, TimeKey};
+    use BoundValue as B;
+    match ty {
+        FieldType::Date => DateKey::parse(s)
+            .map(B::Date)
+            .or_else(|| DatePeriod::parse_year_month(s).map(B::DatePeriod)),
+        FieldType::Datetime => DatetimeKey::parse(s)
+            .map(B::Datetime)
+            .or_else(|| DateKey::parse(s).map(B::Date))
+            .or_else(|| DatePeriod::parse_year_month(s).map(B::DatePeriod)),
+        FieldType::Time => TimeKey::parse(s).map(B::Time),
+        FieldType::Ip => CidrRange::parse(s)
+            .map(B::Cidr)
+            .or_else(|| IpKey::parse(s).map(B::Ip)),
+        FieldType::Auto => unreachable!(),
     }
-    #[cfg(not(feature = "file-ingestion"))]
-    let _ = left_meta;
-    BoundValue::new(lit, comparison)
+    .ok_or(Error::InvalidPredicate(match ty {
+        FieldType::Datetime => "expected a datetime or date literal",
+        FieldType::Date => "expected a date literal",
+        FieldType::Ip => "expected an IP or CIDR literal",
+        _ => "expected a time literal",
+    }))
+}
+fn validate_domain(v: BoundValue<'_>, c: Comparison) -> Result<BoundValue<'_>, Error> {
+    if matches!(v, BoundValue::DatePeriod(p) if p.start > p.end) {
+        return Err(Error::InvalidPredicate("invalid date period"));
+    }
+    if matches!(v, BoundValue::Cidr(p) if crate::CidrRange::new(p.net, p.prefix_len) != Some(p)) {
+        return Err(Error::InvalidPredicate("invalid CIDR range"));
+    }
+    if matches!(v, BoundValue::Cidr(_)) && !matches!(c, Comparison::Eq | Comparison::Ne) {
+        return Err(Error::InvalidPredicate("CIDR ranges support only = and !="));
+    }
+    Ok(v)
 }
 
 fn bind_field_operand<'a>(left_path: &Path, right_path: &'a Path) -> Result<Right<'a>, Error> {
@@ -535,6 +618,9 @@ fn event_matches(
     value: &BoundValue<'_>,
     folded: &mut String,
 ) -> Result<bool, Error> {
+    if let Some(result) = value.domain_match(header, comparison) {
+        return Ok(result);
+    }
     let order = match (header, value) {
         (Event::Text(text), BoundValue::Pattern(pattern)) => {
             return Ok(pattern.matches(text, folded)
@@ -571,6 +657,10 @@ fn compare_fields(
         return Ok(!matches!(right_header, Event::Null));
     }
     let value = match right_header {
+        Event::Date(v) => BoundValue::Date(v),
+        Event::Time(v) => BoundValue::Time(v),
+        Event::Datetime(v) => BoundValue::Datetime(v),
+        Event::Ip(v) => BoundValue::Ip(v),
         Event::Null => BoundValue::Null,
         Event::Bool(value) => BoundValue::Bool(value),
         Event::Number(number) => BoundValue::Number(crate::model::NumberKey::parse(number)?),

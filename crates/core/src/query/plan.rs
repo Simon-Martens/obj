@@ -6,8 +6,18 @@ use crate::{
 
 use super::{Error, Query, sort, term::BoundTerm};
 
+pub(super) type FieldTypes = std::collections::BTreeMap<crate::Path, crate::FieldType>;
+pub(super) fn clock(query: &Query) -> i128 {
+    query
+        .now_utc_ns
+        .unwrap_or_else(|| crate::DatetimeKey::from_system_time(std::time::SystemTime::now()).0)
+}
 /// The validated predicate and the access method for each term, in caller order.
 pub(crate) struct Plan<'query> {
+    #[cfg(feature = "file-ingestion")]
+    pub(super) has_macros: bool,
+    #[cfg(feature = "file-ingestion")]
+    pub(super) now: i128,
     pub(super) terms: Vec<PlannedTerm<'query>>,
     pub(super) sort: SortRoute,
     pub(super) compiled: std::sync::Arc<[super::collation::CompiledSort]>,
@@ -47,37 +57,47 @@ pub(super) enum Instruction {
 /// Leaves in source order and the Boolean operations connecting them.
 #[derive(Default)]
 pub(super) struct Bindings<'a> {
+    #[cfg(feature = "file-ingestion")]
+    has_macros: bool,
+    #[cfg(feature = "file-ingestion")]
+    now: i128,
     pub(super) terms: Vec<BoundTerm<'a>>,
     program: Vec<Instruction>,
 }
 
-pub(super) fn bind<'a>(query: &'a Query) -> Result<Bindings<'a>, Error> {
-    bind_query(query, false)
+pub(super) fn bind<'a>(query: &'a Query, types: &FieldTypes) -> Result<Bindings<'a>, Error> {
+    bind_query(query, false, types)
 }
 
 #[cfg(feature = "file-ingestion")]
-pub(super) fn bind_file<'a>(query: &'a Query) -> Result<Bindings<'a>, Error> {
-    bind_query(query, true)
+pub(super) fn bind_file<'a>(query: &'a Query, types: &FieldTypes) -> Result<Bindings<'a>, Error> {
+    bind_query(query, true, types)
 }
 
 const FILE_REQUIRED: Error =
     Error::InvalidPredicate("metadata fields require a file-backed collection");
 
-fn bind_query<'a>(query: &'a Query, file: bool) -> Result<Bindings<'a>, Error> {
+fn bind_query<'a>(query: &'a Query, file: bool, types: &FieldTypes) -> Result<Bindings<'a>, Error> {
     if !file && query.sort.iter().any(|s| s.path.metadata().is_some()) {
         return Err(FILE_REQUIRED);
     }
-    bind_terms(&query.terms, file)
+    bind_terms(&query.terms, file, types, clock(query))
 }
 
 /// Compile membership independently of ordering for dictionary scopes.
 pub(super) fn bind_terms<'a>(
     terms: &'a [super::Term<'_>],
     file: bool,
+    types: &FieldTypes,
+    now: i128,
 ) -> Result<Bindings<'a>, Error> {
-    let mut bindings = Bindings::default();
+    let mut bindings = Bindings {
+        #[cfg(feature = "file-ingestion")]
+        now,
+        ..Default::default()
+    };
     for term in terms {
-        bindings.compile(term, 0, file)?;
+        bindings.compile(term, 0, file, types, now)?;
     }
     Ok(bindings)
 }
@@ -87,6 +107,8 @@ impl<'a> Bindings<'a> {
         term: &'a super::Term<'q>,
         depth: usize,
         file: bool,
+        types: &FieldTypes,
+        now: i128,
     ) -> Result<(), Error> {
         if depth > super::FILTER_DEPTH_MAX {
             return Err(Error::InvalidPredicate("filter nested too deeply"));
@@ -96,12 +118,12 @@ impl<'a> Bindings<'a> {
         match term {
             Term::And(nodes) => {
                 for node in nodes {
-                    self.compile(node, depth + 1, file)?;
+                    self.compile(node, depth + 1, file, types, now)?;
                 }
             }
             Term::Not(node) => {
                 self.program.push(Save);
-                self.compile(node, depth + 1, file)?;
+                self.compile(node, depth + 1, file, types, now)?;
                 self.program.push(Complement);
             }
             Term::Or(nodes) => {
@@ -109,7 +131,7 @@ impl<'a> Bindings<'a> {
                 self.program.push(Save);
                 for node in nodes {
                     self.program.push(Save);
-                    self.compile(node, depth + 1, file)?;
+                    self.compile(node, depth + 1, file, types, now)?;
                     self.program.push(Complement);
                 }
                 self.program.push(Complement);
@@ -123,8 +145,18 @@ impl<'a> Bindings<'a> {
                 {
                     return Err(FILE_REQUIRED);
                 }
+                #[cfg(feature = "file-ingestion")]
+                {
+                    self.has_macros |= matches!(
+                        term,
+                        Term::Predicate {
+                            operand: super::Operand::Literal(crate::Literal::TemporalMacro(_)),
+                            ..
+                        }
+                    );
+                }
                 self.program.push(Instruction::Leaf(self.terms.len()));
-                self.terms.push(BoundTerm::bind(term)?);
+                self.terms.push(BoundTerm::bind_with(term, types, now)?);
             }
         }
         Ok(())
@@ -134,7 +166,7 @@ impl<'a> Bindings<'a> {
 impl<R> Collection<'_, R> {
     /// Describe the query routes without performing lookups or resident scans.
     pub fn explain(&self, query: &Query) -> Result<Explanation, Error> {
-        let terms = bind(query)?;
+        let terms = bind(query, &self.field_types)?;
         let plan = self.plan(query, &terms)?;
         Ok(self.describe_plan(&plan))
     }
@@ -221,6 +253,10 @@ pub(super) fn plan_indexes<'a>(
         }
     };
     Ok(Plan {
+        #[cfg(feature = "file-ingestion")]
+        has_macros: bindings.has_macros,
+        #[cfg(feature = "file-ingestion")]
+        now: bindings.now,
         compiled,
         terms,
         sort,
