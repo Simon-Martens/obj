@@ -1,0 +1,283 @@
+{
+  "baseline": "821f702262",
+  "implementation": "329270a143",
+  "fixture": "Musenalm and Amazon Reviews 2023 (1,000,000 files)",
+  "method": "Release builds, default options on a 32-CPU host. One warmup then six alternating paired full-suite and reopen runs on warm filesystem caches. Save/build and peak RSS are from separate fresh-cache-directory runs. Amazon save/build and RSS are one pair.",
+  "musenalm": {
+    "baseline": {
+      "samples": [
+        {
+          "build_ms": 344.724,
+          "query_pass_ms": 1158.521426,
+          "open_ms": 75.05703199999999,
+          "query_pass_after_open_ms": 1165.903909
+        },
+        {
+          "build_ms": 347.484,
+          "query_pass_ms": 1174.524749,
+          "open_ms": 76.00122300000001,
+          "query_pass_after_open_ms": 1174.072022
+        },
+        {
+          "build_ms": 342.393,
+          "query_pass_ms": 1166.7693960000001,
+          "open_ms": 81.60703099999999,
+          "query_pass_after_open_ms": 1218.8419509999999
+        },
+        {
+          "build_ms": 349.585,
+          "query_pass_ms": 1179.515525,
+          "open_ms": 82.369372,
+          "query_pass_after_open_ms": 1173.4889269999999
+        },
+        {
+          "build_ms": 352.02,
+          "query_pass_ms": 1160.830407,
+          "open_ms": 78.19002599999999,
+          "query_pass_after_open_ms": 1200.613747
+        },
+        {
+          "build_ms": 342.848,
+          "query_pass_ms": 1185.1584690000002,
+          "open_ms": 84.228978,
+          "query_pass_after_open_ms": 1168.2167100000001
+        }
+      ],
+      "medians": {
+        "build_ms": 346.104,
+        "query_pass_ms": 1170.647,
+        "open_ms": 79.899,
+        "query_pass_after_open_ms": 1173.78
+      },
+      "cold_save_run_build_ms": 352.71189200000003,
+      "cold_save_run_save_ms": 103.435675,
+      "peak_rss_kib": 346652,
+      "cache_bytes": 65012094,
+      "segments": 293,
+      "collections": {
+        "agents": {
+          "records": 4010,
+          "cache_bytes": 3631373,
+          "segment_record_counts": {
+            "1": 1,
+            "41": 1,
+            "64": 60,
+            "128": 1
+          }
+        },
+        "contents": {
+          "records": 133948,
+          "cache_bytes": 54682936,
+          "segment_record_counts": {
+            "1": 1,
+            "59": 1,
+            "64": 40,
+            "128": 2,
+            "4096": 32
+          }
+        },
+        "entries": {
+          "records": 4928,
+          "cache_bytes": 3980994,
+          "segment_record_counts": {
+            "1": 1,
+            "64": 50,
+            "127": 1,
+            "128": 11,
+            "192": 1
+          }
+        },
+        "items": {
+          "records": 4180,
+          "cache_bytes": 1784366,
+          "segment_record_counts": {
+            "1": 1,
+            "64": 61,
+            "128": 1,
+            "147": 1
+          }
+        },
+        "pages": {
+          "records": 8,
+          "cache_bytes": 8178,
+          "segment_record_counts": {
+            "1": 1,
+            "7": 1
+          }
+        },
+        "places": {
+          "records": 210,
+          "cache_bytes": 54440,
+          "segment_record_counts": {
+            "1": 1,
+            "17": 1,
+            "64": 3
+          }
+        },
+        "series": {
+          "records": 1202,
+          "cache_bytes": 865844,
+          "segment_record_counts": {
+            "1": 1,
+            "49": 1,
+            "64": 16,
+            "128": 1
+          }
+        }
+      },
+      "queries_with_matching_baseline_total": 150,
+      "queries_with_expected_prototype_total": 147
+    },
+    "implementation": {
+      "samples": [
+        {
+          "build_ms": 388.962,
+          "query_pass_ms": 1085.752858,
+          "open_ms": 82.186957,
+          "query_pass_after_open_ms": 1079.977239
+        },
+        {
+          "build_ms": 398.772,
+          "query_pass_ms": 1120.080735,
+          "open_ms": 79.457573,
+          "query_pass_after_open_ms": 1079.577783
+        },
+        {
+          "build_ms": 384.912,
+          "query_pass_ms": 1073.254423,
+          "open_ms": 79.870886,
+          "query_pass_after_open_ms": 1082.501835
+        },
+        {
+          "build_ms": 388.414,
+          "query_pass_ms": 1073.09096,
+          "open_ms": 86.790243,
+          "query_pass_after_open_ms": 1090.178122
+        },
+        {
+          "build_ms": 384.366,
+          "query_pass_ms": 1113.415367,
+          "open_ms": 84.442402,
+          "query_pass_after_open_ms": 1081.117475
+        },
+        {
+          "build_ms": 393.642,
+          "query_pass_ms": 1064.673454,
+          "open_ms": 80.103439,
+          "query_pass_after_open_ms": 1085.184816
+        }
+      ],
+      "medians": {
+        "build_ms": 388.688,
+        "query_pass_ms": 1079.504,
+        "open_ms": 81.145,
+        "query_pass_after_open_ms": 1081.81
+      },
+      "cold_save_run_build_ms": 390.65686300000004,
+      "cold_save_run_save_ms": 102.928303,
+      "peak_rss_kib": 361056,
+      "cache_bytes": 59739451,
+      "segments": 41,
+      "collections": {
+        "agents": {
+          "records": 4010,
+          "cache_bytes": 1942885,
+          "segment_record_counts": {
+            "4010": 1
+          }
+        },
+        "contents": {
+          "records": 133948,
+          "cache_bytes": 53714147,
+          "segment_record_counts": {
+            "2876": 1,
+            "4096": 32
+          }
+        },
+        "entries": {
+          "records": 4928,
+          "cache_bytes": 2423991,
+          "segment_record_counts": {
+            "832": 1,
+            "4096": 1
+          }
+        },
+        "items": {
+          "records": 4180,
+          "cache_bytes": 1096562,
+          "segment_record_counts": {
+            "84": 1,
+            "4096": 1
+          }
+        },
+        "pages": {
+          "records": 8,
+          "cache_bytes": 6500,
+          "segment_record_counts": {
+            "8": 1
+          }
+        },
+        "places": {
+          "records": 210,
+          "cache_bytes": 45766,
+          "segment_record_counts": {
+            "210": 1
+          }
+        },
+        "series": {
+          "records": 1202,
+          "cache_bytes": 505392,
+          "segment_record_counts": {
+            "1202": 1
+          }
+        }
+      },
+      "queries_with_matching_baseline_total": 150,
+      "queries_with_expected_prototype_total": 147
+    }
+  },
+  "amazon": {
+    "baseline": {
+      "auto_fts": true,
+      "build_ms": 2163.156636,
+      "cache_bytes": 406819411,
+      "cache_mib": 387.97322368621826,
+      "records": 1000000,
+      "save_ms": 1212.869118,
+      "segment_files": 288,
+      "peak_rss_kib": 1206996,
+      "segment_record_counts": {
+        "1": 1,
+        "64": 31,
+        "1728": 1,
+        "2048": 2,
+        "2239": 1,
+        "2304": 1,
+        "2368": 1,
+        "2432": 7,
+        "2496": 2,
+        "2560": 3,
+        "2624": 1,
+        "2688": 8,
+        "2752": 3,
+        "2816": 1,
+        "2880": 1,
+        "4096": 224
+      }
+    },
+    "implementation": {
+      "auto_fts": true,
+      "build_ms": 2297.089603,
+      "cache_bytes": 406083086,
+      "cache_mib": 387.27100944519043,
+      "records": 1000000,
+      "save_ms": 1214.1953919999999,
+      "segment_files": 245,
+      "peak_rss_kib": 1264868,
+      "segment_record_counts": {
+        "576": 1,
+        "4096": 244
+      }
+    }
+  }
+}
