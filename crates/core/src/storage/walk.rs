@@ -67,28 +67,24 @@ impl<'a> Routes<'a> {
         }
     }
 
-    #[cfg(feature = "file-ingestion")]
-    pub fn project(
-        &mut self,
-        batch: &mut SegmentIndexes,
-        text: &mut Option<BigramBuilder>,
-        row: &dyn Record,
-        out: &mut Projection,
-    ) -> Result<(), Error> {
-        if self.buffers.is_empty() && text.is_none() {
-            return Ok(());
+    fn route_child(&mut self, active: Range<usize>, event: Event<'_>, position: u64) {
+        for index in active {
+            let prefix = &self.nodes[self.active[index]];
+            match event {
+                Event::Field(name, _) => {
+                    if let Ok(index) = prefix.names.binary_search_by_key(&name, |&(key, _)| key) {
+                        self.active.push(prefix.names[index].1);
+                    }
+                }
+                Event::Element(_) => {
+                    self.active.extend(prefix.each);
+                    if let Ok(slot) = u32::try_from(position) {
+                        self.active.extend(prefix.slots.get(&slot));
+                    }
+                }
+                _ => unreachable!("only container children have routes"),
+            }
         }
-        let range = 0..usize::from(!self.buffers.is_empty());
-        self.active.truncate(1);
-        Walker {
-            routes: self,
-            batch,
-            field_builders: &mut [],
-            text,
-            measure: false,
-            capture: Some(out),
-        }
-        .visit(row, range, 0)
     }
     pub fn add(
         &mut self,
@@ -113,8 +109,6 @@ impl<'a> Routes<'a> {
             field_builders,
             text,
             measure,
-            #[cfg(feature = "file-ingestion")]
-            capture: None,
         }
         .visit(record, range, 0)?;
         if let Some(text) = text {
@@ -141,8 +135,6 @@ struct Walker<'a, 's> {
     field_builders: &'a mut [FlatFieldBuilder],
     text: &'a mut Option<BigramBuilder>,
     measure: bool,
-    #[cfg(feature = "file-ingestion")]
-    capture: Option<&'a mut Projection>,
 }
 
 impl Walker<'_, '_> {
@@ -187,7 +179,7 @@ impl Walker<'_, '_> {
                         return Ok(Break(()));
                     }
                     let start = self.routes.active.len();
-                    self.route_child(active.clone(), event, position);
+                    self.routes.route_child(active.clone(), event, position);
                     position += 1;
                     let end = self.routes.active.len();
                     if end > start {
@@ -216,11 +208,6 @@ impl Walker<'_, '_> {
         for index in active {
             if let Some(field) = self.routes.nodes[self.routes.active[index]].target {
                 assert!(field < self.batch.fields.len());
-                #[cfg(feature = "file-ingestion")]
-                if let Some(out) = &mut self.capture {
-                    out.fields.push(FieldOp::Shape(field, key.clone()));
-                    continue;
-                }
                 if let Some(builder) = self.field_builders.get_mut(field) {
                     self.batch.fields[field].mark_container(key);
                     builder.push_key(self.batch.count, key);
@@ -236,32 +223,7 @@ impl Walker<'_, '_> {
         for index in active {
             let prefix = &self.routes.nodes[self.routes.active[index]];
             for &field in &prefix.through_key {
-                #[cfg(feature = "file-ingestion")]
-                if let Some(out) = &mut self.capture {
-                    out.fields.push(FieldOp::Implicit(field));
-                    continue;
-                }
                 self.batch.fields[field].implicit_array();
-            }
-        }
-    }
-
-    fn route_child(&mut self, active: Range<usize>, event: Event<'_>, position: u64) {
-        for index in active {
-            let prefix = &self.routes.nodes[self.routes.active[index]];
-            match event {
-                Event::Field(name, _) => {
-                    if let Ok(index) = prefix.names.binary_search_by_key(&name, |&(key, _)| key) {
-                        self.routes.active.push(prefix.names[index].1);
-                    }
-                }
-                Event::Element(_) => {
-                    self.routes.active.extend(prefix.each);
-                    if let Ok(slot) = u32::try_from(position) {
-                        self.routes.active.extend(prefix.slots.get(&slot));
-                    }
-                }
-                _ => unreachable!("only container children have routes"),
             }
         }
     }
@@ -273,11 +235,6 @@ impl Walker<'_, '_> {
         // No indexed path enters this subtree. Use the text-only walker.
         let start = self.measure.then(Instant::now);
         crate::model::record::any_span(child, depth, &mut |span| {
-            #[cfg(feature = "file-ingestion")]
-            if let Some(out) = &mut self.capture {
-                out.spans.push(span.to_owned());
-                return false;
-            }
             text.add_span(self.batch.count, span);
             false
         })?;
@@ -293,16 +250,7 @@ impl Walker<'_, '_> {
         );
         if let (Some(text), Event::Text(span) | Event::Number(span)) = (&mut self.text, scalar) {
             let start = self.measure.then(Instant::now);
-            #[cfg(feature = "file-ingestion")]
-            let captured = self.capture.as_mut().is_some_and(|out| {
-                out.spans.push(span.to_owned());
-                true
-            });
-            #[cfg(not(feature = "file-ingestion"))]
-            let captured = false;
-            if !captured {
-                text.add_span(self.batch.count, span);
-            }
+            text.add_span(self.batch.count, span);
             if let Some(start) = start {
                 self.batch.fts_ns += start.elapsed().as_nanos();
             }
@@ -310,11 +258,6 @@ impl Walker<'_, '_> {
         for index in active {
             if let Some(field) = self.routes.nodes[self.routes.active[index]].target {
                 assert!(field < self.batch.fields.len());
-                #[cfg(feature = "file-ingestion")]
-                if let Some(out) = &mut self.capture {
-                    out.scalar(field, scalar)?;
-                    continue;
-                }
                 if let Some(builder) = self.field_builders.get_mut(field) {
                     builder.push_event(self.batch.count, scalar)?;
                 } else {
@@ -324,6 +267,146 @@ impl Walker<'_, '_> {
                         &mut self.routes.buffers[field],
                     )?;
                 }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Lightweight per-worker record projector with no segment index or bigram buffers.
+#[cfg(feature = "file-ingestion")]
+pub(crate) struct Projector<'a> {
+    routes: Routes<'a>,
+    auto_fts: bool,
+}
+
+#[cfg(feature = "file-ingestion")]
+impl<'a> Projector<'a> {
+    pub(crate) fn new(settings: &'a Settings) -> Self {
+        Self {
+            routes: Routes::new(settings),
+            auto_fts: settings.auto_fts,
+        }
+    }
+
+    pub(crate) fn project(&mut self, row: &dyn Record) -> Result<Projection, Error> {
+        let mut out = Projection::default();
+        if self.routes.buffers.is_empty() && !self.auto_fts {
+            return Ok(out);
+        }
+        let range = 0..usize::from(!self.routes.buffers.is_empty());
+        self.routes.active.truncate(1);
+        ProjectWalker {
+            routes: &mut self.routes,
+            auto_fts: self.auto_fts,
+            out: &mut out,
+        }
+        .visit(row, range, 0)?;
+        Ok(out)
+    }
+}
+/// Routes selected fields and text spans into a file transaction before any index is allocated.
+#[cfg(feature = "file-ingestion")]
+struct ProjectWalker<'a, 's> {
+    routes: &'a mut Routes<'s>,
+    auto_fts: bool,
+    out: &'a mut Projection,
+}
+#[cfg(feature = "file-ingestion")]
+impl ProjectWalker<'_, '_> {
+    fn visit(&mut self, row: &dyn Record, active: Range<usize>, depth: usize) -> Result<(), Error> {
+        if depth > crate::model::record::DEPTH_MAX {
+            return Err(Error::DepthLimit);
+        }
+        let need_children = self.auto_fts
+            || active.clone().any(|index| {
+                let prefix = &self.routes.nodes[self.routes.active[index]];
+                !prefix.names.is_empty() || !prefix.slots.is_empty() || prefix.each.is_some()
+            });
+        let mut container = None;
+        let mut position = 0u64;
+        row.read(&mut |event| {
+            match event {
+                Event::Array | Event::Object => {
+                    container = Some(if matches!(event, Event::Array) {
+                        self.mark_implicit_arrays(active.clone());
+                        ScalarKey::EmptyArray
+                    } else {
+                        ScalarKey::EmptyObject
+                    });
+                    // A whole-container index needs one child to distinguish empty from nonempty.
+                    if !need_children
+                        && !active.clone().any(|index| {
+                            self.routes.nodes[self.routes.active[index]]
+                                .target
+                                .is_some()
+                        })
+                    {
+                        return Ok(Break(()));
+                    }
+                }
+                Event::Field(_, child) | Event::Element(child) => {
+                    container = Some(if matches!(event, Event::Field(..)) {
+                        ScalarKey::NonEmptyObject
+                    } else {
+                        ScalarKey::NonEmptyArray
+                    });
+                    if !need_children {
+                        return Ok(Break(()));
+                    }
+                    let start = self.routes.active.len();
+                    self.routes.route_child(active.clone(), event, position);
+                    position += 1;
+                    let end = self.routes.active.len();
+                    if end > start {
+                        self.visit(child, start..end, depth + 1)?;
+                    } else {
+                        self.index_child_text(child, depth + 1)?;
+                    }
+                    self.routes.active.truncate(start);
+                }
+                scalar => {
+                    self.index_scalar(active.clone(), scalar)?;
+                }
+            }
+            Ok(Continue(()))
+        })?;
+        if let Some(key) = container {
+            for i in active {
+                if let Some(f) = self.routes.nodes[self.routes.active[i]].target {
+                    assert!(f < self.routes.buffers.len());
+                    self.out.fields.push(FieldOp::Shape(f, key.clone()));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn mark_implicit_arrays(&mut self, active: Range<usize>) {
+        for i in active {
+            for &field in &self.routes.nodes[self.routes.active[i]].through_key {
+                self.out.fields.push(FieldOp::Implicit(field));
+            }
+        }
+    }
+    fn index_child_text(&mut self, child: &dyn Record, depth: usize) -> Result<(), Error> {
+        if self.auto_fts {
+            crate::model::record::any_span(child, depth, &mut |span| {
+                self.out.spans.push(span.to_owned());
+                false
+            })?;
+        }
+        Ok(())
+    }
+    fn index_scalar(&mut self, active: Range<usize>, scalar: Event<'_>) -> Result<(), Error> {
+        if self.auto_fts
+            && let Event::Text(span) | Event::Number(span) = scalar
+        {
+            self.out.spans.push(span.to_owned());
+        }
+        for i in active {
+            if let Some(field) = self.routes.nodes[self.routes.active[i]].target {
+                self.out.scalar(field, scalar)?;
             }
         }
         Ok(())

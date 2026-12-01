@@ -646,9 +646,7 @@ pub(super) async fn build_inline_delta<L: FileLoader>(
         modified: SystemTime::UNIX_EPOCH,
         created: None,
     };
-    let backend = DictionaryBackend::from_field_backend(options.field_backend);
-    let mut projector = SegmentBuilder::new(settings, backend, options.fts_backend);
-    let mut dummy_index = projector.start();
+    let mut projector = crate::storage::Projector::new(settings);
     let mut scratch = L::Scratch::default();
     let mut staged = Vec::new();
     let input = FileInput {
@@ -661,7 +659,7 @@ pub(super) async fn build_inline_delta<L: FileLoader>(
             if range.start > range.end || range.end > version.len {
                 return Err(Error::InvalidRecordRange);
             }
-            let projected = projector.project(&mut dummy_index, record)?;
+            let projected = projector.project(record)?;
             staged.push((
                 Row {
                     id: emitted_id.into(),

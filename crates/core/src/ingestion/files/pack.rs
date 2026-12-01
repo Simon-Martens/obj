@@ -1,7 +1,6 @@
 //! Pack unpublished worker segments into consecutive row and byte budgets, preserving file order.
 use super::{
-    catalog::{FileExtent, Row, Segment},
-    live::Publisher,
+    catalog::{Row, Segment},
     *,
 };
 use crate::storage::repack::{IndexSlice, repack};
@@ -11,13 +10,6 @@ pub(super) struct Piece {
     pub rows: Vec<Row>,
     pub index: SegmentIndexes,
     pub field_bytes: Vec<usize>,
-}
-
-/// Complete, unpublished file transactions in the physical order of their rows.
-#[derive(Default)]
-pub(super) struct Output {
-    pub pieces: Vec<Piece>,
-    pub files: Vec<FileExtent>,
 }
 
 /// Occupancy since the last required segment boundary.
@@ -31,9 +23,20 @@ impl Fill {
     pub fn empty(&self) -> bool {
         self.records == 0
     }
+    pub fn records(&self) -> u32 {
+        self.records
+    }
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
     pub fn push(&mut self, bytes: usize, records_max: u32, bytes_max: usize) -> bool {
+        assert!(records_max > 0);
+        assert!(bytes_max > 0);
         self.records += 1;
-        self.bytes += bytes;
+        self.bytes = self
+            .bytes
+            .checked_add(bytes)
+            .expect("segment byte accumulator overflow");
         assert!(self.records <= records_max);
         if self.records == records_max || self.bytes >= bytes_max {
             *self = Self::default();
@@ -43,7 +46,6 @@ impl Fill {
         }
     }
 }
-
 /// Ordered input slices and the rows whose handles will use their translated slots.
 #[derive(Default)]
 struct Job {
@@ -62,23 +64,13 @@ impl Job {
     }
 }
 
-impl Output {
-    pub fn publish(self, p: &Publisher, workers: usize) -> Result<(), Error> {
-        if self.files.is_empty() {
-            assert!(self.pieces.is_empty());
-            return Ok(());
-        }
-        let segments = segments(self.pieces, p.options, workers)?;
-        p.publish(segments, self.files)
-    }
-}
-
 /// Preserve physical row order and rebuild only dictionaries that cross a new boundary.
 pub(super) fn segments(
     pieces: Vec<Piece>,
     options: BuildOptions,
     workers: usize,
 ) -> Result<Vec<Arc<Segment>>, Error> {
+    let total: usize = pieces.iter().map(|p| p.rows.len()).sum();
     let records = options.resolve_segment_records()?;
     let bytes = options.resolve_segment_bytes()?;
     let mut jobs = Vec::new();
@@ -150,5 +142,11 @@ pub(super) fn segments(
             Ok::<_, Error>(segments)
         })?
     };
+    assert_eq!(segments.iter().map(|s| s.rows.len()).sum::<usize>(), total);
+    assert!(
+        segments
+            .iter()
+            .all(|s| !s.rows.is_empty() && s.rows.len() == s.indexes.count as usize)
+    );
     Ok(segments)
 }

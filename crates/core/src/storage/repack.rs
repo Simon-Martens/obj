@@ -2,7 +2,7 @@
 use super::{
     FieldSegment, Memory, SegmentIndexes, Slots, Store,
     bigram::{BigramIndex, GramColumn, SlotBlock},
-    flat::FlatFieldStore,
+    flat::{self, FlatFieldBuilder, FlatFieldStore},
     packed::{Column, Packed, PackedBuilder, PackedKey},
     slots::window_words,
 };
@@ -38,17 +38,27 @@ fn append<K: Ord>(
 /// Sorted nonempty words per posting avoid repeatedly copying the preceding worker tails.
 #[derive(Default)]
 struct Channel<K: PackedKey> {
-    columns: std::collections::HashMap<K, Vec<SlotBlock<K>>>,
+    blocks: Vec<SlotBlock<K>>,
 }
 
-impl<K: PackedKey + std::hash::Hash> Channel<K> {
-    fn append(&mut self, key: K, source: GramColumn<'_>, range: &Range<u32>, base: u32) {
-        let blocks = self.columns.entry(key).or_default();
+impl<K: PackedKey> Channel<K> {
+    fn append(
+        &mut self,
+        key: K,
+        source: GramColumn<'_>,
+        range: &Range<u32>,
+        base: u32,
+        count: u32,
+    ) {
+        assert!(range.start < range.end && base + (range.end - range.start) <= count);
+        let blocks = &mut self.blocks;
         let mut push_word = |first_slot: u32, bits: u64| {
             if bits == 0 {
                 return;
             }
+            assert!(first_slot.is_multiple_of(64) && first_slot < count);
             if let Some(last) = blocks.last_mut()
+                && last.key == key
                 && last.first_slot == first_slot
             {
                 last.bits |= bits;
@@ -63,6 +73,7 @@ impl<K: PackedKey + std::hash::Hash> Channel<K> {
         let mut push_slot = |slot| {
             if range.contains(&slot) {
                 let dest = base + (slot - range.start);
+                assert!(dest < count);
                 push_word(dest & !63, 1 << (dest % 64));
             }
         };
@@ -90,25 +101,40 @@ impl<K: PackedKey + std::hash::Hash> Channel<K> {
         }
     }
 
-    fn packed(self, count: u32) -> Packed<K> {
-        let mut columns: Vec<_> = self.columns.into_iter().collect();
-        columns.sort_unstable_by_key(|(key, _)| *key);
-        let mut builder = PackedBuilder::new(count);
-        for (_, blocks) in columns {
-            if !blocks.is_empty() {
-                builder.push(&blocks);
+    fn coalesce(&mut self) {
+        if self.blocks.len() <= 1 {
+            return;
+        }
+        self.blocks.sort_unstable_by_key(|b| (b.key, b.first_slot));
+        self.blocks.dedup_by(|later, earlier| {
+            let same = (later.key, later.first_slot) == (earlier.key, earlier.first_slot);
+            if same {
+                earlier.bits |= later.bits;
             }
+            same
+        });
+        debug_assert!(
+            self.blocks
+                .windows(2)
+                .all(|w| (w[0].key, w[0].first_slot) < (w[1].key, w[1].first_slot))
+        );
+    }
+    fn packed(mut self, count: u32) -> Packed<K> {
+        self.coalesce();
+        let mut builder = PackedBuilder::new(count);
+        for group in self.blocks.chunk_by(|a, b| a.key == b.key) {
+            builder.push(group);
         }
         builder.seal()
     }
-    fn memory(self) -> BTreeMap<K, Slots> {
-        self.columns
-            .into_iter()
-            .filter(|(_, blocks)| !blocks.is_empty())
-            .map(|(key, blocks)| {
+    fn memory(mut self) -> BTreeMap<K, Slots> {
+        self.coalesce();
+        self.blocks
+            .chunk_by(|a, b| a.key == b.key)
+            .map(|group| {
                 (
-                    key,
-                    Slots::from_sorted(blocks.iter().flat_map(SlotBlock::slots)),
+                    group[0].key,
+                    Slots::from_sorted(group.iter().flat_map(SlotBlock::slots)),
                 )
             })
             .collect()
@@ -124,17 +150,25 @@ pub(crate) fn field_costs(
     if backend == FieldBackend::Flat {
         let mut bytes = Vec::new();
         for field in index.fields_slice() {
+            if let Store::Flat(store) = field.store_ref() {
+                store.visit_raw(|key, posting| {
+                    let cost = key.len() + flat::ENTRY_BYTES;
+                    flat::visit_posting_slots(posting, |slot| costs[slot as usize] += cost);
+                });
+                continue;
+            }
             for posting in field.store_ref().range((Unbounded, Unbounded))? {
                 let posting = posting?;
                 bytes.clear();
                 super::flat::encode_key(&posting.key, &mut bytes);
-                let cost = bytes.len() + size_of::<(u32, u32, u32)>();
+                let cost = bytes.len() + flat::ENTRY_BYTES;
                 for slot in posting.slots.iter() {
                     costs[slot as usize] += cost;
                 }
             }
         }
     }
+    assert_eq!(costs.len(), index.count as usize);
     Ok(costs)
 }
 
@@ -145,19 +179,31 @@ pub(crate) fn repack(
     workers: usize,
 ) -> Result<SegmentIndexes, Error> {
     assert!(!parts.is_empty() && count > 0);
+    assert!(parts.iter().all(|p| p.range.start < p.range.end
+        && p.range.end <= p.index.count
+        && p.index.fields_slice().len() == parts[0].index.fields_slice().len()
+        && p.index.text_ref().is_some() == parts[0].index.text_ref().is_some()));
+    assert_eq!(
+        parts
+            .iter()
+            .map(|p| p.range.end - p.range.start)
+            .sum::<u32>(),
+        count
+    );
     if parts.len() == 1 && parts[0].range == (0..parts[0].index.count) {
+        assert_eq!(parts[0].index.count, count);
         return Ok(parts.into_iter().next().unwrap().index);
     }
     let (fields, text) = if parts[0].index.text_ref().is_some() {
         join(
             workers,
-            |_| repack_fields(&parts, options.field_backend),
+            |n| repack_fields(&parts, count, options.field_backend, n),
             |n| repack_text(&parts, count, options.fts_backend, n),
         )
     } else {
         return Ok(SegmentIndexes::from_persisted(
             count,
-            repack_fields(&parts, options.field_backend)?,
+            repack_fields(&parts, count, options.field_backend, workers)?,
             None,
         ));
     };
@@ -196,38 +242,127 @@ fn slices(parts: &[IndexSlice]) -> impl Iterator<Item = (&SegmentIndexes, &Range
     })
 }
 
-fn repack_fields(parts: &[IndexSlice], backend: FieldBackend) -> Result<Vec<FieldSegment>, Error> {
-    let mut fields: Vec<_> = (0..parts[0].index.fields.len())
-        .map(|_| (BTreeMap::new(), 1u8))
-        .collect();
-    for (index, range, base) in slices(parts) {
-        for ((target, flags), field) in fields.iter_mut().zip(index.fields_slice()) {
-            let source = field.flags_byte();
-            *flags = (*flags & source & 1) | ((*flags | source) & 6);
-            for posting in field.store_ref().range((Unbounded, Unbounded))? {
-                let posting = posting?;
-                append(
-                    target,
-                    posting.key.into_owned(),
-                    posting.slots.as_ref(),
-                    range,
-                    base,
-                );
-            }
-        }
+/// Borrowed canonical wire key with numeric and scalar ordering.
+#[derive(Clone, Copy)]
+struct EncodedKey<'a>(&'a [u8]);
+
+impl PartialEq for EncodedKey<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
     }
-    Ok(fields
-        .into_iter()
-        .map(|(map, flags)| {
-            let store = match backend {
-                FieldBackend::Flat => Store::Flat(FlatFieldStore::from_memory_map(&map)),
-                FieldBackend::BTree => Store::Memory(Memory(map)),
-            };
-            FieldSegment::from_store(store, flags)
-        })
-        .collect())
+}
+impl Eq for EncodedKey<'_> {}
+impl PartialOrd for EncodedKey<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for EncodedKey<'_> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        super::flat::cmp_encoded(self.0, other.0)
+    }
 }
 
+fn repack_flat_field(parts: &[IndexSlice], field: usize, count: u32) -> FlatFieldStore {
+    let mut entries = Vec::new();
+    for (index, range, base) in slices(parts) {
+        let Store::Flat(store) = index.fields_slice()[field].store_ref() else {
+            unreachable!()
+        };
+        store.visit_raw(|key, posting| {
+            flat::window_posting_each(posting, range, base, |slot| {
+                assert!(slot < count);
+                entries.push((EncodedKey(key), slot));
+            })
+        });
+    }
+    if entries.is_empty() {
+        return FlatFieldStore::empty();
+    }
+    entries.sort_unstable();
+    entries.dedup();
+    let mut key_data = Vec::new();
+    let mut key_ends = Vec::new();
+    let mut posting_data = Vec::new();
+    let mut posting_ends = Vec::new();
+    let mut slots = Vec::new();
+    for group in entries.chunk_by(|a, b| a.0 == b.0) {
+        key_data.extend_from_slice(group[0].0.0);
+        key_ends.push(u32::try_from(key_data.len()).expect("segment keys exceed u32"));
+        slots.clear();
+        slots.extend(group.iter().map(|(_, slot)| slot));
+        flat::encode_slots(&slots, &mut posting_data);
+        posting_ends.push(u32::try_from(posting_data.len()).expect("segment postings exceed u32"));
+    }
+    assert_eq!(key_ends.len(), posting_ends.len());
+    FlatFieldBuilder::pack_sections(&key_ends, &key_data, &posting_ends, &posting_data)
+}
+fn repack_one_field(
+    parts: &[IndexSlice],
+    field: usize,
+    count: u32,
+    backend: FieldBackend,
+) -> Result<FieldSegment, Error> {
+    let mut flags = 1;
+    let mut all_flat = backend == FieldBackend::Flat;
+    for part in parts {
+        let field = &part.index.fields_slice()[field];
+        let source = field.flags_byte();
+        flags = (flags & source & 1) | ((flags | source) & 6);
+        all_flat &= matches!(field.store_ref(), Store::Flat(_));
+    }
+    assert!(flags <= 7);
+    if all_flat {
+        return Ok(FieldSegment::from_store(
+            Store::Flat(repack_flat_field(parts, field, count)),
+            flags,
+        ));
+    }
+    let mut map = BTreeMap::new();
+    for (index, range, base) in slices(parts) {
+        for posting in index.fields_slice()[field]
+            .store_ref()
+            .range((Unbounded, Unbounded))?
+        {
+            let p = posting?;
+            append(&mut map, p.key.into_owned(), p.slots.as_ref(), range, base);
+        }
+    }
+    let store = match backend {
+        FieldBackend::Flat => Store::Flat(FlatFieldStore::from_memory_map(&map)),
+        FieldBackend::BTree => Store::Memory(Memory(map)),
+    };
+    Ok(FieldSegment::from_store(store, flags))
+}
+fn repack_fields(
+    parts: &[IndexSlice],
+    count: u32,
+    backend: FieldBackend,
+    workers: usize,
+) -> Result<Vec<FieldSegment>, Error> {
+    let fields = parts[0].index.fields.len();
+    let make = |range: Range<usize>| {
+        range
+            .map(|f| repack_one_field(parts, f, count, backend))
+            .collect::<Result<Vec<_>, _>>()
+    };
+    if fields < 2 || workers < 2 {
+        return make(0..fields);
+    }
+    let chunk = fields.div_ceil(workers.min(fields));
+    std::thread::scope(|scope| {
+        let tasks = (0..fields)
+            .step_by(chunk)
+            .map(|i| scope.spawn(move || make(i..(i + chunk).min(fields))))
+            .collect::<Vec<_>>();
+        let mut result = Vec::with_capacity(fields);
+        for task in tasks {
+            result.extend(task.join().expect("field repacking worker panicked")?);
+        }
+        assert_eq!(result.len(), fields);
+        Ok(result)
+    })
+}
 fn repack_text(
     parts: &[IndexSlice],
     count: u32,
@@ -237,10 +372,9 @@ fn repack_text(
     let pairs = |skip| {
         let mut channel = Channel::default();
         for (index, range, base) in slices(parts) {
-            index
-                .text_ref()
-                .unwrap()
-                .visit_pairs(skip, |key, col| channel.append(key, col, range, base));
+            index.text_ref().unwrap().visit_pairs(skip, |key, col| {
+                channel.append(key, col, range, base, count)
+            });
         }
         channel
     };
@@ -250,7 +384,7 @@ fn repack_text(
             index
                 .text_ref()
                 .unwrap()
-                .visit_codepoints(|key, col| channel.append(key, col, range, base));
+                .visit_codepoints(|key, col| channel.append(key, col, range, base, count));
         }
         channel
     };
@@ -283,3 +417,7 @@ fn repack_text(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "repack.test.rs"]
+mod tests;

@@ -84,14 +84,19 @@ fn pack_compacted(
     reused: u32,
 ) -> Result<u32, Error> {
     let records = options.resolve_segment_records()?;
-    let Some(start) = state
-        .chunks
+    let scan_from = (reused as usize).saturating_sub(1);
+    let scan_end = state.chunks.len().saturating_sub(1);
+    if scan_from >= scan_end {
+        return Ok(reused);
+    }
+    let Some(offset) = state.chunks[scan_from..scan_end]
         .iter()
-        .take(state.chunks.len().saturating_sub(1))
         .position(|s| s.indexes.count < records)
     else {
         return Ok(reused);
     };
+    let start = scan_from + offset;
+    assert!(start < scan_end);
     let old_ranges = state.ranges.split_off(start);
     let mut pieces = Vec::with_capacity(old_ranges.len());
     let mut original_ids = Vec::with_capacity(old_ranges.len());
@@ -470,8 +475,7 @@ struct PackedInlineDelta {
 async fn stage_inline_source<L: FileLoader>(
     loader: &L,
     scratch: &mut L::Scratch,
-    builder: &mut SegmentBuilder<'_>,
-    index: &mut crate::storage::SegmentIndexes,
+    projector: &mut crate::storage::Projector<'_>,
     local_file: usize,
     item: &DirtyInlineSource,
 ) -> Result<(FileVersion, Vec<(Row, crate::storage::Projection)>), Error> {
@@ -488,7 +492,7 @@ async fn stage_inline_source<L: FileLoader>(
     };
     loader
         .inline_records(&item.id, input, scratch, |range, emitted_id, record| {
-            let projected = builder.project(index, record)?;
+            let projected = projector.project(record)?;
             staged.push((
                 Row {
                     id: emitted_id.into(),
@@ -518,21 +522,15 @@ async fn rebuild_inline_sources<L: FileLoader>(
     let backend = DictionaryBackend::from_field_backend(options.field_backend);
     let mut builder = SegmentBuilder::new(settings, backend, options.fts_backend);
     let mut index = builder.start();
+    let mut projector = crate::storage::Projector::new(settings);
     let mut scratch = L::Scratch::default();
     let mut batch_rows = Vec::new();
     let mut segments = Vec::new();
     let mut out_sources = Vec::with_capacity(sources.len());
     let mut physical = 0usize;
     for (local_file, item) in sources.into_iter().enumerate() {
-        let (version, staged) = stage_inline_source(
-            loader,
-            &mut scratch,
-            &mut builder,
-            &mut index,
-            local_file,
-            &item,
-        )
-        .await?;
+        let (version, staged) =
+            stage_inline_source(loader, &mut scratch, &mut projector, local_file, &item).await?;
         let range_order = validate_inline_ranges(&staged)?;
         let first = physical;
         let count = staged.len();

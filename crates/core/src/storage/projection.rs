@@ -16,8 +16,30 @@ pub(super) enum FieldOp {
 pub(crate) struct Projection {
     pub(super) fields: Vec<FieldOp>,
     pub(super) spans: Vec<String>,
+    text_window: Option<(std::sync::Arc<super::ProjectedTextWord>, u8, u8)>,
 }
 impl Projection {
+    pub(crate) fn prepare_text_word<R>(
+        scratch: &mut super::TextWordScratch,
+        records: &mut [(R, Self, usize)],
+    ) -> std::sync::Arc<super::ProjectedTextWord> {
+        assert!(records.len() <= u64::BITS as usize);
+        for (slot, (_, row, _)) in records.iter_mut().enumerate() {
+            for span in std::mem::take(&mut row.spans) {
+                scratch.add(slot, &span);
+            }
+        }
+        std::sync::Arc::new(scratch.take_word())
+    }
+    pub(crate) fn attach_text_window(
+        &mut self,
+        word: &std::sync::Arc<super::ProjectedTextWord>,
+        start: u8,
+        end: u8,
+    ) {
+        assert!(self.spans.is_empty() && self.text_window.is_none() && start < end);
+        self.text_window = Some((word.clone(), start, end));
+    }
     pub(super) fn scalar(&mut self, field: usize, event: Event<'_>) -> Result<(), Error> {
         let key = match event {
             Event::Null => ScalarKey::Null,
@@ -58,6 +80,9 @@ impl Projection {
             }
         }
         if let Some(text) = text {
+            if let Some((word, start, end)) = self.text_window {
+                text.add_word(batch.count, &word, start, end);
+            }
             for span in self.spans {
                 text.add_span(batch.count, &span)
             }
@@ -66,5 +91,29 @@ impl Projection {
         batch.count += 1;
         assert_eq!(batch.count, before_count + 1);
         Ok(())
+    }
+}
+
+use super::flat::{ENTRY_BYTES, encoded_key_len};
+use crate::FieldBackend;
+
+impl Projection {
+    /// Exact increase in `SegmentBuilder::staging_bytes()` when this projection is applied.
+    pub(crate) fn flat_bytes(&self, backend: FieldBackend) -> usize {
+        if backend != FieldBackend::Flat {
+            return 0;
+        }
+        let mut total = 0usize;
+        for op in &self.fields {
+            match op {
+                FieldOp::Implicit(_) => {}
+                FieldOp::Shape(_, key) | FieldOp::Scalar(_, key) => {
+                    total = total
+                        .checked_add(encoded_key_len(key) + ENTRY_BYTES)
+                        .expect("projection flat staging byte count overflow");
+                }
+            }
+        }
+        total
     }
 }

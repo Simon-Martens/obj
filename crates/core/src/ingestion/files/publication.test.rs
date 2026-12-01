@@ -482,3 +482,291 @@ fn zero_length_record_delivers_a_present_empty_slice() {
         }
     });
 }
+
+struct JsonLines {
+    batches: Vec<Vec<PathBuf>>,
+}
+impl FileLoader for JsonLines {
+    type Scratch = ();
+    async fn discover(&self, tx: Discovery) -> Result<(), Error> {
+        for batch in &self.batches {
+            tx.send(batch.clone()).await?;
+        }
+        Ok(())
+    }
+    async fn records(
+        &self,
+        input: FileInput<'_>,
+        _: &mut (),
+        mut emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+    ) -> Result<(), Error> {
+        let mut start = 0u64;
+        for line in input.bytes.split_inclusive(|&byte| byte == b'\n') {
+            let row: serde_json::Value = serde_json::from_slice(line).unwrap();
+            let end = start + line.len() as u64;
+            emit(start..end, row["id"].as_str().unwrap(), &row)?;
+            start = end;
+        }
+        Ok(())
+    }
+    fn decode(
+        &self,
+        _: FileHit<'_>,
+        bytes: &[u8],
+        _: &mut (),
+        emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let row: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        emit(&row)
+    }
+}
+async fn assert_jsonl_publication(counts: &[usize], segments: &[u32], workers: usize, giant: bool) {
+    use std::{collections::BTreeSet, fmt::Write};
+    let d = Directory::new();
+    let mut paths = Vec::new();
+    let mut expected = BTreeSet::new();
+    let mut marked = BTreeSet::new();
+    for (f, &count) in counts.iter().enumerate() {
+        let mut data = String::new();
+        for r in 0..count {
+            let id = format!("f{f}-{r}");
+            let text = if (f + r) % 7 == 0 {
+                marked.insert(id.clone());
+                "needle Ω燕"
+            } else {
+                "needle"
+            };
+            writeln!(data, r#"{{"id":"{id}","text":"{text}"}}"#).unwrap();
+            expected.insert(id);
+        }
+        paths.push(d.file(&format!("f{f}.jsonl"), data.as_bytes()));
+    }
+    // One ordered batch forces the giant file to encounter a partially filled destination.
+    let batches = if giant {
+        vec![paths.clone()]
+    } else {
+        paths.iter().map(|p| vec![p.clone()]).collect()
+    };
+    let session = FileCollection::start(
+        JsonLines { batches },
+        Settings {
+            fields: vec![],
+            auto_fts: true,
+        },
+        BuildOptions {
+            segment_records: Some(64),
+            ..opts(workers)
+        },
+    )
+    .unwrap();
+    let mut events = session.subscribe();
+    loop {
+        let snapshot = session.snapshot();
+        for (f, &count) in counts.iter().enumerate() {
+            let entries = snapshot.files().find(|e| *e.path == paths[f]);
+            let indexed =
+                entries.is_some_and(|e| matches!(e.status, FileStatus::Indexed(n) if n == count));
+            for r in 0..count {
+                assert_eq!(
+                    snapshot.catalog().metadata(&format!("f{f}-{r}")).len(),
+                    usize::from(indexed)
+                );
+            }
+        }
+        if snapshot.state() != &BuildState::Building {
+            break;
+        }
+        events.changed().await.unwrap();
+    }
+    if giant {
+        assert!(session.repack_calls() > 0);
+    } else {
+        assert_eq!(session.repack_calls(), 0);
+    }
+    let final_snapshot = session.finish().await.unwrap();
+    assert_eq!(
+        final_snapshot
+            .segments
+            .iter()
+            .map(|s| s.count())
+            .collect::<Vec<_>>(),
+        segments
+    );
+    for (literal, wanted) in [(r#""needle""#, expected), (r#""Ω燕""#, marked)] {
+        let mut ids = BTreeSet::new();
+        let summary = final_snapshot
+            .execute(
+                Query::parse(literal).unwrap(),
+                FileDelivery::Locator,
+                |result| {
+                    assert!(ids.insert(result.hit.id.to_owned()));
+                    Ok::<_, ()>(())
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(summary.total, wanted.len() as u64);
+        assert_eq!(ids, wanted);
+    }
+}
+
+#[test]
+fn coprime_parallel_jsonl_files_publish_atomically_without_repacking() {
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(assert_jsonl_publication(
+            &[30; 12],
+            &[64, 64, 64, 64, 64, 40],
+            4,
+            false,
+        ));
+}
+
+#[test]
+fn giant_jsonl_file_publishes_all_its_segments_atomically_after_collision() {
+    let mut counts = vec![1; 10];
+    counts.push(200);
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(assert_jsonl_publication(
+            &counts,
+            &[64, 64, 64, 18],
+            4,
+            true,
+        ));
+}
+
+#[test]
+fn current_thread_runtime_seals_nonempty_eof_remainder() {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(assert_jsonl_publication(&[1; 70], &[64, 6], 4, false));
+}
+
+#[test]
+fn parallel_single_record_files_build_full_segments_without_repacking() {
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(assert_jsonl_publication(
+            &[1; 200],
+            &[64, 64, 64, 8],
+            8,
+            false,
+        ));
+}
+
+#[test]
+fn late_watch_starts_at_current_revision_and_survives_consuming_finish() {
+    let dir = Directory::new();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let gates = Arc::new(Gates::default());
+        let session = FileCollection::start(
+            Loader {
+                paths: vec![dir.file("slow", b"a")],
+                gates: Some(gates.clone()),
+            },
+            Settings::default(),
+            opts(1),
+        )
+        .unwrap();
+        // Let metadata advance while there are no receivers.
+        gates.parsing.notified().await;
+        let current = session.progress().revision;
+        assert!(current > 0);
+        let cursor = session.subscribe();
+        assert_eq!(*cursor.borrow(), current);
+        let mut observer = cursor.clone();
+        drop(cursor);
+        let finish = tokio::spawn(session.finish());
+        gates.parser.notify_one();
+        gates.discovery.notify_one();
+        let collection = finish.await.unwrap().unwrap();
+        observer.changed().await.unwrap();
+        assert_eq!(*observer.borrow_and_update(), collection.revision());
+        assert_eq!(collection.catalog().len(), 1);
+    });
+}
+
+#[test]
+fn prepared_text_survives_byte_boundaries_and_preceding_sealed_slices() {
+    use std::{collections::BTreeSet, fmt::Write};
+    let dir = Directory::new();
+    let mut next = 0usize;
+    let mut marker_ids = BTreeSet::new();
+    let mut write_file = |count: usize| {
+        let start = next;
+        let mut lines = String::new();
+        for row in start..start + count {
+            let text = if row % 5 == 2 {
+                marker_ids.insert(format!("r{row}"));
+                "Straße燕"
+            } else {
+                "plain"
+            };
+            writeln!(
+                lines,
+                r#"{{"id":"r{row}","tag":"x","text":"{text}","split":["q","w"]}}"#
+            )
+            .unwrap();
+        }
+        next += count;
+        dir.file(&format!("f{start}.jsonl"), lines.as_bytes())
+    };
+    // Two 138-record sealed pieces encounter fourteen pending rows. Subsequent read
+    // batches cross word boundaries inside both a mixed job and a fresh destination.
+    let mut batches = vec![
+        (0..14).map(|_| write_file(1)).collect(),
+        vec![write_file(276)],
+    ];
+    for count in [32, 60, 64, 19] {
+        batches.push((0..count).map(|_| write_file(1)).collect());
+    }
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let session = FileCollection::start(
+            JsonLines { batches },
+            Settings {
+                fields: vec!["tag".parse().unwrap()],
+                auto_fts: true,
+            },
+            BuildOptions {
+                segment_bytes: Some(14 * 138),
+                segment_records: Some(256),
+                ..opts(1)
+            },
+        )
+        .unwrap();
+        let col = session.finish().await.unwrap();
+        assert_eq!(
+            col.segments.iter().map(|s| s.count()).collect::<Vec<_>>(),
+            [138, 138, 138, 51]
+        );
+        for (needle, case, expected) in [
+            ("STRASSE", CaseSensitivity::Insensitive, marker_ids.clone()),
+            ("燕", CaseSensitivity::Sensitive, marker_ids),
+            ("qw", CaseSensitivity::Sensitive, BTreeSet::new()),
+        ] {
+            let query = Query {
+                terms: vec![crate::Term::Fts {
+                    needle: needle.into(),
+                    case,
+                }],
+                ..Default::default()
+            };
+            let mut ids = BTreeSet::new();
+            let summary = col
+                .execute(query, FileDelivery::Locator, |r| {
+                    assert!(ids.insert(r.hit.id.to_owned()));
+                    Ok::<_, ()>(())
+                })
+                .await
+                .unwrap();
+            assert_eq!(ids, expected);
+            assert_eq!(summary.total, expected.len() as u64);
+            if needle == "qw" {
+                assert_eq!(summary.candidates_scanned, 0);
+            }
+        }
+    });
+}

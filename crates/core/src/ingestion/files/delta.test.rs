@@ -1621,3 +1621,60 @@ fn coalesced_field_flags_keep_array_traversal_and_container_sort_semantics() {
         }
     });
 }
+
+#[test]
+fn compact_preserves_clean_byte_budgeted_segments_before_dirty_suffix() {
+    let dir = TestDir::new();
+    for id in 0..14 {
+        let json = format!(r#"{{"id":"id-{id}","tags":["x","x","x"]}}"#);
+        dir.write(&format!("{id:02}.json"), json.as_bytes());
+    }
+    runtime().block_on(async {
+        let (loader, _) = CountingJsonLoader::new(&dir, true);
+        let mut col = FileCollection::build(
+            loader,
+            Settings {
+                fields: vec!["tags[*]".parse().unwrap()],
+                auto_fts: false,
+            },
+            BuildOptions {
+                segment_bytes: Some(70),
+                ..opts(1, Some(64))
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            col.segments.iter().map(|s| s.count()).collect::<Vec<_>>(),
+            [2; 7]
+        );
+        let ids = col
+            .catalog
+            .sources
+            .chunks
+            .iter()
+            .map(|s| s.disk_id)
+            .collect::<Vec<_>>();
+        assert!(col.delete_handle(RecordHandle {
+            segment: 6,
+            slot: 1
+        }));
+        let summary = col
+            .compact(CompactPolicy {
+                min_deleted_ratio: 0.1,
+                max_small_segments: usize::MAX,
+            })
+            .await
+            .unwrap();
+        assert!(summary.segments_reused >= 5);
+        assert!(
+            col.catalog
+                .sources
+                .chunks
+                .iter()
+                .take(5)
+                .map(|s| s.disk_id)
+                .eq(ids[..5].iter().copied())
+        );
+    });
+}

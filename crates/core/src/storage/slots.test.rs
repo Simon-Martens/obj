@@ -70,3 +70,25 @@ fn appending_at_the_density_boundary_does_not_repack_each_word() {
     assert!(matches!(posting, Slots::Sparse(_)));
     assert!(posting.iter().eq((31..4096).step_by(32).chain([u32::MAX])));
 }
+
+#[cfg(feature = "file-ingestion")]
+#[test]
+fn dense_window_matches_naive_rebasing_including_empty_intersections() {
+    let source = Slots::from_sorted((0..400).filter(|s| !(90..250).contains(s) && s % 3 != 0));
+    assert!(matches!(source, Slots::Dense { .. }));
+    let empty = source.window(98..230, 177);
+    assert!(empty.is_empty());
+    assert!(matches!(empty, Slots::Sparse(ref v) if v.is_empty()));
+    for start in [0, 1, 13, 63, 64, 127, 253] {
+        for base in [0, 1, 13, 63, 64, 127, 250] {
+            let range = start..start + 130;
+            let actual = source.window(range.clone(), base);
+            assert!(
+                actual.iter().eq(source
+                    .iter()
+                    .filter(|s| range.contains(s))
+                    .map(|s| s - start + base))
+            );
+        }
+    }
+}

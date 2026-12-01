@@ -72,6 +72,7 @@ pub(crate) fn query_codepoints(literal: &str) -> Vec<u32> {
 }
 
 /// The slots containing one posting key in a consecutive group of up to 64 records.
+#[derive(Clone, Copy)]
 pub(super) struct SlotBlock<K> {
     pub(super) key: K,
     pub(super) first_slot: u32,
@@ -271,6 +272,97 @@ pub(crate) struct BigramBuilder {
     count: u32,
 }
 
+#[cfg(feature = "file-ingestion")]
+const TERM_PAGE_SIZE: usize = 256;
+#[cfg(feature = "file-ingestion")]
+const CODEPOINT_BASE: u32 = 2 * PAIR_COUNT as u32;
+
+/// Slot masks from at most 64 contiguous projected rows, before destination slots are assigned.
+#[cfg(feature = "file-ingestion")]
+pub(crate) struct ProjectedTextWord {
+    terms: Vec<(u32, u64)>,
+}
+/// Worker-local pages for byte pairs occurring in a read batch, plus exact scalar masks.
+#[cfg(feature = "file-ingestion")]
+pub(crate) struct TextWordScratch {
+    /// Page zero holds Latin-1 scalar masks. Other pages serve the two byte-pair channels.
+    pages: Box<[u16]>,
+    words: Vec<[u64; TERM_PAGE_SIZE]>,
+    active_pages: Vec<usize>,
+    others: HashMap<u32, u64>,
+}
+#[cfg(feature = "file-ingestion")]
+impl TextWordScratch {
+    pub(crate) fn new() -> Self {
+        Self {
+            pages: vec![u16::MAX; 2 * PAIR_COUNT / TERM_PAGE_SIZE].into_boxed_slice(),
+            words: vec![[0; TERM_PAGE_SIZE]],
+            active_pages: Vec::new(),
+            others: HashMap::new(),
+        }
+    }
+    #[cold]
+    fn new_page(&mut self, idx: usize) -> usize {
+        let page = self.active_pages.len() + 1;
+        self.active_pages.push(idx);
+        self.pages[idx] = page as u16;
+        if page == self.words.len() {
+            self.words.push([0; TERM_PAGE_SIZE]);
+        }
+        page
+    }
+    #[inline]
+    fn pair(&mut self, key: usize, bit: u64) {
+        let i = key / TERM_PAGE_SIZE;
+        let page = self.pages[i];
+        let page = if page == u16::MAX {
+            self.new_page(i)
+        } else {
+            page as usize
+        };
+        self.words[page][key % TERM_PAGE_SIZE] |= bit;
+    }
+    pub(super) fn add(&mut self, slot: usize, text: &str) {
+        assert!(slot < WORD_BITS as usize);
+        let bit = 1 << slot;
+        folded_pairs(text, |gram| match gram {
+            Gram::Adjacent(key) => self.pair(usize::from(key), bit),
+            Gram::SkipOne(key) => self.pair(PAIR_COUNT + usize::from(key), bit),
+        });
+        for ch in text.chars() {
+            if (ch as u32) < TERM_PAGE_SIZE as u32 {
+                self.words[0][ch as usize] |= bit;
+            } else {
+                *self.others.entry(ch as u32).or_default() |= bit;
+            }
+        }
+    }
+    pub(super) fn take_word(&mut self) -> ProjectedTextWord {
+        let mut terms = Vec::new();
+        for (key, bits) in self.words[0].iter_mut().enumerate() {
+            if *bits != 0 {
+                terms.push((CODEPOINT_BASE + key as u32, std::mem::take(bits)));
+            }
+        }
+        terms.extend(
+            self.others
+                .drain()
+                .map(|(key, bits)| (CODEPOINT_BASE + key, bits)),
+        );
+        for page_id in self.active_pages.drain(..) {
+            let page = std::mem::replace(&mut self.pages[page_id], u16::MAX);
+            for (offset, bits) in self.words[usize::from(page)].iter_mut().enumerate() {
+                if *bits != 0 {
+                    terms.push((
+                        (page_id * TERM_PAGE_SIZE + offset) as u32,
+                        std::mem::take(bits),
+                    ));
+                }
+            }
+        }
+        ProjectedTextWord { terms }
+    }
+}
 impl BigramBuilder {
     #[cfg(test)]
     pub(crate) fn new() -> Self {
@@ -297,6 +389,27 @@ impl BigramBuilder {
         self.count = 0;
     }
 
+    #[cfg(feature = "file-ingestion")]
+    pub(super) fn add_word(&mut self, slot: u32, word: &ProjectedTextWord, start: u8, end: u8) {
+        assert!(start < end && u32::from(end) <= WORD_BITS);
+        let n = u32::from(end - start);
+        assert!(n <= slot % WORD_BITS + 1);
+        let shift = (slot % WORD_BITS + 1) - n;
+        let filter = u64::MAX >> (WORD_BITS - n);
+        for &(key, source) in &word.terms {
+            let mask = ((source >> start) & filter) << shift;
+            if mask == 0 {
+                continue;
+            }
+            match key / PAIR_COUNT as u32 {
+                0 => self.adjacent.add(key as u16, mask),
+                1 => self.skip_one.add(key as u16, mask),
+                _ => self
+                    .codepoints
+                    .add(char::from_u32(key - CODEPOINT_BASE).unwrap(), mask),
+            }
+        }
+    }
     pub(crate) fn add_span(&mut self, slot: u32, span: &str) {
         assert_eq!(slot, self.count);
         let bit = 1 << (slot % WORD_BITS);

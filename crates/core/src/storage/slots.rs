@@ -65,15 +65,26 @@ impl Slots {
                 Self::from_sorted(ids[lo..hi].iter().map(|&s| base + (s - range.start)))
             }
             Self::Dense { words, .. } => {
-                let mut out = vec![0; word_count(base + (range.end - range.start) - 1)];
+                let capacity = word_count(base + (range.end - range.start) - 1);
+                let mut out = Vec::new();
                 window_words(
                     &range,
                     base,
                     words.len(),
                     |i| words[i],
-                    |first, bits| out[(first / 64) as usize] |= bits,
+                    |first, bits| {
+                        if out.is_empty() {
+                            out.resize(capacity, 0);
+                        }
+                        out[(first / 64) as usize] |= bits;
+                    },
                 );
-                Self::from_words(out)
+                assert!(out.is_empty() || out.len() == capacity);
+                if out.is_empty() {
+                    Self::default()
+                } else {
+                    Self::from_words(out)
+                }
             }
         }
     }

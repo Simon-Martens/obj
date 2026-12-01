@@ -161,17 +161,6 @@ impl<'a> SegmentBuilder<'a> {
     }
 
     #[cfg(feature = "file-ingestion")]
-    pub(crate) fn project(
-        &mut self,
-        scratch: &mut SegmentIndexes,
-        row: &dyn crate::Record,
-    ) -> Result<super::Projection, Error> {
-        let mut result = super::Projection::default();
-        self.routes
-            .project(scratch, &mut self.text, row, &mut result)?;
-        Ok(result)
-    }
-    #[cfg(feature = "file-ingestion")]
     pub(crate) fn apply(
         &mut self,
         batch: &mut SegmentIndexes,
@@ -179,21 +168,61 @@ impl<'a> SegmentBuilder<'a> {
     ) -> Result<(), Error> {
         assert_eq!(batch.fields.len(), self.field_count);
         let before = batch.count;
+        let before_bytes = self.staging_bytes();
+        let field_backend = if self.backend == DictionaryBackend::Flat {
+            crate::FieldBackend::Flat
+        } else {
+            crate::FieldBackend::BTree
+        };
+        let expected_cost = row.flat_bytes(field_backend);
         row.apply(batch, &mut self.field_builders, &mut self.text)?;
         assert_eq!(batch.count, before + 1);
+        assert_eq!(self.staging_bytes() - before_bytes, expected_cost);
         Ok(())
     }
-    pub(crate) fn finish(&mut self, mut batch: SegmentIndexes, measure: bool) -> SegmentIndexes {
+    pub(crate) fn finish(&mut self, batch: SegmentIndexes, measure: bool) -> SegmentIndexes {
+        self.finish_with_workers(batch, measure, 1)
+    }
+
+    /// The last partial segment may borrow idle workers to finish its independent dictionaries.
+    pub(crate) fn finish_with_workers(
+        &mut self,
+        mut batch: SegmentIndexes,
+        measure: bool,
+        workers: usize,
+    ) -> SegmentIndexes {
         assert_eq!(batch.fields.len(), self.field_count);
         assert!(self.field_builders.is_empty() || self.field_builders.len() == self.field_count);
         let started = measure.then(Instant::now);
-        for (field, builder) in batch.fields.iter_mut().zip(&mut self.field_builders) {
-            field.seal_flat(builder.finish());
+        let seal_fields = |fields: &mut [FieldSegment], builders: &mut [FlatFieldBuilder]| {
+            for (field, builder) in fields.iter_mut().zip(builders) {
+                field.seal_flat(builder.finish());
+            }
+        };
+        let mut finalize_text = || {
+            self.text
+                .as_mut()
+                .map(|builder| std::sync::Arc::new(builder.finish(batch.count)))
+        };
+        // Small final tails do less sorting work than starting scoped threads would cost.
+        const PARALLEL_FINISH_MIN_ROWS: u32 = 512;
+        if workers > 1 && batch.count >= PARALLEL_FINISH_MIN_ROWS && !self.field_builders.is_empty()
+        {
+            let width = self.field_builders.len().div_ceil(workers - 1);
+            batch.text = std::thread::scope(|scope| {
+                for (fields, builders) in batch
+                    .fields
+                    .chunks_mut(width)
+                    .zip(self.field_builders.chunks_mut(width))
+                {
+                    scope.spawn(move || seal_fields(fields, builders));
+                }
+                finalize_text()
+            });
+        } else {
+            seal_fields(&mut batch.fields, &mut self.field_builders);
+            batch.text = finalize_text();
         }
-        batch.text = self
-            .text
-            .as_mut()
-            .map(|builder| std::sync::Arc::new(builder.finish(batch.count)));
         batch.finalization_ns = started.map_or(0, |start| start.elapsed().as_nanos());
         assert_eq!(self.staging_bytes(), 0);
         batch

@@ -116,3 +116,51 @@ fn all_backends_support_point_reads_and_bidirectional_ranges() {
         assert_eq!(range.count(), 0);
     }
 }
+
+#[cfg(feature = "file-ingestion")]
+#[test]
+fn projection_flat_bytes_matches_each_staged_delta() {
+    use crate::{
+        FieldBackend, FtsBackend, Settings,
+        storage::{Projector, SegmentBuilder, projection::FieldOp},
+    };
+    let settings = Settings {
+        fields: ["key", "nested.child", "values[*]"]
+            .map(|s| s.parse().unwrap())
+            .into(),
+        auto_fts: true,
+    };
+    let mut projector = Projector::new(&settings);
+    let mut builder = SegmentBuilder::new(&settings, DictionaryBackend::Flat, FtsBackend::Packed);
+    let mut batch = builder.start();
+    for token in [
+        "null",
+        "false",
+        "true",
+        "-152",
+        "23",
+        "7.2e-8",
+        r#""""#,
+        r#""雪""#,
+        "[]",
+        "[1]",
+        "{}",
+        "{\"x\":1}",
+    ] {
+        let key: serde_json::Value = serde_json::from_str(token).unwrap();
+        let row = serde_json::json!({"key":key, "nested":[{"child":1}], "values":[1,1,"ß"]});
+        let projection = projector.project(&row).unwrap();
+        assert!(
+            projection
+                .fields
+                .iter()
+                .any(|op| matches!(op, FieldOp::Implicit(_)))
+        );
+        let expected = projection.flat_bytes(FieldBackend::Flat);
+        assert!(expected > 0);
+        assert_eq!(projection.flat_bytes(FieldBackend::BTree), 0);
+        let before = builder.staging_bytes();
+        builder.apply(&mut batch, projection).unwrap();
+        assert_eq!(builder.staging_bytes() - before, expected);
+    }
+}

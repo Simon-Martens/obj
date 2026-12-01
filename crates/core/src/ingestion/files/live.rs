@@ -3,7 +3,7 @@ use super::{catalog::*, failure::FailedFile, *};
 use std::{
     sync::{
         Mutex, OnceLock, RwLock,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -85,6 +85,11 @@ pub(super) struct State {
 }
 /// Shared state owned by the session and its supervised workers.
 pub(super) struct Publisher {
+    /// Set only after the sole session is consumed with no live revision receivers.
+    pub(super) batch_open_events: AtomicBool,
+    /// Giant-file collisions that needed previously sealed postings rebased.
+    #[cfg(test)]
+    pub repack_calls: std::sync::atomic::AtomicUsize,
     /// Source handles whose records grew the worker's staging tail during tests.
     #[cfg(test)]
     pub tail_growth_files: Mutex<Vec<usize>>,
@@ -99,6 +104,9 @@ pub(super) struct Publisher {
 impl Publisher {
     pub fn new(settings: Settings, options: BuildOptions, mapped: bool, path_order: bool) -> Self {
         Self {
+            #[cfg(test)]
+            repack_calls: Default::default(),
+            batch_open_events: AtomicBool::new(false),
             #[cfg(test)]
             tail_growth_files: Mutex::default(),
             state: Mutex::new(State {
@@ -126,7 +134,9 @@ impl Publisher {
     fn advance(&self, s: &mut State, files: impl IntoIterator<Item = usize>) {
         s.revision += 1;
         s.changes.extend(files.into_iter().map(|i| (s.revision, i)));
-        self.notify.send_replace(s.revision);
+        if self.notify.receiver_count() > 0 {
+            self.notify.send_replace(s.revision);
+        }
     }
     pub fn register(&self, paths: Vec<PathBuf>) -> Result<Vec<(usize, Arc<Path>)>, Error> {
         let mut s = self.state.lock().unwrap();
@@ -138,28 +148,37 @@ impl Publisher {
         for path in paths {
             let path: Arc<Path> = path.into();
             let id = s.files.len();
-            if routes.paths.contains_key(&path) {
+            let std::collections::hash_map::Entry::Vacant(entry) = routes.paths.entry(path.clone())
+            else {
                 return Err(Error::Reader(format!(
                     "duplicate source path {}",
                     path.display()
                 )));
-            }
-            routes.paths.insert(path.clone(), id);
+            };
+            entry.insert(id);
             s.files.push(Source::new(path.clone()));
             out.push((id, path));
         }
         Ok(out)
     }
-    pub fn opened(&self, file: usize, version: FileVersion) -> Result<(), Error> {
+    pub fn opened(&self, files: impl Iterator<Item = (usize, FileVersion)>) -> Result<(), Error> {
         let mut s = self.state.lock().unwrap();
         if s.state != BuildState::Building {
             return Err(Error::Cancelled);
         }
-        s.visible_files += 1;
-        let source = &s.files[file];
-        source.version.set(version).unwrap();
-        source.opened.set(s.revision + 1).unwrap();
-        self.advance(&mut s, [file]);
+        // Keep one revision per file even when an unobserved build amortizes locking.
+        for (file, version) in files {
+            let revision = s.revision + 1;
+            let source = &s.files[file];
+            source.version.set(version).unwrap();
+            source.opened.set(revision).unwrap();
+            s.visible_files += 1;
+            s.revision = revision;
+            s.changes.push((revision, file));
+        }
+        if self.notify.receiver_count() > 0 {
+            self.notify.send_replace(s.revision);
+        }
         Ok(())
     }
     pub fn failed(&self, file: usize, error: FailedFile) {
@@ -390,6 +409,12 @@ impl<L: FileLoader> LiveBuild<L> {
             task,
         })
     }
+    #[cfg(test)]
+    pub(super) fn repack_calls(&self) -> usize {
+        self.publisher
+            .repack_calls
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
     pub fn progress(&self) -> BuildProgress {
         let s = self.publisher.state.lock().unwrap();
         BuildProgress {
@@ -402,6 +427,12 @@ impl<L: FileLoader> LiveBuild<L> {
         }
     }
     pub fn subscribe(&self) -> watch::Receiver<u64> {
+        let s = self.publisher.state.lock().unwrap();
+        // Advance elides watch traffic when nobody is listening. Capture the latest
+        // revision under the same lock before the first observer starts watching.
+        if self.publisher.notify.receiver_count() == 0 {
+            self.publisher.notify.send_replace(s.revision);
+        }
         self.publisher.notify.subscribe()
     }
     pub fn changes_since(&self, revision: u64) -> FileChanges {
@@ -414,18 +445,23 @@ impl<L: FileLoader> LiveBuild<L> {
         self.publisher.end(BuildState::Cancelled);
         self.task.abort();
     }
-    pub async fn finish(self) -> Result<FileCollection<L>, Error> {
-        let mut rx = self.subscribe();
-        loop {
-            let status = self.publisher.state.lock().unwrap().state.clone();
-            match status {
-                BuildState::Building => {
-                    rx.changed().await.map_err(|_| Error::Cancelled)?;
-                }
-                BuildState::Complete => return Ok(self.snapshot()),
-                BuildState::Failed(e) => return Err(e),
-                BuildState::Cancelled => return Err(Error::Cancelled),
-            }
+    pub async fn finish(mut self) -> Result<FileCollection<L>, Error> {
+        // Only live observers need metadata revisions. The coordinator publishes terminal state
+        // before it exits, so waiting for completion needs a single wakeup.
+        if self.publisher.notify.receiver_count() == 0 {
+            self.publisher
+                .batch_open_events
+                .store(true, Ordering::Relaxed);
+        }
+        let joined = (&mut self.task).await;
+        let status = self.publisher.state.lock().unwrap().state.clone();
+        match status {
+            BuildState::Complete => Ok(self.snapshot()),
+            BuildState::Failed(e) => Err(e),
+            BuildState::Cancelled => Err(Error::Cancelled),
+            BuildState::Building => Err(Error::Storage(format!(
+                "build coordinator exited before publication: {joined:?}"
+            ))),
         }
     }
 }

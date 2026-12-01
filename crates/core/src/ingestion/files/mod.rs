@@ -26,10 +26,12 @@ mod workers;
 use crate::{
     BuildOptions, Error, Record, Settings,
     index::Index,
-    segmentation::{self, RECORDS_PER_SEGMENT, SegmentRange},
+    segmentation::{self, SegmentRange},
     storage::{DictionaryBackend, SegmentBuilder, SegmentIndexes},
 };
 
+#[cfg(test)]
+use crate::segmentation::RECORDS_PER_SEGMENT;
 pub use catalog::{FileCatalog, FileHit, FileVersion, RecordHandle};
 use std::{
     future::Future,

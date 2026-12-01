@@ -29,7 +29,7 @@ const POSTING_DENSE: u8 = 2;
 
 const POSTING_ONE_BYTES: usize = 1 + size_of::<u32>();
 const POSTING_DENSE_HEADER_BYTES: usize = 1 + size_of::<u32>();
-const ENTRY_BYTES: usize = size_of::<(u32, u32, u32)>();
+pub(super) const ENTRY_BYTES: usize = size_of::<(u32, u32, u32)>();
 
 const _: () = {
     assert!(TAG_NULL < TAG_BOOL);
@@ -146,6 +146,116 @@ fn encode_number(number: &NumberKey, out: &mut Vec<u8>) {
     assert_eq!(out.len() - start, NUMBER_HEADER_BYTES + coefficient.len());
 }
 
+/// Exact encoded byte length produced by `encode_key(key, out)`.
+#[cfg(feature = "file-ingestion")]
+pub(super) fn encoded_key_len(key: &ScalarKey) -> usize {
+    let len = match key {
+        ScalarKey::Null
+        | ScalarKey::EmptyArray
+        | ScalarKey::NonEmptyArray
+        | ScalarKey::EmptyObject
+        | ScalarKey::NonEmptyObject => 1,
+        ScalarKey::Bool(_) => 2,
+        ScalarKey::Number(number) => NUMBER_HEADER_BYTES + number.parts().2.len(),
+        ScalarKey::String(text) => 1 + text.len(),
+    };
+    assert!(len >= 1);
+    len
+}
+/// Visit every slot in an encoded `FlatFieldStore` posting without allocating `Slots`.
+#[cfg(feature = "file-ingestion")]
+pub(super) fn visit_posting_slots(bytes: &[u8], mut visit: impl FnMut(u32)) {
+    assert!(!bytes.is_empty());
+    match bytes[0] {
+        POSTING_ONE => {
+            assert_eq!(bytes.len(), POSTING_ONE_BYTES);
+            let slot = u32::from_le_bytes(bytes[1..POSTING_ONE_BYTES].try_into().unwrap());
+            visit(slot);
+        }
+        POSTING_SPARSE => {
+            let mut rest = &bytes[1..];
+            assert!(!rest.is_empty());
+            let mut slot = 0u32;
+            let mut first = true;
+            while !rest.is_empty() {
+                let gap = read_leb128(&mut rest);
+                assert!(first || gap > 0);
+                slot = slot.checked_add(gap).expect("encoded slot overflow");
+                visit(slot);
+                first = false;
+            }
+        }
+        POSTING_DENSE => {
+            assert!(bytes.len() >= POSTING_DENSE_HEADER_BYTES + size_of::<u64>());
+            let payload = &bytes[POSTING_DENSE_HEADER_BYTES..];
+            assert_eq!(payload.len() % size_of::<u64>(), 0);
+            for (word_index, word_bytes) in payload.as_chunks::<8>().0.iter().enumerate() {
+                let word = u64::from_le_bytes(*word_bytes);
+                for slot in super::bigram::set_slots(word_index as u32 * 64, word) {
+                    visit(slot);
+                }
+            }
+        }
+        _ => unreachable!("invalid encoded Slots tag"),
+    }
+}
+
+/// Visit each slot of an encoded posting that lies in `range`, translated to `base + (slot - range.start)`.
+#[cfg(feature = "file-ingestion")]
+pub(super) fn window_posting_each(
+    bytes: &[u8],
+    range: &std::ops::Range<u32>,
+    base: u32,
+    mut visit: impl FnMut(u32),
+) {
+    assert!(!bytes.is_empty());
+    assert!(range.start < range.end);
+    match bytes[0] {
+        POSTING_ONE => {
+            assert_eq!(bytes.len(), POSTING_ONE_BYTES);
+            let slot = u32::from_le_bytes(bytes[1..POSTING_ONE_BYTES].try_into().unwrap());
+            if range.contains(&slot) {
+                visit(base + (slot - range.start));
+            }
+        }
+        POSTING_SPARSE => {
+            let mut rest = &bytes[1..];
+            assert!(!rest.is_empty());
+            let mut slot = 0u32;
+            let mut first = true;
+            while !rest.is_empty() {
+                let gap = read_leb128(&mut rest);
+                assert!(first || gap > 0);
+                slot = slot.checked_add(gap).expect("encoded slot overflow");
+                if slot >= range.end {
+                    break;
+                }
+                if slot >= range.start {
+                    visit(base + (slot - range.start));
+                }
+                first = false;
+            }
+        }
+        POSTING_DENSE => {
+            assert!(bytes.len() >= POSTING_DENSE_HEADER_BYTES + size_of::<u64>());
+            let payload = &bytes[POSTING_DENSE_HEADER_BYTES..];
+            assert_eq!(payload.len() % size_of::<u64>(), 0);
+            let words = payload.as_chunks::<8>().0;
+            super::slots::window_words(
+                range,
+                base,
+                words.len(),
+                |i| u64::from_le_bytes(words[i]),
+                |first, bits| {
+                    for dest in super::bigram::set_slots(first, bits) {
+                        visit(dest);
+                    }
+                },
+            );
+        }
+        _ => unreachable!("invalid encoded Slots tag"),
+    }
+}
 /// Encode a `ScalarKey` into its canonical tag-prefixed wire representation.
 pub(crate) fn encode_key(key: &ScalarKey, out: &mut Vec<u8>) {
     let start = out.len();
@@ -573,6 +683,14 @@ pub(crate) fn slots_contains(bytes: &[u8], target: u32) -> bool {
 }
 
 impl FlatFieldStore {
+    /// Visit every `(encoded_key, encoded_posting)` entry in key order without decoding or allocating.
+    #[cfg(feature = "file-ingestion")]
+    pub(super) fn visit_raw<'a>(&'a self, mut visit: impl FnMut(&'a [u8], &'a [u8])) {
+        for index in 0..self.count as usize {
+            visit(self.key_slice(index), self.posting_slice(index));
+        }
+    }
+
     /// Create an empty sealed flat dictionary.
     pub(crate) fn empty() -> Self {
         let store = Self {
@@ -1027,7 +1145,7 @@ impl FlatFieldBuilder {
         assert_eq!(key_ends.len(), posting_ends.len());
     }
 
-    fn pack_sections(
+    pub(super) fn pack_sections(
         key_ends: &[u32],
         key_data: &[u8],
         posting_ends: &[u32],
@@ -1073,13 +1191,20 @@ impl FlatFieldBuilder {
             return FlatFieldStore::empty();
         }
         let raw_keys = &self.raw_keys;
-        self.entries.sort_unstable_by(|a, b| {
+        let compare_keys = |a: &(u32, u32, u32), b: &(u32, u32, u32)| {
             cmp_encoded(
                 &raw_keys[a.0 as usize..a.1 as usize],
                 &raw_keys[b.0 as usize..b.1 as usize],
             )
-            .then_with(|| a.2.cmp(&b.2))
-        });
+        };
+        // Input-order slots are already sorted within each equal key. A stable key-only
+        // sort preserves that order while exploiting low-cardinality field dictionaries.
+        if self.entries.is_sorted_by_key(|e| e.2) {
+            self.entries.sort_by(compare_keys);
+        } else {
+            self.entries
+                .sort_unstable_by(|a, b| compare_keys(a, b).then_with(|| a.2.cmp(&b.2)));
+        }
 
         let mut key_ends = Vec::new();
         let mut key_data = Vec::new();
