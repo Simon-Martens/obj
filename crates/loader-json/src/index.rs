@@ -1,13 +1,14 @@
 //! `IndexLoader` implementation for [`JsonLoader`] and multi-collection [`JsonIndex`] alias.
-use obj_core::{Error, FileIndex, IndexLoader};
+use obj_core::{Error, FieldType, FileIndex, IndexLoader, Path as FieldPath, PathStep};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::JsonLoader;
 
-const JSON_LOADER_CONFIG_VERSION: u8 = 1;
+const JSON_LOADER_CONFIG_VERSION: u8 = 2;
 
 const _: () = {
-    assert!(JSON_LOADER_CONFIG_VERSION == 1);
+    assert!(JSON_LOADER_CONFIG_VERSION == 2);
 };
 
 /// Multi-collection persistent index backed by [`JsonLoader`] collections.
@@ -34,7 +35,8 @@ impl IndexLoader for JsonLoader {
             out.extend_from_slice(&len.to_le_bytes());
             out.extend_from_slice(text.as_bytes());
         }
-        assert!(out.len() >= 6);
+        append_types(&self.field_types, out);
+        assert!(out.len() >= 14);
         Ok(())
     }
 
@@ -57,32 +59,96 @@ impl IndexLoader for JsonLoader {
             }
         };
         let count = u32::from_le_bytes(config[2..6].try_into().unwrap()) as usize;
-        let mut pos = 6usize;
-        let mut exts = Vec::with_capacity(count);
+        let mut bytes = &config[6..];
+        let mut exts = Vec::new();
         for _ in 0..count {
-            let end_len = pos
-                .checked_add(4)
-                .filter(|&e| e <= config.len())
-                .ok_or_else(|| Error::Storage("truncated extension length".into()))?;
-            let len = u32::from_le_bytes(config[pos..end_len].try_into().unwrap()) as usize;
-            pos = end_len;
-            let end_str = pos
-                .checked_add(len)
-                .filter(|&e| e <= config.len())
-                .ok_or_else(|| Error::Storage("truncated extension string".into()))?;
-            let ext = std::str::from_utf8(&config[pos..end_str]).map_err(|_| {
-                Error::Storage("invalid UTF-8 extension in JsonLoader config".into())
-            })?;
-            exts.push(ext);
-            pos = end_str;
+            let len = u32::from_le_bytes(read_array(&mut bytes)?) as usize;
+            exts.push(read_text(&mut bytes, len)?);
         }
-        if pos != config.len() {
+        let types = decode_types(&mut bytes)?;
+        if !bytes.is_empty() {
             return Err(Error::Storage("trailing bytes in JsonLoader config".into()));
         }
         let loader = JsonLoader::new(source_dir)?
             .recursive(recursive)
-            .extensions(exts)?;
+            .extensions(exts)?
+            .field_types(types);
         assert_eq!(loader.extensions.len(), count);
         Ok(loader)
     }
+}
+
+/// Shared deterministic encoding for config v2 and the per-collection schema fingerprint.
+pub(super) fn append_types(types: &BTreeMap<FieldPath, FieldType>, out: &mut Vec<u8>) {
+    out.extend_from_slice(&(types.len() as u64).to_le_bytes());
+    for (path, ty) in types {
+        out.extend_from_slice(&(path.0.len() as u64).to_le_bytes());
+        for step in &path.0 {
+            match step {
+                PathStep::Key(name) => {
+                    out.push(0);
+                    out.extend_from_slice(&(name.len() as u64).to_le_bytes());
+                    out.extend_from_slice(name.as_bytes());
+                }
+                PathStep::Each => out.push(1),
+                PathStep::Index(i) => {
+                    out.push(2);
+                    out.extend_from_slice(&i.to_le_bytes());
+                }
+            }
+        }
+        out.push(*ty as u8);
+    }
+}
+
+fn read_array<const N: usize>(bytes: &mut &[u8]) -> Result<[u8; N], Error> {
+    Ok(*bytes
+        .split_off(..N)
+        .and_then(|b| b.as_array())
+        .ok_or_else(config_error)?)
+}
+
+fn read_len(bytes: &mut &[u8]) -> Result<usize, Error> {
+    usize::try_from(u64::from_le_bytes(read_array(bytes)?)).map_err(|_| config_error())
+}
+
+fn read_text<'a>(bytes: &mut &'a [u8], len: usize) -> Result<&'a str, Error> {
+    std::str::from_utf8(bytes.split_off(..len).ok_or_else(config_error)?)
+        .map_err(|_| config_error())
+}
+
+fn config_error() -> Error {
+    Error::Storage("invalid JSON loader configuration".into())
+}
+
+fn decode_types(bytes: &mut &[u8]) -> Result<BTreeMap<FieldPath, FieldType>, Error> {
+    let count = read_len(bytes)?;
+    let mut types = BTreeMap::new();
+    for _ in 0..count {
+        let steps = read_len(bytes)?;
+        let mut path = Vec::new();
+        for _ in 0..steps {
+            path.push(match read_array(bytes)? {
+                [0] => {
+                    let len = read_len(bytes)?;
+                    PathStep::Key(read_text(bytes, len)?.into())
+                }
+                [1] => PathStep::Each,
+                [2] => PathStep::Index(u32::from_le_bytes(read_array(bytes)?)),
+                _ => return Err(config_error()),
+            });
+        }
+        let ty = match read_array(bytes)? {
+            [0] => FieldType::Auto,
+            [1] => FieldType::Date,
+            [2] => FieldType::Time,
+            [3] => FieldType::Datetime,
+            [4] => FieldType::Ip,
+            _ => return Err(config_error()),
+        };
+        if types.insert(FieldPath(path), ty).is_some() {
+            return Err(config_error());
+        }
+    }
+    Ok(types)
 }
