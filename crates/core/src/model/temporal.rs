@@ -1,10 +1,16 @@
+//! Proleptic Gregorian date, wall-clock time, UTC datetime, and PocketBase temporal macros.
 use crate::Error;
+
 const SECONDS_PER_MINUTE: i64 = 60;
 const SECONDS_PER_HOUR: i64 = 3_600;
 const SECONDS_PER_DAY: i64 = 86_400;
 const NANOS_PER_SECOND: i128 = 1_000_000_000;
 /// Days from civil epoch 0000-03-01 to Unix epoch 1970-01-01.
 const UNIX_EPOCH_CIVIL_DAYS: i64 = 719_468;
+/// First supported Gregorian day (`0001-01-01`) relative to 1970-01-01.
+const MIN_DATE_DAY: i32 = -719_162;
+/// Last supported Gregorian day (`9999-12-31`) relative to 1970-01-01.
+const MAX_DATE_DAY: i32 = 2_932_896;
 const MAX_FRAC_DIGITS: usize = 9;
 
 const _: () = {
@@ -12,6 +18,7 @@ const _: () = {
     assert!(SECONDS_PER_DAY == 24 * SECONDS_PER_HOUR);
     assert!(NANOS_PER_SECOND == 1_000_000_000);
     assert!(UNIX_EPOCH_CIVIL_DAYS == 719_468);
+    assert!(MIN_DATE_DAY < 0 && MAX_DATE_DAY > 0);
     assert!(MAX_FRAC_DIGITS == 9);
 };
 
@@ -20,16 +27,19 @@ const _: () = {
     serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Hash,
 )]
 pub struct DateKey(pub i32);
+
 /// Nanoseconds since midnight.
 #[derive(
     serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Hash,
 )]
 pub struct TimeKey(pub u64);
+
 /// UTC nanoseconds since the Unix epoch.
 #[derive(
     serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Hash,
 )]
 pub struct DatetimeKey(pub i128);
+
 fn parse_digits(part: &str) -> Option<i64> {
     if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -201,7 +211,7 @@ impl DatetimeKey {
         let (sec, n) = parse_clock(clock)?;
         let value =
             day.start_of_day_utc_ns() + i128::from(sec - offset) * NANOS_PER_SECOND + i128::from(n);
-        (DateKey(-719162).start_of_day_utc_ns()..=DateKey(2932896).end_of_day_utc_ns())
+        (DateKey(MIN_DATE_DAY).start_of_day_utc_ns()..=DateKey(MAX_DATE_DAY).end_of_day_utc_ns())
             .contains(&value)
             .then_some(Self(value))
     }
@@ -412,11 +422,12 @@ impl TemporalMacro {
     pub fn resolve(self, now: i128) -> Result<ResolvedTemporal, Error> {
         use TemporalAnchor::*;
         let invalid = Error::InvalidPredicate("temporal value outside Gregorian range");
-        let days = now.div_euclid(DAY_NS);
-        if !(-719162..=2932896).contains(&days) {
+        let min_ns = DateKey(MIN_DATE_DAY).start_of_day_utc_ns();
+        let max_ns = DateKey(MAX_DATE_DAY).end_of_day_utc_ns();
+        if !(min_ns..=max_ns).contains(&now) {
             return Err(invalid);
         }
-        let today = DateKey(days as i32);
+        let today = DateKey(now.div_euclid(DAY_NS) as i32);
         let (y, m, d) = today.to_ymd();
         let wd = today.weekday_iso() as i32;
         let (lo, hi) = match self.anchor {
@@ -433,6 +444,11 @@ impl TemporalMacro {
             Tomorrow => (DateKey(today.0 + 1), DateKey(today.0 + 1)),
             _ => (today, today),
         };
+        if !(MIN_DATE_DAY..=MAX_DATE_DAY).contains(&lo.0)
+            || !(MIN_DATE_DAY..=MAX_DATE_DAY).contains(&hi.0)
+        {
+            return Err(invalid);
+        }
         let instant = match self.anchor {
             Now => Some(now),
             TodayStart | WeekStart | MonthStart | YearStart => Some(lo.start_of_day_utc_ns()),
@@ -440,10 +456,11 @@ impl TemporalMacro {
             _ => None,
         };
         if let Some(ns) = instant {
-            return ns
+            let shifted = ns
                 .checked_add(self.offset_ns)
-                .map(|v| ResolvedTemporal::Instant(DatetimeKey(v)))
-                .ok_or(invalid);
+                .filter(|v| (min_ns..=max_ns).contains(v))
+                .ok_or(invalid)?;
+            return Ok(ResolvedTemporal::Instant(DatetimeKey(shifted)));
         }
         if self.offset_ns != 0 {
             return Err(Error::InvalidPredicate(

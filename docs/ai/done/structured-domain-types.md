@@ -5,7 +5,7 @@
 - **Target Integration Worktree:** `../obj-integration-structured-domain-types`
 - **Base Revision:** `b54ff7369d` (`main`)
 - **Recommended Order:** 5 of 6 (zero new dependencies; bumps `SEG_FORMAT_VERSION` `3 -> 4` and `MANIFEST_FORMAT_VERSION` `6 -> 7`)
-- **Status:** Design locked — pending user authorization to start
+- **Status:** Done (merged to `main`)
 
 ---
 

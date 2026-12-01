@@ -1,4 +1,6 @@
+//! Canonical IPv4/IPv6 keys and normalized CIDR prefix ranges.
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
 /// Strictly family-separated numeric IP address.
 #[derive(
     serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Hash,
@@ -7,6 +9,7 @@ pub enum IpKey {
     V4(u32),
     V6(u128),
 }
+
 /// Inclusive normalized network prefix.
 #[derive(
     serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Hash,
@@ -32,16 +35,20 @@ impl IpKey {
             IpAddr::V6(v) => Self::V6(v.into()),
         })
     }
+
     pub fn format(self) -> String {
         self.to_string()
     }
+
     pub fn is_v4(self) -> bool {
         matches!(self, Self::V4(_))
     }
+
     pub fn is_v6(self) -> bool {
         !self.is_v4()
     }
 }
+
 impl CidrRange {
     pub fn parse(s: &str) -> Option<Self> {
         let (net, len) = s.split_once('/')?;
@@ -50,6 +57,7 @@ impl CidrRange {
         }
         Self::new(IpKey::parse(net)?, len.parse().ok()?)
     }
+
     pub fn new(net: IpKey, prefix_len: u8) -> Option<Self> {
         let range = Self { net, prefix_len };
         if prefix_len > if net.is_v4() { 32 } else { 128 } {
@@ -60,6 +68,7 @@ impl CidrRange {
             prefix_len,
         })
     }
+
     pub fn bounds(self) -> (IpKey, IpKey) {
         match self.net {
             IpKey::V4(v) => {
@@ -76,6 +85,7 @@ impl CidrRange {
             }
         }
     }
+
     pub fn contains(self, ip: IpKey) -> bool {
         let (lo, hi) = self.bounds();
         (lo..=hi).contains(&ip)

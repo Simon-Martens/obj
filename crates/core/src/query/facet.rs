@@ -196,59 +196,105 @@ fn segment_counts(
     if seg.count == 0 || mask.is_some_and(Slots::is_empty) {
         return Ok(());
     }
+    let Prefix {
+        lower,
+        sensitive,
+        folded,
+        scratch,
+    } = prefix;
     let low = if req.prefix.is_some() {
-        Included(&prefix.lower)
+        Included(&*lower)
     } else if req.include_null {
         Unbounded
     } else {
         Excluded(&ScalarKey::Null)
     };
+    let filter = (*sensitive, folded.as_deref());
     let domain_range = (Excluded(&ScalarKey::NonEmptyObject), Unbounded);
     for bounds in std::iter::once((low, Excluded(&ScalarKey::EmptyArray)))
         .chain(req.prefix.is_none().then_some(domain_range))
     {
         if let Store::Flat(store) = seg.store.as_ref() {
-            for (i, (key, posting)) in store.raw_range(bounds).enumerate() {
-                cancel.check_stride(i)?;
-                if req.prefix.is_some() {
-                    let s = std::str::from_utf8(&key[1..]).expect("validated string key");
-                    if prefix.sensitive.is_some_and(|p| !s.starts_with(p)) {
-                        break;
-                    }
-                    if !Prefix::matches_fold(s, prefix.folded.as_deref(), &mut prefix.scratch) {
-                        continue;
-                    }
-                }
-                let count =
-                    flat::count_posting_records(posting, seg.count, seg.has_terminal_array, mask);
-                if count > 0 {
-                    *totals.entry(flat::decode_key(key)).or_default() += count;
-                }
-            }
+            count_flat_range(
+                store,
+                seg,
+                mask,
+                req.prefix.is_some(),
+                filter,
+                scratch,
+                bounds,
+                totals,
+                cancel,
+            )?;
         } else {
-            for (i, posting) in seg.store.range(bounds)?.enumerate() {
-                cancel.check_stride(i)?;
-                let posting = posting?;
-                if let ScalarKey::String(s) = posting.key.as_ref() {
-                    if prefix.sensitive.is_some_and(|p| !s.starts_with(p)) {
-                        break;
-                    }
-                    if !Prefix::matches_fold(s, prefix.folded.as_deref(), &mut prefix.scratch) {
-                        continue;
-                    }
-                }
-                let collapsed;
-                let rows = if seg.has_terminal_array {
-                    collapsed = selected_slots(seg, &posting.slots, true);
-                    &collapsed
-                } else {
-                    posting.slots.as_ref()
-                };
-                let count = mask.map_or_else(|| rows.len(), |m| rows.intersect_len(m));
-                if count > 0 {
-                    *totals.entry(posting.key.into_owned()).or_default() += count;
-                }
+            count_store_range(seg, mask, filter, scratch, bounds, totals, cancel)?;
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn count_flat_range(
+    store: &flat::FlatFieldStore,
+    seg: &FieldSegment,
+    mask: Option<&Slots>,
+    has_prefix: bool,
+    (sensitive, folded): (Option<&str>, Option<&str>),
+    scratch: &mut String,
+    bounds: (std::ops::Bound<&ScalarKey>, std::ops::Bound<&ScalarKey>),
+    totals: &mut BTreeMap<ScalarKey, u64>,
+    cancel: &CancelToken,
+) -> Result<(), Error> {
+    for (i, (key, posting)) in store.raw_range(bounds).enumerate() {
+        cancel.check_stride(i)?;
+        if has_prefix {
+            let s = std::str::from_utf8(&key[1..]).expect("validated string key");
+            if sensitive.is_some_and(|p| !s.starts_with(p)) {
+                break;
             }
+            if !Prefix::matches_fold(s, folded, scratch) {
+                continue;
+            }
+        }
+        let count = flat::count_posting_records(posting, seg.count, seg.has_terminal_array, mask);
+        if count > 0 {
+            *totals.entry(flat::decode_key(key)).or_default() += count;
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn count_store_range(
+    seg: &FieldSegment,
+    mask: Option<&Slots>,
+    (sensitive, folded): (Option<&str>, Option<&str>),
+    scratch: &mut String,
+    bounds: (std::ops::Bound<&ScalarKey>, std::ops::Bound<&ScalarKey>),
+    totals: &mut BTreeMap<ScalarKey, u64>,
+    cancel: &CancelToken,
+) -> Result<(), Error> {
+    for (i, posting) in seg.store.range(bounds)?.enumerate() {
+        cancel.check_stride(i)?;
+        let posting = posting?;
+        if let ScalarKey::String(s) = posting.key.as_ref() {
+            if sensitive.is_some_and(|p| !s.starts_with(p)) {
+                break;
+            }
+            if !Prefix::matches_fold(s, folded, scratch) {
+                continue;
+            }
+        }
+        let collapsed;
+        let rows = if seg.has_terminal_array {
+            collapsed = selected_slots(seg, &posting.slots, true);
+            &collapsed
+        } else {
+            posting.slots.as_ref()
+        };
+        let count = mask.map_or_else(|| rows.len(), |m| rows.intersect_len(m));
+        if count > 0 {
+            *totals.entry(posting.key.into_owned()).or_default() += count;
         }
     }
     Ok(())

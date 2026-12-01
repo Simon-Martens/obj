@@ -302,23 +302,7 @@ fn visit_record<S: VisitSink>(
                 }
                 routes.active.truncate(start);
             }
-            scalar => {
-                if sink.needs_text()
-                    && let Some(s) = scalar.domain_text()
-                {
-                    sink.scalar_text(Event::Text(&s));
-                } else {
-                    sink.scalar_text(scalar);
-                }
-                for (field, mode) in routes.targets(active.clone()) {
-                    sink.scalar(
-                        field,
-                        scalar,
-                        mode == Mode::Elements,
-                        routes.field_types[field],
-                    )?;
-                }
-            }
+            scalar => visit_scalar(routes, sink, active.clone(), scalar)?,
         }
         Ok(Continue(()))
     })?;
@@ -328,6 +312,30 @@ fn visit_record<S: VisitSink>(
                 sink.shape(field, &key)?;
             }
         }
+    }
+    Ok(())
+}
+
+fn visit_scalar<S: VisitSink>(
+    routes: &Routes<'_>,
+    sink: &mut S,
+    active: Range<usize>,
+    scalar: Event<'_>,
+) -> Result<(), Error> {
+    if sink.needs_text()
+        && let Some(s) = scalar.domain_text()
+    {
+        sink.scalar_text(Event::Text(&s));
+    } else {
+        sink.scalar_text(scalar);
+    }
+    for (field, mode) in routes.targets(active) {
+        sink.scalar(
+            field,
+            scalar,
+            mode == Mode::Elements,
+            routes.field_types[field],
+        )?;
     }
     Ok(())
 }

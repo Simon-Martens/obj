@@ -199,15 +199,7 @@ impl FileFilter {
                 })
                 .collect::<Result<_, Error>>()?
         };
-        let finders = plan
-            .terms
-            .iter()
-            .map(|t| match t.predicate {
-                BoundTerm::Regex(r) => Ok(Some(TextFinder::regex(r.clone()))),
-                BoundTerm::Fts(n) => TextFinder::new(n.literal, n.case).map(Some),
-                _ => Ok(None),
-            })
-            .collect::<Result<_, Error>>()?;
+        let finders = build_finders(plan)?;
         assert!(collection_excluded || evidence.len() == collection.segments.len());
         Ok(Self {
             compiled: plan.compiled.clone(),
@@ -261,6 +253,17 @@ impl FileFilter {
     pub fn bounds(&self, s: usize, count: u32) -> (Slots, Slots) {
         self.expr.bounds(&self.evidence[s], count)
     }
+}
+
+fn build_finders(plan: &Plan<'_>) -> Result<Vec<Option<TextFinder>>, Error> {
+    plan.terms
+        .iter()
+        .map(|t| match t.predicate {
+            BoundTerm::Regex(r) => Ok(Some(TextFinder::regex(r.clone()))),
+            BoundTerm::Fts(n) => TextFinder::new(n.literal, n.case).map(Some),
+            _ => Ok(None),
+        })
+        .collect()
 }
 
 fn freeze_operands<'a>(

@@ -109,3 +109,23 @@ fn utc_anchors_use_iso_weeks_and_sunday_zero_calendar_parts() {
         }
     }
 }
+
+#[test]
+fn macro_resolution_rejects_shifted_gregorian_overflow() {
+    let min_now = DatetimeKey::parse("0001-01-01T00:00:00Z").unwrap().0;
+    let max_now = DatetimeKey::parse("9999-12-31T23:59:59.999999999Z")
+        .unwrap()
+        .0;
+    for (anchor, offset_ns, now) in [
+        (TemporalAnchor::Yesterday, 0, min_now),
+        (TemporalAnchor::Now, -1, min_now),
+        (TemporalAnchor::Tomorrow, 0, max_now),
+        (TemporalAnchor::WeekEnd, 0, max_now),
+        (TemporalAnchor::Now, 1, max_now),
+    ] {
+        assert!(
+            TemporalMacro { anchor, offset_ns }.resolve(now).is_err(),
+            "{anchor:?} with offset {offset_ns} at {now} should fail Gregorian bounds check"
+        );
+    }
+}

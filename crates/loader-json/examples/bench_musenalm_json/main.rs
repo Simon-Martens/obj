@@ -385,7 +385,7 @@ fn build_collections(
     })
 }
 
-/// Sort a full unsorted reference page independently, then check both optimized query routes.
+/// Verify zero-scan metadata temporal queries and synthetic typed datetime/IP indexes.
 async fn domain_bench(collections: &Collections) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
     let mut samples = Vec::new();
     for filter in [
@@ -404,25 +404,7 @@ async fn domain_bench(collections: &Collections) -> Result<Vec<Value>, Box<dyn s
         assert_eq!(s.total, 4928);
         samples.push(json!({"filter":filter,"hits":s.total,"scans":s.candidates_scanned}));
     }
-    let dir = TempDirGuard::create("obj_domain_sort")?;
-    for i in 0..1000 {
-        let ip = if i % 2 == 0 {
-            "10.0.0.42"
-        } else {
-            "2001:db8::1"
-        };
-        let ts = if i % 5 == 0 {
-            "2025-01-01 00:00:00"
-        } else if i % 5 == 1 {
-            "2026-03-01 00:00:00"
-        } else {
-            "2026-04-01 00:00:00"
-        };
-        fs::write(
-            dir.path.join(format!("{i}.json")),
-            json!({"ip":ip,"ts":ts}).to_string(),
-        )?;
-    }
+    let dir = write_domain_fixture()?;
     let ts: obj_core::Path = "ts".parse()?;
     let ip: obj_core::Path = "ip".parse()?;
     let settings = Settings {
@@ -462,6 +444,29 @@ async fn domain_bench(collections: &Collections) -> Result<Vec<Value>, Box<dyn s
         samples.push(json!({"filter":filter,"hits":s.total,"scans":s.candidates_scanned}));
     }
     Ok(samples)
+}
+
+fn write_domain_fixture() -> Result<TempDirGuard, Box<dyn std::error::Error>> {
+    let dir = TempDirGuard::create("obj_domain_sort")?;
+    for i in 0..1000 {
+        let ip = if i % 2 == 0 {
+            "10.0.0.42"
+        } else {
+            "2001:db8::1"
+        };
+        let ts = if i % 5 == 0 {
+            "2025-01-01 00:00:00"
+        } else if i % 5 == 1 {
+            "2026-03-01 00:00:00"
+        } else {
+            "2026-04-01 00:00:00"
+        };
+        fs::write(
+            dir.path.join(format!("{i}.json")),
+            json!({"ip":ip,"ts":ts}).to_string(),
+        )?;
+    }
+    Ok(dir)
 }
 /// Compare independently ordered ICU pages with engine results.
 async fn collation_bench(
@@ -923,7 +928,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         serde_json::to_string_pretty(&json!({
             "setup_ms":setup_ms, "query_pass_ms":query_pass_ms, "total_ms":total_ms,
             "builds":built.builds, "queries":results, "regex_queries":regex_samples,
-            "modifier_queries":modifiers,"facets":facets,"evidence":evidence,"collation":collation,"domain":domain
+            "modifier_queries": modifiers, "facets": facets,
+            "evidence": evidence, "collation": collation, "domain": domain
         }))?
     );
     if !invalid.is_empty() {
