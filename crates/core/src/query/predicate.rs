@@ -1,13 +1,18 @@
 //! Schema-free prototype comparisons over borrowed record occurrences.
 use super::term::BoundValue;
-use crate::{Comparison, Error, Event, Literal, Operand, Path, PathStep, Quantifier, Record};
+use crate::{
+    CaseSensitivity, Comparison, Error, Event, Literal, Operand, Path, PathStep, Quantifier, Record,
+};
 use std::ops::ControlFlow::{Break, Continue};
 
 /// Ordered literal fragments of a substring pattern. Only unescaped % is special.
-pub(crate) struct Pattern(Vec<String>);
+pub(crate) struct Pattern {
+    parts: Vec<String>,
+    case: CaseSensitivity,
+}
 
 impl Pattern {
-    pub(super) fn new(pattern: &str) -> Self {
+    pub(super) fn new(pattern: &str, case: CaseSensitivity) -> Self {
         let mut parts = Vec::new();
         let mut fragment = String::new();
         let mut chars = pattern.chars().peekable();
@@ -25,17 +30,31 @@ impl Pattern {
         if !fragment.is_empty() {
             parts.push(fragment);
         }
-        Self(parts)
+        if case == CaseSensitivity::Insensitive {
+            let mut scratch = String::new();
+            for part in &mut parts {
+                super::text::fold_into(part, &mut scratch);
+                std::mem::swap(part, &mut scratch);
+            }
+        }
+        Self { parts, case }
     }
 
     /// Nonempty literals required in order in any matching string.
     pub(crate) fn parts(&self) -> &[String] {
-        debug_assert!(self.0.iter().all(|part| !part.is_empty()));
-        &self.0
+        debug_assert!(self.parts.iter().all(|part| !part.is_empty()));
+        &self.parts
     }
 
-    pub(super) fn matches(&self, mut text: &str) -> bool {
-        self.0.iter().all(|part| {
+    pub(super) fn matches(&self, text: &str, scratch: &mut String) -> bool {
+        let mut text = match self.case {
+            CaseSensitivity::Sensitive => text,
+            CaseSensitivity::Insensitive => {
+                super::text::fold_into(text, scratch);
+                scratch.as_str()
+            }
+        };
+        self.parts.iter().all(|part| {
             if let Some((_, rest)) = text.split_once(part.as_str()) {
                 text = rest;
                 true
@@ -130,7 +149,7 @@ impl<'a> Predicate<'a> {
         }
     }
 
-    pub(super) fn matches(&self, row: &dyn Record) -> Result<bool, Error> {
+    pub(super) fn matches(&self, row: &dyn Record, folded: &mut String) -> Result<bool, Error> {
         let mut result = self.quantifier == Quantifier::All;
         let state = match &self.right {
             Right::Literal(value) => {
@@ -140,9 +159,12 @@ impl<'a> Predicate<'a> {
                         BoundValue::Container(literal) => {
                             literal.equals(selected)? == (self.comparison == Comparison::Eq)
                         }
-                        _ => {
-                            event_matches(header.expect("flattened value"), self.comparison, value)?
-                        }
+                        _ => event_matches(
+                            header.expect("flattened value"),
+                            self.comparison,
+                            value,
+                            folded,
+                        )?,
                     };
                     self.combine(&mut result, matched);
                     Ok(())
@@ -152,7 +174,7 @@ impl<'a> Predicate<'a> {
                 path,
                 shared,
                 wildcards,
-            } => return self.fields(row, path, *shared, *wildcards),
+            } => return self.fields(row, path, *shared, *wildcards, folded),
         };
         Ok(state.present && result && state.count != 0)
     }
@@ -163,12 +185,13 @@ impl<'a> Predicate<'a> {
         right: &Path,
         shared: usize,
         wildcards: usize,
+        folded: &mut String,
     ) -> Result<bool, Error> {
         // Visit the shared wildcard scope once; pair siblings inside an item,
         // even if an earlier item lacks one of the fields.
         if shared == 0 {
             return self
-                .compare_paths(row, &self.path.0, &right.0, false)
+                .compare_paths(row, &self.path.0, &right.0, false, folded)
                 .map(|r| r.unwrap_or(false));
         }
         let mut result = self.quantifier == Quantifier::All;
@@ -177,9 +200,13 @@ impl<'a> Predicate<'a> {
             if depth != wildcards {
                 return Err(ambiguous());
             }
-            if let Some(matched) =
-                self.compare_paths(item, &self.path.0[shared..], &right.0[shared..], true)?
-            {
+            if let Some(matched) = self.compare_paths(
+                item,
+                &self.path.0[shared..],
+                &right.0[shared..],
+                true,
+                folded,
+            )? {
                 self.combine(&mut result, matched);
                 pairs += 1;
             }
@@ -194,6 +221,7 @@ impl<'a> Predicate<'a> {
         left: &[PathStep],
         right: &[PathStep],
         paired: bool,
+        folded: &mut String,
     ) -> Result<Option<bool>, Error> {
         let mut result = self.quantifier == Quantifier::All;
         let mut right_selection = None;
@@ -206,8 +234,14 @@ impl<'a> Predicate<'a> {
                 {
                     return Err(ambiguous());
                 }
-                let matched =
-                    compare_fields(left, left_header, right, right_header, self.comparison)?;
+                let matched = compare_fields(
+                    left,
+                    left_header,
+                    right,
+                    right_header,
+                    self.comparison,
+                    folded,
+                )?;
                 self.combine(&mut result, matched);
                 Ok(())
             })?;
@@ -247,10 +281,15 @@ fn event_matches(
     header: Event<'_>,
     comparison: Comparison,
     value: &BoundValue<'_>,
+    folded: &mut String,
 ) -> Result<bool, Error> {
     let order = match (header, value) {
         (Event::Text(text), BoundValue::Pattern(pattern)) => {
-            return Ok(pattern.matches(text) == (comparison == Comparison::Contains));
+            return Ok(pattern.matches(text, folded)
+                == matches!(
+                    comparison,
+                    Comparison::Contains | Comparison::ContainsInsensitive
+                ));
         }
         (Event::Number(number), BoundValue::Number(right)) => {
             crate::model::NumberKey::parse(number)?.cmp(right)
@@ -270,6 +309,7 @@ fn compare_fields(
     right: &dyn Record,
     right_header: Event<'_>,
     comparison: Comparison,
+    folded: &mut String,
 ) -> Result<bool, Error> {
     if comparison == Comparison::Ne && matches!(left_header, Event::Null) {
         return Ok(!matches!(right_header, Event::Null));
@@ -278,7 +318,9 @@ fn compare_fields(
         Event::Null => BoundValue::Null,
         Event::Bool(value) => BoundValue::Bool(value),
         Event::Number(number) => BoundValue::Number(crate::model::NumberKey::parse(number)?),
-        Event::Text(text) if comparison.is_contains() => BoundValue::Pattern(Pattern::new(text)),
+        Event::Text(text) if comparison.is_contains() => {
+            BoundValue::Pattern(Pattern::new(text, comparison.contains_case()))
+        }
         Event::Text(text) => BoundValue::Text(text),
         Event::Array | Event::Object => {
             let comparable = matches!(
@@ -293,7 +335,7 @@ fn compare_fields(
         }
         _ => unreachable!("selection emits value headers"),
     };
-    event_matches(left_header, comparison, &value)
+    event_matches(left_header, comparison, &value, folded)
 }
 
 /// Empty array selections are present, even though they emit no values.

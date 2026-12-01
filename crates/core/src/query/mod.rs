@@ -32,6 +32,8 @@ pub enum Comparison {
     Ge,
     Contains,
     NotContains,
+    ContainsInsensitive,
+    NotContainsInsensitive,
 }
 
 /// Case handling for whole-record literal text search.

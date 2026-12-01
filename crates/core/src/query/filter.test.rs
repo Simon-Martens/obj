@@ -832,3 +832,41 @@ fn universal_string_equality_requires_a_nonempty_selection() {
         AccessRoute::Candidates { index: 0 }
     );
 }
+
+#[test]
+fn insensitive_patterns_fold_fragments_and_verify_the_requested_field() {
+    let rows = [
+        json!({"n":"Straße","item":"STRASSE","s":"Frühling"}),
+        json!({"n":["A%c","Abc"],"s":"Ü"}),
+        json!({"n":[]}),
+        json!({"note":"Straße"}),
+    ];
+    check(
+        &rows,
+        &[
+            ("n ~i'STRASSE'", &[0]),
+            ("s ~i 'FRÜHLING'", &[0]),
+            ("n ~i item", &[0]),
+            ("n ~item", &[]),
+            ("n ?~i 'a%c'", &[1]),
+            (r"n ?~i 'a\%c'", &[1]),
+            ("n !~i 'strasse'", &[1]),
+            ("n ?!~i 'a%c'", &[0]),
+        ],
+    );
+    let indexed = Collection::build(&rows, Settings::default()).unwrap();
+    for (q, indexed_route) in [
+        ("s ~i 'ü'", true),
+        ("n ~i 'STRASSE'", true),
+        ("n !~i 'strasse'", false),
+        ("n ~i 'a%b'", false),
+        ("n ~i '%%'", false),
+    ] {
+        let route = indexed.explain(&Query::parse(q).unwrap()).unwrap().terms[0].route;
+        assert_eq!(
+            matches!(route, AccessRoute::Candidates { .. }),
+            indexed_route,
+            "{q}"
+        );
+    }
+}

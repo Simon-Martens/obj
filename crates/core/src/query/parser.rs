@@ -241,19 +241,25 @@ impl<'a> Parser<'_, 'a> {
             Quantifier::All
         };
         use Comparison::*;
-        let comparison = [
-            ("!=", Ne),
-            ("!~", NotContains),
-            ("<=", Le),
-            (">=", Ge),
-            ("=", Eq),
-            ("<", Lt),
-            (">", Gt),
-            ("~", Contains),
-        ]
-        .into_iter()
-        .find_map(|(token, op)| self.eat(token).then_some(op))
-        .ok_or_else(|| self.error("expected comparison operator"))?;
+        let comparison = if self.eat_word_op("!~i") {
+            NotContainsInsensitive
+        } else if self.eat_word_op("~i") {
+            ContainsInsensitive
+        } else {
+            [
+                ("!=", Ne),
+                ("!~", NotContains),
+                ("<=", Le),
+                (">=", Ge),
+                ("=", Eq),
+                ("<", Lt),
+                (">", Gt),
+                ("~", Contains),
+            ]
+            .into_iter()
+            .find_map(|(token, op)| self.eat(token).then_some(op))
+            .ok_or_else(|| self.error("expected comparison operator"))?
+        };
         self.space();
         Ok(Term::Predicate {
             path,
@@ -261,6 +267,22 @@ impl<'a> Parser<'_, 'a> {
             quantifier,
             operand: self.operand(comparison.is_contains())?,
         })
+    }
+
+    fn eat_word_op(&mut self, token: &str) -> bool {
+        let Some(after) = self.rest().strip_prefix(token) else {
+            return false;
+        };
+        // An adjacent RHS path beginning with i belongs to the case-sensitive operator.
+        if after
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '.'))
+        {
+            return false;
+        }
+        self.pos += token.len();
+        true
     }
 
     fn word(&self) -> &str {

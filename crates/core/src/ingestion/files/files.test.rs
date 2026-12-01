@@ -1064,6 +1064,7 @@ fn string_predicates_open_only_files_with_uncertain_field_matches() {
         for (filter, scans, total) in [
             (r#"title ?= "rare_needle""#, 2, 1),
             (r#"title ~ "rare_needle""#, 2, 1),
+            (r#"title ~i "RARE_NEEDLE""#, 2, 1),
             (r#"title = "never_present_xyz""#, 0, 0),
             (r#"!(title ?= "rare_needle")"#, 2, 19),
             (r#"year = 1808 && title ~ "rare_needle""#, 1, 1),

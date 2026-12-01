@@ -149,6 +149,10 @@ fn manifest_filter(c: &Case, post: bool) -> Option<&str> {
         // Q125 is already scoped to the pages collection by the manifest.
         "Q034" | "Q047" | "Q113" | "Q117" | "Q125" => None,
         // This half-open string range selects exactly the names starting with "Leip".
+        "Q067" | "Q070" => Some(r#"name ~i "GOETHE""#),
+        "Q063" => Some(r#"name ~i "LEIPZIG""#),
+        "Q072" => Some(r#"preferred_title ~i "TASCHENBUCH""#),
+        "Q077" => Some(r#"preferred_title ~i "FRÜHLING""#),
         "Q064" => Some(r#"name >= "Leip" && name < "Leiq""#),
         "Q080" => Some("data.description != null || data.description = null"),
         "Q108" => Some("data.gnd.preferredName != null || data.gnd.preferredName = null"),
@@ -179,12 +183,6 @@ fn prepare(c: &Case, post: Option<&adapter::Filter>) -> Result<Query<'static>, E
     let mut query = filter.map(Query::parse).transpose()?.unwrap_or_default();
     if let Some(predicate) = empty_array_predicate(c)? {
         query.terms.push(predicate);
-    }
-    if let Some(adapter::Filter::Text { needle, .. }) = post {
-        query.terms.push(Term::Fts {
-            needle: (*needle).into(),
-            case: CaseSensitivity::Insensitive,
-        });
     }
     if let Some(text) = &c.fts {
         if let Some(path) = c.fts_fields.first() {
@@ -287,8 +285,8 @@ impl Page<'_> {
         query: Arc<Query<'static>>,
         filter: &mut adapter::Filter,
     ) -> Result<FileQuerySummary, obj_core::ExecuteError<Error>> {
-        col.execute(query, filter.delivery(), |r| {
-            if filter.accepts(&r)? {
+        col.execute(query, FileDelivery::Locator, |r| {
+            if filter.accepts(&r.hit) {
                 self.matched(&r.hit, r.payload)?;
             }
             Ok(())
@@ -395,7 +393,7 @@ async fn run<L: FileLoader>(
 ) -> Result<Value, Box<dyn std::error::Error>> {
     assert!(!collections.is_empty());
     let start = Instant::now();
-    let mut post = adapter::Filter::for_case(&c.id)?;
+    let mut post = adapter::Filter::for_case(&c.id);
     let mut query = prepare(c, post.as_ref())?;
     let planning = ms(start.elapsed());
     let lookup = matches!(c.id.as_str(), "Q034" | "Q047");

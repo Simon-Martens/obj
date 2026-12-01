@@ -44,7 +44,7 @@ impl<'query> BoundTerm<'query> {
 
     pub(crate) fn matches(&self, record: &dyn Record, folded: &mut String) -> Result<bool, Error> {
         match self {
-            Self::Predicate(p) => p.matches(record),
+            Self::Predicate(p) => p.matches(record, folded),
             Self::Fts(needle) => needle.matches(record, folded),
         }
     }
@@ -54,7 +54,10 @@ impl<'a> BoundValue<'a> {
     pub(super) fn new(literal: &'a Literal<'_>, comparison: Comparison) -> Result<Self, Error> {
         if comparison.is_contains() {
             if let Literal::String(s) = literal {
-                return Ok(Self::Pattern(super::predicate::Pattern::new(s)));
+                return Ok(Self::Pattern(super::predicate::Pattern::new(
+                    s,
+                    comparison.contains_case(),
+                )));
             }
             return Err(Error::InvalidPredicate(
                 "contains requires a string operand",
@@ -75,7 +78,22 @@ impl<'a> BoundValue<'a> {
 
 impl Comparison {
     pub(crate) fn is_contains(self) -> bool {
-        matches!(self, Self::Contains | Self::NotContains)
+        matches!(
+            self,
+            Self::Contains
+                | Self::NotContains
+                | Self::ContainsInsensitive
+                | Self::NotContainsInsensitive
+        )
+    }
+
+    pub(crate) fn contains_case(self) -> super::CaseSensitivity {
+        match self {
+            Self::ContainsInsensitive | Self::NotContainsInsensitive => {
+                super::CaseSensitivity::Insensitive
+            }
+            _ => super::CaseSensitivity::Sensitive,
+        }
     }
 
     pub(crate) fn is_range(self) -> bool {

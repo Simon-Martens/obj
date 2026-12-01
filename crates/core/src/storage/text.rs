@@ -24,6 +24,7 @@ pub(crate) enum TextSource<'a> {
     Fts(&'a Needle<'a>),
     ExactText(&'a str),
     Pattern(&'a [String]),
+    FoldedPattern(&'a [String]),
 }
 
 impl TextSource<'_> {
@@ -46,6 +47,20 @@ impl TextSource<'_> {
                 }
             }
             Self::ExactText(text) => TextProbe::from_fragments(std::iter::once(*text)),
+            Self::FoldedPattern(parts) => {
+                let mut grams: Vec<_> = parts
+                    .iter()
+                    .filter(|p| p.len() >= 2)
+                    .flat_map(|p| bigram::query_keys(p))
+                    .collect();
+                grams.sort_unstable();
+                grams.dedup();
+                assert!(!grams.is_empty());
+                TextProbe {
+                    grams,
+                    codepoints: Vec::new(),
+                }
+            }
             Self::Pattern(parts) => TextProbe::from_fragments(parts.iter().map(String::as_str)),
         }
     }
@@ -105,6 +120,11 @@ impl TextIndex {
                 let source = match (p.comparison, p.literal()) {
                     (Comparison::Eq, Some(BoundValue::Text(text))) if !text.is_empty() => {
                         TextSource::ExactText(text)
+                    }
+                    (Comparison::ContainsInsensitive, Some(BoundValue::Pattern(pattern)))
+                        if pattern.parts().iter().any(|part| part.len() >= 2) =>
+                    {
+                        TextSource::FoldedPattern(pattern.parts())
                     }
                     (Comparison::Contains, Some(BoundValue::Pattern(pattern)))
                         if !pattern.parts().is_empty() =>

@@ -1,9 +1,5 @@
-//! Manifest operations that need a field-specific text transform or a second sort key.
-use obj_core::{
-    CaseSensitivity, Error, FileDelivery, FileResult,
-    helpers::{TextFinder, scan_bytes},
-    ingestion::FileHit,
-};
+//! Manifest operations requiring file metadata or client ordering.
+use obj_core::{Error, ingestion::FileHit};
 use serde_json::Value;
 use std::time::{Duration, SystemTime};
 
@@ -12,76 +8,23 @@ pub fn document(payload: Option<&[u8]>) -> Result<Value, Error> {
     obj_core::helpers::json_from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))
 }
 
-/// Prototype predicates that still need a field transform or a catalog metadata check.
-pub enum Filter {
-    Metadata(fn(&FileHit<'_>) -> bool),
-    Text {
-        field: &'static str,
-        needle: &'static str,
-        folded: Option<Box<TextFinder>>,
-        scratch: String,
-    },
-}
-
+/// A manifest predicate on file metadata.
+pub struct Filter(fn(&FileHit<'_>) -> bool);
 impl Filter {
-    pub fn for_case(id: &str) -> Result<Option<Self>, Error> {
-        let (field, needle) = match id {
-            "Q109" => return Ok(Some(Self::Metadata(|h| h.version.len >= 4096))),
-            "Q111" => return Ok(Some(Self::Metadata(|h| h.range.start == 0))),
+    pub fn for_case(id: &str) -> Option<Self> {
+        Some(Self(match id {
+            "Q109" => |h| h.version.len >= 4096,
+            "Q111" => |h| h.range.start == 0,
             "Q119" => {
-                return Ok(Some(Self::Metadata(|h| {
-                    h.version.modified >= SystemTime::UNIX_EPOCH + Duration::from_secs(1767225600)
-                })));
+                |h| h.version.modified >= SystemTime::UNIX_EPOCH + Duration::from_secs(1767225600)
             }
-            "Q124" => return Ok(Some(Self::Metadata(|h| h.version.created.is_none()))),
-            "Q149" => {
-                return Ok(Some(Self::Metadata(|h| {
-                    h.path.parent().is_some_and(|p| p.ends_with("data/series"))
-                })));
-            }
-            "Q063" => ("name", "leipzig"),
-            "Q067" | "Q070" => ("name", "goethe"),
-            "Q072" => ("preferred_title", "taschenbuch"),
-            "Q077" => ("preferred_title", "frühling"),
-            _ => return Ok(None),
-        };
-        let folded = (id == "Q070")
-            .then(|| TextFinder::new(needle, CaseSensitivity::Insensitive).map(Box::new))
-            .transpose()?;
-        Ok(Some(Self::Text {
-            field,
-            needle,
-            folded,
-            scratch: String::new(),
+            "Q124" => |h| h.version.created.is_none(),
+            "Q149" => |h| h.path.parent().is_some_and(|p| p.ends_with("data/series")),
+            _ => return None,
         }))
     }
-
-    pub fn delivery(&self) -> FileDelivery {
-        match self {
-            Self::Metadata(_) => FileDelivery::Locator,
-            Self::Text { .. } => FileDelivery::Bytes,
-        }
-    }
-
-    pub fn accepts(&mut self, r: &FileResult<'_, '_>) -> Result<bool, Error> {
-        match self {
-            Self::Metadata(test) => Ok(test(&r.hit)),
-            Self::Text {
-                field,
-                needle,
-                folded,
-                scratch,
-            } => {
-                let row = document(r.payload)?;
-                let Some(text) = row[*field].as_str() else {
-                    return Ok(false);
-                };
-                match folded {
-                    Some(finder) => scan_bytes(finder, text.as_bytes(), scratch),
-                    None => Ok(text.to_lowercase().contains(*needle)),
-                }
-            }
-        }
+    pub fn accepts(&self, hit: &FileHit<'_>) -> bool {
+        (self.0)(hit)
     }
 }
 

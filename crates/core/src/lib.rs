@@ -33,7 +33,7 @@
 //!
 //! A standalone quoted string is a case-sensitive substring search over each
 //! string or number in the record. A comparison such as `title ~ "Fa%st"`
-//! searches one field. `%` spans any number of characters and `\%` is literal.
+//! searches one field. Use `~i` and `!~i` for Unicode case-insensitive substring comparisons. `%` spans any number of characters and `\%` is literal.
 //! `!()` binds before `&&`, which binds before `||`. Paths support dotted keys,
 //! bracket-quoted property names, fixed array indexes, `[*]`, and `@root`.
 //! Ordinary comparisons require at least one selected element and require every
