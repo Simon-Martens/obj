@@ -54,7 +54,7 @@ struct TimedLoader {
     scans: Arc<ScanTimes>,
 }
 impl FileLoader for TimedLoader {
-    type Scratch = String;
+    type Scratch = <JsonLoader as FileLoader>::Scratch;
     fn path_order(&self) -> bool {
         self.json.path_order()
     }
@@ -71,7 +71,7 @@ impl FileLoader for TimedLoader {
     async fn records(
         &self,
         input: FileInput<'_>,
-        scratch: &mut String,
+        scratch: &mut Self::Scratch,
         mut emit: impl FnMut(std::ops::Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         self.times.records_opens.fetch_add(1, Ordering::Relaxed);
@@ -94,7 +94,7 @@ impl FileLoader for TimedLoader {
         &self,
         hit: obj_core::ingestion::FileHit<'_>,
         bytes: &[u8],
-        scratch: &mut String,
+        scratch: &mut Self::Scratch,
         emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
     ) -> Result<(), Error> {
         self.json.decode(hit, bytes, scratch, emit)
@@ -103,7 +103,7 @@ impl FileLoader for TimedLoader {
         &self,
         query: ScanQuery<'_>,
         bytes: &[u8],
-        scratch: &mut String,
+        scratch: &mut Self::Scratch,
     ) -> Result<ScanResult, Error> {
         let start = Instant::now();
         let result = self.json.scan(query, bytes, scratch).await;

@@ -289,7 +289,7 @@ pub fn decode_hit_value(hit: &OwnedHit) -> Option<Value> {
         range: hit.range.clone(),
         version: hit.version,
     };
-    let mut scratch = String::new();
+    let mut scratch = Default::default();
     let mut out = None;
     loader
         .decode(file_hit, bytes, &mut scratch, &mut |record| {

@@ -6,9 +6,12 @@ license = "Unlicense"
 
 [dependencies]
 obj-core = { path = "../core", features = ["file-ingestion"] }
-serde_json = { version = "=1.0.154", features = ["arbitrary_precision"] }
+serde = "=1.0.229"
+sonic-rs = "=0.5.12"
+memchr = "=2.8.3"
 tokio = { version = "=1.54.1", features = ["rt"] }
 
 [dev-dependencies]
 serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = { version = "=1.0.154", features = ["arbitrary_precision"] }
 tokio = { version = "=1.54.1", features = ["rt-multi-thread"] }

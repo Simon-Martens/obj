@@ -1,0 +1,184 @@
+use super::*;
+use crate::scan;
+use obj_core::{CaseSensitivity, Value, helpers::TextFinder};
+use std::ops::ControlFlow::{Break, Continue};
+
+fn evaluate(layout: &mut Layout, bytes: &[u8]) -> Result<Value, Error> {
+    let record = SonicRecord::parse(Path::new("source.json"), bytes, layout)?;
+    Value::from_record(&record)
+}
+
+#[test]
+fn values_preserve_spelling_escapes_and_duplicate_keys() {
+    let mut layout = Layout::default();
+    let raw=br#"{"n":[123456789012345678901234567890,1.808e3,1808.0],"a\u0062":"old","ab":"\uD83C\uDF89","a\"b":"a\\b\n","obj":{"c":3,"\u0063":7}}"#;
+    let value = evaluate(&mut layout, raw).unwrap();
+    let Value::Object(map) = value else { panic!() };
+    assert_eq!(map["ab"], Value::String("🎉".into()));
+    assert_eq!(map["a\"b"], Value::String("a\\b\n".into()));
+    assert_eq!(
+        map["n"],
+        Value::Array(
+            ["123456789012345678901234567890", "1.808e3", "1808.0"]
+                .map(|s| Value::Number(s.into()))
+                .into()
+        )
+    );
+    assert_eq!(map["obj"], evaluate(&mut layout, br#"{"c":7}"#).unwrap());
+}
+
+#[test]
+fn strict_syntax_with_and_without_reused_layout() {
+    let valid = br#"{"key":"hello","other":[]}"#;
+    for invalid in [
+        b"".as_slice(),
+        b"{",
+        b"[1,]",
+        b"{} trailing",
+        br#"{"key":1,}"#,
+        br#"{"key":1} []"#,
+        br#"{"key": 1,"other":[1,2}"#,
+        br#"{"key":"\z","other":[]}"#,
+        br#"{"key":"\uZZZZ","other":[]}"#,
+        br#"{"key":"\ud800","other":[]}"#,
+        br#"{"key":"\udc00","other":[]}"#,
+        br#"{"key":"\ud800\u0041","other":[]}"#,
+        b"{\"key\":\"hello\x01\",\"other\":[]}",
+        br#"{"key":01,"other":[]}"#,
+        br#"{"key":1.,"other":[]}"#,
+        br#"{"key":NaN,"other":[]}"#,
+        br#"{"key":"hello","other":[1, ]}"#,
+        b"\"\xff\"",
+        br#"{"key":"hello","other":truejunk}"#,
+        br#"{"key":"hello","other":nul}"#,
+        br#"{"key":"hello","other":{]}}"#,
+    ] {
+        for warm in [false, true] {
+            let mut layout = Layout::default();
+            if warm {
+                evaluate(&mut layout, valid).unwrap();
+            }
+            let err = evaluate(&mut layout, invalid).unwrap_err();
+            assert!(
+                err.to_string().contains("source.json"),
+                "{invalid:?}: {err}"
+            );
+        }
+    }
+    let deep = format!("{}0{}", "[".repeat(129), "]".repeat(129));
+    assert!(matches!(
+        evaluate(&mut Layout::default(), deep.as_bytes()),
+        Err(Error::DepthLimit)
+    ));
+    let boundary = format!("{}0{}", "[".repeat(128), "]".repeat(128));
+    SonicRecord::parse(Path::new("x"), boundary.as_bytes(), &mut Layout::default()).unwrap();
+}
+
+#[test]
+fn cached_layout_agrees_with_serde_for_alternate_shapes_and_modified_bytes() {
+    let mut layout = Layout::default();
+    let fixtures: &[&[u8]] = &[
+        br#"{"a":"text","b":123,"c":["x"],"d":false}"#,
+        br#"{"a":0,"b":true,"c":{},"d":null}"#,
+        br#"{"a":[],"b":"a\"b","c":[1,2],"d":1.2}"#,
+        br#"{"d":1,"d":2,"c":{"b":1,"b":2}}"#,
+        br#"{"d":3,"d":4,"c":{"x":2}}"#,
+        br#"{}"#,
+        br#"[{"a":1}, 2, null, false]"#,
+    ];
+    for input in fixtures.iter().cycle().take(fixtures.len() * 3) {
+        let expected: serde_json::Value = serde_json::from_slice(input).unwrap();
+        assert_eq!(
+            evaluate(&mut layout, input).unwrap(),
+            Value::from_record(&expected).unwrap()
+        );
+    }
+    let template = fixtures[0];
+    for pos in 0..template.len() {
+        for replacement in [
+            0, b' ', b'7', b'"', b'\\', b'}', b'{', b'[', b']', b':', b',', b'+', b'-', 0xff,
+        ] {
+            evaluate(&mut layout, template).unwrap();
+            let mut bytes = template.to_vec();
+            bytes[pos] = replacement;
+            let expected = serde_json::from_slice::<serde_json::Value>(&bytes)
+                .ok()
+                .map(|v| Value::from_record(&v).unwrap());
+            assert_eq!(evaluate(&mut layout, &bytes).ok(), expected, "{bytes:?}");
+        }
+    }
+}
+
+#[test]
+fn fts_searches_only_surviving_decoded_values() {
+    for (json, needle, expected) in [
+        (r#"{"keyOnly":true,"nothing":null}"#, "keyOnly", false),
+        (r#"{"keyOnly":true,"nothing":null}"#, "true", false),
+        (r#"{"keyOnly":true,"nothing":null}"#, "null", false),
+        (r#"{"v":"Fa\u0075st"}"#, "faust", true),
+        (r#"{"v":"frühling"}"#, "FRÜHLING", true),
+        (r#"{"v":"Straße"}"#, "STRASSE", true),
+        (r#"{"v":"hidden","v":"other"}"#, "hidden", false),
+        (r#"[{"v":"hidden","\u0076":"other"}]"#, "hidden", false),
+        (r#"{"n":123456789012345678901234567890}"#, "4567890", true),
+        (r#"{"a":"hello","b":"world"}"#, "absent", false),
+    ] {
+        let mut layout = Layout::default();
+        let row = SonicRecord::parse(Path::new("x"), json.as_bytes(), &mut layout).unwrap();
+        let term = TextFinder::new(needle, CaseSensitivity::Insensitive).unwrap();
+        assert_eq!(
+            scan::matches(&term, &row, &mut String::new()).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn shallow_break_stops_callback_delivery() {
+    for raw in [r#"{"a":1,"b":2}"#, "[1,2]"] {
+        let mut layout = Layout::default();
+        let row = SonicRecord::parse(Path::new("x"), raw.as_bytes(), &mut layout).unwrap();
+        let mut events = 0;
+        row.read(&mut |_| {
+            events += 1;
+            Ok(Break(()))
+        })
+        .unwrap();
+        assert_eq!(events, 1);
+        events = 0;
+        row.read(&mut |event| {
+            events += 1;
+            Ok(match event {
+                Event::Object | Event::Array => Continue(()),
+                _ => Break(()),
+            })
+        })
+        .unwrap();
+        assert_eq!(events, 2);
+    }
+}
+
+#[test]
+fn failed_shape_never_replaces_validated_layout() {
+    let mut layout = Layout::default();
+    for invalid in [br#"{"x":1,"x":2,"#.as_slice(), br#"{"x":1,"x":2"#, b"\\"] {
+        assert!(evaluate(&mut layout, invalid).is_err());
+    }
+    let expected = Value::from_record(&serde_json::json!({"x":2})).unwrap();
+    assert_eq!(
+        evaluate(&mut layout, br#"{"x":1,"x":2}"#).unwrap(),
+        expected
+    );
+    assert!(evaluate(&mut layout, br#"{"a":1,"a":2,"#).is_err());
+    let mut seen = Vec::new();
+    SonicRecord::parse(Path::new("x"), br#"{"a":1,"a":2}"#, &mut layout)
+        .unwrap()
+        .read(&mut |event| {
+            if let Event::Field(k, _) = event {
+                seen.push(k.to_owned());
+            }
+            Ok(Continue(()))
+        })
+        .unwrap();
+    assert_eq!(seen, ["a"]);
+}
