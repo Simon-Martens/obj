@@ -1,5 +1,7 @@
 //! Typed requests, resident evaluation, and ordered delivery.
 
+mod cancel;
+pub use cancel::{CancelSource, CancelToken};
 mod error;
 mod execute;
 mod merge;

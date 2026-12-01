@@ -26,23 +26,47 @@ impl<'a, R> Collection<'a, R> {
         query: &Query,
         emit: impl FnMut(Hit<'a, R>) -> Result<(), E>,
     ) -> Result<QuerySummary, ExecuteError<E>> {
+        self.execute_cancellable(query, &crate::CancelToken::none(), emit)
+    }
+
+    /// Execute with request-scoped cooperative cancellation.
+    pub fn execute_cancellable<E>(
+        &self,
+        query: &Query,
+        cancel: &crate::CancelToken,
+        emit: impl FnMut(Hit<'a, R>) -> Result<(), E>,
+    ) -> Result<QuerySummary, ExecuteError<E>> {
+        cancel.check()?;
         let terms = bind(query)?;
+        cancel.check()?;
         let plan = self.plan(query, &terms)?;
-        self.execute_plan(query, &plan, None, emit)
+        self.execute_plan(cancel, query, &plan, None, emit)
     }
 
     /// Execute through the same access routes and record the actual work.
     pub fn execute_with_diagnostics<E>(
         &self,
         query: &Query,
+        emit: impl FnMut(Hit<'a, R>) -> Result<(), E>,
+    ) -> Result<QueryDiagnostics, ExecuteError<E>> {
+        self.execute_with_diagnostics_cancellable(query, &crate::CancelToken::none(), emit)
+    }
+
+    /// Execute with request-scoped cooperative cancellation.
+    pub fn execute_with_diagnostics_cancellable<E>(
+        &self,
+        query: &Query,
+        cancel: &crate::CancelToken,
         mut emit: impl FnMut(Hit<'a, R>) -> Result<(), E>,
     ) -> Result<QueryDiagnostics, ExecuteError<E>> {
+        cancel.check()?;
         let started = Instant::now();
         let terms = bind(query)?;
+        cancel.check()?;
         let plan = self.plan(query, &terms)?;
         let mut trace = Trace::new(plan.terms.len());
         let mut first_hit_ns = None;
-        let summary = self.execute_plan(query, &plan, Some(&mut trace), |hit| {
+        let summary = self.execute_plan(cancel, query, &plan, Some(&mut trace), |hit| {
             if first_hit_ns.is_none() {
                 first_hit_ns = Some(started.elapsed().as_nanos());
             }
@@ -54,12 +78,14 @@ impl<'a, R> Collection<'a, R> {
 
     fn execute_plan<E>(
         &self,
+        cancel: &crate::CancelToken,
         query: &Query,
         plan: &Plan<'_>,
         trace: Option<&mut Trace>,
         emit: impl FnMut(Hit<'a, R>) -> Result<(), E>,
     ) -> Result<QuerySummary, ExecuteError<E>> {
-        let matches = self.select(plan, trace)?;
+        let matches = self.select(cancel, plan, trace)?;
+        cancel.check()?;
         let total: u64 = matches.iter().map(|hits| hits.slots.len()).sum();
         let start = query.offset.min(total);
         let count = query.limit.unwrap_or(total).min(total - start);
@@ -69,16 +95,18 @@ impl<'a, R> Collection<'a, R> {
         }
         match plan.sort {
             SortRoute::InputOrder => {
-                self.emit_page(page, total, input_order(&matches).map(Ok), emit)
+                self.emit_page(cancel, page, total, input_order(&matches).map(Ok), emit)
             }
             SortRoute::Indexed { index } => {
                 let direction = query.sort[0].direction;
-                let ordinals = merge::indexed_order(&self.indexes[index], matches, direction)?;
-                self.emit_page(page, total, ordinals, emit)
+                let ordinals =
+                    merge::indexed_order(cancel, &self.indexes[index], matches, direction)?;
+                self.emit_page(cancel, page, total, ordinals, emit)
             }
             SortRoute::IndexedPrefix { index } => {
                 let mut ordinals = Vec::with_capacity(count as usize);
                 for bucket in merge::prefix_buckets(
+                    cancel,
                     &self.indexes[index],
                     matches,
                     query.sort[0].direction,
@@ -91,6 +119,7 @@ impl<'a, R> Collection<'a, R> {
                         continue;
                     }
                     let order = sort::computed_order(
+                        cancel,
                         self.records,
                         bucket.ordinals.into_iter(),
                         &query.sort[1..],
@@ -100,21 +129,27 @@ impl<'a, R> Collection<'a, R> {
                         ordinals.push(ordinal?);
                     }
                 }
-                self.emit_page(0..count, total, ordinals.into_iter().map(Ok), emit)
+                self.emit_page(cancel, 0..count, total, ordinals.into_iter().map(Ok), emit)
             }
             SortRoute::Metadata | SortRoute::MetadataPrefix => unreachable!("file-only sort"),
             SortRoute::Computed => {
                 let end = page.end as usize;
                 assert!(end > 0);
-                let ordinals =
-                    sort::computed_order(self.records, input_order(&matches), &query.sort, end)?;
-                self.emit_page(page, total, ordinals, emit)
+                let ordinals = sort::computed_order(
+                    cancel,
+                    self.records,
+                    input_order(&matches),
+                    &query.sort,
+                    end,
+                )?;
+                self.emit_page(cancel, page, total, ordinals, emit)
             }
         }
     }
 
     fn select(
         &self,
+        cancel: &crate::CancelToken,
         plan: &Plan<'_>,
         mut trace: Option<&mut Trace>,
     ) -> Result<Vec<SegmentHits>, Error> {
@@ -122,11 +157,13 @@ impl<'a, R> Collection<'a, R> {
         let mut matches = Vec::with_capacity(self.segments.len());
         let mut saved = Vec::new();
         for &segment in &self.segments {
+            cancel.check()?;
             let mut hits = SegmentHits {
                 segment,
                 slots: Slots::all(segment.count()),
             };
             for instruction in plan.program {
+                cancel.check()?;
                 let term_index = match *instruction {
                     Instruction::Save => {
                         saved.push(hits.slots.clone());
@@ -147,7 +184,7 @@ impl<'a, R> Collection<'a, R> {
                     let mut work = TermWork::default();
                     if !skipped {
                         work.input_slots = hits.slots.len();
-                        self.apply(plan, route, &mut hits, &mut folded, Some(&mut work))?;
+                        self.apply(cancel, plan, route, &mut hits, &mut folded, Some(&mut work))?;
                         work.output_slots = hits.slots.len();
                     }
                     trace.observe(SegmentObservation {
@@ -161,7 +198,7 @@ impl<'a, R> Collection<'a, R> {
                     if skipped {
                         continue;
                     }
-                    self.apply(plan, route, &mut hits, &mut folded, None)?;
+                    self.apply(cancel, plan, route, &mut hits, &mut folded, None)?;
                 }
             }
             debug_assert!(saved.is_empty());
@@ -172,6 +209,7 @@ impl<'a, R> Collection<'a, R> {
 
     fn apply(
         &self,
+        cancel: &crate::CancelToken,
         plan: &PlannedTerm<'_>,
         route: AccessRoute,
         hits: &mut SegmentHits,
@@ -203,7 +241,7 @@ impl<'a, R> Collection<'a, R> {
                 return Ok(());
             }
         }
-        let matched = self.verify(plan.predicate, hits.segment, &hits.slots, folded)?;
+        let matched = self.verify(cancel, plan.predicate, hits.segment, &hits.slots, folded)?;
         if let Some(work) = work {
             match route {
                 AccessRoute::Scan(_) => work.records_scanned = hits.slots.len(),
@@ -222,13 +260,15 @@ impl<'a, R> Collection<'a, R> {
 
     fn verify(
         &self,
+        cancel: &crate::CancelToken,
         predicate: &super::term::BoundTerm<'_>,
         segment: SegmentRange,
         slots: &Slots,
         folded: &mut String,
     ) -> Result<Slots, Error> {
         let mut matched = Slots::default();
-        for slot in slots.iter() {
+        for (i, slot) in slots.iter().enumerate() {
+            cancel.check_stride(i)?;
             let ordinal = segment.ordinal(slot);
             if predicate.matches(&self.records.view(ordinal), folded)? {
                 matched.insert(slot);
@@ -239,6 +279,7 @@ impl<'a, R> Collection<'a, R> {
 
     fn emit_page<E>(
         &self,
+        cancel: &crate::CancelToken,
         page: Range<u64>,
         total: u64,
         ordinals: impl Iterator<Item = Result<usize, Error>>,
@@ -249,6 +290,7 @@ impl<'a, R> Collection<'a, R> {
         }
         let mut emitted = 0;
         for (index, ordinal) in ordinals.take(page.end as usize).enumerate() {
+            cancel.check()?;
             let ordinal = ordinal?;
             if (index as u64) < page.start {
                 continue;
@@ -261,6 +303,7 @@ impl<'a, R> Collection<'a, R> {
             .map_err(ExecuteError::Callback)?;
             emitted += 1;
         }
+        cancel.check()?;
         assert_eq!(emitted, page.end - page.start);
         Ok(QuerySummary { total, emitted })
     }

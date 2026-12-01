@@ -53,7 +53,7 @@ impl fmt::Display for Error {
                 write!(formatter, "indexed file changed: {}", path.display())
             }
             Self::InvalidRecordRange => formatter.write_str("invalid record range"),
-            Self::Cancelled => formatter.write_str("file build cancelled"),
+            Self::Cancelled => formatter.write_str("operation cancelled"),
             Self::FileSchema(message) => formatter.write_str(message),
             Self::Reader(message) => formatter.write_str(message),
             Self::DepthLimit => formatter.write_str("record nesting exceeds the supported depth"),

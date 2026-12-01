@@ -58,6 +58,7 @@ pub(super) fn validate(sorts: &[Sort]) -> Result<(), Error> {
 }
 
 pub(super) fn computed_order<R>(
+    cancel: &crate::CancelToken,
     records: Records<'_, R>,
     matches: impl Iterator<Item = usize>,
     sorts: &[Sort],
@@ -65,7 +66,8 @@ pub(super) fn computed_order<R>(
 ) -> Result<impl Iterator<Item = Result<usize, Error>>, Error> {
     assert!(end > 0 && !sorts.is_empty());
     let compare = |left: &Rank, right: &Rank| compare(left, right, records, sorts);
-    let mut keys = matches.map(|ordinal| {
+    let mut keys = matches.enumerate().map(|(i, ordinal)| {
+        cancel.check_stride(i)?;
         let record = records.view(ordinal);
         let keys = sorts
             .iter()
@@ -83,6 +85,7 @@ pub(super) fn computed_order<R>(
     };
     assert!(end <= ranks.len());
     for last in (1..ranks.len()).rev() {
+        cancel.check_stride(last)?;
         ranks.swap(0, last);
         sift_down(&mut ranks[..last], 0, &compare)?;
     }

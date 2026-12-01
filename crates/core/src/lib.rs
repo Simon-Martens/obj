@@ -74,9 +74,9 @@ pub use model::{
     extract_field,
 };
 pub use query::{
-    CaseSensitivity, Comparison, Error, ExecuteError, Hit, MetadataField, Modifier, Operand,
-    Quantifier, Query, QuerySummary, RegexFlags, Sort, SortDirection, Target, Term, parse_filter,
-    parse_filter_with,
+    CancelSource, CancelToken, CaseSensitivity, Comparison, Error, ExecuteError, Hit,
+    MetadataField, Modifier, Operand, Quantifier, Query, QuerySummary, RegexFlags, Sort,
+    SortDirection, Target, Term, parse_filter, parse_filter_with,
 };
 
 pub use ingestion::Records;

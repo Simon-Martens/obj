@@ -301,6 +301,7 @@ impl<L: FileLoader> FileCollection<L> {
         let page = match route {
             SortRoute::InputOrder => self.input_order_page(&hits, total as usize, start, count),
             SortRoute::Indexed { index } => merge::file_page(
+                &crate::CancelToken::none(),
                 &self.indexes[index],
                 hits,
                 query.sort[0].direction,
@@ -310,6 +311,7 @@ impl<L: FileLoader> FileCollection<L> {
             )?,
             SortRoute::IndexedPrefix { index } => {
                 let buckets = merge::prefix_buckets(
+                    &crate::CancelToken::none(),
                     &self.indexes[index],
                     hits,
                     query.sort[0].direction,

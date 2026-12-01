@@ -10,6 +10,7 @@ use super::{Error, SortDirection, execute::SegmentHits};
 
 /// Merge the ordered posting groups of the covered segments and then emit missing rows.
 struct Merge<'index> {
+    cancel: crate::CancelToken,
     segments: Vec<SegmentCursor<'index>>,
     heap: BinaryHeap<Group<'index>>,
     active: Option<(usize, SlotIter)>,
@@ -32,20 +33,23 @@ struct Group<'index> {
     direction: SortDirection,
 }
 
-pub(super) fn indexed_order(
-    index: &Index,
+pub(super) fn indexed_order<'index>(
+    cancel: &crate::CancelToken,
+    index: &'index Index,
     matches: Vec<SegmentHits>,
     direction: SortDirection,
-) -> Result<impl Iterator<Item = Result<usize, Error>> + '_, Error> {
-    start_merge(index, matches, direction)
+) -> Result<impl Iterator<Item = Result<usize, Error>> + 'index, Error> {
+    start_merge(cancel, index, matches, direction)
 }
 
-fn start_merge(
-    index: &Index,
+fn start_merge<'index>(
+    cancel: &crate::CancelToken,
+    index: &'index Index,
     matches: Vec<SegmentHits>,
     direction: SortDirection,
-) -> Result<Merge<'_>, Error> {
+) -> Result<Merge<'index>, Error> {
     let mut merge = Merge {
+        cancel: cancel.clone(),
         segments: Vec::with_capacity(matches.len()),
         heap: BinaryHeap::new(),
         active: None,
@@ -65,6 +69,7 @@ fn start_merge(
 
 impl<'index> Merge<'index> {
     fn push_group(&mut self, segment_index: usize) -> Result<(), Error> {
+        self.cancel.check()?;
         let segment = &mut self.segments[segment_index];
         if !segment.hits.slots.is_empty() {
             let reverse = self.direction == SortDirection::Descending;
@@ -97,6 +102,7 @@ impl<'index> Merge<'index> {
                 ));
             }
 
+            self.cancel.check()?;
             if let Some(segment_index) = self.refill.take() {
                 self.push_group(segment_index)?;
             }
@@ -161,6 +167,7 @@ pub(super) struct PrefixBucket {
 }
 
 pub(super) fn prefix_buckets(
+    cancel: &crate::CancelToken,
     index: &Index,
     matches: Vec<SegmentHits>,
     direction: SortDirection,
@@ -169,6 +176,7 @@ pub(super) fn prefix_buckets(
 ) -> Result<Vec<PrefixBucket>, Error> {
     let mut buckets = Vec::new();
     visit_buckets(
+        cancel,
         index,
         matches,
         direction,
@@ -186,6 +194,7 @@ pub(super) fn prefix_buckets(
 }
 
 fn visit_buckets(
+    cancel: &crate::CancelToken,
     index: &Index,
     matches: Vec<SegmentHits>,
     direction: SortDirection,
@@ -193,7 +202,7 @@ fn visit_buckets(
     mut count: usize,
     mut visit: impl FnMut(&mut Vec<usize>, usize, usize),
 ) -> Result<(), Error> {
-    let mut merge = start_merge(index, matches, direction)?;
+    let mut merge = start_merge(cancel, index, matches, direction)?;
     let mut group = Vec::new();
     let mut append = |group: &mut Vec<usize>, skip: &mut usize, count: &mut usize| {
         if *skip >= group.len() {
@@ -208,6 +217,7 @@ fn visit_buckets(
         group.clear();
     };
     while count > 0 {
+        cancel.check()?;
         let Some(head) = merge.heap.pop() else { break };
         let key = head.key;
         let mut index = head.segment_index;
@@ -227,6 +237,7 @@ fn visit_buckets(
     }
     if count > 0 {
         for seg in merge.segments {
+            cancel.check()?;
             group.extend(seg.hits.slots.iter().map(|s| seg.hits.segment.ordinal(s)));
         }
         append(&mut group, &mut skip, &mut count);
@@ -238,6 +249,7 @@ fn visit_buckets(
 /// Resolve ties by logical input order when live segments interleave.
 #[cfg(feature = "file-ingestion")]
 pub(super) fn file_page(
+    cancel: &crate::CancelToken,
     index: &Index,
     matches: Vec<SegmentHits>,
     direction: SortDirection,
@@ -247,6 +259,7 @@ pub(super) fn file_page(
 ) -> Result<Vec<usize>, Error> {
     let mut page = Vec::with_capacity(count);
     visit_buckets(
+        cancel,
         index,
         matches,
         direction,
