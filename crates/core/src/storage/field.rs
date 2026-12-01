@@ -19,10 +19,15 @@ pub(super) fn posting_slot(slot: u32, element: bool) -> u32 {
     if element { ELEMENT_BASE + slot } else { slot }
 }
 
+pub(crate) const DOMAIN_DATE: u8 = 1;
+pub(crate) const DOMAIN_TIME: u8 = 2;
+pub(crate) const DOMAIN_DATETIME: u8 = 4;
+pub(crate) const DOMAIN_IP: u8 = 8;
+
 /// One worker's field dictionary and its observed ordering capability.
 #[derive(Clone)]
 pub(crate) struct FieldSegment {
-    pub(super) field_type: crate::FieldType,
+    pub(crate) domain_flags: u8,
     pub(crate) store: Arc<Store<ScalarKey>>,
     pub(super) scalar_order: bool,
     pub(crate) present: Option<Arc<Slots>>,
@@ -53,22 +58,24 @@ impl FieldSegment {
     pub(crate) fn from_persisted(
         store: super::flat::FlatFieldStore,
         flags: u8,
+        domain_flags: u8,
         present: Option<Slots>,
         count: u32,
     ) -> Self {
-        Self::from_store(Store::Flat(store), flags, present, count)
+        Self::from_store(Store::Flat(store), flags, domain_flags, present, count)
     }
 
     #[cfg(feature = "file-ingestion")]
     pub(super) fn from_store(
         store: Store<ScalarKey>,
         flags: u8,
+        domain_flags: u8,
         present: Option<Slots>,
         count: u32,
     ) -> Self {
         assert!(flags <= 0b11_1111);
         let segment = Self {
-            field_type: crate::FieldType::Auto,
+            domain_flags,
             store: Arc::new(store),
             count,
             repeated_targets: flags & 16 != 0,
@@ -87,9 +94,9 @@ impl FieldSegment {
         &self.store
     }
 
-    pub(super) fn new(backend: super::DictionaryBackend, field_type: crate::FieldType) -> Self {
+    pub(super) fn new(backend: super::DictionaryBackend) -> Self {
         Self {
-            field_type,
+            domain_flags: 0,
             store: backend.create(),
             repeated_targets: false,
             direct_strings: false,
@@ -99,6 +106,22 @@ impl FieldSegment {
             is_multivalued: false,
             has_terminal_array: false,
         }
+    }
+
+    pub(super) fn observe_event(&mut self, event: crate::Event<'_>) {
+        use crate::Event;
+        self.domain_flags |= match event {
+            Event::Date(_) => DOMAIN_DATE,
+            Event::Time(_) => DOMAIN_TIME,
+            Event::Datetime(_) => DOMAIN_DATETIME,
+            Event::Ip(_) => DOMAIN_IP,
+            _ => 0,
+        };
+    }
+
+    #[cfg(feature = "file-ingestion")]
+    pub(super) fn observe_key(&mut self, key: &ScalarKey) {
+        self.domain_flags |= super::flat::domain_flag(super::flat::key_tag(key));
     }
 
     // Only sealed dictionaries are shared with snapshots.
@@ -198,8 +221,7 @@ impl FieldSegment {
 /// Ordered field postings, one dictionary per covered segment.
 #[derive(Clone)]
 pub(crate) struct FieldIndex {
-    field_type: crate::FieldType,
-    raw_dates: bool,
+    domain_flags: u8,
     stores: Vec<FieldSegment>,
     scalar_order: bool,
     is_multivalued: bool,
@@ -213,10 +235,9 @@ impl FieldIndex {
     pub(crate) fn is_multivalued(&self) -> bool {
         self.is_multivalued
     }
-    pub(super) fn new(segment_count: usize, field_type: crate::FieldType) -> Self {
+    pub(super) fn new(segment_count: usize) -> Self {
         Self {
-            field_type,
-            raw_dates: false,
+            domain_flags: 0,
             stores: Vec::with_capacity(segment_count),
             scalar_order: true,
             is_multivalued: false,
@@ -224,22 +245,11 @@ impl FieldIndex {
         }
     }
 
-    pub(super) fn push(&mut self, mut segment: FieldSegment) {
-        segment.field_type = self.field_type;
+    pub(super) fn push(&mut self, segment: FieldSegment) {
+        self.domain_flags |= segment.domain_flags;
         self.scalar_order &= segment.scalar_order;
         self.is_multivalued |= segment.is_multivalued;
         self.has_terminal_array |= segment.has_terminal_array;
-        if matches!(
-            self.field_type,
-            crate::FieldType::Date | crate::FieldType::Datetime
-        ) && !self.raw_dates
-        {
-            // A date-only spelling in a datetime field (or the reverse) is retained
-            // as text, yet can still satisfy a date or period operand.
-            self.raw_dates = Self::string_keys(&segment, |s| {
-                crate::DateKey::parse(s).is_some() || crate::DatetimeKey::parse(s).is_some()
-            });
-        }
         self.stores.push(segment);
     }
 
@@ -268,8 +278,7 @@ impl FieldIndex {
             .ok_or(ScanReason::UnsupportedComparison)?;
         if let Some(kind) = predicate.modifier {
             use crate::Modifier::*;
-            if (kind == Length && self.field_type != crate::FieldType::Auto)
-                || kind == Lower
+            if kind == Lower
                 || (kind == Length && self.has_terminal_array && !array_shape_suffices(predicate))
             {
                 return Err(ScanReason::UnsupportedComparison);
@@ -281,16 +290,27 @@ impl FieldIndex {
         }
         let repeated = self.is_multivalued || predicate.path.0.contains(&PathStep::Each);
         let universal = predicate.quantifier == crate::Quantifier::All && repeated;
-        if universal && predicate.comparison != Comparison::Eq {
-            return Err(ScanReason::UnsupportedComparison);
-        }
         let comparison = predicate.comparison;
-        let domain_ne = comparison == Comparison::Ne
-            && matches!(
-                value,
-                BoundValue::Datetime(_) | BoundValue::Time(_) | BoundValue::Ip(_)
-            );
-        if comparison != Comparison::Eq && !comparison.is_range() && !domain_ne {
+        if !comparison.is_contains() {
+            let ranges = if let BoundValue::Text(s) = value
+                && self.domain_flags != 0
+            {
+                if self.has_terminal_array || self.stores.iter().any(|seg| seg.direct_strings) {
+                    return Err(ScanReason::UnsupportedComparison);
+                }
+                Some(self.quoted_ranges(s, comparison))
+            } else {
+                domain_ranges(value, comparison)
+            };
+            if let Some(ranges) = ranges {
+                return Ok(Prepared::Domain {
+                    index: self,
+                    ranges,
+                    universal,
+                });
+            }
+        }
+        if comparison != Comparison::Eq && (universal || !comparison.is_range()) {
             return Err(ScanReason::UnsupportedComparison);
         }
         if universal
@@ -307,16 +327,6 @@ impl FieldIndex {
                 BoundValue::Container(crate::Literal::Object(fields)) => !fields.is_empty(),
                 _ => false,
             };
-        if let Some(ranges) = domain_ranges(value, comparison) {
-            if !self.can_index_domain(value) {
-                return Err(ScanReason::UnsupportedComparison);
-            }
-            return Ok(Prepared::Domain {
-                index: self,
-                ranges,
-                verify,
-            });
-        }
         // The dictionary's key representation is only needed on the first actual lookup.
         Ok(Prepared::Field {
             index: self,
@@ -339,12 +349,10 @@ impl FieldIndex {
             .get(segment)
             .map(|store| {
                 let key = key.get_or_init(|| posting_key(value));
-                if store.has_terminal_array
-                    && !matches!(value, BoundValue::Container(_))
-                    && store.count > 0
-                {
+                if store.has_terminal_array && store.count > 0 {
                     let raw = field_probe(&store.store, comparison, key, None)?;
-                    let mut slots = selected_slots(store, &raw, true);
+                    let mut slots =
+                        selected_slots(store, &raw, !matches!(value, BoundValue::Container(_)));
                     if let Some(input) = input {
                         slots.intersect(input);
                     }
@@ -355,51 +363,38 @@ impl FieldIndex {
             .transpose()
     }
 
-    fn can_index_domain(&self, value: &BoundValue) -> bool {
-        use crate::FieldType::*;
-        let compatible = matches!(
-            (self.field_type, value),
-            (Time, BoundValue::Time(_))
-                | (Datetime, BoundValue::Datetime(_))
-                | (Ip, BoundValue::Ip(_) | BoundValue::Cidr(_))
-        );
-        if compatible {
-            return true;
+    fn quoted_ranges(
+        &self,
+        text: &str,
+        comparison: Comparison,
+    ) -> Vec<(Bound<ScalarKey>, Bound<ScalarKey>)> {
+        use crate::FieldType;
+        // Date operands already span both date keys and the corresponding UTC datetimes.
+        let calendar_family = if self.domain_flags & DOMAIN_DATETIME != 0 {
+            FieldType::Datetime
+        } else {
+            FieldType::Date
+        };
+        let mut ranges = Vec::new();
+        for (flags, family) in [
+            (DOMAIN_DATE | DOMAIN_DATETIME, calendar_family),
+            (DOMAIN_TIME, FieldType::Time),
+            (DOMAIN_IP, FieldType::Ip),
+        ] {
+            if self.domain_flags & flags != 0
+                && let Some(bound) = BoundValue::quoted_domain(family, text, comparison)
+            {
+                ranges.extend(domain_ranges(&bound, comparison).expect("parsed a domain operand"));
+            }
         }
-        // Unconverted strings can still satisfy a domain operand (e.g. a datetime
-        // in a date field). Native-only dictionaries need no verification.
-        if matches!(self.field_type, Date | Datetime)
-            && matches!(value, BoundValue::Date(_) | BoundValue::DatePeriod(_))
-        {
-            return !self.raw_dates;
-        }
-        !self.has_terminal_array && self.stores.iter().all(|segment| !segment.direct_strings)
-    }
-
-    fn string_keys(seg: &FieldSegment, mut matches: impl FnMut(&str) -> bool) -> bool {
-        let empty = ScalarKey::String(String::new());
-        let bounds = (
-            Bound::Included(&empty),
-            Bound::Excluded(&ScalarKey::EmptyArray),
-        );
-        if let Store::Flat(store) = seg.store.as_ref() {
-            return store
-                .raw_range(bounds)
-                .any(|(key, _)| matches(std::str::from_utf8(&key[1..]).expect("string key")));
-        }
-        match seg.store.range(bounds) {
-            Ok(mut keys) => keys.any(|r| match r {
-                Ok(entry) => matches!(entry.key.as_ref(),ScalarKey::String(s) if matches(s)),
-                Err(_) => true,
-            }),
-            Err(_) => true,
-        }
+        ranges
     }
 
     pub(super) fn lookup_domain<'a>(
         &'a self,
         segment: usize,
         ranges: &[(Bound<ScalarKey>, Bound<ScalarKey>)],
+        universal: bool,
         input: Option<&Slots>,
     ) -> Result<Option<Cow<'a, Slots>>, Error> {
         let Some(seg) = self.stores.get(segment) else {
@@ -413,6 +408,22 @@ impl FieldIndex {
         }
         if seg.has_terminal_array {
             rows = selected_slots(seg, &rows, true);
+        }
+        if universal && seg.is_multivalued && !rows.is_empty() {
+            use std::ops::RangeBounds;
+            // A flattened row matches ALL only if it contributed at least one match
+            // and no failing leaf. Arrays are traversal markers, objects are leaves.
+            for item in seg.store.range((Unbounded, Unbounded))? {
+                let item = item?;
+                if !matches!(*item.key, ScalarKey::EmptyArray | ScalarKey::NonEmptyArray)
+                    && !ranges.iter().any(|range| range.contains(item.key.as_ref()))
+                {
+                    rows.subtract(&selected_slots(seg, &item.slots, true));
+                    if rows.is_empty() {
+                        break;
+                    }
+                }
+            }
         }
         if let Some(mask) = input {
             rows.intersect(mask);
@@ -784,7 +795,12 @@ fn domain_ranges(
         ),
         BoundValue::Cidr(v) => {
             let (lo, hi) = v.bounds();
-            add(K::Ip(lo), K::Ip(hi), K::Ip(lo), K::Ip(hi))
+            let (min, max) = if lo.is_v4() {
+                (IpKey::V4(0), IpKey::V4(u32::MAX))
+            } else {
+                (IpKey::V6(0), IpKey::V6(u128::MAX))
+            };
+            add(K::Ip(lo), K::Ip(hi), K::Ip(min), K::Ip(max))
         }
         _ => return None,
     }
