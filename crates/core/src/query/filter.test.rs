@@ -894,3 +894,22 @@ fn compound_sort_parses_and_deserializes_legacy_and_list_forms() {
     }
     assert!(Query::parse("SORT BY a,").is_err());
 }
+
+#[test]
+fn insensitive_quoted_leaves_compose_with_fields() {
+    let rows = [
+        json!({"a":"HERZ Lunge", "n":2}),
+        json!({"a":"herz LIED", "n":1}),
+    ];
+    let col = scan(&rows);
+    for (s, want) in [
+        (r#""herz":i && 'lunge':INSENSITIVE && n = 2"#, vec![0]),
+        ("'lunge':I || 'lied':i", vec![0, 1]),
+        ("!('lied':i)", vec![0]),
+    ] {
+        assert_eq!(run(&col, &Query::parse(s).unwrap()).1, want);
+    }
+    for s in ["'x':unknown", "'x' :i", "'x':insensitively"] {
+        assert!(parse_filter(s).is_err());
+    }
+}

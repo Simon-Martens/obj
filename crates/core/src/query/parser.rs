@@ -238,10 +238,15 @@ impl<'a> Parser<'_, 'a> {
             if needle.is_empty() {
                 return Err(Error::EmptyNeedle);
             }
-            return Ok(Term::Fts {
-                needle,
-                case: CaseSensitivity::Sensitive,
-            });
+            let case = if self.eat(":") {
+                if !self.eat_keyword("insensitive") && !self.eat_keyword("i") {
+                    return Err(self.error("expected :i or :insensitive"));
+                }
+                CaseSensitivity::Insensitive
+            } else {
+                CaseSensitivity::Sensitive
+            };
+            return Ok(Term::Fts { needle, case });
         }
         let path = self.target()?;
         self.space();
