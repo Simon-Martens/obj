@@ -136,6 +136,7 @@ impl Expr {
 
 /// Query-wide immutable state owned by the asynchronous scan workers.
 pub(crate) struct FileFilter {
+    pub(crate) cancel: crate::CancelToken,
     pub query: Arc<Query<'static>>,
     expr: Expr,
     evidence: Vec<Vec<Evidence>>,
@@ -148,7 +149,9 @@ impl FileFilter {
         query: Arc<Query<'static>>,
         plan: &Plan<'_>,
         collection: &crate::FileCollection<L>,
+        cancel: &crate::CancelToken,
     ) -> Result<Self, Error> {
+        cancel.check()?;
         let mut next = 0;
         let expr = Expr::All(
             query
@@ -172,7 +175,9 @@ impl FileFilter {
                 .segments
                 .iter()
                 .map(|range| {
+                    cancel.check()?;
                     segment_evidence(
+                        cancel,
                         plan,
                         collection,
                         *range,
@@ -195,6 +200,7 @@ impl FileFilter {
             .collect::<Result<_, Error>>()?;
         assert!(collection_excluded || evidence.len() == collection.segments.len());
         Ok(Self {
+            cancel: cancel.clone(),
             query,
             expr,
             collection_excluded,
@@ -297,6 +303,7 @@ fn eval_record_ids<L: crate::FileLoader>(
 /// Once a necessary term excludes a segment, every row in that conjunction is decided.
 #[allow(clippy::too_many_arguments)]
 fn segment_evidence<L: crate::FileLoader>(
+    cancel: &crate::CancelToken,
     plan: &Plan<'_>,
     collection: &crate::FileCollection<L>,
     range: crate::segmentation::SegmentRange,
@@ -312,6 +319,7 @@ fn segment_evidence<L: crate::FileLoader>(
     let segment = range.index() as usize;
     let mut scratch = String::new();
     for (i, term) in plan.terms.iter().enumerate() {
+        cancel.check()?;
         let proof = match &term.access {
             Ok((index, prepared))
                 if segment < collection.indexes[*index].info.covered_segments as usize =>
@@ -344,6 +352,7 @@ fn segment_evidence<L: crate::FileLoader>(
                     .then(|| conjunction_input(&terms[prefix..]))
                     .flatten();
                 let slots = catalog_predicate_slots(
+                    cancel,
                     p,
                     collection,
                     range,
@@ -404,6 +413,7 @@ fn indexed_term_evidence(
 
 /// Evaluate a catalog-only metadata predicate over either surviving `input` slots or the segment.
 fn catalog_predicate_slots<L: crate::FileLoader>(
+    cancel: &crate::CancelToken,
     predicate: &super::predicate::Predicate<'_>,
     collection: &crate::FileCollection<L>,
     range: crate::segmentation::SegmentRange,
@@ -413,7 +423,10 @@ fn catalog_predicate_slots<L: crate::FileLoader>(
 ) -> Result<Slots, Error> {
     assert!(predicate.catalog_only());
     let mut slots = Slots::default();
+    let mut checked = 0;
     let mut check = |slot: u32| -> Result<(), Error> {
+        cancel.check_stride(checked)?;
+        checked += 1;
         let hit = collection.catalog.hit(range.ordinal(slot));
         if metadata.matches(predicate, &hit, &crate::Literal::Null, scratch)? {
             slots.insert(slot);

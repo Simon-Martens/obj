@@ -35,6 +35,7 @@ pub(super) async fn run<
     T: Send + 'static,
     F: Future<Output = Result<T, Error>> + Send + 'static,
 >(
+    cancel: &crate::CancelToken,
     len: usize,
     workers: usize,
     mut work: impl FnMut(Arc<Jobs>) -> F,
@@ -46,10 +47,19 @@ pub(super) async fn run<
     });
     let mut tasks = JoinSet::new();
     for _ in 0..len.min(workers) {
+        cancel.check()?;
         tasks.spawn(work(jobs.clone()));
     }
     let mut results = Vec::with_capacity(tasks.len());
-    while let Some(result) = tasks.join_next().await {
+    while !tasks.is_empty() {
+        let result = tokio::select! {
+            biased;
+            () = cancel.cancelled() => {
+                tasks.abort_all();
+                return Err(Error::Cancelled);
+            }
+            result = tasks.join_next() => result.expect("nonempty worker set"),
+        };
         match result.unwrap_or_else(|e| Err(Error::Reader(format!("file worker: {e}")))) {
             Ok(output) => results.push(output),
             Err(error) => {

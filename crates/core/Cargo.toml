@@ -18,7 +18,7 @@ file-ingestion = ["dep:tokio", "dep:memmap2", "dep:memchr"]
 
 [dependencies.tokio]
 version = "=1.54.1"
-features = ["rt-multi-thread", "sync"]
+features = ["rt-multi-thread", "sync", "macros"]
 optional = true
 
 [dependencies.memmap2]

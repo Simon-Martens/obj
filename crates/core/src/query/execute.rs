@@ -84,6 +84,7 @@ impl<'a, R> Collection<'a, R> {
         trace: Option<&mut Trace>,
         emit: impl FnMut(Hit<'a, R>) -> Result<(), E>,
     ) -> Result<QuerySummary, ExecuteError<E>> {
+        cancel.check()?;
         let matches = self.select(cancel, plan, trace)?;
         cancel.check()?;
         let total: u64 = matches.iter().map(|hits| hits.slots.len()).sum();
@@ -113,6 +114,7 @@ impl<'a, R> Collection<'a, R> {
                     start as usize,
                     count as usize,
                 )? {
+                    cancel.check()?;
                     // A singleton has no tie to resolve, so its suffix is never read.
                     if bucket.ordinals.len() == 1 {
                         ordinals.push(bucket.ordinals[0]);

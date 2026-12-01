@@ -349,11 +349,15 @@ impl<L: FileLoader> ScanPass<L> {
         let mut scratch = L::Scratch::default();
         let mut verified = Vec::new();
         let mut scanned = 0;
-        while let Some(i) = jobs.next() {
+        loop {
+            self.filter.cancel.check()?;
+            let Some(i) = jobs.next() else { break };
             let mut rest =
                 &self.ordinals[i * self.size..((i + 1) * self.size).min(self.ordinals.len())];
             while !rest.is_empty() {
-                let window = reader.window(&self.catalog, rest, &jobs).await?;
+                let window = reader
+                    .window(&self.filter.cancel, &self.catalog, rest, &jobs)
+                    .await?;
                 let (group, tail) = rest.split_at(window.count);
                 for (j, &ordinal) in group.iter().enumerate() {
                     let hit = self.catalog.hit(ordinal);
@@ -366,6 +370,7 @@ impl<L: FileLoader> ScanPass<L> {
                         sort: self.sort,
                         hit,
                     };
+                    self.filter.cancel.check()?;
                     scanned += 1;
                     if let Some(key) = self
                         .loader
@@ -398,6 +403,7 @@ impl<L: FileLoader> FileCollection<L> {
         strategy: RetainStrategy,
         budget: RetainBudget,
     ) -> Result<ScanOutput, Error> {
+        filter.cancel.check()?;
         if ordinals.is_empty() {
             return Ok(ScanOutput::default());
         }
@@ -428,7 +434,7 @@ impl<L: FileLoader> FileCollection<L> {
             size,
             sort,
         });
-        let results = workers::run(count, active_workers, |jobs| {
+        let results = workers::run(&pass.filter.cancel, count, active_workers, |jobs| {
             pass.clone()
                 .scan_worker(jobs, Retainer::new(strategy.clone(), share))
         })

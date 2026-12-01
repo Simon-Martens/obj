@@ -61,6 +61,7 @@ struct JsonLoader {
     deferred_gate: Option<(u64, Gate)>,
     opened: Mutex<Vec<PathBuf>>,
     pointers: Mutex<Vec<(u64, usize)>>,
+    cancel_on_second: Option<crate::CancelSource>,
     reject_scan: bool,
     path_order: bool,
     scanned: Mutex<Vec<u64>>,
@@ -144,7 +145,14 @@ impl FileLoader for JsonLoader {
         }
         let row: Value =
             crate::helpers::json_from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
-        self.scanned.lock().unwrap().push(query.hit().ordinal);
+        let mut scanned = self.scanned.lock().unwrap();
+        scanned.push(query.hit().ordinal);
+        if scanned.len() == 2
+            && let Some(source) = &self.cancel_on_second
+        {
+            source.cancel();
+        }
+        drop(scanned);
         query.evaluate(&row, scratch)
     }
 }
@@ -872,14 +880,22 @@ fn truncating_an_open_file_between_scan_windows_reports_the_stale_path() {
         let jobs = workers::Jobs::single();
         let ordinals: Vec<_> = (0..lines.len()).collect();
         {
-            let first = reader.window(catalog, &ordinals, &jobs).await.unwrap();
+            let first = reader
+                .window(&crate::CancelToken::none(), catalog, &ordinals, &jobs)
+                .await
+                .unwrap();
             assert_eq!(first.count, read::BATCH);
             assert_eq!(first.reader.bytes(0), ROWS[0].as_bytes());
         }
         assert_eq!(reader.take_files_opened(), 1);
         fs::write(&path, b"").unwrap();
         let second = reader
-            .window(catalog, &ordinals[read::BATCH..], &jobs)
+            .window(
+                &crate::CancelToken::none(),
+                catalog,
+                &ordinals[read::BATCH..],
+                &jobs,
+            )
             .await;
         assert!(matches!(second, Err(Error::StaleSource(changed)) if changed == path));
     });
@@ -1199,3 +1215,99 @@ fn indexed_prefix_reads_only_ties_overlapping_the_page() {
 
 #[path = "metadata.test.rs"]
 mod metadata;
+
+#[test]
+fn cancel_file_scans_and_decoded_delivery() {
+    let folder = Folder::new();
+    runtime().block_on(async {
+        let source = crate::CancelSource::new();
+        let mut loader = JsonLoader {
+            cancel_on_second: Some(source.clone()),
+            ..Default::default()
+        };
+        for i in 0..500 {
+            let path = folder.0.join(i.to_string());
+            fs::write(&path, ROWS[0]).unwrap();
+            loader.locations.push((path, 0..ROWS[0].len() as u64));
+        }
+        let files = FileCollection::build(loader, Settings::default(), workers(1))
+            .await
+            .unwrap();
+        let scan = || Query::parse("missing != true").unwrap();
+        let pre = crate::CancelSource::new();
+        pre.cancel();
+        for token in [pre.token(), source.token()] {
+            let result = files
+                .execute_cancellable(
+                    scan(),
+                    FileDelivery::Locator,
+                    &token,
+                    |_| -> Result<(), ()> { panic!("no matches") },
+                )
+                .await;
+            assert!(matches!(
+                result,
+                Err(crate::ExecuteError::Query(Error::Cancelled))
+            ));
+            if !source.is_cancelled() {
+                assert!(files.loader.scanned.lock().unwrap().is_empty());
+            }
+        }
+        assert_eq!(files.loader.scanned.lock().unwrap().len(), 2);
+        for delivery in [
+            FileDelivery::Locator,
+            FileDelivery::Bytes,
+            FileDelivery::Record,
+            FileDelivery::BytesAndRecord,
+        ] {
+            for fail in [true, false] {
+                let source = crate::CancelSource::new();
+                let mut hits = 0;
+                let result = files
+                    .execute_cancellable(Query::default(), delivery, &source.token(), |_| {
+                        hits += 1;
+                        source.cancel();
+                        if fail { Err(17) } else { Ok(()) }
+                    })
+                    .await;
+                assert_eq!(hits, 1);
+                assert!(matches!(
+                    (fail, result),
+                    (true, Err(crate::ExecuteError::Callback(17)))
+                        | (false, Err(crate::ExecuteError::Query(Error::Cancelled)))
+                ));
+            }
+        }
+    });
+}
+
+#[test]
+fn cancellation_reaches_a_queued_blocking_window_before_open() {
+    let folder = Folder::new();
+    runtime().block_on(async {
+        let loader = fixture(&folder, &ROWS);
+        let path = loader.locations[0].0.clone();
+        let files = FileCollection::build(loader, Settings::default(), workers(1))
+            .await
+            .unwrap();
+        // This runtime has one blocking thread. Hold it until the read has been submitted.
+        let (release, gate) = std::sync::mpsc::channel();
+        let blocker = tokio::task::spawn_blocking(move || gate.recv().unwrap());
+        let source = crate::CancelSource::new();
+        let token = source.token();
+        let mut reader = read::Reader::default();
+        let jobs = workers::Jobs::single();
+        let window = reader.window(&token, &files.catalog, &[0], &jobs);
+        tokio::pin!(window);
+        tokio::select! {
+            biased;
+            _ = &mut window => panic!("read completed while worker was occupied"),
+            () = std::future::ready(()) => {}
+        }
+        fs::remove_file(path).unwrap();
+        source.cancel();
+        release.send(()).unwrap();
+        blocker.await.unwrap();
+        assert!(matches!(window.await, Err(Error::Cancelled)));
+    });
+}

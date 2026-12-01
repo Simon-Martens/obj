@@ -170,6 +170,7 @@ impl FileCatalog {
 
     pub(crate) async fn deliver_bytes<E>(
         self: &std::sync::Arc<Self>,
+        cancel: &crate::CancelToken,
         page: &[usize],
         mut workers: Vec<WorkerRetained>,
         summary: &mut FileQuerySummary,
@@ -185,6 +186,7 @@ impl FileCatalog {
             let loc = self.sources.row(ordinal).loc;
             assert_eq!(bytes.len() as u64, loc.end - loc.start);
             expected_bytes += loc.end - loc.start;
+            cancel.check()?;
             emit(ordinal, bytes)
         };
 
@@ -194,6 +196,7 @@ impl FileCatalog {
         let mut missing = Vec::new();
         let mut pos = 0;
         while pos < page.len() {
+            cancel.check()?;
             if let Some(hit) = retained.get(pos).and_then(Option::as_ref) {
                 let bytes = hit.slice(&workers);
                 emit(pos, bytes)?;
@@ -203,7 +206,7 @@ impl FileCatalog {
             }
             self.plan_delivery_window(page, pos, &retained, &mut plan, &mut missing);
             assert!(!missing.is_empty());
-            let window = reader.window(self, &missing, &jobs).await?;
+            let window = reader.window(cancel, self, &missing, &jobs).await?;
             assert_eq!(window.count, missing.len());
             for slot in &plan {
                 match *slot {
@@ -246,7 +249,9 @@ impl FileCatalog {
         let loc = self.sources.row(ordinal).loc;
         let mut reader = read::Reader::default();
         let jobs = workers::Jobs::single();
-        let window = reader.window(self, &[ordinal], &jobs).await?;
+        let window = reader
+            .window(&crate::CancelToken::none(), self, &[ordinal], &jobs)
+            .await?;
         assert_eq!(window.count, 1);
         let bytes = window.reader.bytes(0);
         assert_eq!(bytes.len() as u64, loc.end - loc.start);

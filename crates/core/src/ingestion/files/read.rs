@@ -222,10 +222,12 @@ impl Reader {
 
     pub(crate) async fn window<'reader, 'job>(
         &'reader mut self,
+        cancel: &crate::CancelToken,
         catalog: &Arc<super::FileCatalog>,
         ordinals: &[usize],
         jobs: &'job super::workers::Jobs,
     ) -> Result<Window<'reader, 'job>, Error> {
+        cancel.check()?;
         let sources = &catalog.sources;
         self.jobs.clear();
         self.maps.clear();
@@ -249,6 +251,7 @@ impl Reader {
         if !large && !sources.mapped {
             self.buffer.reserve(budget as usize);
         }
+        cancel.check()?;
         let exclusive = if large {
             Some(jobs.budget.write().await)
         } else {
@@ -259,10 +262,12 @@ impl Reader {
         } else {
             Some(jobs.budget.read().await)
         };
+        cancel.check()?;
+        let blocking_cancel = cancel.clone();
         let mut reader = std::mem::take(self);
         let catalog = catalog.clone();
         *self = tokio::task::spawn_blocking(move || {
-            reader.fill_batch(&catalog.sources)?;
+            reader.fill_batch(&catalog.sources, &blocking_cancel)?;
             Ok::<_, Error>(reader)
         })
         .await
@@ -275,7 +280,7 @@ impl Reader {
         })
     }
 
-    fn fill_batch(&mut self, sources: &Sources) -> Result<(), Error> {
+    fn fill_batch(&mut self, sources: &Sources, cancel: &crate::CancelToken) -> Result<(), Error> {
         let order = |&(_, r): &(usize, Location)| (r.file, r.start);
         if !self.jobs.is_sorted_by_key(order) {
             self.jobs.sort_unstable_by_key(order);
@@ -283,6 +288,7 @@ impl Reader {
         self.spans.resize(self.jobs.len(), Span::default());
         let mut begin = 0;
         while begin < self.jobs.len() {
+            cancel.check()?;
             let row = self.jobs[begin].1;
             let source = sources.source(row.file);
             let mut end = row.end;
@@ -294,22 +300,23 @@ impl Reader {
                 end = end.max(r.end);
                 next += 1;
             }
-            let mapped =
-                self.fill(row, end, source, sources.mapped)
-                    .map_err(|error| match error {
-                        Error::Storage(s) => Error::Storage(format!(
-                            "{} [{}..{end}]: {s}",
-                            source.path.display(),
-                            row.start
-                        )),
-                        e => e,
-                    })?;
+            let mapped = self
+                .fill(cancel, row, end, source, sources.mapped)
+                .map_err(|error| match error {
+                    Error::Storage(s) => Error::Storage(format!(
+                        "{} [{}..{end}]: {s}",
+                        source.path.display(),
+                        row.start
+                    )),
+                    e => e,
+                })?;
             let base = if mapped {
                 row.start as usize
             } else {
                 self.buffer.len() - (end - row.start) as usize
             };
-            for &(slot, r) in &self.jobs[begin..next] {
+            for (i, &(slot, r)) in self.jobs[begin..next].iter().enumerate() {
+                cancel.check_stride(i)?;
                 let start = base + (r.start - row.start) as usize;
                 self.spans[slot] = Span {
                     start,
@@ -333,6 +340,7 @@ impl Reader {
 
     fn fill(
         &mut self,
+        cancel: &crate::CancelToken,
         row: Location,
         end: u64,
         source: &Source,
@@ -356,6 +364,7 @@ impl Reader {
         }
         let fresh = self.current.as_ref().is_none_or(|(i, _, _)| *i != row.file);
         if fresh {
+            cancel.check()?;
             self.open(row.file, source, mapped)?;
         }
         let (_, file, map) = self.current.as_mut().unwrap();
@@ -380,9 +389,11 @@ impl Reader {
                 .try_reserve(length)
                 .map_err(|e| Error::Reader(e.to_string()))?;
             if !fresh || row.start != 0 {
+                cancel.check()?;
                 file.seek(SeekFrom::Start(row.start))?;
             }
             self.buffer.resize(start + length, 0);
+            cancel.check()?;
             if let Err(error) =
                 read_exact(file, &mut self.buffer[start..], &source.path, Some(known))
             {

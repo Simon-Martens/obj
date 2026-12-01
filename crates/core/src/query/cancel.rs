@@ -20,6 +20,7 @@ struct CancelState {
 }
 
 /// Owner that can trigger cooperative cancellation for all tokens minted from it.
+/// Dropping the source leaves its tokens active until another source clone cancels them.
 #[derive(Clone)]
 pub struct CancelSource(Arc<CancelState>);
 

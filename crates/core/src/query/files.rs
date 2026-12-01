@@ -71,9 +71,22 @@ impl<L: FileLoader> FileCollection<L> {
         delivery: FileDelivery,
         emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
     ) -> Result<FileQuerySummary, ExecuteError<E>> {
+        self.execute_cancellable(query, delivery, &crate::CancelToken::none(), emit)
+            .await
+    }
+
+    /// Execute a file query with request-scoped cooperative cancellation.
+    pub async fn execute_cancellable<'a, E>(
+        &'a self,
+        query: impl Into<Arc<Query<'static>>>,
+        delivery: FileDelivery,
+        cancel: &crate::CancelToken,
+        mut emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
+    ) -> Result<FileQuerySummary, ExecuteError<E>> {
+        cancel.check()?;
         let started = Instant::now();
-        let (route, filter) = self.plan_file_query(query.into())?;
-        let (hits, mut pending) = self.collect_segment_bounds(&filter);
+        let (route, filter) = self.plan_file_query(query.into(), cancel)?;
+        let (hits, mut pending) = self.collect_segment_bounds(&filter)?;
         let certain: u64 = hits.iter().map(|hit| hit.slots.len()).sum();
         let query = &filter.query;
         let page_possible = query.limit != Some(0) && certain + pending.len() as u64 > query.offset;
@@ -104,9 +117,13 @@ impl<L: FileLoader> FileCollection<L> {
             .select_page(filter, route, hits, deferred, strategy, &mut scan)
             .await?;
         let mut summary = self.file_summary(total, page.len(), &scan);
-        let first_hit_ns = self
-            .deliver_page(&page, scan, delivery, started, &mut summary, emit)
-            .await?;
+        let mut first_hit_ns = None;
+        self.deliver_page(cancel, &page, scan, delivery, &mut summary, |hit| {
+            first_hit_ns.get_or_insert_with(|| started.elapsed().as_nanos());
+            emit(hit)
+        })
+        .await?;
+        cancel.check()?;
         summary.first_hit_ns = first_hit_ns;
         assert_eq!(summary.first_hit_ns.is_some(), summary.emitted > 0);
         if !delivery.needs_bytes() {
@@ -120,17 +137,19 @@ impl<L: FileLoader> FileCollection<L> {
 
     async fn deliver_page<'a, E>(
         &'a self,
+        cancel: &crate::CancelToken,
         page: &[usize],
         scan: ScanOutput,
         delivery: FileDelivery,
-        started: Instant,
         summary: &mut FileQuerySummary,
         mut emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
-    ) -> Result<Option<u128>, ExecuteError<E>> {
+    ) -> Result<(), ExecuteError<E>> {
+        cancel.check()?;
         if !delivery.needs_bytes() || page.is_empty() {
             drop(scan.retained);
-            let mut first_hit_ns = None;
+
             for &ordinal in page {
+                cancel.check()?;
                 assert!(
                     !self
                         .catalog
@@ -138,7 +157,7 @@ impl<L: FileLoader> FileCollection<L> {
                         .is_deleted(self.catalog.sources.handle(ordinal))
                 );
                 let hit = self.catalog.hit(ordinal);
-                first_hit_ns.get_or_insert_with(|| started.elapsed().as_nanos());
+
                 emit(FileResult {
                     hit,
                     payload: None,
@@ -146,14 +165,13 @@ impl<L: FileLoader> FileCollection<L> {
                 })
                 .map_err(ExecuteError::Callback)?;
             }
-            return Ok(first_hit_ns);
+            return Ok(());
         }
         if !delivery.needs_record() {
-            let mut first_hit_ns = None;
             self.catalog
-                .deliver_bytes(page, scan.retained, summary, |ordinal, bytes| {
+                .deliver_bytes(cancel, page, scan.retained, summary, |ordinal, bytes| {
                     let hit = self.catalog.hit(ordinal);
-                    first_hit_ns.get_or_insert_with(|| started.elapsed().as_nanos());
+
                     emit(FileResult {
                         hit,
                         payload: Some(bytes),
@@ -162,39 +180,41 @@ impl<L: FileLoader> FileCollection<L> {
                     .map_err(ExecuteError::Callback)
                 })
                 .await?;
-            return Ok(first_hit_ns);
+            return Ok(());
         }
-        self.deliver_decoded_page(page, scan, delivery.exposes_bytes(), started, summary, emit)
+        self.deliver_decoded_page(cancel, page, scan, delivery.exposes_bytes(), summary, emit)
             .await
     }
 
     async fn deliver_decoded_page<'a, E>(
         &'a self,
+        cancel: &crate::CancelToken,
         page: &[usize],
         scan: ScanOutput,
         expose_bytes: bool,
-        started: Instant,
         summary: &mut FileQuerySummary,
         mut emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
-    ) -> Result<Option<u128>, ExecuteError<E>> {
+    ) -> Result<(), ExecuteError<E>> {
         assert!(!page.is_empty());
-        let mut first_hit_ns = None;
+
         let mut scratch = L::Scratch::default();
         self.catalog
-            .deliver_bytes(page, scan.retained, summary, |ordinal, bytes| {
+            .deliver_bytes(cancel, page, scan.retained, summary, |ordinal, bytes| {
                 let hit = self.catalog.hit(ordinal);
                 let mut callback_err: Option<E> = None;
                 let mut emitted = false;
+                cancel.check()?;
                 let decode_res =
                     self.loader
                         .decode(hit.clone(), bytes, &mut scratch, &mut |record| {
+                            cancel.check()?;
                             if emitted {
                                 return Err(Error::Reader(
                                     "loader decode emitted multiple records".into(),
                                 ));
                             }
                             emitted = true;
-                            first_hit_ns.get_or_insert_with(|| started.elapsed().as_nanos());
+
                             match emit(FileResult {
                                 hit: hit.clone(),
                                 payload: expose_bytes.then_some(bytes),
@@ -217,30 +237,35 @@ impl<L: FileLoader> FileCollection<L> {
                 Ok(())
             })
             .await?;
-        assert!(first_hit_ns.is_some());
-        Ok(first_hit_ns)
+        Ok(())
     }
 
     fn plan_file_query(
         &self,
         query: Arc<Query<'static>>,
+        cancel: &crate::CancelToken,
     ) -> Result<(SortRoute, Arc<FileFilter>), Error> {
         let bindings = plan::bind_file(&query)?;
+        cancel.check()?;
         let segments = self.segments.len();
         let plan = plan::plan_indexes(&self.indexes, segments, &query, &bindings)?;
-        let filter = FileFilter::new(query.clone(), &plan, self)?;
+        let filter = FileFilter::new(query.clone(), &plan, self, cancel)?;
 
         assert_eq!(query.sort.is_empty(), plan.sort == SortRoute::InputOrder);
         Ok((plan.sort, Arc::new(filter)))
     }
 
-    fn collect_segment_bounds(&self, filter: &FileFilter) -> (Vec<SegmentHits>, Vec<usize>) {
+    fn collect_segment_bounds(
+        &self,
+        filter: &FileFilter,
+    ) -> Result<(Vec<SegmentHits>, Vec<usize>), Error> {
         if filter.collection_excluded {
-            return (Vec::new(), Vec::new());
+            return Ok((Vec::new(), Vec::new()));
         }
         let mut hits = Vec::with_capacity(self.segments.len());
         let mut pending = Vec::new();
         for (index, &segment) in self.segments.iter().enumerate() {
+            filter.cancel.check()?;
             let (mut certain, mut possible) = filter.bounds(index, segment.count());
             let deleted = self.catalog.tombstones.segment(index);
             if !deleted.is_empty() {
@@ -256,7 +281,7 @@ impl<L: FileLoader> FileCollection<L> {
         }
         assert_eq!(hits.len(), self.segments.len());
         assert!(pending.len() <= self.catalog.len());
-        (hits, pending)
+        Ok((hits, pending))
     }
 
     fn file_summary(&self, total: u64, emitted: usize, scan: &ScanOutput) -> FileQuerySummary {
@@ -286,7 +311,9 @@ impl<L: FileLoader> FileCollection<L> {
         strategy: RetainStrategy,
         scan: &mut ScanOutput,
     ) -> Result<(u64, Vec<usize>), Error> {
-        for (ordinal, _) in &scan.verified {
+        filter.cancel.check()?;
+        for (i, (ordinal, _)) in scan.verified.iter().enumerate() {
+            filter.cancel.check_stride(i)?;
             let handle = self.catalog.sources.handle(*ordinal);
             hits[handle.segment].slots.insert(handle.slot);
         }
@@ -301,7 +328,7 @@ impl<L: FileLoader> FileCollection<L> {
         let page = match route {
             SortRoute::InputOrder => self.input_order_page(&hits, total as usize, start, count),
             SortRoute::Indexed { index } => merge::file_page(
-                &crate::CancelToken::none(),
+                &filter.cancel,
                 &self.indexes[index],
                 hits,
                 query.sort[0].direction,
@@ -311,7 +338,7 @@ impl<L: FileLoader> FileCollection<L> {
             )?,
             SortRoute::IndexedPrefix { index } => {
                 let buckets = merge::prefix_buckets(
-                    &crate::CancelToken::none(),
+                    &filter.cancel,
                     &self.indexes[index],
                     hits,
                     query.sort[0].direction,
@@ -351,6 +378,7 @@ impl<L: FileLoader> FileCollection<L> {
         start: usize,
         count: usize,
     ) -> Result<Vec<usize>, Error> {
+        let cancel = filter.cancel.clone();
         let directions: Vec<_> = filter.query.sort.iter().map(|s| s.direction).collect();
         if !deferred.is_empty() {
             let second = self
@@ -368,6 +396,7 @@ impl<L: FileLoader> FileCollection<L> {
             scan.files_opened += second.files_opened;
         }
         self.computed_page(
+            &cancel,
             std::mem::take(&mut scan.verified),
             &directions,
             start,
@@ -422,11 +451,13 @@ impl<L: FileLoader> FileCollection<L> {
         assert!(prefix > 0);
         let directions: Vec<_> = query.sort[..prefix].iter().map(|s| s.direction).collect();
         let mut rows = Vec::with_capacity(total);
-        for physical in super::execute::input_order(hits) {
+        for (i, physical) in super::execute::input_order(hits).enumerate() {
+            filter.cancel.check_stride(i)?;
             let hit = self.catalog.hit(physical);
             let keys = filter.metadata.sort_keys(&query.sort[..prefix], &hit)?;
             rows.push((keys, hit.ordinal, physical));
         }
+        filter.cancel.check()?;
         rows.sort_unstable_by(|a, b| {
             scan::compare_key_slices(&a.0, &b.0, &directions).then(a.1.cmp(&b.1))
         });
@@ -462,6 +493,7 @@ impl<L: FileLoader> FileCollection<L> {
         strategy: RetainStrategy,
         scan: &mut ScanOutput,
     ) -> Result<Vec<usize>, Error> {
+        let cancel = filter.cancel.clone();
         let tied: Vec<_> = buckets
             .iter()
             .filter(|b| b.ordinals.len() > 1)
@@ -506,6 +538,7 @@ impl<L: FileLoader> FileCollection<L> {
         };
         let mut page = Vec::with_capacity(buckets.iter().map(|b| b.take).sum());
         for mut bucket in buckets {
+            cancel.check()?;
             // Singleton groups require no suffix read, including for locator delivery.
             if bucket.ordinals.len() > 1 {
                 bucket.ordinals.sort_unstable_by(|a, b| {
@@ -520,6 +553,7 @@ impl<L: FileLoader> FileCollection<L> {
 
     fn computed_page(
         &self,
+        cancel: &crate::CancelToken,
         verified: Vec<scan::Verified>,
         directions: &[SortDirection],
         start: usize,
@@ -529,8 +563,13 @@ impl<L: FileLoader> FileCollection<L> {
         assert!(start + count <= verified.len());
         let mut ranks = verified
             .into_iter()
-            .map(|(physical, key)| Ok((key?, self.catalog.ordinal(physical), physical)))
+            .enumerate()
+            .map(|(i, (physical, key))| {
+                cancel.check_stride(i)?;
+                Ok((key?, self.catalog.ordinal(physical), physical))
+            })
             .collect::<Result<Vec<_>, Error>>()?;
+        cancel.check()?;
         ranks.sort_unstable_by(|(left, left_order, _), (right, right_order, _)| {
             scan::compare_key_slices(left, right, directions)
                 .then_with(|| left_order.cmp(right_order))

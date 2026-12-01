@@ -76,11 +76,11 @@ pub(super) fn computed_order<R>(
         Ok(Rank { ordinal, keys })
     });
     let mut ranks = if end <= WINDOW_MAX {
-        top_ranks(&mut keys, end, &compare)?
+        top_ranks(cancel, &mut keys, end, &compare)?
     } else {
         // Repeated passes over all matches cost more than retaining their bounded keys.
         let mut ranks: Vec<_> = keys.collect::<Result<_, _>>()?;
-        heapify(&mut ranks, &compare)?;
+        heapify(cancel, &mut ranks, &compare)?;
         ranks
     };
     assert!(end <= ranks.len());
@@ -182,6 +182,7 @@ fn compare<R>(
 
 /// Retain the smallest page prefix in a max heap while validating every key.
 fn top_ranks(
+    cancel: &crate::CancelToken,
     keys: &mut impl Iterator<Item = Result<Rank, Error>>,
     end: usize,
     compare: &impl Fn(&Rank, &Rank) -> Result<Ordering, Error>,
@@ -192,7 +193,7 @@ fn top_ranks(
         ranks.push(item?);
     }
     assert_eq!(ranks.len(), end);
-    heapify(&mut ranks, compare)?;
+    heapify(cancel, &mut ranks, compare)?;
     for item in keys {
         let item = item?;
         if compare(&item, &ranks[0])?.is_lt() {
@@ -204,10 +205,12 @@ fn top_ranks(
 }
 
 fn heapify(
+    cancel: &crate::CancelToken,
     ranks: &mut [Rank],
     compare: &impl Fn(&Rank, &Rank) -> Result<Ordering, Error>,
 ) -> Result<(), Error> {
     for root in (0..ranks.len() / 2).rev() {
+        cancel.check_stride(root)?;
         sift_down(ranks, root, compare)?;
     }
     Ok(())
