@@ -1,6 +1,6 @@
 //! Segment compaction that reuses clean base segments without reopening untouched files.
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, OnceLock, RwLock},
     time::Instant,
@@ -404,7 +404,11 @@ fn clone_clean_source(source: &Source, new_first: usize, revision: u64) -> Sourc
         mapping: Default::default(),
         opened: OnceLock::from(revision),
         placed: placed.unwrap_or_default(),
-        failure: Default::default(),
+        failure: source
+            .failure
+            .get()
+            .map(|f| OnceLock::from(Box::new((revision, f.1.clone()))))
+            .unwrap_or_default(),
     };
     assert_eq!(cloned.path, source.path);
     assert!(cloned.placed.get().is_some());
@@ -446,7 +450,6 @@ fn append_rebuilt_disk_delta(
         );
         state.chunks.push(remapped);
     }
-    state.failures.extend(delta.failures);
     assert_eq!(state.chunks.len(), state.tombstones.segment_count());
     Ok(rebuilt)
 }
@@ -654,14 +657,9 @@ fn append_rebuilt_inline_batch(
 
 fn preserve_empty_and_failed_files(
     old: &FileCatalog,
-    old_failures: &[FailedFile],
     copied_clean: &HashMap<usize, usize>,
     state: &mut CompactedState,
 ) {
-    let failed_paths: HashSet<&Path> = old_failures
-        .iter()
-        .map(|failure| failure.path.as_ref())
-        .collect();
     for file in 0..old.sources.files.len() {
         if copied_clean.contains_key(&file) || old.tombstones.is_file_removed(file) {
             continue;
@@ -677,15 +675,23 @@ fn preserve_empty_and_failed_files(
             let src = clone_clean_source(source, 0, state.revision);
             state.routes.paths.insert(src.path.clone(), new_file);
             state.files.push(src);
-        } else if failed_paths.contains(source.path.as_ref()) {
+        } else if old.placement(file).is_none()
+            && source
+                .failure
+                .get()
+                .is_some_and(|f| f.0 <= old.source_revision)
+        {
             let new_file = state.files.len();
             let src = clone_source_for_revision(source, state.revision, 0);
             state.routes.paths.insert(src.path.clone(), new_file);
             state.files.push(src);
         }
     }
-    state.failures.extend(old_failures.iter().cloned());
-    assert!(state.failures.len() >= old_failures.len());
+    // Rebuilt files may have recovered or failed again. Use only their new diagnostic.
+    state.failures = (0..state.files.len())
+        .filter(|&id| !state.tombstones.is_file_removed(id))
+        .filter_map(|id| state.files[id].failure.get().map(|entry| entry.1.clone()))
+        .collect();
 }
 
 impl<L: FileLoader> FileCollection<L> {
@@ -782,7 +788,7 @@ impl<L: FileLoader> FileCollection<L> {
         );
         let segments_reused = pack_compacted(&mut state, self.options, segments_reused)?;
         let segments_rebuilt = state.chunks.len() as u32 - segments_reused;
-        preserve_empty_and_failed_files(&self.catalog, &self.failures, &copied_clean, &mut state);
+        preserve_empty_and_failed_files(&self.catalog, &copied_clean, &mut state);
         let tombstones_reclaimed = old_deleted.saturating_sub(state.tombstones.deleted_count());
         let segments_after =
             u32::try_from(state.chunks.len()).map_err(|_| Error::TooManySegments)?;

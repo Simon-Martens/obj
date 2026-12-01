@@ -1094,7 +1094,7 @@ fn open_error_missing_incompatible_version_and_schema_changed() {
         // 2. Mutate version bytes [8..12] in manifest.bin -> IncompatibleVersion.
         let manifest = cache.path("manifest.bin");
         let mut bytes = fs::read(&manifest).unwrap();
-        bytes[8..12].copy_from_slice(&6u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&7u32.to_le_bytes());
         fs::write(&manifest, &bytes).unwrap();
         assert_open_err_then_rebuild_and_open(&data, &cache, base_settings(), strict, |e| {
             assert_eq!(e, &OpenError::IncompatibleVersion);
@@ -1928,10 +1928,10 @@ fn exact_scalars_survive_reopen_refresh_and_compaction() {
             check(&col, "🎉", &["3"]).await;
             check(&col, "中", &["0"]).await;
         }
-        // SEG v3 predates native domain keys.
+        // SEG v4 predates raw fallback slots.
         let seg = cache.path("seg_00000001.idx");
         let mut bytes = fs::read(&seg).unwrap();
-        bytes[8..12].copy_from_slice(&3u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&4u32.to_le_bytes());
         fs::write(seg, bytes).unwrap();
         assert!(
             FileCollection::open(
@@ -2013,5 +2013,101 @@ fn modifiers_survive_heap_and_mapped_reopen_refresh_and_compaction() {
         check(&col, true).await;
         col.compact(CompactPolicy::default()).await.unwrap();
         check(&col, true).await;
+    });
+}
+
+async fn assert_raw_cache_hits(col: &FileCollection<PersistJsonLoader>, names: &[&str]) {
+    let query = Query::parse("@record.raw = true").unwrap();
+    let mut ids = Vec::new();
+    let summary = col
+        .execute_with_raw(
+            query,
+            FileDelivery::Locator,
+            None,
+            Default::default(),
+            |_| -> Result<(), Infallible> { panic!("structured row for raw-only filter") },
+            |raw| {
+                assert!(raw.hit.is_raw_fallback);
+                assert!(raw.error.is_some_and(|s| !s.is_empty()));
+                assert_eq!(raw.failure_kind, Some(FailureKind::Schema));
+                assert!(raw.payload.is_none());
+                assert_eq!(raw.hit.range, 0..13);
+                ids.push(raw.hit.id);
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(ids, names);
+    assert_eq!(summary.total, 0);
+    assert_eq!(summary.raw_total, names.len() as u64);
+    assert_eq!(summary.raw_emitted, summary.raw_total);
+    assert_eq!(summary.candidates_scanned, 0);
+    assert_eq!(col.failed_files().len(), names.len());
+}
+
+#[test]
+fn raw_file_masks_and_diagnostics_survive_refresh_compact_save_and_open() {
+    runtime().block_on(async {
+        let data = TestDir::new("raw_sources");
+        let cache = TestDir::new("raw_cache");
+        data.write("a.json", br#"{"id":"a","year":1800}"#);
+        data.write("b.json", b"broken needle");
+        data.write("c.json", b"broken needle");
+        let options = opts(1, Some(64));
+        let (loader, tracker) = PersistJsonLoader::with_tracker(&data);
+        let mut col = FileCollection::build(loader, base_settings(), options)
+            .await
+            .unwrap();
+        assert_raw_cache_hits(&col, &["b.json", "c.json"]).await;
+        tracker.reset();
+        assert_eq!(col.refresh().await.unwrap().files_unchanged, 3);
+        assert_eq!(tracker.disk_opens(), 0);
+        data.write("b.json", br#"{"id":"repaired","year":1800}"#);
+        let refresh = col.refresh().await.unwrap();
+        assert_eq!(
+            (
+                refresh.files_updated,
+                refresh.records_deleted,
+                refresh.records_added
+            ),
+            (1, 1, 1)
+        );
+        assert_eq!(col.catalog().metadata("repaired").len(), 1);
+        assert_raw_cache_hits(&col, &["c.json"]).await;
+        col.compact(CompactPolicy {
+            min_deleted_ratio: 0.0,
+            max_small_segments: 0,
+        })
+        .await
+        .unwrap();
+        assert_raw_cache_hits(&col, &["c.json"]).await;
+        col.save(&cache.0).unwrap();
+        for use_mmap in [false, true] {
+            let open = |options| {
+                FileCollection::open(
+                    PersistJsonLoader::new(&data),
+                    base_settings(),
+                    options,
+                    &cache.0,
+                    CacheOptions {
+                        use_mmap,
+                        verify_segment_checksums: true,
+                    },
+                )
+            };
+            let mut opened = open(options).unwrap();
+            assert_raw_cache_hits(&opened, &["c.json"]).await;
+            assert_eq!(opened.remove_file(data.path("c.json")), Some(1));
+            assert_raw_cache_hits(&opened, &[]).await;
+            assert_eq!(
+                open(BuildOptions {
+                    index_failed_as_raw_text: false,
+                    ..options
+                })
+                .err(),
+                Some(OpenError::SchemaChanged)
+            );
+        }
     });
 }

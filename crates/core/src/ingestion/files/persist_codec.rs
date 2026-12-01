@@ -99,11 +99,16 @@ pub(super) fn content_hash_64(bytes: &[u8]) -> u64 {
     out
 }
 
-/// Deterministic 64-bit hash over `Settings.fields`, `Settings.auto_fts`, and `path_order`.
-pub(super) fn schema_hash(settings: &Settings, path_order: bool) -> u64 {
+/// Fingerprint the field schema, source order and raw fallback policy used during indexing.
+pub(super) fn schema_hash(
+    settings: &Settings,
+    path_order: bool,
+    index_failed_as_raw_text: bool,
+) -> u64 {
     let mut buf = Vec::new();
     buf.push(u8::from(settings.auto_fts));
     buf.push(u8::from(path_order));
+    buf.push(u8::from(index_failed_as_raw_text));
     push_u32(&mut buf, settings.fields.len() as u32);
     for path in &settings.fields {
         push_u32(&mut buf, path.0.len() as u32);

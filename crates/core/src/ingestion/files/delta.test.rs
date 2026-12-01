@@ -638,7 +638,7 @@ fn refresh_zero_opens_on_unchanged_files() {
 }
 
 async fn assert_quarantined_file(col: &FileCollection<CountingJsonLoader>, b: &Path) {
-    assert_eq!(col.catalog().len(), 2);
+    assert_eq!(col.catalog().len(), 3);
     assert!(col.catalog().metadata("b").is_empty());
     assert_eq!(col.failed_files().len(), 1);
     assert_eq!(col.failed_files()[0].path.as_ref(), b);
@@ -721,7 +721,7 @@ fn refresh_quarantines_corrupt_file_and_recovers_when_fixed() {
             ),
             (2, 1, 1)
         );
-        assert_eq!((s_bad.records_deleted, s_bad.records_added), (1, 0));
+        assert_eq!((s_bad.records_deleted, s_bad.records_added), (1, 1));
         assert_quarantined_file(&col, &b).await;
         let fixed = make_doc("b", "restored", 22, "t", 2, "quasar_recovered");
         fs::write(&b, fixed.as_bytes()).unwrap();
@@ -1490,7 +1490,7 @@ fn mixed_file_sizes_share_segments_through_refresh_compact_and_reopen() {
         assert_eq!(tracker.disk_opens(), 4);
         assert_eq!(
             col.segments.iter().map(|s| s.count()).collect::<Vec<_>>(),
-            [64, 64, 18]
+            [64, 64, 19]
         );
         assert_eq!(col.failed_files().len(), 1);
         for (path, rows) in [(&a, &rows_a), (&b, &rows_b)] {
@@ -1534,10 +1534,10 @@ fn mixed_file_sizes_share_segments_through_refresh_compact_and_reopen() {
                 .iter()
                 .map(|s| s.count())
                 .collect::<Vec<_>>(),
-            [64, 64, 64, 64, 29]
+            [64, 64, 64, 64, 30]
         );
-        assert_eq!(opened.catalog().len(), 285);
-        assert_eq!(opened.catalog().metadata("delta-138")[0].ordinal, 284);
+        assert_eq!(opened.catalog().len(), 286);
+        assert_eq!(opened.catalog().metadata("delta-138")[0].ordinal, 285);
     });
 }
 
