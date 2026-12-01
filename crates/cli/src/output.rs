@@ -571,6 +571,13 @@ pub fn compact_scalar(value: &Value) -> String {
                 format!("[{} items]", items.len())
             }
         }
+        Value::Date(v) => v.format(),
+        Value::Time(v) => v.format(),
+        Value::Datetime(v) => v.format(),
+        Value::Ip(v) => v.format(),
+        Value::DatePeriod(v) => format!("{}/{}", v.start.format(), v.end.format()),
+        Value::Cidr(v) => format!("{}/{}", v.net.format(), v.prefix_len),
+        Value::TemporalMacro(v) => v.to_string(),
         Value::Object(map) => format!("{{{} keys}}", map.len()),
     }
 }

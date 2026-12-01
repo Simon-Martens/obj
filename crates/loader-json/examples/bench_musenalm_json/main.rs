@@ -386,6 +386,84 @@ fn build_collections(
 }
 
 /// Sort a full unsorted reference page independently, then check both optimized query routes.
+async fn domain_bench(collections: &Collections) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
+    let mut samples = Vec::new();
+    for filter in [
+        "@file.modified >= @now - 36500d",
+        "@file.modified < 2099-01-01",
+    ] {
+        let mut query = Query::parse(filter)?;
+        query.limit = Some(25);
+        let s = collections["entries"]
+            .execute(query, FileDelivery::Locator, |_| Ok::<_, Error>(()))
+            .await?;
+        assert_eq!(
+            s.candidates_scanned + s.scan_files_opened + s.delivery_files_opened,
+            0
+        );
+        assert_eq!(s.total, 4928);
+        samples.push(json!({"filter":filter,"hits":s.total,"scans":s.candidates_scanned}));
+    }
+    let dir = TempDirGuard::create("obj_domain_sort")?;
+    for i in 0..1000 {
+        let ip = if i % 2 == 0 {
+            "10.0.0.42"
+        } else {
+            "2001:db8::1"
+        };
+        let ts = if i % 5 == 0 {
+            "2025-01-01 00:00:00"
+        } else if i % 5 == 1 {
+            "2026-03-01 00:00:00"
+        } else {
+            "2026-04-01 00:00:00"
+        };
+        fs::write(
+            dir.path.join(format!("{i}.json")),
+            json!({"ip":ip,"ts":ts}).to_string(),
+        )?;
+    }
+    let ts: obj_core::Path = "ts".parse()?;
+    let ip: obj_core::Path = "ip".parse()?;
+    let settings = Settings {
+        fields: vec![ts.clone(), ip.clone()],
+        auto_fts: false,
+        ..Default::default()
+    }
+    .with_field_type(ts, obj_core::FieldType::Datetime)
+    .with_field_type(ip, obj_core::FieldType::Ip);
+    let mut index = JsonIndex::new();
+    let col = index
+        .build_collection(
+            "domain",
+            JsonLoader::new(&dir.path)?,
+            settings,
+            Default::default(),
+        )
+        .await?;
+    for (filter, count) in [
+        ("ts >= 2026-01-01T00:00:00Z", 800),
+        ("ts = 2026-03", 200),
+        ("ip = 10.0.0.0/8", 500),
+    ] {
+        let query = Query::parse(filter)?;
+        assert!(matches!(
+            col.explain(&query)?.terms[0].route,
+            obj_core::diagnostics::AccessRoute::Exact { .. }
+        ));
+        let s = col
+            .execute(query, FileDelivery::Locator, |_| Ok::<_, Error>(()))
+            .await?;
+        assert_eq!(
+            s.candidates_scanned + s.scan_files_opened + s.delivery_files_opened,
+            0
+        );
+        assert_eq!(s.total, count);
+        samples.push(json!({"filter":filter,"hits":s.total,"scans":s.candidates_scanned}));
+    }
+    Ok(samples)
+}
+/// Compare independently ordered ICU pages with engine results.
 async fn collation_bench(
     collections: &Collections,
 ) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
@@ -824,6 +902,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         runtime.block_on(facet_bench(&built.collections))?
     };
+    let domain = if options.scan_comparison {
+        Vec::new()
+    } else {
+        runtime.block_on(domain_bench(&built.collections))?
+    };
     let collation = if options.scan_comparison {
         Vec::new()
     } else {
@@ -840,7 +923,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         serde_json::to_string_pretty(&json!({
             "setup_ms":setup_ms, "query_pass_ms":query_pass_ms, "total_ms":total_ms,
             "builds":built.builds, "queries":results, "regex_queries":regex_samples,
-            "modifier_queries":modifiers,"facets":facets,"evidence":evidence,"collation":collation
+            "modifier_queries":modifiers,"facets":facets,"evidence":evidence,"collation":collation,"domain":domain
         }))?
     );
     if !invalid.is_empty() {

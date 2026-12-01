@@ -18,6 +18,7 @@ const MAX_TREE_DEPTH: usize = 32;
 /// Semantic kind of a leaf JSON value for syntax coloring in preview & detail views.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ValueKind {
+    Domain,
     String,
     Number,
     Bool,
@@ -159,6 +160,13 @@ impl Tree<'_> {
                     },
                 )
             }
+            Value::Date(_)
+            | Value::Time(_)
+            | Value::Datetime(_)
+            | Value::Ip(_)
+            | Value::Cidr(_)
+            | Value::DatePeriod(_)
+            | Value::TemporalMacro(_) => (ValueKind::Domain, compact_scalar(value)),
             Value::String(_) => (ValueKind::String, compact_scalar(value)),
             Value::Number(_) => (ValueKind::Number, compact_scalar(value)),
             Value::Null => (ValueKind::Null, "null".into()),

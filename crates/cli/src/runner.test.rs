@@ -495,3 +495,51 @@ fn cli_locale_defaults_and_inline_overrides_apply_to_the_merged_page() {
         assert_eq!(titles, expected);
     }
 }
+
+#[test]
+fn configured_domains_filter_and_sort_across_collections() {
+    let dir = TempDir::new("domain-sort");
+    let early = "2026-03-01T00:00:00+02:00";
+    let late = "2026-02-28T23:00:00Z";
+    let mut collections = serde_json::Map::new();
+    for (name, ts) in [("a", late), ("b", early)] {
+        let path = dir.0.join(name);
+        fs::create_dir(&path).unwrap();
+        fs::write(
+            path.join("row.json"),
+            serde_json::json!({"ts":ts,"ip":"10.0.0.1"}).to_string(),
+        )
+        .unwrap();
+        collections.insert(name.into(), serde_json::json!({"path":name,"fields":["ts","ip"],"field_types":{"ts":"datetime","ip":"ip"}}));
+    }
+    fs::write(
+        dir.0.join("obj.json"),
+        serde_json::json!({"collections":collections}).to_string(),
+    )
+    .unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .build()
+        .unwrap();
+    let args =
+        Arguments::try_parse_from(["obj", "--evidence", "ip = 10.0.0.0/8 SORT BY ts"]).unwrap();
+    let mut output = Vec::new();
+    assert_eq!(
+        rt.block_on(crate::run_cli(&args, &dir.0, &mut output)),
+        crate::ExitCode::Success
+    );
+    let events = std::str::from_utf8(&output)
+        .unwrap()
+        .lines()
+        .map(|s| serde_json::from_str::<serde_json::Value>(s).unwrap())
+        .collect::<Vec<_>>();
+    let hits = events
+        .iter()
+        .filter(|v| v["type"] == "hit")
+        .collect::<Vec<_>>();
+    assert_eq!(hits.len(), 2);
+    for (hit, ts) in hits.into_iter().zip([early, late]) {
+        assert_eq!(hit["data"]["ts"], ts);
+        assert_eq!(hit["matches"][0]["target"], "ip");
+    }
+}

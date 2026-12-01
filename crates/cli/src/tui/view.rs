@@ -1699,7 +1699,7 @@ fn draw_vertical_divider(frame: &mut Frame<'_>, theme: &Theme, area: Rect) {
 
 fn value_color(kind: ValueKind, theme: &Theme) -> Color {
     match kind {
-        ValueKind::String => theme.string_fg,
+        ValueKind::String | ValueKind::Domain => theme.string_fg,
         ValueKind::Number => theme.number_fg,
         ValueKind::Bool => theme.bool_fg,
         ValueKind::Null => theme.faint,

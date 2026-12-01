@@ -529,6 +529,8 @@ pub(crate) async fn execute_on_collections_with_options(
         let (name, col) = collections[0];
         return execute_single(cancel, name, col, query, delivery, evidence).await;
     }
+    let merged = freeze_clock(query);
+    let query = &merged;
     let started = Instant::now();
     let mut explanations = Vec::with_capacity(collections.len());
     for &(name, col) in collections {
@@ -759,6 +761,7 @@ async fn execute_multi_sorted(
                     .map(|sort| match &sort.path {
                         obj_core::Target::Data(path) => {
                             extract_field(res.record.expect("requested structured sort key"), path)
+                                .map(|v| v.map(|v| col.settings().field_type(path).sort_value(v)))
                         }
                         obj_core::Target::Metadata(field) => col
                             .metadata_value(*field, &res.hit)
@@ -989,6 +992,14 @@ pub fn format_field_path(path: &obj_core::Path) -> String {
     path.to_string()
 }
 
+fn freeze_clock<'a>(query: &Query<'a>) -> Query<'a> {
+    let mut merged = query.clone();
+    merged.now_utc_ns.get_or_insert_with(|| {
+        obj_core::DatetimeKey::from_system_time(std::time::SystemTime::now()).0
+    });
+    merged
+}
+
 /// Merge complete local dictionaries before applying the global page.
 pub(crate) async fn collection_facets<'a>(
     collections: impl IntoIterator<Item = &'a FileCollection<JsonLoader>>,
@@ -1001,7 +1012,9 @@ pub(crate) async fn collection_facets<'a>(
         if targets.peek().is_none() {
             return first.facets_cancellable(req, cancel).await;
         }
+        let scope = req.query.map(freeze_clock);
         let local = obj_core::FacetRequest {
+            query: scope.as_ref(),
             offset: 0,
             limit: usize::MAX,
             order: obj_core::FacetOrder::KeyAsc,

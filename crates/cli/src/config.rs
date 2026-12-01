@@ -67,6 +67,8 @@ enum FtsBackendName {
 #[serde(deny_unknown_fields)]
 struct CollectionConfigFile {
     #[serde(default)]
+    field_types: BTreeMap<String, obj_core::FieldType>,
+    #[serde(default)]
     locale: Option<String>,
     path: PathBuf,
     #[serde(default)]
@@ -152,6 +154,13 @@ fn collection_from_config(
         ));
     }
     let fields = parse_field_paths(&name, &entry.fields)?;
+    let mut field_types = BTreeMap::new();
+    for (name, ty) in entry.field_types {
+        let path = FieldPath::from_str(&name).map_err(|e| e.to_string())?;
+        if field_types.insert(path, ty).is_some() {
+            return Err(format!("duplicate typed path {name}"));
+        }
+    }
     let extensions = if entry.extensions.is_empty() {
         default_extensions()
     } else {
@@ -165,7 +174,7 @@ fn collection_from_config(
         recursive: entry.recursive,
         extensions,
         settings: Settings {
-            field_types: Default::default(),
+            field_types,
             fields,
             auto_fts: entry.auto_fts,
         },
