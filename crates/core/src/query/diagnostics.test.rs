@@ -266,3 +266,120 @@ fn inventory_counts_shared_field_keys_and_grams_once_across_segments() {
         );
     }
 }
+
+#[test]
+fn whole_record_candidates_require_field_verification() {
+    let rows = [
+        json!({"name":"Goethe","tag":"a","title":"Almanach Leipzig Wien 100%"}),
+        json!({"name":"goethe","tag":"ü","title":"Wien Leipzig 1000"}),
+        json!({"note":"Goethe","other":"aü","title":"Liebe"}),
+        json!({"name":"Schiller","title":"Goethe"}),
+        json!({"title":["Leip","Wien"]}),
+    ];
+    let collection = Collection::build(
+        &rows,
+        Settings {
+            fields: vec![path("title")],
+            auto_fts: true,
+        },
+    )
+    .unwrap();
+    let oracle = super::tests::scan(&rows);
+    for (filter, expected, checked) in [
+        (r#"name ?= "Goethe""#, vec![0], 3),
+        (r#"name = "Goethe""#, vec![0], 3),
+        (r#"title ~ "Almanach""#, vec![0], 1),
+        (r#"title ?~ "%Goethe%""#, vec![3], 3),
+        (r#"title ~ "Leip%Wien""#, vec![0], 3),
+        (r#"title ~ "100\%""#, vec![0], 1),
+        (r#"tag ?= "a""#, vec![0], 2),
+        (r#"tag = "a""#, vec![0], 2),
+        (r#"tag ~ "ü""#, vec![1], 2),
+        (r#"title ~ "Liebe""#, vec![2], 1),
+        (r#"!(name ?= "Goethe")"#, vec![1, 2, 3, 4], 3),
+    ] {
+        let query = Query::parse(filter).unwrap();
+        let trace = collection
+            .execute_with_diagnostics(&query, |_| Ok::<_, ()>(()))
+            .unwrap();
+        assert_eq!(
+            trace.explanation.terms[0].route,
+            AccessRoute::Candidates { index: 1 },
+            "{filter}"
+        );
+        assert_eq!(
+            trace.work_by_term[0].candidates_checked, checked,
+            "{filter}"
+        );
+        assert_eq!(run(&collection, &query), run(&oracle, &query), "{filter}");
+        assert_eq!(run(&collection, &query).1, expected, "{filter}");
+        if filter == r#"name ?= "Goethe""# {
+            assert_eq!(trace.work_by_term[0].candidates_rejected, 2);
+            assert_eq!(trace.work_by_term[0].output_slots, 1);
+        }
+    }
+}
+
+#[test]
+fn field_index_has_priority_and_unsupported_predicates_keep_scan_semantics() {
+    let rows = [
+        json!({"title":"Liebe","language": [], "year":1808.0, "flag":true, "meta":null}),
+        json!({"title":"","language":["german"],"year":1.808e3}),
+        json!({"language":["german","french"],"places":[]}),
+        json!({"title":"foo","places":"bar"}),
+    ];
+    let mut collection = Collection::build(
+        &rows,
+        Settings {
+            fields: vec![path("title"), path("rank")],
+            auto_fts: true,
+        },
+    )
+    .unwrap();
+    collection.indexes.reverse();
+    let unindexed = AccessRoute::Scan(ScanReason::UnindexedPath);
+    let unsupported = AccessRoute::Scan(ScanReason::UnsupportedComparison);
+    let oracle = super::tests::scan(&rows);
+    for (filter, route, expected) in [
+        (
+            r#"title = "Liebe""#,
+            AccessRoute::Exact { index: 2 },
+            vec![0],
+        ),
+        (
+            r#"title ~ "Liebe""#,
+            AccessRoute::Candidates { index: 0 },
+            vec![0],
+        ),
+        (
+            r#"language = "ger""#,
+            AccessRoute::Candidates { index: 0 },
+            vec![],
+        ),
+        (
+            r#"language ~ "ger""#,
+            AccessRoute::Candidates { index: 0 },
+            vec![1],
+        ),
+        (r#"places ?= """#, unindexed, vec![]),
+        (r#"places ~ """#, unindexed, vec![3]),
+        (r#"places ~ "%%""#, unindexed, vec![3]),
+        (r#"places !~ "foo""#, unindexed, vec![3]),
+        (r#"places ?!= "bar""#, unindexed, vec![]),
+        ("year = 1808", unindexed, vec![0, 1]),
+        ("flag = true", unindexed, vec![0]),
+        ("meta = null", unindexed, vec![0]),
+        ("rank != 1808", unsupported, vec![]),
+        (r#"places ?= title"#, unindexed, vec![]),
+        (r#"year > 1800"#, unindexed, vec![0, 1]),
+    ] {
+        let query = Query::parse(filter).unwrap();
+        assert_eq!(
+            collection.explain(&query).unwrap().terms[0].route,
+            route,
+            "{filter}"
+        );
+        assert_eq!(run(&collection, &query), run(&oracle, &query), "{filter}");
+        assert_eq!(run(&collection, &query).1, expected, "{filter}");
+    }
+}

@@ -142,25 +142,25 @@ fn every_operator_and_quantifier_has_an_independent_expected_result() {
     check(
         &rows,
         &[
-            ("tags = 2", &[1, 2]),
-            ("tags[*] = 2", &[1, 2]),
+            ("tags = 2", &[1]),
+            ("tags[*] = 2", &[1]),
             ("tags[*] ?= 1", &[0]),
-            ("tags != 2", &[0, 2]),
+            ("tags != 2", &[0]),
             ("tags ?!= 2", &[0]),
-            ("tags > 1", &[1, 2]),
+            ("tags > 1", &[1]),
             ("tags ?> 2", &[0]),
-            ("tags >= 2", &[1, 2]),
+            ("tags >= 2", &[1]),
             ("tags ?>= 2", &[0, 1]),
-            ("tags < 3", &[1, 2]),
+            ("tags < 3", &[1]),
             ("tags ?< 2", &[0]),
-            ("tags <= 2", &[1, 2]),
+            ("tags <= 2", &[1]),
             ("tags ?<= 2", &[0, 1]),
             ("tags ~ 'a%c'", &[5]),
             ("tags ?~ 'x'", &[5]),
             ("tags !~ 'x'", &[6]),
             ("tags ?!~ 'x'", &[5, 6]),
-            ("tags = null", &[2, 4]),
-            ("tags != null", &[0, 1, 2, 5, 6]),
+            ("tags = null", &[4]),
+            ("tags != null", &[0, 1, 5, 6]),
             ("tags[0] = 1", &[0]),
             ("tags[1] = 3", &[0]),
             ("tags[2] != 1", &[]),
@@ -182,12 +182,12 @@ fn implicit_arrays_paths_positions_and_empty_or_missing_scopes() {
     check(
         &rows,
         &[
-            ("items.v = 2", &[1, 2, 5, 6]),
+            ("items.v = 2", &[1, 5, 6]),
             ("items.v ?= 2", &[0, 1, 5, 6]),
             ("items[*].v ?= 1", &[0]),
             ("items[0].v = 2", &[1, 5]),
             ("@root[0].items.v = 2", &[6]),
-            ("!(items.v = 2)", &[0, 3, 4]),
+            ("!(items.v = 2)", &[0, 2, 3, 4]),
         ],
     );
 }
@@ -231,9 +231,9 @@ fn shared_array_fields_pair_with_the_same_element_only() {
     check(
         &rows,
         &[
-            ("a[*].x = a[*].y", &[1, 2]),
+            ("a[*].x = a[*].y", &[1]),
             ("a[*].x ?= a[*].y", &[1, 4]),
-            ("a[*].x != a[*].y", &[0, 2]),
+            ("a[*].x != a[*].y", &[0]),
             ("a[*].x ?= a[0].y", &[0, 1, 4]),
         ],
     );
@@ -464,7 +464,7 @@ fn empty_nested_scopes_and_null_field_operands_agree_in_both_directions() {
     check(
         &rows,
         &[
-            ("items[*].v[*].left = items[*].v[*].right", &[0]),
+            ("items[*].v[*].left = items[*].v[*].right", &[]),
             ("items[*].v[*].left ~ items[*].v[*].right", &[]),
             ("x != y", &[0]),
             ("y != x", &[0]),
@@ -798,4 +798,37 @@ fn query_parse_supports_sort_by_asc_desc_and_preserves_filter_edge_cases() {
     ] {
         assert!(Query::parse(bad).is_err(), "expected error for {bad:?}");
     }
+}
+
+#[test]
+fn universal_string_equality_requires_a_nonempty_selection() {
+    let rows = [
+        json!({"title": [], "items": [], "language": [], "places": []}),
+        json!({"title":"Leipzig","items":[{"title":"Leipzig"}],"language":["ger"],"places":["a"]}),
+        json!({"language":["ger","fre"]}),
+        json!({"note":"ger"}),
+    ];
+    check(
+        &rows,
+        &[
+            ("title = 'Leipzig'", &[1]),
+            ("items.title = 'Leipzig'", &[1]),
+            ("language[*] = 'ger'", &[1]),
+            ("language[*] ?= 'ger'", &[1, 2]),
+        ],
+    );
+    // Containers are supplied as typed parameters and compared structurally.
+    let query =
+        Query::parse_with("places = $empty", |_| Some(crate::Literal::Array(vec![]))).unwrap();
+    let collection = Collection::build(&rows, Settings::default()).unwrap();
+    assert_eq!(run(&collection, &query).1, [0]);
+    assert_eq!(
+        collection.explain(&query).unwrap().terms[0].route,
+        AccessRoute::Scan(crate::diagnostics::ScanReason::UnindexedPath)
+    );
+    let language = Query::parse("language[*] = 'ger'").unwrap();
+    assert_eq!(
+        collection.explain(&language).unwrap().terms[0].route,
+        AccessRoute::Candidates { index: 0 }
+    );
 }

@@ -28,6 +28,12 @@ impl Pattern {
         Self(parts)
     }
 
+    /// Nonempty literals required in order in any matching string.
+    pub(crate) fn parts(&self) -> &[String] {
+        debug_assert!(self.0.iter().all(|part| !part.is_empty()));
+        &self.0
+    }
+
     pub(super) fn matches(&self, mut text: &str) -> bool {
         self.0.iter().all(|part| {
             if let Some((_, rest)) = text.split_once(part.as_str()) {
@@ -148,7 +154,7 @@ impl<'a> Predicate<'a> {
                 wildcards,
             } => return self.fields(row, path, *shared, *wildcards),
         };
-        Ok(state.present && result && (state.count != 0 || !self.comparison.is_contains()))
+        Ok(state.present && result && state.count != 0)
     }
 
     fn fields(
@@ -179,9 +185,7 @@ impl<'a> Predicate<'a> {
             }
             Ok(())
         })?;
-        Ok(state.present
-            && result
-            && (pairs > 0 || state.empty_scope && !self.comparison.is_contains()))
+        Ok(state.present && result && pairs > 0)
     }
 
     fn compare_paths(
@@ -226,8 +230,8 @@ impl<'a> Predicate<'a> {
             left_selection.present
                 && right_selection.present
                 && result
-                && (!self.comparison.is_contains()
-                    || left_selection.count > 0 && right_selection.count > 0),
+                && left_selection.count > 0
+                && right_selection.count > 0,
         ))
     }
 }
@@ -297,7 +301,6 @@ fn compare_fields(
 #[derive(Default)]
 struct Selection {
     present: bool,
-    empty_scope: bool,
     multi: bool,
     count: usize,
 }
@@ -372,7 +375,6 @@ fn walk(
     })?;
     if array && count == 0 && !matches!(step, PathStep::Index(_)) {
         state.present = true;
-        state.empty_scope = true;
     }
     Ok(())
 }

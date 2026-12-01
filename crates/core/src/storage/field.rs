@@ -194,7 +194,7 @@ impl FieldIndex {
         {
             return Err(ScanReason::UnsupportedComparison);
         }
-        // Empty wildcard selections satisfy All without a dictionary posting.
+        // Wildcard postings cannot prove that every element of a multivalued array matches.
         if predicate.quantifier == crate::Quantifier::All
             && predicate.path.0.contains(&PathStep::Each)
         {

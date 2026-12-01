@@ -3,10 +3,13 @@ use super::{
     bigram::{self, BigramIndex},
 };
 use crate::{
-    CaseSensitivity, Error,
+    CaseSensitivity, Comparison, Error,
     diagnostics::{IndexInventory, ScanReason},
     index::{Index, IndexInfo, IndexTarget},
-    query::{term::BoundTerm, text::Needle},
+    query::{
+        term::{BoundTerm, BoundValue},
+        text::Needle,
+    },
 };
 use std::{borrow::Cow, collections::BTreeSet, sync::OnceLock};
 
@@ -14,6 +17,57 @@ use std::{borrow::Cow, collections::BTreeSet, sync::OnceLock};
 pub(crate) struct TextProbe {
     grams: Vec<bigram::Gram>,
     codepoints: Vec<u32>,
+}
+
+/// Required text from a full-text search or a field predicate.
+pub(crate) enum TextSource<'a> {
+    Fts(&'a Needle<'a>),
+    ExactText(&'a str),
+    Pattern(&'a [String]),
+}
+
+impl TextSource<'_> {
+    fn probe(&self) -> TextProbe {
+        match self {
+            Self::Fts(needle) => {
+                let sensitive = needle.case == CaseSensitivity::Sensitive;
+                let single = sensitive && needle.literal.chars().nth(1).is_none();
+                TextProbe {
+                    grams: if single {
+                        Vec::new()
+                    } else {
+                        bigram::query_keys(needle.folded())
+                    },
+                    codepoints: if sensitive {
+                        bigram::query_codepoints(needle.literal)
+                    } else {
+                        Vec::new()
+                    },
+                }
+            }
+            Self::ExactText(text) => TextProbe::from_fragments(std::iter::once(*text)),
+            Self::Pattern(parts) => TextProbe::from_fragments(parts.iter().map(String::as_str)),
+        }
+    }
+}
+
+impl TextProbe {
+    fn from_fragments<'a>(parts: impl Iterator<Item = &'a str>) -> Self {
+        let mut grams = Vec::new();
+        let mut codepoints = Vec::new();
+        for part in parts {
+            assert!(!part.is_empty());
+            // Restart the pair walker at each wildcard. Bytes across a gap need not be adjacent.
+            bigram::folded_pairs(part, |gram| grams.push(gram));
+            codepoints.extend(part.chars().map(u32::from));
+        }
+        grams.sort_unstable();
+        grams.dedup();
+        codepoints.sort_unstable();
+        codepoints.dedup();
+        assert!(!codepoints.is_empty());
+        Self { grams, codepoints }
+    }
 }
 
 /// Whole-record text postings across the collection's covered segments.
@@ -38,46 +92,48 @@ impl TextIndex {
         &'a self,
         term: &'a BoundTerm<'a>,
     ) -> Result<Prepared<'a>, ScanReason> {
-        let BoundTerm::Fts(needle) = term else {
-            return Err(ScanReason::UnsupportedComparison);
+        let (source, verify) = match term {
+            BoundTerm::Fts(needle) => {
+                let exact = needle.case == CaseSensitivity::Sensitive
+                    && needle.literal.chars().nth(1).is_none();
+                if !exact && needle.folded().len() < 2 {
+                    return Err(ScanReason::ShortNeedle);
+                }
+                (TextSource::Fts(needle), !exact)
+            }
+            BoundTerm::Predicate(p) => {
+                let source = match (p.comparison, p.literal()) {
+                    (Comparison::Eq, Some(BoundValue::Text(text))) if !text.is_empty() => {
+                        TextSource::ExactText(text)
+                    }
+                    (Comparison::Contains, Some(BoundValue::Pattern(pattern)))
+                        if !pattern.parts().is_empty() =>
+                    {
+                        TextSource::Pattern(pattern.parts())
+                    }
+                    _ => return Err(ScanReason::UnsupportedComparison),
+                };
+                // A whole-record posting cannot prove which field contains a fragment.
+                (source, true)
+            }
         };
-        let exact =
-            needle.case == CaseSensitivity::Sensitive && needle.literal.chars().nth(1).is_none();
-        if !exact && needle.folded().len() < 2 {
-            return Err(ScanReason::ShortNeedle);
-        }
         Ok(Prepared::Text {
             index: self,
-            needle,
+            source,
             probe: OnceLock::new(),
-            verify: !exact,
+            verify,
         })
     }
 
     pub(super) fn lookup<'a>(
         &'a self,
         segment: usize,
-        needle: &Needle<'_>,
+        source: &TextSource<'_>,
         probe: &OnceLock<TextProbe>,
         input: Option<&Slots>,
     ) -> Result<Option<Cow<'a, Slots>>, Error> {
         Ok(self.0.get(segment).map(|store| {
-            let probe = probe.get_or_init(|| {
-                let sensitive = needle.case == CaseSensitivity::Sensitive;
-                let single = sensitive && needle.literal.chars().nth(1).is_none();
-                TextProbe {
-                    grams: if single {
-                        Vec::new()
-                    } else {
-                        bigram::query_keys(needle.folded())
-                    },
-                    codepoints: if sensitive {
-                        bigram::query_codepoints(needle.literal)
-                    } else {
-                        Vec::new()
-                    },
-                }
-            });
+            let probe = probe.get_or_init(|| source.probe());
             store.candidates(&probe.grams, &probe.codepoints, input)
         }))
     }
