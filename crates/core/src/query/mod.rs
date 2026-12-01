@@ -3,7 +3,10 @@
 mod cancel;
 pub use cancel::{CancelSource, CancelToken};
 mod error;
+mod evidence;
+mod evidence_spans;
 mod execute;
+pub use evidence::{EvidenceOptions, FieldMatch, MatchEvidence, MatchKind, MatchSpan};
 mod facet;
 pub use facet::{FacetBucket, FacetOrder, FacetPage, FacetRequest, KnownField};
 mod merge;
@@ -330,10 +333,11 @@ impl<'a> Query<'a> {
 }
 
 /// A result borrowing the original record for its input lifetime.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Hit<'a, R> {
     pub ordinal: u64,
     pub record: &'a R,
+    pub evidence: Option<MatchEvidence>,
 }
 
 /// Counts from a successful query. The exact total includes matches outside the page.
@@ -371,3 +375,12 @@ mod files;
 #[cfg(test)]
 #[path = "metadata.test.rs"]
 mod metadata_tests;
+
+impl std::fmt::Display for Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Self::Data(p) => p.fmt(f),
+            Self::Metadata(m) => f.write_str(m.as_str()),
+        }
+    }
+}

@@ -43,6 +43,37 @@ impl<'a, R> Collection<'a, R> {
         self.execute_plan(cancel, query, &plan, None, emit)
     }
 
+    /// Explain membership for a resident input ordinal.
+    pub fn collect_evidence(
+        &self,
+        query: &Query,
+        ordinal: u64,
+        options: &crate::EvidenceOptions,
+    ) -> Result<crate::MatchEvidence, Error> {
+        if ordinal >= self.records.rows.len() as u64 {
+            return Err(Error::InvalidRecordRange);
+        }
+        super::evidence::PreparedEvidence::new(query, *options, false)?
+            .resident(&self.records.view(ordinal as usize))
+    }
+    /// Attach bounded evidence to the emitted page.
+    pub fn execute_with_evidence<E>(
+        &self,
+        query: &Query,
+        options: crate::EvidenceOptions,
+        mut emit: impl FnMut(Hit<'a, R>) -> Result<(), E>,
+    ) -> Result<QuerySummary, ExecuteError<E>> {
+        let prepared = super::evidence::PreparedEvidence::new(query, options, false)?;
+        self.execute(query, |mut hit| {
+            hit.evidence = Some(prepared.resident(&self.records.view(hit.ordinal as usize))?);
+            emit(hit).map_err(ExecuteError::Callback)
+        })
+        .map_err(|e| match e {
+            ExecuteError::Query(e) => ExecuteError::Query(e),
+            ExecuteError::Callback(e) => e,
+        })
+    }
+
     /// Execute through the same access routes and record the actual work.
     pub fn execute_with_diagnostics<E>(
         &self,
@@ -321,6 +352,7 @@ impl<'a, R> Collection<'a, R> {
             emit(Hit {
                 ordinal: ordinal as u64,
                 record: &self.records.rows[ordinal],
+                evidence: None,
             })
             .map_err(ExecuteError::Callback)?;
             emitted += 1;

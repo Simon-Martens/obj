@@ -74,10 +74,10 @@ pub use model::{
     extract_field,
 };
 pub use query::{
-    CancelSource, CancelToken, CaseSensitivity, Comparison, Error, ExecuteError, FacetBucket,
-    FacetOrder, FacetPage, FacetRequest, Hit, KnownField, MetadataField, Modifier, Operand,
-    Quantifier, Query, QuerySummary, RegexFlags, Sort, SortDirection, Target, Term, parse_filter,
-    parse_filter_with,
+    CancelSource, CancelToken, CaseSensitivity, Comparison, Error, EvidenceOptions, ExecuteError,
+    FacetBucket, FacetOrder, FacetPage, FacetRequest, FieldMatch, Hit, KnownField, MatchEvidence,
+    MatchKind, MatchSpan, MetadataField, Modifier, Operand, Quantifier, Query, QuerySummary,
+    RegexFlags, Sort, SortDirection, Target, Term, parse_filter, parse_filter_with,
 };
 
 pub use ingestion::Records;

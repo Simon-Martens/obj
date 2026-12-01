@@ -1,0 +1,66 @@
+use super::*;
+use serde_json::json;
+fn check(filter: &str, row: serde_json::Value, opts: EvidenceOptions) -> MatchEvidence {
+    let q = Query::parse(filter).unwrap();
+    PreparedEvidence::new(&q, opts, false)
+        .unwrap()
+        .resident(&row)
+        .unwrap()
+}
+#[test]
+fn original_utf8_ranges_and_bounded_snippets() {
+    for (s, q, start, end) in [
+        ("Straße", r#""strasse":i"#, 0, 7),
+        ("aßb", r#""ss":i"#, 1, 3),
+        ("İstanbul", r#""i":i"#, 0, 2),
+        ("ﬃ", r#""f":i"#, 0, 3),
+    ] {
+        let e = check(q, json!(s), Default::default());
+        assert_eq!(e.matches[0].spans, [MatchSpan { start, end }]);
+        assert!(!e.truncated);
+    }
+    let text = format!("{}foo bar foo{}", "é".repeat(750), "X".repeat(490));
+    let e = check(
+        r#""foo""#,
+        json!(text),
+        EvidenceOptions {
+            max_value_bytes: 64,
+            max_spans_per_match: 1,
+            ..Default::default()
+        },
+    );
+    let m = &e.matches[0];
+    let span = m.spans[0];
+    assert_eq!(m.value_start + span.start, 1500);
+    assert_eq!(&m.value.as_ref().unwrap()[span.start..span.end], "foo");
+    assert!(e.truncated);
+    let e = check("/^$/", json!(""), Default::default());
+    assert_eq!(e.matches[0].spans, [MatchSpan { start: 0, end: 0 }]);
+}
+#[test]
+fn preserves_boolean_provenance_and_concrete_paths() {
+    let row = json!({"items":[{"name":"skip"},{"name":"Goethe Schiller"}]});
+    let run = |q| check(q, row.clone(), Default::default());
+    let e = run(r#"("Goethe" && "missing") || "Schiller""#);
+    assert_eq!(e.matches.len(), 1);
+    assert_eq!(e.matches[0].term_index, 2);
+    let e = run(r#""Goethe" || "Schiller""#);
+    assert_eq!(e.matches.len(), 2);
+    assert_eq!(e.matches[1].term_index, 1);
+    let e = run(r#""Goethe" && !("missing")"#);
+    assert_eq!(e.matches.len(), 1);
+    for q in [
+        r#"items.name:lower ?= "goethe schiller""#,
+        r#"items.name ?~i "goe%sch""#,
+        "/goethe|schiller/i",
+    ] {
+        let e = run(q);
+        assert_eq!(e.matches[0].target.to_string(), "items[1].name");
+        assert!(!e.matches[0].spans.is_empty());
+    }
+    let e = run("absent:exists = false");
+    assert_eq!(e.matches[0].value, None);
+    assert_eq!(e.matches[0].kind, MatchKind::Modifier);
+    let e = run("items:length > 1");
+    assert_eq!(e.matches[0].target.to_string(), "items");
+}

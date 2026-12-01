@@ -8,7 +8,7 @@ use std::ops::ControlFlow::{Break, Continue};
 /// Ordered literal fragments of a substring pattern. Only unescaped % is special.
 pub(crate) struct Pattern {
     parts: Vec<String>,
-    case: CaseSensitivity,
+    pub(super) case: CaseSensitivity,
 }
 
 impl Pattern {
@@ -252,6 +252,44 @@ impl<'a> Predicate<'a> {
         Ok(state.present && result && state.count != 0)
     }
 
+    /// Recheck a concrete occurrence after the complete quantified predicate succeeded.
+    pub(super) fn occurrence(
+        &self,
+        selected: &dyn Record,
+        header: Event<'_>,
+        path: &Path,
+        right_row: &dyn Record,
+        scratch: &mut String,
+    ) -> Result<bool, Error> {
+        use crate::Modifier::*;
+        match &self.right {
+            Right::Field {
+                path: right,
+                shared,
+                ..
+            } => {
+                let mut rhs = path.0[..*shared].to_vec();
+                rhs.extend_from_slice(&right.0[*shared..]);
+                Ok(self
+                    .compare_paths(selected, right_row, &[], &rhs, false, scratch)?
+                    .unwrap_or(false))
+            }
+            Right::Literal(value) => match (self.modifier, value) {
+                (Some(Exists), _) => Ok(true),
+                (Some(Null), BoundValue::Bool(b)) => Ok(
+                    (matches!(header, Event::Null) == *b) == (self.comparison == Comparison::Eq)
+                ),
+                (Some(Length), BoundValue::Number(n)) => {
+                    length_matches(selected, self.comparison, n)
+                }
+                (_, BoundValue::Container(lit)) => {
+                    Ok(lit.equals(selected)? == (self.comparison == Comparison::Eq))
+                }
+                _ => event_matches(header, self.comparison, value, scratch),
+            },
+        }
+    }
+
     fn matches_presence(
         &self,
         row: &dyn Record,
@@ -279,29 +317,7 @@ impl<'a> Predicate<'a> {
     fn matches_length(&self, row: &dyn Record, n: &crate::model::NumberKey) -> Result<bool, Error> {
         let mut result = self.quantifier == Quantifier::All;
         let state = select(row, &self.path.0, Flatten::None, &mut |selected, _, _| {
-            let mut len = None;
-            selected.read(&mut |event| {
-                match event {
-                    Event::Text(s) => len = Some(s.chars().count() as u64),
-                    Event::Array => {
-                        len = Some(0);
-                        return Ok(Continue(()));
-                    }
-                    Event::Element(_) => {
-                        *len.as_mut().expect("array header") += 1;
-                        return Ok(Continue(()));
-                    }
-                    _ => {}
-                }
-                Ok(Break(()))
-            })?;
-            self.combine(
-                &mut result,
-                len.is_some_and(|len| {
-                    self.comparison
-                        .matches_order(crate::model::NumberKey::cmp_u64_with(len, n))
-                }),
-            );
+            self.combine(&mut result, length_matches(selected, self.comparison, n)?);
             Ok(())
         })?;
         Ok(state.count != 0 && result)
@@ -408,6 +424,31 @@ impl<'a> Predicate<'a> {
                 && right_selection.count > 0,
         ))
     }
+}
+
+fn length_matches(
+    selected: &dyn Record,
+    comparison: Comparison,
+    n: &crate::model::NumberKey,
+) -> Result<bool, Error> {
+    let mut len = None;
+    selected.read(&mut |event| {
+        match event {
+            Event::Text(s) => len = Some(s.chars().count() as u64),
+            Event::Array => {
+                len = Some(0);
+                return Ok(Continue(()));
+            }
+            Event::Element(_) => {
+                *len.as_mut().expect("array header") += 1;
+                return Ok(Continue(()));
+            }
+            _ => {}
+        }
+        Ok(Break(()))
+    })?;
+    Ok(len
+        .is_some_and(|len| comparison.matches_order(crate::model::NumberKey::cmp_u64_with(len, n))))
 }
 
 fn ambiguous() -> Error {
