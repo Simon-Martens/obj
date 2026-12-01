@@ -458,6 +458,58 @@ fn draw_results_table(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area:
         return;
     }
 
+    let columns = result_columns(app, area);
+    draw_result_header(frame, theme, area, &columns);
+    if app.hits.is_empty() {
+        let msg = if app.is_indexing() {
+            "  Indexing in progress — matches will appear live…"
+        } else if app.searching {
+            "  Searching…"
+        } else if app.query_error.is_some() {
+            "  Fix the filter syntax above and press Enter."
+        } else {
+            "  No matches. Clear Search/Filter or switch collection (Ctrl+O)."
+        };
+        frame.render_widget(
+            Paragraph::new(msg).style(Style::new().fg(theme.dim)),
+            Rect {
+                y: area.y + 1,
+                height: 1,
+                ..area
+            },
+        );
+        return;
+    }
+
+    let start = app.scroll;
+    let end = (start + app.viewport_rows).min(app.hits.len());
+    app.ensure_hits_parsed(start..end);
+    for (row_offset, idx) in (start..end).enumerate() {
+        frame.render_widget(
+            result_row(app, theme, &columns, idx),
+            Rect {
+                x: area.x,
+                y: area.y + 1 + row_offset as u16,
+                width: area.width.saturating_sub(1),
+                height: 1,
+            },
+        );
+    }
+
+    draw_results_scrollbar(frame, app, theme, area);
+}
+
+/// Visible result columns and their widths for this frame.
+struct ResultColumns {
+    show_col: bool,
+    col_w: usize,
+    id_w: usize,
+    field_w: usize,
+    summary_w: usize,
+    fields: Vec<String>,
+}
+
+fn result_columns(app: &App, area: Rect) -> ResultColumns {
     let show_col = matches!(app.scope, Scope::All) && app.slots.len() > 1;
     let compact = area.width < 92;
     let col_w = if show_col {
@@ -481,28 +533,38 @@ fn draw_results_table(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area:
     let used_by_fields = fields.len() * (field_w + 2);
     let summary_w = (area.width as usize).saturating_sub(fixed + used_by_fields);
 
-    // Header row
+    ResultColumns {
+        col_w,
+        id_w,
+        field_w,
+        summary_w,
+        show_col,
+        fields,
+    }
+}
+
+fn draw_result_header(frame: &mut Frame<'_>, theme: &Theme, area: Rect, columns: &ResultColumns) {
     let mut header_spans = vec![Span::styled("    ", Style::new().fg(theme.faint))];
-    if show_col {
+    if columns.show_col {
         header_spans.push(Span::styled(
-            pad_clip("COLLECTION", col_w),
+            pad_clip("COLLECTION", columns.col_w),
             Style::new().fg(theme.faint).add_modifier(Modifier::BOLD),
         ));
         header_spans.push(Span::raw("  "));
     }
     header_spans.push(Span::styled(
-        pad_clip("ID", id_w),
+        pad_clip("ID", columns.id_w),
         Style::new().fg(theme.faint).add_modifier(Modifier::BOLD),
     ));
     header_spans.push(Span::raw("  "));
     header_spans.push(Span::styled(
-        pad_clip("MATCH / SUMMARY", summary_w),
+        pad_clip("MATCH / SUMMARY", columns.summary_w),
         Style::new().fg(theme.faint).add_modifier(Modifier::BOLD),
     ));
-    for f in &fields {
+    for f in &columns.fields {
         header_spans.push(Span::raw("  "));
         header_spans.push(Span::styled(
-            pad_clip(&f.to_uppercase(), field_w),
+            pad_clip(&f.to_uppercase(), columns.field_w),
             Style::new().fg(theme.faint).add_modifier(Modifier::BOLD),
         ));
     }
@@ -510,109 +572,76 @@ fn draw_results_table(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area:
         Paragraph::new(Line::from(header_spans)),
         Rect { height: 1, ..area },
     );
+}
 
-    if app.hits.is_empty() {
-        let msg = if app.is_indexing() {
-            "  Indexing in progress — matches will appear live…"
-        } else if app.searching {
-            "  Searching…"
-        } else if app.query_error.is_some() {
-            "  Fix the filter syntax above and press Enter."
-        } else {
-            "  No matches. Clear Search/Filter or switch collection (Ctrl+O)."
-        };
-        frame.render_widget(
-            Paragraph::new(msg).style(Style::new().fg(theme.dim)),
-            Rect {
-                y: area.y + 1,
-                height: 1,
-                ..area
-            },
-        );
-        return;
-    }
-
-    let fts_needle = app.search.text.clone();
-    let case_sensitive = app.case_sensitive;
-    let visible_indices: Vec<usize> =
-        (app.scroll..(app.scroll + app.viewport_rows).min(app.hits.len())).collect();
-
-    for (row_offset, idx) in visible_indices.into_iter().enumerate() {
-        let hit = app.hits[idx].clone();
-        let parsed = app.parsed_hit(&hit);
-        let selected = idx == app.selected;
-        let row_bg = if selected {
-            theme.selected_bg
-        } else {
-            theme.bg
-        };
-        let snippet = hit_snippet(
-            &hit,
-            parsed.as_ref(),
-            &fts_needle,
-            case_sensitive,
-            summary_w,
-        );
-
-        let mut spans = vec![
-            Span::styled(
-                if selected { "▌ " } else { "  " },
-                Style::new().fg(theme.accent).bg(row_bg),
-            ),
-            Span::styled("● ", Style::new().fg(theme.green).bg(row_bg)),
-        ];
-        if show_col {
-            spans.push(Span::styled(
-                pad_clip(&hit.collection, col_w),
-                Style::new().fg(theme.violet).bg(row_bg),
-            ));
-            spans.push(Span::styled("  ", Style::new().bg(row_bg)));
-        }
+fn result_row(app: &App, theme: &Theme, columns: &ResultColumns, idx: usize) -> Paragraph<'static> {
+    let hit = &app.hits[idx];
+    let parsed = app.hit_value(hit);
+    let selected = idx == app.selected;
+    let row_bg = if selected {
+        theme.selected_bg
+    } else {
+        theme.bg
+    };
+    let snippet = hit_snippet(
+        hit,
+        parsed,
+        &app.search.text,
+        app.case_sensitive,
+        columns.summary_w,
+    );
+    let mut spans = vec![
+        Span::styled(
+            if selected { "▌ " } else { "  " },
+            Style::new().fg(theme.accent).bg(row_bg),
+        ),
+        Span::styled("● ", Style::new().fg(theme.green).bg(row_bg)),
+    ];
+    if columns.show_col {
         spans.push(Span::styled(
-            pad_clip(&hit.id, id_w),
-            Style::new()
-                .fg(if selected { theme.text } else { theme.dim })
-                .bg(row_bg)
-                .add_modifier(if selected {
-                    Modifier::BOLD
-                } else {
-                    Modifier::empty()
-                }),
+            pad_clip(&hit.collection, columns.col_w),
+            Style::new().fg(theme.violet).bg(row_bg),
         ));
         spans.push(Span::styled("  ", Style::new().bg(row_bg)));
-        spans.extend(highlighted_cell_spans(
-            &snippet,
-            &fts_needle,
-            case_sensitive,
-            summary_w,
-            theme,
-            row_bg,
-        ));
-        for f in &fields {
-            let cell = column_cell(parsed.as_ref(), f);
-            let fg = if cell.starts_with('[') || cell.starts_with('{') {
-                theme.dim
+    }
+    spans.push(Span::styled(
+        pad_clip(&hit.id, columns.id_w),
+        Style::new()
+            .fg(if selected { theme.text } else { theme.dim })
+            .bg(row_bg)
+            .add_modifier(if selected {
+                Modifier::BOLD
             } else {
-                theme.text
-            };
-            spans.push(Span::styled("  ", Style::new().bg(row_bg)));
-            spans.push(Span::styled(
-                pad_clip(&cell, field_w),
-                Style::new().fg(fg).bg(row_bg),
-            ));
-        }
-
-        frame.render_widget(
-            Paragraph::new(Line::from(spans)).style(Style::new().bg(row_bg)),
-            Rect {
-                x: area.x,
-                y: area.y + 1 + row_offset as u16,
-                width: area.width.saturating_sub(1),
-                height: 1,
-            },
-        );
+                Modifier::empty()
+            }),
+    ));
+    spans.push(Span::styled("  ", Style::new().bg(row_bg)));
+    spans.extend(highlighted_cell_spans(
+        &snippet,
+        &app.search.text,
+        app.case_sensitive,
+        columns.summary_w,
+        theme,
+        row_bg,
+    ));
+    for f in &columns.fields {
+        let cell = column_cell(parsed, f);
+        let fg = if cell.starts_with('[') || cell.starts_with('{') {
+            theme.dim
+        } else {
+            theme.text
+        };
+        spans.push(Span::styled("  ", Style::new().bg(row_bg)));
+        spans.push(Span::styled(
+            pad_clip(&cell, columns.field_w),
+            Style::new().fg(fg).bg(row_bg),
+        ));
     }
 
+    Paragraph::new(Line::from(spans)).style(Style::new().bg(row_bg))
+}
+
+fn draw_results_scrollbar(frame: &mut Frame<'_>, app: &App, theme: &Theme, area: Rect) {
     if app.hits.len() > app.viewport_rows {
         let mut sb_state = ScrollbarState::new(app.hits.len()).position(app.selected);
         frame.render_stateful_widget(
@@ -645,7 +674,8 @@ fn draw_results_table(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area:
 }
 
 fn draw_preview_pane(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: Rect) {
-    let Some(hit) = app.hits.get(app.selected).cloned() else {
+    app.ensure_current_hit_parsed();
+    let Some(hit) = app.hits.get(app.selected) else {
         return;
     };
     let [title_row, meta_row, sep_row, content_area] = Layout::vertical([
@@ -684,57 +714,8 @@ fn draw_preview_pane(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: 
     );
     draw_hairline(frame, theme, sep_row);
 
-    if let Some(parsed) = app.parsed_hit(&hit) {
-        let needle = app.search.text.clone();
-        let all_rows = app.detail.build_rows(&parsed, &needle, app.case_sensitive);
-        let mut empty_hidden = 0usize;
-        let populated: Vec<_> = all_rows
-            .into_iter()
-            .filter(|r| {
-                let is_empty = r.kind == ValueKind::String && r.value.is_empty();
-                if is_empty {
-                    empty_hidden += 1;
-                }
-                !is_empty
-            })
-            .collect();
-        let max_lines = content_area.height as usize;
-        let show_limit = if empty_hidden > 0 {
-            max_lines.saturating_sub(1)
-        } else {
-            max_lines
-        };
-        let val_w = area.width.saturating_sub(3) as usize;
-        let mut lines = Vec::with_capacity(max_lines);
-        for r in populated.into_iter().take(show_limit) {
-            let indent = "  ".repeat(r.depth.min(4));
-            let prefix = format!(" {indent}{}: ", r.label);
-            let remaining = val_w.saturating_sub(prefix.width());
-            let mut spans = vec![Span::styled(prefix, Style::new().fg(theme.key_fg))];
-            if r.matched && !needle.is_empty() {
-                spans.extend(highlighted_cell_spans(
-                    &r.value,
-                    &needle,
-                    app.case_sensitive,
-                    remaining,
-                    theme,
-                    theme.bg,
-                ));
-            } else {
-                spans.push(Span::styled(
-                    clip_width(&r.value, remaining),
-                    Style::new().fg(value_color(r.kind, theme)),
-                ));
-            }
-            lines.push(Line::from(spans));
-        }
-        if empty_hidden > 0 && lines.len() < max_lines {
-            lines.push(Line::from(Span::styled(
-                format!(" + {empty_hidden} empty fields · Enter for full Detail"),
-                Style::new().fg(theme.faint),
-            )));
-        }
-        frame.render_widget(Paragraph::new(lines), content_area);
+    if let Some(parsed) = app.hit_value(hit) {
+        draw_preview_rows(frame, app, theme, content_area, parsed);
     } else {
         let msg = vec![
             Line::from(""),
@@ -749,6 +730,65 @@ fn draw_preview_pane(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: 
         ];
         frame.render_widget(Paragraph::new(msg), content_area);
     }
+}
+
+fn draw_preview_rows(
+    frame: &mut Frame<'_>,
+    app: &App,
+    theme: &Theme,
+    content_area: Rect,
+    parsed: &obj_core::Value,
+) {
+    let needle = &app.search.text;
+    let all_rows = app.detail.build_rows(parsed, needle, app.case_sensitive);
+    let mut empty_hidden = 0usize;
+    let populated: Vec<_> = all_rows
+        .into_iter()
+        .filter(|r| {
+            let is_empty = r.kind == ValueKind::String && r.value.is_empty();
+            if is_empty {
+                empty_hidden += 1;
+            }
+            !is_empty
+        })
+        .collect();
+    let max_lines = content_area.height as usize;
+    let show_limit = if empty_hidden > 0 {
+        max_lines.saturating_sub(1)
+    } else {
+        max_lines
+    };
+    let val_w = content_area.width.saturating_sub(3) as usize;
+    let mut lines = Vec::with_capacity(max_lines);
+    for r in populated.into_iter().take(show_limit) {
+        let indent = "  ".repeat(r.depth.min(4));
+        let prefix = format!(" {indent}{}: ", r.label);
+        let remaining = val_w.saturating_sub(prefix.width());
+        let mut spans = vec![Span::styled(prefix, Style::new().fg(theme.key_fg))];
+        if r.matched && !needle.is_empty() {
+            spans.extend(highlighted_cell_spans(
+                &r.value,
+                needle,
+                app.case_sensitive,
+                remaining,
+                theme,
+                theme.bg,
+            ));
+        } else {
+            spans.push(Span::styled(
+                clip_width(&r.value, remaining),
+                Style::new().fg(value_color(r.kind, theme)),
+            ));
+        }
+        lines.push(Line::from(spans));
+    }
+    if empty_hidden > 0 && lines.len() < max_lines {
+        lines.push(Line::from(Span::styled(
+            format!(" + {empty_hidden} empty fields · Enter for full Detail"),
+            Style::new().fg(theme.faint),
+        )));
+    }
+    frame.render_widget(Paragraph::new(lines), content_area);
 }
 
 fn draw_files_view(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: Rect) {
@@ -921,7 +961,8 @@ fn draw_files_view(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: Re
 }
 
 fn draw_detail_view(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: Rect) {
-    let Some(hit) = app.current_hit().cloned() else {
+    app.ensure_current_hit_parsed();
+    let Some(hit) = app.current_hit() else {
         frame.render_widget(
             Paragraph::new("  No record selected.").style(Style::new().fg(theme.dim)),
             area,
@@ -936,6 +977,79 @@ fn draw_detail_view(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: R
     ])
     .areas(area);
 
+    draw_detail_header(frame, app, theme, hit, [title_row, meta_row, sep_row]);
+    let parsed = app.hit_value(hit);
+    if app.detail.raw {
+        draw_raw_detail(frame, theme, body, parsed, hit, app.detail.raw_scroll);
+        return;
+    }
+
+    let Some(val) = parsed else {
+        let raw = hit
+            .payload
+            .as_deref()
+            .map(|b| String::from_utf8_lossy(b).into_owned())
+            .unwrap_or_else(|| "Record bytes could not be read or parsed as JSON.".into());
+        frame.render_widget(
+            Paragraph::new(format!("  {raw}"))
+                .style(Style::new().fg(theme.red))
+                .wrap(Wrap { trim: false }),
+            body,
+        );
+        return;
+    };
+
+    let needle = if app.detail.find_text.is_empty() {
+        &app.search.text
+    } else {
+        &app.detail.find_text
+    };
+    let rows = app.detail.build_rows(val, needle, app.case_sensitive);
+    app.viewport_rows = body.height.max(1) as usize;
+    if app.detail.cursor >= rows.len() {
+        app.detail.cursor = rows.len().saturating_sub(1);
+    }
+    if app.detail.cursor < app.detail.scroll {
+        app.detail.scroll = app.detail.cursor;
+    } else if app.detail.cursor >= app.detail.scroll + app.viewport_rows {
+        app.detail.scroll = app.detail.cursor + 1 - app.viewport_rows;
+    }
+
+    draw_detail_rows(frame, app, theme, body, &rows, needle);
+}
+
+fn draw_raw_detail(
+    frame: &mut Frame<'_>,
+    theme: &Theme,
+    body: Rect,
+    parsed: Option<&obj_core::Value>,
+    hit: &crate::runner::OwnedHit,
+    raw_scroll: usize,
+) {
+    let raw_text = parsed
+        .and_then(|v| serde_json::to_string_pretty(&v.as_serializable()).ok())
+        .or_else(|| {
+            hit.payload
+                .as_deref()
+                .map(|b| String::from_utf8_lossy(b).into_owned())
+        })
+        .unwrap_or_else(|| "<payload unavailable>".into());
+    let all_lines: Vec<Line<'_>> = raw_text
+        .lines()
+        .skip(raw_scroll)
+        .take(body.height as usize)
+        .map(|l| Line::from(Span::styled(format!("  {l}"), Style::new().fg(theme.text))))
+        .collect();
+    frame.render_widget(Paragraph::new(all_lines).wrap(Wrap { trim: false }), body);
+}
+
+fn draw_detail_header(
+    frame: &mut Frame<'_>,
+    app: &App,
+    theme: &Theme,
+    hit: &crate::runner::OwnedHit,
+    [title_row, meta_row, sep_row]: [Rect; 3],
+) {
     let pos_label = if app.detail_standalone_hit.is_none() && !app.hits.is_empty() {
         format!("  [{} / {}]", app.selected + 1, app.hits.len())
     } else {
@@ -975,68 +1089,19 @@ fn draw_detail_view(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: R
         meta_row,
     );
     draw_hairline(frame, theme, sep_row);
+}
 
-    let parsed = app.parsed_hit(&hit);
-    let needle = if !app.detail.find_text.is_empty() {
-        app.detail.find_text.clone()
-    } else {
-        app.search.text.clone()
-    };
-
-    if app.detail.raw {
-        let raw_text = parsed
-            .as_ref()
-            .and_then(|v| serde_json::to_string_pretty(&v.as_serializable()).ok())
-            .or_else(|| {
-                hit.payload
-                    .as_deref()
-                    .map(|b| String::from_utf8_lossy(b).into_owned())
-            })
-            .unwrap_or_else(|| "<payload unavailable>".into());
-        let all_lines: Vec<Line<'_>> = raw_text
-            .lines()
-            .skip(app.detail.raw_scroll)
-            .take(body.height as usize)
-            .map(|l| Line::from(Span::styled(format!("  {l}"), Style::new().fg(theme.text))))
-            .collect();
-        frame.render_widget(Paragraph::new(all_lines).wrap(Wrap { trim: false }), body);
-        return;
-    }
-
-    let Some(val) = parsed else {
-        let raw = hit
-            .payload
-            .as_deref()
-            .map(|b| String::from_utf8_lossy(b).into_owned())
-            .unwrap_or_else(|| "Record bytes could not be read or parsed as JSON.".into());
-        frame.render_widget(
-            Paragraph::new(format!("  {raw}"))
-                .style(Style::new().fg(theme.red))
-                .wrap(Wrap { trim: false }),
-            body,
-        );
-        return;
-    };
-
-    let rows = app.detail.build_rows(&val, &needle, app.case_sensitive);
-    app.viewport_rows = body.height.max(1) as usize;
-    if app.detail.cursor >= rows.len() {
-        app.detail.cursor = rows.len().saturating_sub(1);
-    }
-    if app.detail.cursor < app.detail.scroll {
-        app.detail.scroll = app.detail.cursor;
-    } else if app.detail.cursor >= app.detail.scroll + app.viewport_rows {
-        app.detail.scroll = app.detail.cursor + 1 - app.viewport_rows;
-    }
-
-    for (idx, row) in rows
-        .iter()
-        .enumerate()
-        .skip(app.detail.scroll)
-        .take(app.viewport_rows)
-    {
-        let vis = idx - app.detail.scroll;
-        let selected = idx == app.detail.cursor;
+fn draw_detail_rows(
+    frame: &mut Frame<'_>,
+    app: &App,
+    theme: &Theme,
+    body: Rect,
+    rows: &[super::record::RecordRow],
+    needle: &str,
+) {
+    let visible = rows.iter().skip(app.detail.scroll).take(app.viewport_rows);
+    for (vis, row) in visible.enumerate() {
+        let selected = app.detail.scroll + vis == app.detail.cursor;
         let bg = if selected {
             theme.selected_bg
         } else {
@@ -1070,7 +1135,7 @@ fn draw_detail_view(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: R
         if row.matched && !needle.is_empty() {
             spans.extend(highlighted_cell_spans(
                 &row.value,
-                &needle,
+                needle,
                 app.case_sensitive,
                 avail,
                 theme,

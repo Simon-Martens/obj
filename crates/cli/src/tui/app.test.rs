@@ -131,3 +131,16 @@ fn app_executes_fts_filter_sort_case_toggle_and_files_view() {
     assert!(!app.is_indexing());
     assert_eq!(app.slots[0].records(), 2);
 }
+
+#[test]
+fn read_bounded_file_enforces_size_limit() {
+    let dir = TempDir::new("bounded");
+    let path = dir.0.join("detail");
+    fs::write(&path, [7; 32]).unwrap();
+    assert_eq!(read_bounded_file(&path, 32).unwrap(), [7; 32]);
+    assert!(
+        read_bounded_file(&path, 16)
+            .unwrap_err()
+            .contains("File too large")
+    );
+}

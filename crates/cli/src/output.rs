@@ -1,11 +1,14 @@
 //! CLI output formatters (`ndjson`, `table`, `compact`, `ids`) and diagnostic rendering.
 
+use serde::Serialize;
+use std::borrow::Cow;
 use std::io::{self, Write};
+use std::path::Path;
 use std::str::FromStr;
 use std::time::UNIX_EPOCH;
 
 use obj_core::diagnostics::{AccessRoute, Explanation, ScanReason, SortRoute};
-use obj_core::{Path as FieldPath, Value};
+use obj_core::{Path as FieldPath, SerializableValue, Value};
 use serde_json::{Value as JsonValue, json};
 
 use crate::args::OutputFormat;
@@ -60,6 +63,29 @@ pub fn explanation_json(explanation: &Explanation) -> JsonValue {
         "terms": terms,
         "sort": format_sort_route(explanation.sort),
     })
+}
+
+/// Wire representation of one NDJSON `hit` event streamed directly without intermediate `JsonValue`.
+#[derive(Serialize)]
+struct NdjsonHit<'a> {
+    protocol_version: u32,
+    sequence: u64,
+    #[serde(rename = "type")]
+    kind: &'static str,
+    query_id: u64,
+    position: usize,
+    collection: &'a str,
+    id: &'a str,
+    ordinal: u64,
+    path: &'a Path,
+    byte_start: u64,
+    byte_end: u64,
+    size: u64,
+    modified_ms: u128,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data: Option<SerializableValue<'a, 'static>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    raw: Option<Cow<'a, str>>,
 }
 
 /// Stateful output sink formatting CLI run and query results.
@@ -186,35 +212,7 @@ impl<W: Write> OutputWriter<W> {
         result: &ExecutedQuery,
     ) -> io::Result<()> {
         for (pos, hit) in result.hits.iter().enumerate() {
-            let modified_ms = hit
-                .version
-                .modified
-                .duration_since(UNIX_EPOCH)
-                .map_or(0u128, |d| d.as_millis());
-            let mut event = json!({
-                "type": "hit",
-                "query_id": query_id,
-                "position": pos,
-                "collection": hit.collection,
-                "id": hit.id,
-                "ordinal": hit.ordinal,
-                "path": hit.path,
-                "byte_start": hit.range.start,
-                "byte_end": hit.range.end,
-                "size": hit.version.len,
-                "modified_ms": modified_ms,
-            });
-            if let Some(val) = &hit.value {
-                if let Ok(data) = serde_json::to_value(val.as_serializable()) {
-                    event.as_object_mut().unwrap().insert("data".into(), data);
-                }
-            } else if let Some(bytes) = &hit.payload {
-                event
-                    .as_object_mut()
-                    .unwrap()
-                    .insert("raw".into(), json!(String::from_utf8_lossy(bytes)));
-            }
-            self.emit_ndjson(event)?;
+            self.write_ndjson_hit(query_id, pos, hit)?;
         }
         let mut done = json!({
             "type": "query_done",
@@ -251,6 +249,40 @@ impl<W: Write> OutputWriter<W> {
             );
         }
         self.emit_ndjson(done)
+    }
+
+    fn write_ndjson_hit(&mut self, query_id: u64, pos: usize, hit: &OwnedHit) -> io::Result<()> {
+        self.sequence += 1;
+        let modified_ms = hit
+            .version
+            .modified
+            .duration_since(UNIX_EPOCH)
+            .map_or(0u128, |d| d.as_millis());
+        let data = hit.value.as_ref().map(Value::as_serializable);
+        let raw = if data.is_none() {
+            hit.payload.as_deref().map(String::from_utf8_lossy)
+        } else {
+            None
+        };
+        let event = NdjsonHit {
+            protocol_version: PROTOCOL_VERSION,
+            sequence: self.sequence,
+            kind: "hit",
+            query_id,
+            position: pos,
+            collection: &hit.collection,
+            id: &hit.id,
+            ordinal: hit.ordinal,
+            path: &hit.path,
+            byte_start: hit.range.start,
+            byte_end: hit.range.end,
+            size: hit.version.len,
+            modified_ms,
+            data,
+            raw,
+        };
+        serde_json::to_writer(&mut self.writer, &event).map_err(io::Error::other)?;
+        self.writer.write_all(b"\n")
     }
 
     fn write_compact_query(&mut self, result: &ExecutedQuery) -> io::Result<()> {

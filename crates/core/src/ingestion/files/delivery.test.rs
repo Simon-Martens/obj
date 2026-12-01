@@ -467,3 +467,66 @@ fn record_and_bytes_and_record_delivery_and_load_value_work_across_disk_and_inli
         ));
     });
 }
+
+/// Test loader whose `decode` intentionally emits two records for one hit.
+struct DoubleEmitLoader(JsonLoader);
+impl FileLoader for DoubleEmitLoader {
+    type Scratch = String;
+    async fn discover(&self, sender: Discovery) -> Result<(), Error> {
+        self.0.discover(sender).await
+    }
+    fn path_order(&self) -> bool {
+        self.0.path_order()
+    }
+    async fn records(
+        &self,
+        input: FileInput<'_>,
+        scratch: &mut String,
+        emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+    ) -> Result<(), Error> {
+        self.0.records(input, scratch, emit).await
+    }
+    async fn scan(
+        &self,
+        query: ScanQuery<'_>,
+        bytes: &[u8],
+        scratch: &mut String,
+    ) -> Result<ScanResult, Error> {
+        self.0.scan(query, bytes, scratch).await
+    }
+    fn decode(
+        &self,
+        hit: FileHit<'_>,
+        bytes: &[u8],
+        scratch: &mut Self::Scratch,
+        emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.0.decode(hit.clone(), bytes, scratch, emit)?;
+        self.0.decode(hit, bytes, scratch, emit)
+    }
+}
+
+#[test]
+fn decode_rejects_multiple_emits_in_execute_and_load_value() {
+    let folder = Folder::new();
+    runtime().block_on(async {
+        let loader = fixture(&folder, &[r#"{"id":"r0","tag":"alpha"}"#]);
+        let files = FileCollection::build(DoubleEmitLoader(loader), Settings::default(), workers(1))
+            .await.unwrap();
+        for delivery in [FileDelivery::Record, FileDelivery::BytesAndRecord] {
+            let mut count = 0;
+            let result = files.execute(Query::default(), delivery, |_| {
+                count += 1;
+                Ok::<_, ()>(())
+            }).await;
+            assert!(matches!(result, Err(ExecuteError::Query(Error::Reader(msg))) if msg == "loader decode emitted multiple records"));
+            assert_eq!(count, 1);
+        }
+        let mut handle = None;
+        files.execute(Query::default(), FileDelivery::Locator, |res| {
+            handle = Some(res.hit.handle);
+            Ok::<_, ()>(())
+        }).await.unwrap();
+        assert!(matches!(files.load_value(handle.unwrap()).await, Err(Error::Reader(msg)) if msg == "loader decode emitted multiple records"));
+    });
+}

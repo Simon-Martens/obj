@@ -274,12 +274,9 @@ pub fn find_match_span(
     Some((start, end))
 }
 
-/// Return the hit's structured `Value` (directly in `Record` mode, or decoded via
-/// `FileLoader::decode` when raw `Bytes` were delivered or a file was opened from `View::Files`).
+/// Decode raw hit bytes for the preview and detail views.
 pub fn decode_hit_value(hit: &OwnedHit) -> Option<Value> {
-    if let Some(val) = &hit.value {
-        return Some(val.clone());
-    }
+    debug_assert!(hit.value.is_none());
     let bytes = hit.payload.as_deref()?;
     let loader = JsonLoader::new(hit.path.parent().unwrap_or(hit.path.as_path()))
         .or_else(|_| JsonLoader::new("."))

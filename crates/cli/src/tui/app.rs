@@ -27,6 +27,12 @@ use crate::runner::{
 use crate::tui::input::Input;
 use crate::tui::record::{RecordDetailState, decode_hit_value, format_bytes};
 
+/// Maximum file size read synchronously when inspecting a raw file from `View::Files`.
+pub const MAX_FILE_DETAIL_BYTES: u64 = 8 * 1024 * 1024;
+const _: () = {
+    assert!(MAX_FILE_DETAIL_BYTES > 0);
+};
+
 /// Hits fetched per virtual page when scrolling results.
 pub const PAGE_SIZE: usize = 100;
 /// Input debounce window before launching an async query while typing.
@@ -1102,21 +1108,51 @@ impl App {
         cols
     }
 
-    /// Look up the structured `Value` for `hit` (zero-parse in `Record` mode; lazy cache in `Bytes` mode).
-    pub fn parsed_hit(&mut self, hit: &OwnedHit) -> Option<Value> {
-        if let Some(val) = &hit.value {
-            return Some(val.clone());
-        }
-        let key = (hit.collection.clone(), hit.id.clone(), hit.ordinal);
-        if let Some(cached) = self.parsed_cache.get(&key) {
-            return Some(cached.clone());
-        }
-        let parsed = decode_hit_value(hit)?;
+    /// Ensure decoded `Value`s exist in `parsed_cache` for visible `Bytes`-mode hits in `range`.
+    ///
+    /// In `Record` mode (`hit.value.is_some()`), this is a zero-allocation no-op.
+    pub fn ensure_hits_parsed(&mut self, range: std::ops::Range<usize>) {
+        let end = range.end.min(self.hits.len());
+        // Evict between frames so every decoded row stays available during this draw.
         if self.parsed_cache.len() > 2_000 {
             self.parsed_cache.clear();
         }
-        self.parsed_cache.insert(key, parsed.clone());
-        Some(parsed)
+        for idx in range.start..end {
+            if self.hits[idx].value.is_some() || self.hits[idx].payload.is_none() {
+                continue;
+            }
+            let key = hit_cache_key(&self.hits[idx]);
+            if self.parsed_cache.contains_key(&key) {
+                continue;
+            }
+            if let Some(parsed) = decode_hit_value(&self.hits[idx]) {
+                self.parsed_cache.insert(key, parsed);
+            }
+        }
+    }
+
+    /// Ensure the currently selected hit (in `View::Records` or `View::Detail`) is decoded if needed.
+    pub fn ensure_current_hit_parsed(&mut self) {
+        if self.view == View::Detail && self.detail_standalone_hit.is_some() {
+            return;
+        }
+        if self.selected < self.hits.len() {
+            self.ensure_hits_parsed(self.selected..self.selected + 1);
+        }
+    }
+
+    /// Borrow the structured `Value` for `hit` without cloning.
+    ///
+    /// Call `ensure_hits_parsed` or `ensure_current_hit_parsed` first so `Bytes`-mode hits are cached.
+    pub fn hit_value<'a>(&'a self, hit: &'a OwnedHit) -> Option<&'a Value> {
+        // Standalone file previews own their decoded value, even when a query hit shares its ID.
+        if hit.value.is_some()
+            || (self.view == View::Detail && self.detail_standalone_hit.is_some())
+        {
+            return hit.value.as_ref();
+        }
+        hit.payload.as_ref()?;
+        self.parsed_cache.get(&hit_cache_key(hit))
     }
 
     /// Currently selected hit in `View::Records` or `View::Detail`.
@@ -1249,14 +1285,20 @@ impl App {
         let Some(row) = row else {
             return;
         };
-        let bytes = std::fs::read(&row.full_path).ok();
+        let bytes = match read_bounded_file(&row.full_path, MAX_FILE_DETAIL_BYTES) {
+            Ok(bytes) => Some(bytes),
+            Err(msg) => {
+                self.set_toast(msg);
+                None
+            }
+        };
         let version = row.version.unwrap_or(FileVersion {
             len: bytes.as_ref().map_or(0, |b| b.len() as u64),
             created: None,
             modified: std::time::SystemTime::UNIX_EPOCH,
         });
         let end = version.len;
-        self.detail_standalone_hit = Some(OwnedHit {
+        let mut hit = OwnedHit {
             collection: row.collection,
             id: row.relative_path,
             handle: RecordHandle {
@@ -1269,7 +1311,10 @@ impl App {
             version,
             payload: bytes,
             value: None,
-        });
+        };
+        // Decode once per open so malformed files keep their raw fallback across redraws.
+        hit.value = decode_hit_value(&hit);
+        self.detail_standalone_hit = Some(hit);
         self.detail.reset();
         self.detail_return_view = View::Files;
         self.view = View::Detail;
@@ -1693,6 +1738,37 @@ fn dir_size_bytes(dir: &std::path::Path) -> u64 {
         }
     }
     total
+}
+
+fn hit_cache_key(hit: &OwnedHit) -> (String, String, u64) {
+    (hit.collection.clone(), hit.id.clone(), hit.ordinal)
+}
+
+/// Read up to `max_bytes` from `path`, returning `Err` if the file exceeds `max_bytes`.
+fn read_bounded_file(path: &std::path::Path, max_bytes: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    assert!(max_bytes > 0);
+    assert!(max_bytes < u64::MAX);
+    let file = std::fs::File::open(path).map_err(|err| err.to_string())?;
+    let len = file.metadata().map_err(|err| err.to_string())?.len();
+    if len > max_bytes {
+        return Err(format!(
+            "File too large for inline detail ({} > {} limit)",
+            format_bytes(len),
+            format_bytes(max_bytes)
+        ));
+    }
+    let mut buf = Vec::with_capacity(usize::try_from(len).unwrap_or(0));
+    file.take(max_bytes + 1)
+        .read_to_end(&mut buf)
+        .map_err(|err| err.to_string())?;
+    if buf.len() as u64 > max_bytes {
+        return Err(format!(
+            "File grew past {} detail limit while reading",
+            format_bytes(max_bytes)
+        ));
+    }
+    Ok(buf)
 }
 
 #[cfg(test)]

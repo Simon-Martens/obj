@@ -22,6 +22,11 @@ impl<L: FileLoader> FileCollection<L> {
         let mut value = None;
         self.loader
             .decode(hit, &bytes, &mut scratch, &mut |record| {
+                if value.is_some() {
+                    return Err(Error::Reader(
+                        "loader decode emitted multiple records".into(),
+                    ));
+                }
                 value = Some(Value::from_record(record)?);
                 Ok(())
             })?;
@@ -43,7 +48,7 @@ impl<L: FileLoader> FileCollection<L> {
         &'a self,
         query: impl Into<Arc<Query<'static>>>,
         delivery: FileDelivery,
-        mut emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
+        emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
     ) -> Result<FileQuerySummary, ExecuteError<E>> {
         let started = Instant::now();
         let (route, filter) = self.plan_file_query(query.into())?;
@@ -68,10 +73,33 @@ impl<L: FileLoader> FileCollection<L> {
             .select_page(filter, route, hits, deferred, strategy, &mut scan)
             .await?;
         let mut summary = self.file_summary(total, page.len(), &scan);
-        let mut first_hit_ns = None;
+        let first_hit_ns = self
+            .deliver_page(&page, scan, delivery, started, &mut summary, emit)
+            .await?;
+        summary.first_hit_ns = first_hit_ns;
+        assert_eq!(summary.first_hit_ns.is_some(), summary.emitted > 0);
+        if !delivery.needs_bytes() {
+            assert_eq!(summary.delivery_files_opened, 0);
+            assert_eq!(summary.payload_bytes_reused, 0);
+            assert_eq!(summary.payload_bytes_read, 0);
+        }
+        summary.elapsed_ns = started.elapsed().as_nanos();
+        Ok(summary)
+    }
+
+    async fn deliver_page<'a, E>(
+        &'a self,
+        page: &[usize],
+        scan: ScanOutput,
+        delivery: FileDelivery,
+        started: Instant,
+        summary: &mut FileQuerySummary,
+        mut emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
+    ) -> Result<Option<u128>, ExecuteError<E>> {
         if !delivery.needs_bytes() || page.is_empty() {
             drop(scan.retained);
-            for ordinal in page {
+            let mut first_hit_ns = None;
+            for &ordinal in page {
                 assert!(
                     !self
                         .catalog
@@ -87,9 +115,12 @@ impl<L: FileLoader> FileCollection<L> {
                 })
                 .map_err(ExecuteError::Callback)?;
             }
-        } else if !delivery.needs_record() {
+            return Ok(first_hit_ns);
+        }
+        if !delivery.needs_record() {
+            let mut first_hit_ns = None;
             self.catalog
-                .deliver_bytes(&page, scan.retained, &mut summary, |ordinal, bytes| {
+                .deliver_bytes(page, scan.retained, summary, |ordinal, bytes| {
                     let hit = self.catalog.hit(ordinal);
                     first_hit_ns.get_or_insert_with(|| started.elapsed().as_nanos());
                     emit(FileResult {
@@ -100,51 +131,63 @@ impl<L: FileLoader> FileCollection<L> {
                     .map_err(ExecuteError::Callback)
                 })
                 .await?;
-        } else {
-            let mut scratch = L::Scratch::default();
-            let expose_bytes = delivery.exposes_bytes();
-            self.catalog
-                .deliver_bytes(&page, scan.retained, &mut summary, |ordinal, bytes| {
-                    let hit = self.catalog.hit(ordinal);
-                    let mut callback_err: Option<E> = None;
-                    let mut emitted = false;
-                    let decode_res =
-                        self.loader
-                            .decode(hit.clone(), bytes, &mut scratch, &mut |record| {
-                                emitted = true;
-                                first_hit_ns.get_or_insert_with(|| started.elapsed().as_nanos());
-                                match emit(FileResult {
-                                    hit: hit.clone(),
-                                    payload: expose_bytes.then_some(bytes),
-                                    record: Some(record),
-                                }) {
-                                    Ok(()) => Ok(()),
-                                    Err(err) => {
-                                        callback_err = Some(err);
-                                        Err(Error::Cancelled)
-                                    }
+            return Ok(first_hit_ns);
+        }
+        self.deliver_decoded_page(page, scan, delivery.exposes_bytes(), started, summary, emit)
+            .await
+    }
+
+    async fn deliver_decoded_page<'a, E>(
+        &'a self,
+        page: &[usize],
+        scan: ScanOutput,
+        expose_bytes: bool,
+        started: Instant,
+        summary: &mut FileQuerySummary,
+        mut emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
+    ) -> Result<Option<u128>, ExecuteError<E>> {
+        assert!(!page.is_empty());
+        let mut first_hit_ns = None;
+        let mut scratch = L::Scratch::default();
+        self.catalog
+            .deliver_bytes(page, scan.retained, summary, |ordinal, bytes| {
+                let hit = self.catalog.hit(ordinal);
+                let mut callback_err: Option<E> = None;
+                let mut emitted = false;
+                let decode_res =
+                    self.loader
+                        .decode(hit.clone(), bytes, &mut scratch, &mut |record| {
+                            if emitted {
+                                return Err(Error::Reader(
+                                    "loader decode emitted multiple records".into(),
+                                ));
+                            }
+                            emitted = true;
+                            first_hit_ns.get_or_insert_with(|| started.elapsed().as_nanos());
+                            match emit(FileResult {
+                                hit: hit.clone(),
+                                payload: expose_bytes.then_some(bytes),
+                                record: Some(record),
+                            }) {
+                                Ok(()) => Ok(()),
+                                Err(err) => {
+                                    callback_err = Some(err);
+                                    Err(Error::Cancelled)
                                 }
-                            });
-                    if let Some(err) = callback_err {
-                        return Err(ExecuteError::Callback(err));
-                    }
-                    decode_res?;
-                    if !emitted {
-                        return Err(Error::Reader("loader decode emitted no record".into()).into());
-                    }
-                    Ok(())
-                })
-                .await?;
-        }
-        summary.first_hit_ns = first_hit_ns;
-        assert_eq!(summary.first_hit_ns.is_some(), summary.emitted > 0);
-        if !delivery.needs_bytes() {
-            assert_eq!(summary.delivery_files_opened, 0);
-            assert_eq!(summary.payload_bytes_reused, 0);
-            assert_eq!(summary.payload_bytes_read, 0);
-        }
-        summary.elapsed_ns = started.elapsed().as_nanos();
-        Ok(summary)
+                            }
+                        });
+                if let Some(err) = callback_err {
+                    return Err(ExecuteError::Callback(err));
+                }
+                decode_res?;
+                if !emitted {
+                    return Err(Error::Reader("loader decode emitted no record".into()).into());
+                }
+                Ok(())
+            })
+            .await?;
+        assert!(first_hit_ns.is_some());
+        Ok(first_hit_ns)
     }
 
     fn plan_file_query(
