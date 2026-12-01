@@ -17,17 +17,21 @@ mod index;
 mod layout;
 mod record;
 mod scan;
+mod types;
 
 pub use index::JsonIndex;
 
 use obj_core::{
-    BuildOptions, Error, FileCollection, FileLoader, Record, Settings,
+    BuildOptions, Error, FieldType, FileCollection, FileLoader, Path as FieldPath, Record,
+    Settings,
     ingestion::{DiscoveredFile, FileInput, ScanQuery, ScanResult},
 };
 use std::{
     borrow::Cow,
+    collections::BTreeMap,
     ffi::OsString,
     path::{Component, Path, PathBuf},
+    sync::Arc,
 };
 
 /// Collection source. Each matching regular file supplies one record in relative-path order.
@@ -35,6 +39,8 @@ use std::{
 /// Files with the same stem and different accepted extensions share an ID and are indexed
 /// separately.
 pub struct JsonLoader {
+    field_types: BTreeMap<FieldPath, FieldType>,
+    types: Option<Arc<types::TypeTrie>>,
     directory: PathBuf,
     recursive: bool,
     extensions: Vec<OsString>,
@@ -47,9 +53,29 @@ impl JsonLoader {
         assert!(directory.is_absolute());
         Ok(Self {
             directory,
+            field_types: BTreeMap::new(),
+            types: None,
             recursive: false,
             extensions: vec!["json".into()],
         })
+    }
+
+    /// Configure one JSON string path to emit native values when its spelling parses.
+    pub fn with_field_type(mut self, path: FieldPath, ty: FieldType) -> Self {
+        self.field_types.insert(path, ty);
+        self.types = types::TypeTrie::compile(&self.field_types).map(Arc::new);
+        self
+    }
+
+    /// Replace all typed paths. Wildcard array steps apply to immediate array elements.
+    pub fn field_types(mut self, types: BTreeMap<FieldPath, FieldType>) -> Self {
+        self.types = types::TypeTrie::compile(&types).map(Arc::new);
+        self.field_types = types;
+        self
+    }
+
+    pub fn configured_field_types(&self) -> &BTreeMap<FieldPath, FieldType> {
+        &self.field_types
     }
 
     /// Include matching files in subdirectories. Discovery skips symlink entries.
@@ -196,6 +222,10 @@ pub struct JsonScratch {
 }
 
 impl FileLoader for JsonLoader {
+    fn schema_fingerprint(&self, out: &mut Vec<u8>) {
+        index::append_types(&self.field_types, out);
+    }
+
     fn metadata_root(&self) -> Option<&std::path::Path> {
         Some(&self.directory)
     }
@@ -253,7 +283,12 @@ impl FileLoader for JsonLoader {
         scratch: &mut JsonScratch,
         mut emit: impl FnMut(std::ops::Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
-        let row = record::SonicRecord::parse(input.path, input.bytes, &mut scratch.layout)?;
+        let row = record::SonicRecord::parse(
+            input.path,
+            input.bytes,
+            &mut scratch.layout,
+            self.types.as_deref(),
+        )?;
         let id = self.id(input.path)?;
         emit(0..input.version.len, id.as_ref(), &row)
     }
@@ -265,7 +300,12 @@ impl FileLoader for JsonLoader {
         scratch: &mut JsonScratch,
         mut emit: impl FnMut(std::ops::Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
-        let row = record::SonicRecord::parse(input.path, input.bytes, &mut scratch.layout)?;
+        let row = record::SonicRecord::parse(
+            input.path,
+            input.bytes,
+            &mut scratch.layout,
+            self.types.as_deref(),
+        )?;
         emit(0..input.version.len, id, &row)
     }
 
@@ -276,7 +316,12 @@ impl FileLoader for JsonLoader {
         scratch: &mut JsonScratch,
         emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        let row = record::SonicRecord::parse(hit.path, bytes, &mut scratch.layout)?;
+        let row = record::SonicRecord::parse(
+            hit.path,
+            bytes,
+            &mut scratch.layout,
+            self.types.as_deref(),
+        )?;
         emit(&row)
     }
 
@@ -286,7 +331,12 @@ impl FileLoader for JsonLoader {
         bytes: &[u8],
         scratch: &mut JsonScratch,
     ) -> Result<ScanResult, Error> {
-        let row = record::SonicRecord::parse(query.hit().path, bytes, &mut scratch.layout)?;
+        let row = record::SonicRecord::parse(
+            query.hit().path,
+            bytes,
+            &mut scratch.layout,
+            self.types.as_deref(),
+        )?;
         query.evaluate_with_text(&row, &mut scratch.fold, |finder, buf| {
             scan::matches(finder, &row, buf)
         })

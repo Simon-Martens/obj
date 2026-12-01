@@ -4,7 +4,7 @@ use obj_core::{CaseSensitivity, Value, helpers::TextFinder};
 use std::ops::ControlFlow::{Break, Continue};
 
 fn evaluate(layout: &mut Layout, bytes: &[u8]) -> Result<Value, Error> {
-    let record = SonicRecord::parse(Path::new("source.json"), bytes, layout)?;
+    let record = SonicRecord::parse(Path::new("source.json"), bytes, layout, None)?;
     Value::from_record(&record)
 }
 
@@ -71,7 +71,13 @@ fn strict_syntax_with_and_without_reused_layout() {
         Err(Error::DepthLimit)
     ));
     let boundary = format!("{}0{}", "[".repeat(128), "]".repeat(128));
-    SonicRecord::parse(Path::new("x"), boundary.as_bytes(), &mut Layout::default()).unwrap();
+    SonicRecord::parse(
+        Path::new("x"),
+        boundary.as_bytes(),
+        &mut Layout::default(),
+        None,
+    )
+    .unwrap();
 }
 
 #[test]
@@ -124,7 +130,7 @@ fn fts_searches_only_surviving_decoded_values() {
         (r#"{"a":"hello","b":"world"}"#, "absent", false),
     ] {
         let mut layout = Layout::default();
-        let row = SonicRecord::parse(Path::new("x"), json.as_bytes(), &mut layout).unwrap();
+        let row = SonicRecord::parse(Path::new("x"), json.as_bytes(), &mut layout, None).unwrap();
         let term = TextFinder::new(needle, CaseSensitivity::Insensitive).unwrap();
         assert_eq!(
             scan::matches(&term, &row, &mut String::new()).unwrap(),
@@ -137,7 +143,7 @@ fn fts_searches_only_surviving_decoded_values() {
 fn shallow_break_stops_callback_delivery() {
     for raw in [r#"{"a":1,"b":2}"#, "[1,2]"] {
         let mut layout = Layout::default();
-        let row = SonicRecord::parse(Path::new("x"), raw.as_bytes(), &mut layout).unwrap();
+        let row = SonicRecord::parse(Path::new("x"), raw.as_bytes(), &mut layout, None).unwrap();
         let mut events = 0;
         row.read(&mut |_| {
             events += 1;
@@ -171,7 +177,7 @@ fn failed_shape_never_replaces_validated_layout() {
     );
     assert!(evaluate(&mut layout, br#"{"a":1,"a":2,"#).is_err());
     let mut seen = Vec::new();
-    SonicRecord::parse(Path::new("x"), br#"{"a":1,"a":2}"#, &mut layout)
+    SonicRecord::parse(Path::new("x"), br#"{"a":1,"a":2}"#, &mut layout, None)
         .unwrap()
         .read(&mut |event| {
             if let Event::Field(k, _) = event {
@@ -181,4 +187,58 @@ fn failed_shape_never_replaces_validated_layout() {
         })
         .unwrap();
     assert_eq!(seen, ["a"]);
+}
+
+#[test]
+fn typed_nodes_resolve_keys_indices_and_wildcards_without_retyping_dirty_text() {
+    use obj_core::{DateKey, DatetimeKey, FieldType, IpKey, TimeKey};
+    let fields = [
+        ("day", FieldType::Date),
+        ("meta.ts", FieldType::Datetime),
+        ("events[*].at", FieldType::Time),
+        ("events[0].at", FieldType::Auto),
+        ("events[0].ip", FieldType::Ip),
+        ("events[*].day", FieldType::Date),
+    ]
+    .map(|(p, ty)| (p.parse().unwrap(), ty))
+    .into_iter()
+    .collect();
+    let trie = TypeTrie::compile(&fields);
+    let bytes = br#"{"day":"2024-02-29","meta":{"ts":"2026-03-01 02:00:00+02:00"},
+        "events":[{"at":"09:00","ip":"2001:DB8::1","day":"2024-02-29"},
+                  {"at":"09\u003a00","ip":"::1","day":"invalid"}]}"#;
+    let mut layout = Layout::default();
+    let row =
+        SonicRecord::parse(Path::new("source.json"), bytes, &mut layout, trie.as_ref()).unwrap();
+    let value = Value::from_record(&row).unwrap();
+    let day = Value::Date(DateKey::parse("2024-02-29").unwrap());
+    for (p, expected) in [
+        ("day", day.clone()),
+        (
+            "meta.ts",
+            Value::Datetime(DatetimeKey::parse("2026-03-01T00:00:00Z").unwrap()),
+        ),
+        ("events[0].at", Value::from("09:00")),
+        (
+            "events[0].ip",
+            Value::Ip(IpKey::parse("2001:db8::1").unwrap()),
+        ),
+        ("events[0].day", day),
+        (
+            "events[1].at",
+            Value::Time(TimeKey::parse("09:00").unwrap()),
+        ),
+        ("events[1].ip", Value::from("::1")),
+        ("events[1].day", Value::from("invalid")),
+    ] {
+        let path = p.parse().unwrap();
+        assert_eq!(
+            obj_core::extract_field(&row, &path).unwrap(),
+            Some(expected.clone())
+        );
+        assert_eq!(
+            obj_core::extract_field(&value, &path).unwrap(),
+            Some(expected)
+        );
+    }
 }

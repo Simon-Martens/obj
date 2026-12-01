@@ -148,7 +148,6 @@ fn loader_schema_and_search_agree_for_indexed_and_scanned_json() {
         let path: obj_core::Path = r#"books[*]["year"]"#.parse().unwrap();
         for indexed in [true, false] {
             let schema = Settings {
-                field_types: Default::default(),
                 fields: if indexed {
                     vec![path.clone()]
                 } else {
@@ -261,7 +260,6 @@ fn field_restriction_is_local_to_conjunctive_text_evidence() {
                 .loader()
                 .load(
                     Settings {
-                        field_types: Default::default(),
                         fields: if indexed {
                             vec!["group".parse().unwrap()]
                         } else {
@@ -392,7 +390,6 @@ fn json_loader_inline_add_delta_refresh_and_compact_end_to_end() {
     dir.write("a.json", r#"{"group":"alpha","year":2020,"note":"orig_a"}"#);
     dir.write("b.json", r#"{"group":"beta","year":2021,"note":"orig_b"}"#);
     let schema = Settings {
-        field_types: Default::default(),
         fields: vec!["group".parse().unwrap(), "year".parse().unwrap()],
         auto_fts: true,
     };
@@ -442,7 +439,6 @@ fn json_loader_delivers_structured_records_and_loads_values_by_handle() {
         r#"{"title":"Faust","year":1808,"nested":{"ok":true}}"#,
     );
     let schema = Settings {
-        field_types: Default::default(),
         fields: vec!["year".parse().unwrap()],
         auto_fts: true,
     };
@@ -487,7 +483,6 @@ fn malformed_unindexed_subtrees_are_reported_on_ingestion() {
             .loader()
             .load(
                 Settings {
-                    field_types: Default::default(),
                     fields: vec![],
                     auto_fts: false,
                 },
@@ -530,7 +525,6 @@ fn regex_verification_uses_visible_decoded_scalar_spans() {
                 .loader()
                 .load(
                     Settings {
-                        field_types: Default::default(),
                         auto_fts: indexed,
                         ..Default::default()
                     },
@@ -557,4 +551,102 @@ fn regex_verification_uses_visible_decoded_scalar_spans() {
             }
         }
     });
+}
+
+#[test]
+fn loader_fts_and_decode_share_canonical_domain_strings() {
+    use obj_core::{DatetimeKey, Value};
+    let dir = Directory::new();
+    dir.write("a.json", r#"{"meta":{"ts":"2026-03-01 02:00:00+02:00"}}"#);
+    let loader = || {
+        dir.loader()
+            .with_field_type("meta.ts".parse().unwrap(), FieldType::Datetime)
+    };
+    let value = Value::Datetime(DatetimeKey::parse("2026-03-01T00:00:00Z").unwrap());
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        for auto_fts in [false, true] {
+            let col = loader()
+                .load(
+                    Settings {
+                        auto_fts,
+                        ..Settings::default()
+                    },
+                    BuildOptions::default(),
+                )
+                .await
+                .unwrap();
+            for filter in [
+                r#""2026-03-01T00:00:00Z""#,
+                r"/2026-03-01T00:00:00Z/",
+                r#"meta.ts = "2026-03-01 00:00:00""#,
+            ] {
+                let mut handles = Vec::new();
+                col.execute_with_evidence(
+                    Query::parse(filter).unwrap(),
+                    FileDelivery::Record,
+                    Default::default(),
+                    |r| {
+                        let path = "meta.ts".parse().unwrap();
+                        assert_eq!(
+                            obj_core::extract_field(r.record.unwrap(), &path)?,
+                            Some(value.clone())
+                        );
+                        assert!(
+                            r.evidence
+                                .unwrap()
+                                .matches
+                                .iter()
+                                .any(|m| m.target == path.clone().into())
+                        );
+                        handles.push(r.hit.handle);
+                        Ok::<_, Error>(())
+                    },
+                )
+                .await
+                .unwrap();
+                assert_eq!(handles.len(), 1, "{filter}");
+                let row = col.load_value(handles[0]).await.unwrap();
+                assert_eq!(
+                    obj_core::extract_field(&row, &"meta.ts".parse().unwrap()).unwrap(),
+                    Some(value.clone())
+                );
+            }
+            assert!(
+                ids(&col, Query::parse(r#""02:00:00+02:00""#).unwrap())
+                    .await
+                    .is_empty()
+            );
+        }
+    });
+}
+
+#[test]
+fn json_loader_config_v2_round_trips_literal_steps_and_detects_truncation() {
+    use obj_core::{IndexLoader, PathStep};
+    let dir = Directory::new();
+    let path = FieldPath(vec![
+        PathStep::Key("x[*].y".into()),
+        PathStep::Each,
+        PathStep::Index(7),
+    ]);
+    let loader = dir
+        .loader()
+        .with_field_type(path, FieldType::Ip)
+        .with_field_type(FieldPath::default(), FieldType::Date);
+    let mut encoded = Vec::new();
+    loader.encode_config(&mut encoded).unwrap();
+    assert_eq!(encoded[0], 2);
+    let opened = JsonLoader::decode_config(dir.0.clone(), &encoded).unwrap();
+    assert_eq!(
+        opened.configured_field_types(),
+        loader.configured_field_types()
+    );
+    let mut fingerprint = Vec::new();
+    opened.schema_fingerprint(&mut fingerprint);
+    assert!(encoded.ends_with(&fingerprint));
+    for n in 0..encoded.len() {
+        assert!(JsonLoader::decode_config(dir.0.clone(), &encoded[..n]).is_err());
+    }
+    encoded[0] = 1;
+    assert!(JsonLoader::decode_config(dir.0.clone(), &encoded).is_err());
 }

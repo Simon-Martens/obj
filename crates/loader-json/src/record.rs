@@ -1,5 +1,8 @@
 //! Lend validated JSON spans directly to the core's shallow record visitor.
-use crate::layout::Layout;
+use crate::{
+    layout::Layout,
+    types::{Cursor, Step, TypeTrie},
+};
 use memchr::{memchr, memchr2_iter};
 use obj_core::{Error, Event, Record, Visitor};
 use sonic_rs::LazyValue;
@@ -9,6 +12,7 @@ const DEPTH_MAX: usize = 128;
 
 /// A validated JSON record with borrowed scalar spans and lazy compound values.
 pub(super) struct SonicRecord<'a> {
+    types: Option<&'a TypeTrie>,
     raw: &'a str,
     path: &'a Path,
     escaped: bool,
@@ -21,6 +25,7 @@ impl<'a> SonicRecord<'a> {
         path: &'a Path,
         bytes: &'a [u8],
         layout: &'a mut Layout,
+        types: Option<&'a TypeTrie>,
     ) -> Result<Self, Error> {
         let raw = std::str::from_utf8(bytes)
             .map_err(|e| invalid(path, e))?
@@ -48,6 +53,7 @@ impl<'a> SonicRecord<'a> {
             check_depth(raw.as_bytes())?;
         }
         Ok(Self {
+            types,
             raw,
             path,
             escaped,
@@ -57,7 +63,7 @@ impl<'a> SonicRecord<'a> {
         })
     }
     pub(super) fn unescaped_raw(&self) -> Option<&[u8]> {
-        (!self.escaped).then_some(self.raw.as_bytes())
+        (!self.escaped && self.types.is_none()).then_some(self.raw.as_bytes())
     }
 
     /// Share the already verified top-level members between field predicates and text searches.
@@ -65,7 +71,9 @@ impl<'a> SonicRecord<'a> {
         &self,
         mut visit: impl FnMut(Option<&str>, Node<'_>) -> Result<std::ops::ControlFlow<()>, Error>,
     ) -> Result<(), Error> {
+        let cursor = self.types.map(Cursor::One);
         let root = Node {
+            types: cursor.as_ref(),
             raw: self.raw,
             path: self.path,
             escaped: self.escaped,
@@ -75,17 +83,20 @@ impl<'a> SonicRecord<'a> {
             let _ = visit(None, root)?;
             return Ok(());
         }
-        for field in &self.layout.fields {
-            if field.visible
-                && visit(
-                    Some(&field.name),
-                    Node {
-                        raw: &self.raw[field.current.clone()],
-                        lazy: field.child.map(|i| &self.children[i]),
-                        ..root
-                    },
-                )?
-                .is_break()
+        for field in self.layout.fields.iter().filter(|field| field.visible) {
+            let child = cursor
+                .as_ref()
+                .and_then(|c| c.child(Step::Key(&field.name)));
+            if visit(
+                Some(&field.name),
+                Node {
+                    types: child.as_ref(),
+                    raw: &self.raw[field.current.clone()],
+                    lazy: field.child.map(|i| &self.children[i]),
+                    ..root
+                },
+            )?
+            .is_break()
             {
                 break;
             }
@@ -111,6 +122,7 @@ impl Record for SonicRecord<'_> {
 /// A child borrows one complete value from the already validated input.
 #[derive(Clone, Copy)]
 pub(super) struct Node<'a> {
+    pub(super) types: Option<&'a Cursor<'a>>,
     pub(super) raw: &'a str,
     pub(super) path: &'a Path,
     pub(super) escaped: bool,
@@ -137,6 +149,7 @@ fn object(
     value: &LazyValue,
     path: &Path,
     escaped: bool,
+    types: Option<&Cursor<'_>>,
     emit: &mut Visitor<'_>,
 ) -> Result<(), Error> {
     let mut fields = value
@@ -148,9 +161,11 @@ fn object(
     fields.sort_by(|a, b| a.0.cmp(&b.0));
     for group in fields.chunk_by(|a, b| a.0 == b.0) {
         let (key, value) = group.last().unwrap();
+        let child = types.and_then(|c| c.child(Step::Key(key)));
         if emit(Event::Field(
             key,
             &Node {
+                types: child.as_ref(),
                 path,
                 raw: value.as_raw_str(),
                 lazy: Some(value),
@@ -165,6 +180,14 @@ fn object(
     Ok(())
 }
 
+impl Node<'_> {
+    pub(super) fn string_event<'s>(&self, text: &'s str) -> Event<'s> {
+        self.types
+            .and_then(Cursor::leaf)
+            .and_then(|ty| ty.parse_event(text))
+            .unwrap_or(Event::Text(text))
+    }
+}
 impl Record for Node<'_> {
     fn read(&self, emit: &mut Visitor<'_>) -> Result<(), Error> {
         match self.raw.as_bytes()[0] {
@@ -176,22 +199,24 @@ impl Record for Node<'_> {
             }
             b'"' => {
                 let text = decoded(self.raw, self.path, self.escaped)?;
-                let _ = emit(Event::Text(&text))?;
+                let _ = emit(self.string_event(&text))?;
             }
             b'{' => {
                 if emit(Event::Object)?.is_continue()
                     && let Some(lazy) = self.lazy
                 {
-                    object(lazy, self.path, self.escaped, emit)?;
+                    object(lazy, self.path, self.escaped, self.types, emit)?;
                 }
             }
             b'[' => {
                 if emit(Event::Array)?.is_continue()
                     && let Some(lazy) = self.lazy
                 {
-                    for value in lazy.clone().into_array_iter().unwrap() {
+                    for (i, value) in lazy.clone().into_array_iter().unwrap().enumerate() {
                         let value = value.map_err(|e| invalid(self.path, e))?;
+                        let child = self.types.and_then(|c| c.child(Step::Index(i)));
                         if emit(Event::Element(&Node {
+                            types: child.as_ref(),
                             raw: value.as_raw_str(),
                             lazy: Some(&value),
                             ..*self
