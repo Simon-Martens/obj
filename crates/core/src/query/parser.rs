@@ -1,5 +1,8 @@
 //! Filter membership grammar. Parsing owns query constants, never record data.
-use crate::{CaseSensitivity, Error, Literal, Path, PathStep, Term, model::NumberKey};
+use crate::{
+    CaseSensitivity, Error, Literal, Path, PathStep, Query, Sort, SortDirection, Term,
+    model::NumberKey,
+};
 
 use super::{Comparison, Operand, Quantifier, size_literal::parse_size_literal};
 
@@ -29,6 +32,43 @@ pub fn parse_filter_with<'a>(
         return Err(parser.error("filter nested too deeply"));
     }
     Ok(tree)
+}
+
+/// Parse an optional membership filter followed by an optional `SORT BY <path> [ASC|DESC]` clause.
+pub(super) fn parse_query_with<'a>(
+    input: &str,
+    parameter: impl Fn(&str) -> Option<Literal<'a>>,
+) -> Result<Query<'a>, Error> {
+    let mut parser = Parser {
+        input,
+        pos: 0,
+        parameter: &parameter,
+    };
+    parser.space();
+    let (terms, sort) = if parser.eat_sort_by() {
+        (Vec::new(), Some(parser.sort_clause()?))
+    } else {
+        let tree = parser.or(0)?;
+        if !within_depth(&tree, 0) {
+            return Err(parser.error("filter nested too deeply"));
+        }
+        parser.space();
+        let sort = if parser.eat_sort_by() {
+            Some(parser.sort_clause()?)
+        } else {
+            None
+        };
+        (vec![tree], sort)
+    };
+    parser.space();
+    if !parser.rest().is_empty() {
+        return Err(parser.error("unexpected text after filter"));
+    }
+    Ok(Query {
+        terms,
+        sort,
+        ..Query::default()
+    })
 }
 
 fn within_depth(term: &Term<'_>, depth: usize) -> bool {
@@ -79,6 +119,53 @@ impl<'a> Parser<'_, 'a> {
         } else {
             false
         }
+    }
+
+    /// Match an ASCII keyword case-insensitively at a word boundary.
+    fn eat_keyword(&mut self, keyword: &str) -> bool {
+        let rest = self.rest();
+        if rest.len() < keyword.len()
+            || !rest.is_char_boundary(keyword.len())
+            || !rest[..keyword.len()].eq_ignore_ascii_case(keyword)
+        {
+            return false;
+        }
+        let after = rest[keyword.len()..].chars().next();
+        if after.is_some_and(|ch| ch.is_alphanumeric() || ch == '_' || ch == '.') {
+            return false;
+        }
+        self.pos += keyword.len();
+        true
+    }
+
+    /// Consume `SORT BY` at top level, rewinding if `sort` is a field name (e.g. `sort = 1`).
+    fn eat_sort_by(&mut self) -> bool {
+        let saved = self.pos;
+        if !self.eat_keyword("SORT") {
+            return false;
+        }
+        let after_sort = self.pos;
+        self.space();
+        if self.pos == after_sort || !self.eat_keyword("BY") {
+            self.pos = saved;
+            return false;
+        }
+        self.space();
+        true
+    }
+
+    /// Parse `<path> [ASC|DESC]` after `SORT BY` has been consumed.
+    fn sort_clause(&mut self) -> Result<Sort, Error> {
+        let path = self.path()?;
+        self.space();
+        let direction = if self.eat_keyword("ASC") {
+            SortDirection::Ascending
+        } else if self.eat_keyword("DESC") {
+            SortDirection::Descending
+        } else {
+            SortDirection::Ascending
+        };
+        Ok(Sort { path, direction })
     }
 
     fn require(&mut self, token: &str) -> Result<(), Error> {

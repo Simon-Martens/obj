@@ -3,7 +3,7 @@ use super::{execute::SegmentHits, file_filter::FileFilter, merge, plan};
 use crate::{
     Error, ExecuteError, FileCollection, FileDelivery, FileLoader, FileQuerySummary, FileResult,
     Query, SortDirection,
-    diagnostics::SortRoute,
+    diagnostics::{Explanation, SortRoute},
     ingestion::{
         BuildState,
         scan::{self, RetainStrategy, ScanOutput},
@@ -12,6 +12,17 @@ use crate::{
 use std::{sync::Arc, time::Instant};
 
 impl<L: FileLoader> FileCollection<L> {
+    /// Describe planned index and sort routes without performing lookups or disk I/O.
+    pub fn explain(&self, query: &Query<'_>) -> Result<Explanation, Error> {
+        let bindings = plan::bind(query)?;
+        let planned = plan::plan_indexes(&self.indexes, self.segments.len(), query, &bindings)?;
+        let explanation = plan::describe_plan(&self.indexes, &planned);
+        assert_eq!(
+            explanation.sort == SortRoute::InputOrder,
+            query.sort.is_none()
+        );
+        Ok(explanation)
+    }
     /// Execute an owned query, or share an Arc<Query> across searches. Hits arrive in page order.
     pub async fn execute<'a, E>(
         &'a self,

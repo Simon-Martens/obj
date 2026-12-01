@@ -119,26 +119,7 @@ impl<R> Collection<'_, R> {
     }
 
     pub(super) fn describe_plan(&self, plan: &Plan<'_>) -> Explanation {
-        let terms = plan
-            .terms
-            .iter()
-            .enumerate()
-            .map(|(term_index, term)| {
-                let covered_segments = term
-                    .route()
-                    .index()
-                    .map_or(0, |index| self.indexes[index].info.covered_segments);
-                ExplainedTerm {
-                    term_index,
-                    route: term.route(),
-                    covered_segments,
-                }
-            })
-            .collect();
-        Explanation {
-            terms,
-            sort: plan.sort,
-        }
+        describe_plan(&self.indexes, plan)
     }
 
     pub(super) fn segment_route(&self, route: AccessRoute, segment: u32) -> AccessRoute {
@@ -148,6 +129,29 @@ impl<R> Collection<'_, R> {
             }
             _ => route,
         }
+    }
+}
+
+pub(super) fn describe_plan(indexes: &[crate::index::Index], plan: &Plan<'_>) -> Explanation {
+    let terms = plan
+        .terms
+        .iter()
+        .enumerate()
+        .map(|(term_index, term)| {
+            let covered_segments = term
+                .route()
+                .index()
+                .map_or(0, |index| indexes[index].info.covered_segments);
+            ExplainedTerm {
+                term_index,
+                route: term.route(),
+                covered_segments,
+            }
+        })
+        .collect();
+    Explanation {
+        terms,
+        sort: plan.sort,
     }
 }
 
