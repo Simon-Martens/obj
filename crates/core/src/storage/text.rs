@@ -3,12 +3,18 @@ use super::{
     bigram::{self, BigramIndex},
 };
 use crate::{
-    Error,
+    CaseSensitivity, Error,
     diagnostics::{IndexInventory, ScanReason},
     index::{Index, IndexInfo, IndexTarget},
     query::{term::BoundTerm, text::Needle},
 };
 use std::{borrow::Cow, collections::BTreeSet, sync::OnceLock};
+
+/// Posting keys prepared once and shared by segment lookups.
+pub(crate) struct TextProbe {
+    grams: Vec<bigram::Gram>,
+    codepoints: Vec<u32>,
+}
 
 /// Whole-record text postings across the collection's covered segments.
 #[derive(Clone)]
@@ -35,13 +41,16 @@ impl TextIndex {
         let BoundTerm::Fts(needle) = term else {
             return Err(ScanReason::UnsupportedComparison);
         };
-        if needle.folded().len() < 2 {
+        let exact =
+            needle.case == CaseSensitivity::Sensitive && needle.literal.chars().nth(1).is_none();
+        if !exact && needle.folded().len() < 2 {
             return Err(ScanReason::ShortNeedle);
         }
         Ok(Prepared::Text {
             index: self,
             needle,
-            grams: OnceLock::new(),
+            probe: OnceLock::new(),
+            verify: !exact,
         })
     }
 
@@ -49,30 +58,52 @@ impl TextIndex {
         &'a self,
         segment: usize,
         needle: &Needle<'_>,
-        grams: &OnceLock<Vec<bigram::Gram>>,
+        probe: &OnceLock<TextProbe>,
         input: Option<&Slots>,
     ) -> Result<Option<Cow<'a, Slots>>, Error> {
         Ok(self.0.get(segment).map(|store| {
-            store.candidates(
-                grams.get_or_init(|| bigram::query_keys(needle.folded())),
-                input,
-            )
+            let probe = probe.get_or_init(|| {
+                let sensitive = needle.case == CaseSensitivity::Sensitive;
+                let single = sensitive && needle.literal.chars().nth(1).is_none();
+                TextProbe {
+                    grams: if single {
+                        Vec::new()
+                    } else {
+                        bigram::query_keys(needle.folded())
+                    },
+                    codepoints: if sensitive {
+                        bigram::query_codepoints(needle.literal)
+                    } else {
+                        Vec::new()
+                    },
+                }
+            });
+            store.candidates(&probe.grams, &probe.codepoints, input)
         }))
     }
 
     pub(super) fn tally(&self, inventory: &mut IndexInventory) -> Result<(), Error> {
         assert_eq!(inventory.distinct_keys, 0);
         let mut keys = BTreeSet::new();
+        let mut scalars = BTreeSet::new();
         for segment in &self.0 {
             segment.visit(|key, column| {
                 keys.insert(key);
                 inventory.posting_memberships += column.members();
                 inventory.payload_bytes += size_of::<u16>() as u64 + column.payload_bytes();
             });
+            segment.visit_codepoints(|key, column| {
+                scalars.insert(key);
+                inventory.posting_memberships += column.members();
+                inventory.payload_bytes += size_of::<u32>() as u64 + column.payload_bytes();
+            });
         }
-        inventory.distinct_keys = keys.len() as u64;
+        inventory.distinct_keys = (keys.len() + scalars.len()) as u64;
         assert!(inventory.posting_memberships >= inventory.distinct_keys);
-        assert!(inventory.payload_bytes >= inventory.distinct_keys * size_of::<u16>() as u64);
+        assert!(
+            inventory.payload_bytes
+                >= (keys.len() * size_of::<u16>() + scalars.len() * size_of::<u32>()) as u64
+        );
         Ok(())
     }
 }

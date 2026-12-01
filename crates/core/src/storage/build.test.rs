@@ -155,11 +155,11 @@ fn restarting_a_failed_segment_discards_all_partial_text_postings() {
     let sealed = builder.build(Records::from(&rows), false).unwrap();
     let index = sealed.text.unwrap();
     for key in query_keys("stale") {
-        assert!(index.candidates(&[key], None).is_empty());
+        assert!(index.candidates(&[key], &[], None).is_empty());
     }
     assert_eq!(
         index
-            .candidates(&query_keys("new"), None)
+            .candidates(&query_keys("new"), &[], None)
             .iter()
             .collect::<Vec<_>>(),
         [0]

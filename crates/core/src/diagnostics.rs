@@ -18,7 +18,7 @@ pub struct BuildDiagnostics {
     pub indexes: Vec<IndexInventory>,
 }
 
-/// Distinct keys count unique field keys or bigrams across the entire index.
+/// Distinct keys count unique field keys, folded bigrams, or exact Unicode scalars across the entire index.
 ///
 /// Adjacent and skip-1 occurrences of the same pair are distinct keys.
 /// Memberships and payload bytes are summed across segment dictionaries. Each
