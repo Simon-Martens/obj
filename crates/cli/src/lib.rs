@@ -4,6 +4,8 @@ pub mod args;
 pub mod config;
 pub mod output;
 pub mod runner;
+#[cfg(feature = "tui")]
+pub mod tui;
 
 use std::io::{self, BufWriter, Write};
 use std::path::Path;

@@ -1,0 +1,1592 @@
+//! Interactive TUI state machine, LiveBuild coordination, async query execution, and paging.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use obj_core::diagnostics::{AccessRoute, Explanation, SortRoute};
+use obj_core::ingestion::{BuildProgress, BuildState, FileEntry, FileStatus, FileVersion};
+use obj_core::{
+    CompactPolicy, CompactSummary, FileCollection, FileDelivery, IndexInfo, IndexTarget, OpenError,
+    Query, RefreshSummary, SortDirection,
+};
+use obj_loader_json::{JsonIndex, JsonLoader};
+use ratatui::layout::Rect;
+use serde_json::Value;
+use tokio::runtime::Handle;
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+
+use crate::config::{CollectionSpec, WorkspaceConfig};
+use crate::output::format_ms;
+use crate::runner::{
+    AggregatedIo, ExecutedQuery, OpenedWorkspace, OwnedHit, StartupMode, build_query,
+    execute_on_collections,
+};
+use crate::tui::input::Input;
+use crate::tui::record::{RecordDetailState, format_bytes, parse_hit_json};
+
+/// Hits fetched per virtual page when scrolling results.
+pub const PAGE_SIZE: usize = 100;
+/// Input debounce window before launching an async query while typing.
+pub const DEBOUNCE: Duration = Duration::from_millis(120);
+/// Minimum interval between automatic provisional query refreshes during a live build.
+const PROVISIONAL_REFRESH_INTERVAL: Duration = Duration::from_millis(250);
+/// Coalescing interval for `LiveBuild` progress snapshots sent to the UI thread.
+const BUILD_POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Primary screen currently displayed by the TUI.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum View {
+    Records,
+    Files,
+    Detail,
+}
+
+/// Active keyboard focus target inside `View::Records`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Focus {
+    Search,
+    Filter,
+    Results,
+}
+
+/// Active modal overlay rendered above the main screen.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Overlay {
+    Collections,
+    Sort,
+    Diagnostics,
+    Actions,
+    Help,
+}
+
+/// Collection scope: either all configured collections or one specific index.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Scope {
+    All,
+    Single(usize),
+}
+
+/// Commands exposed in the `Ctrl+K` Command Palette.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PaletteAction {
+    SwitchCollection,
+    ToggleFilesView,
+    ToggleCaseSensitivity,
+    ToggleDeliveryMode,
+    SortPicker,
+    Diagnostics,
+    TogglePreview,
+    ToggleTheme,
+    RefreshFromDisk,
+    SaveCache,
+    CompactSegments,
+    Help,
+}
+
+impl PaletteAction {
+    pub const ALL: [Self; 12] = [
+        Self::SwitchCollection,
+        Self::ToggleFilesView,
+        Self::ToggleCaseSensitivity,
+        Self::ToggleDeliveryMode,
+        Self::SortPicker,
+        Self::Diagnostics,
+        Self::TogglePreview,
+        Self::ToggleTheme,
+        Self::RefreshFromDisk,
+        Self::SaveCache,
+        Self::CompactSegments,
+        Self::Help,
+    ];
+
+    pub fn label(self) -> (&'static str, &'static str) {
+        match self {
+            Self::SwitchCollection => ("Switch collection", "Ctrl+O"),
+            Self::ToggleFilesView => ("Toggle Files / Records view", "Ctrl+I"),
+            Self::ToggleCaseSensitivity => ("Toggle FTS case sensitivity", "Alt+C"),
+            Self::ToggleDeliveryMode => ("Toggle Bytes / Locator delivery", "Alt+D"),
+            Self::SortPicker => ("Sort results (ASC / DESC)", "Alt+S"),
+            Self::Diagnostics => ("Query & Index Diagnostics", "Alt+I"),
+            Self::TogglePreview => ("Toggle side Preview pane", "Ctrl+P"),
+            Self::ToggleTheme => ("Switch Dark / Light theme", "Alt+T"),
+            Self::RefreshFromDisk => ("Refresh index from disk", "F5 / Ctrl+R"),
+            Self::SaveCache => ("Save index to cache", "Ctrl+S"),
+            Self::CompactSegments => ("Compact tombstones & segments", "Alt+X"),
+            Self::Help => ("Keyboard shortcuts help", "F1"),
+        }
+    }
+}
+
+/// One candidate choice in the `Alt+S` Sort overlay.
+#[derive(Clone, Debug)]
+pub struct SortChoice {
+    pub label: String,
+    pub path: Option<String>,
+    pub indexed: bool,
+}
+
+/// Snapshot of a single collection's live or completed state inside the TUI.
+pub struct CollectionSlot {
+    pub spec: CollectionSpec,
+    pub collection: Option<FileCollection<JsonLoader>>,
+    pub progress: BuildProgress,
+    pub file_count: usize,
+    pub build_elapsed_ms: Option<u128>,
+}
+
+impl CollectionSlot {
+    fn new(spec: CollectionSpec) -> Self {
+        Self {
+            spec,
+            collection: None,
+            progress: BuildProgress {
+                revision: 0,
+                state: BuildState::Building,
+                visible_files: 0,
+                failed_files: 0,
+                segments: 0,
+                records: 0,
+            },
+            file_count: 0,
+            build_elapsed_ms: None,
+        }
+    }
+
+    pub fn is_building(&self) -> bool {
+        self.progress.state == BuildState::Building
+    }
+
+    pub fn records(&self) -> usize {
+        self.collection
+            .as_ref()
+            .map_or(self.progress.records, |c| c.catalog().len())
+    }
+
+    pub fn segments(&self) -> usize {
+        self.collection
+            .as_ref()
+            .map_or(self.progress.segments, col_segments)
+    }
+
+    pub fn deleted_records(&self) -> u64 {
+        self.collection.as_ref().map_or(0, |c| c.deleted_records())
+    }
+
+    pub fn index_infos(&self) -> Vec<IndexInfo> {
+        self.collection
+            .as_ref()
+            .map(|c| c.indexes().cloned().collect())
+            .unwrap_or_default()
+    }
+}
+
+/// One display row in the Files catalogue view.
+#[derive(Clone, Debug)]
+pub struct FileListRow {
+    pub collection: String,
+    pub handle: usize,
+    pub relative_path: String,
+    pub full_path: PathBuf,
+    pub version: Option<FileVersion>,
+    pub status: FileRowStatus,
+}
+
+/// Compact file status rendered in `View::Files`.
+#[derive(Clone, Debug)]
+pub enum FileRowStatus {
+    Parsing,
+    Indexed(usize),
+    Failed(String),
+}
+
+/// Performance and planner metadata from the most recent completed query.
+#[derive(Clone, Debug)]
+pub struct QueryTelemetry {
+    pub elapsed_ns: u128,
+    pub first_hit_ns: Option<u128>,
+    pub io: AggregatedIo,
+    pub explanations: Vec<(String, Explanation)>,
+    pub delivery: FileDelivery,
+}
+
+impl QueryTelemetry {
+    /// Classify the query's dominant access route (`Exact`, `Candidates`, or `Scan`) for the HUD.
+    pub fn worst_access(&self) -> RouteSeverity {
+        let mut worst = RouteSeverity::Exact;
+        for (_, exp) in &self.explanations {
+            for term in &exp.terms {
+                let sev = match term.route {
+                    AccessRoute::Exact { .. } => RouteSeverity::Exact,
+                    AccessRoute::Candidates { .. } => RouteSeverity::Candidates,
+                    AccessRoute::Scan(_) => RouteSeverity::Scan,
+                };
+                if sev > worst {
+                    worst = sev;
+                }
+            }
+        }
+        worst
+    }
+
+    /// Classify the query's sort route (`InputOrder`, `Indexed`, or `Computed`).
+    pub fn sort_route(&self) -> SortRoute {
+        for (_, exp) in &self.explanations {
+            if exp.sort == SortRoute::Computed {
+                return SortRoute::Computed;
+            }
+        }
+        for (_, exp) in &self.explanations {
+            if let SortRoute::Indexed { index } = exp.sort {
+                return SortRoute::Indexed { index };
+            }
+        }
+        SortRoute::InputOrder
+    }
+
+    /// Concise badge string summarizing access + sort routes for the HUD strip.
+    pub fn route_badge(&self) -> String {
+        let access = match self.worst_access() {
+            RouteSeverity::Exact => {
+                let has_terms = self.explanations.iter().any(|(_, e)| !e.terms.is_empty());
+                if has_terms { "Exact" } else { "All" }
+            }
+            RouteSeverity::Candidates => "Cand",
+            RouteSeverity::Scan => "Scan",
+        };
+        match self.sort_route() {
+            SortRoute::InputOrder => access.to_owned(),
+            SortRoute::Indexed { .. } => format!("{access} · IdxSort"),
+            SortRoute::Computed => format!("{access} · CompSort"),
+        }
+    }
+}
+
+/// Ordered severity of query access plans for color-coding the perf HUD.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum RouteSeverity {
+    Exact = 0,
+    Candidates = 1,
+    Scan = 2,
+}
+
+type RefreshBatch = (
+    Vec<(usize, FileCollection<JsonLoader>, RefreshSummary)>,
+    u128,
+);
+type CompactBatch = (
+    Vec<(usize, FileCollection<JsonLoader>, CompactSummary)>,
+    u128,
+);
+
+/// Background events streamed from Tokio tasks into the TUI event loop.
+pub enum AppEvent {
+    CacheOpened {
+        index: JsonIndex,
+        elapsed_ns: u128,
+    },
+    CacheMissStartLive,
+    BuildProgress {
+        col_idx: usize,
+        progress: BuildProgress,
+        snapshot: Option<FileCollection<JsonLoader>>,
+        elapsed_ms: u128,
+    },
+    BuildFinished {
+        col_idx: usize,
+        result: Result<FileCollection<JsonLoader>, String>,
+        elapsed_ms: u128,
+    },
+    QueryFinished {
+        generation: u64,
+        append: bool,
+        delivery: FileDelivery,
+        result: Result<ExecutedQuery, String>,
+    },
+    RefreshDone {
+        result: Result<RefreshBatch, String>,
+    },
+    SaveDone {
+        result: Result<(u64, u128), String>,
+    },
+    CompactDone {
+        result: Result<CompactBatch, String>,
+    },
+}
+
+/// Complete interactive TUI state shared by the event loop and view renderer.
+pub struct App {
+    pub config: WorkspaceConfig,
+    rt: Handle,
+    pub slots: Vec<CollectionSlot>,
+    pub startup_mode: Option<StartupMode>,
+    pub startup_ns: Option<u128>,
+    pub opening_cache: bool,
+    pub started_at: Instant,
+
+    pub scope: Scope,
+    pub view: View,
+    pub focus: Focus,
+    pub overlay: Option<Overlay>,
+    pub light_theme: bool,
+    pub show_preview: bool,
+    pub done: bool,
+
+    pub search: Input,
+    pub filter: Input,
+    pub case_sensitive: bool,
+    pub delivery: FileDelivery,
+
+    pub hits: Vec<OwnedHit>,
+    pub parsed_cache: HashMap<(String, String, u64), Value>,
+    pub total: u64,
+    pub selected: usize,
+    pub scroll: usize,
+    pub column_offset: usize,
+    pub viewport_rows: usize,
+    pub results_area: Rect,
+
+    pub searching: bool,
+    pub provisional: bool,
+    pub query_error: Option<String>,
+    pub telemetry: Option<QueryTelemetry>,
+    pub bg_op: Option<String>,
+    pub toast: Option<(String, Instant)>,
+
+    // Files view state
+    pub file_selected: usize,
+    pub file_scroll: usize,
+    pub files_failed_only: bool,
+    pub file_filter: Input,
+    pub file_filter_active: bool,
+    cached_file_rows: Vec<FileListRow>,
+    cached_file_key: (Scope, bool, String, u64),
+
+    // Detail view state
+    pub detail: RecordDetailState,
+    pub detail_find_input: Option<Input>,
+    pub detail_return_view: View,
+    pub detail_standalone_hit: Option<OwnedHit>,
+
+    // Overlay picker cursors
+    pub collection_picker: usize,
+    pub sort_picker: usize,
+    pub sort_descending: bool,
+    pub action_picker: usize,
+
+    // Async execution plumbing
+    generation: u64,
+    debounce_until: Option<Instant>,
+    last_provisional_query: Option<Instant>,
+    loading_more: bool,
+    query_task: Option<JoinHandle<()>>,
+    tx: mpsc::UnboundedSender<AppEvent>,
+    rx: mpsc::UnboundedReceiver<AppEvent>,
+}
+
+impl App {
+    /// Launch a live TUI session: tries cache open in the background if configured,
+    /// otherwise immediately begins non-blocking `LiveBuild` indexing per collection.
+    pub fn start(
+        config: WorkspaceConfig,
+        rt: Handle,
+        initial_search: String,
+        initial_filter: String,
+        case_sensitive: bool,
+        delivery: FileDelivery,
+        light_theme: bool,
+    ) -> Self {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let scope = if config.collections.len() == 1 {
+            Scope::Single(0)
+        } else {
+            Scope::All
+        };
+        let slots = config
+            .collections
+            .iter()
+            .cloned()
+            .map(CollectionSlot::new)
+            .collect();
+        let opening_cache = config.cache_dir.is_some();
+        let mut app = Self {
+            config,
+            rt,
+            slots,
+            startup_mode: None,
+            startup_ns: None,
+            opening_cache,
+            started_at: Instant::now(),
+            scope,
+            view: View::Records,
+            focus: Focus::Search,
+            overlay: None,
+            light_theme,
+            show_preview: true,
+            done: false,
+            search: Input::with_text(initial_search),
+            filter: Input::with_text(initial_filter),
+            case_sensitive,
+            delivery,
+            hits: Vec::new(),
+            parsed_cache: HashMap::new(),
+            total: 0,
+            selected: 0,
+            scroll: 0,
+            column_offset: 0,
+            viewport_rows: 20,
+            results_area: Rect::default(),
+            searching: false,
+            provisional: false,
+            query_error: None,
+            telemetry: None,
+            bg_op: None,
+            toast: None,
+            file_selected: 0,
+            file_scroll: 0,
+            files_failed_only: false,
+            file_filter: Input::default(),
+            file_filter_active: false,
+            cached_file_rows: Vec::new(),
+            cached_file_key: (scope, false, String::new(), u64::MAX),
+            detail: RecordDetailState::default(),
+            detail_find_input: None,
+            detail_return_view: View::Records,
+            detail_standalone_hit: None,
+            collection_picker: 0,
+            sort_picker: 0,
+            sort_descending: false,
+            action_picker: 0,
+            generation: 0,
+            debounce_until: None,
+            last_provisional_query: None,
+            loading_more: false,
+            query_task: None,
+            tx,
+            rx,
+        };
+        if opening_cache {
+            app.spawn_cache_open();
+        } else {
+            app.spawn_live_builds();
+        }
+        app
+    }
+
+    /// Construct an already-ready `App` from an [`OpenedWorkspace`] (for tests & visual previews).
+    pub fn from_opened(ws: OpenedWorkspace, rt: Handle, light_theme: bool) -> Self {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let scope = if ws.config.collections.len() == 1 {
+            Scope::Single(0)
+        } else {
+            Scope::All
+        };
+        let mut slots = Vec::with_capacity(ws.config.collections.len());
+        for spec in &ws.config.collections {
+            let mut slot = CollectionSlot::new(spec.clone());
+            if let Some(col) = ws.index.collection(&spec.name).cloned() {
+                let records = col.catalog().len();
+                let segments = col_segments(&col);
+                let failed = col.failed_files().len();
+                let file_count = col.files().count();
+                slot.progress = BuildProgress {
+                    revision: col.revision(),
+                    state: BuildState::Complete,
+                    visible_files: file_count,
+                    failed_files: failed,
+                    segments,
+                    records,
+                };
+                slot.file_count = file_count;
+                slot.collection = Some(col);
+            }
+            slots.push(slot);
+        }
+        Self {
+            config: ws.config,
+            rt,
+            slots,
+            startup_mode: Some(ws.startup_mode),
+            startup_ns: Some(ws.startup_ns),
+            opening_cache: false,
+            started_at: Instant::now(),
+            scope,
+            view: View::Records,
+            focus: Focus::Search,
+            overlay: None,
+            light_theme,
+            show_preview: true,
+            done: false,
+            search: Input::default(),
+            filter: Input::default(),
+            case_sensitive: false,
+            delivery: FileDelivery::Bytes,
+            hits: Vec::new(),
+            parsed_cache: HashMap::new(),
+            total: 0,
+            selected: 0,
+            scroll: 0,
+            column_offset: 0,
+            viewport_rows: 20,
+            results_area: Rect::default(),
+            searching: false,
+            provisional: false,
+            query_error: None,
+            telemetry: None,
+            bg_op: None,
+            toast: None,
+            file_selected: 0,
+            file_scroll: 0,
+            files_failed_only: false,
+            file_filter: Input::default(),
+            file_filter_active: false,
+            cached_file_rows: Vec::new(),
+            cached_file_key: (scope, false, String::new(), u64::MAX),
+            detail: RecordDetailState::default(),
+            detail_find_input: None,
+            detail_return_view: View::Records,
+            detail_standalone_hit: None,
+            collection_picker: 0,
+            sort_picker: 0,
+            sort_descending: false,
+            action_picker: 0,
+            generation: 0,
+            debounce_until: None,
+            last_provisional_query: None,
+            loading_more: false,
+            query_task: None,
+            tx,
+            rx,
+        }
+    }
+
+    /// Synchronously run the current Search + Filter query (used by headless tests & previews).
+    pub fn execute_query_blocking(&mut self) {
+        let query = match self.current_query(0, Some(PAGE_SIZE as u64)) {
+            Ok(q) => q,
+            Err(err) => {
+                self.query_error = Some(err);
+                return;
+            }
+        };
+        let snapshots = self.active_snapshots();
+        if snapshots.is_empty() {
+            return;
+        }
+        let delivery = self.delivery;
+        let res = self.rt.block_on(async {
+            let refs: Vec<(&str, &FileCollection<JsonLoader>)> =
+                snapshots.iter().map(|(n, c)| (n.as_str(), c)).collect();
+            execute_on_collections(&refs, &query, delivery).await
+        });
+        self.apply_query_result(false, delivery, res);
+    }
+
+    fn spawn_cache_open(&self) {
+        let cfg = self.config.clone();
+        let tx = self.tx.clone();
+        self.rt.spawn_blocking(move || {
+            let Some(cache_dir) = &cfg.cache_dir else {
+                let _ = tx.send(AppEvent::CacheMissStartLive);
+                return;
+            };
+            let started = Instant::now();
+            match JsonIndex::open(cache_dir, cfg.build_options, cfg.cache_options) {
+                Ok(opened) if cache_matches_config(&opened, &cfg) => {
+                    let _ = tx.send(AppEvent::CacheOpened {
+                        index: opened,
+                        elapsed_ns: started.elapsed().as_nanos(),
+                    });
+                }
+                Ok(_)
+                | Err(
+                    OpenError::MissingCache
+                    | OpenError::IncompatibleVersion
+                    | OpenError::SchemaChanged
+                    | OpenError::CorruptCache(_),
+                ) => {
+                    let _ = tx.send(AppEvent::CacheMissStartLive);
+                }
+                Err(OpenError::Io(_)) => {
+                    let _ = tx.send(AppEvent::CacheMissStartLive);
+                }
+            }
+        });
+    }
+
+    fn spawn_live_builds(&mut self) {
+        self.opening_cache = false;
+        self.started_at = Instant::now();
+        for (col_idx, slot) in self.slots.iter().enumerate() {
+            let spec = slot.spec.clone();
+            let build_options = self.config.build_options;
+            let tx = self.tx.clone();
+            self.rt.spawn(async move {
+                let started = Instant::now();
+                let loader = match spec.make_loader() {
+                    Ok(l) => l,
+                    Err(err) => {
+                        let _ = tx.send(AppEvent::BuildFinished {
+                            col_idx,
+                            result: Err(err),
+                            elapsed_ms: started.elapsed().as_millis(),
+                        });
+                        return;
+                    }
+                };
+                let live = match loader.start(spec.settings, build_options) {
+                    Ok(live) => live,
+                    Err(err) => {
+                        let _ = tx.send(AppEvent::BuildFinished {
+                            col_idx,
+                            result: Err(err.to_string()),
+                            elapsed_ms: started.elapsed().as_millis(),
+                        });
+                        return;
+                    }
+                };
+                let mut rx = live.subscribe();
+                let mut last_sent = Instant::now() - BUILD_POLL_INTERVAL;
+                loop {
+                    let progress = live.progress();
+                    if progress.state != BuildState::Building {
+                        break;
+                    }
+                    if last_sent.elapsed() >= BUILD_POLL_INTERVAL {
+                        let snapshot = (progress.records > 0).then(|| live.snapshot());
+                        let _ = tx.send(AppEvent::BuildProgress {
+                            col_idx,
+                            progress,
+                            snapshot,
+                            elapsed_ms: started.elapsed().as_millis(),
+                        });
+                        last_sent = Instant::now();
+                    }
+                    if rx.changed().await.is_err() {
+                        break;
+                    }
+                }
+                let result = live.finish().await.map_err(|err| err.to_string());
+                let _ = tx.send(AppEvent::BuildFinished {
+                    col_idx,
+                    result,
+                    elapsed_ms: started.elapsed().as_millis(),
+                });
+            });
+        }
+    }
+
+    /// True if any background build, cache open, query, or maintenance op is in flight.
+    pub fn is_busy(&self) -> bool {
+        self.opening_cache
+            || self.is_indexing()
+            || self.searching
+            || self.bg_op.is_some()
+            || self.debounce_until.is_some()
+    }
+
+    /// True while any collection is still in `BuildState::Building`.
+    pub fn is_indexing(&self) -> bool {
+        self.slots.iter().any(CollectionSlot::is_building)
+    }
+
+    /// Summed live indexing counters across all collections.
+    pub fn total_progress(&self) -> (usize, usize, usize, usize) {
+        let mut files = 0usize;
+        let mut records = 0usize;
+        let mut segments = 0usize;
+        let mut failed = 0usize;
+        for slot in &self.slots {
+            files += slot.progress.visible_files.max(slot.file_count);
+            records += slot.records();
+            segments += slot.segments();
+            failed += slot.progress.failed_files;
+        }
+        (files, records, segments, failed)
+    }
+
+    /// Process pending async events and fire debounced queries.
+    pub fn tick(&mut self, now: Instant) {
+        if let Some((_, expires)) = &self.toast
+            && now >= *expires
+        {
+            self.toast = None;
+        }
+        let mut progress_advanced = false;
+        let mut build_just_completed = false;
+        while let Ok(ev) = self.rx.try_recv() {
+            match ev {
+                AppEvent::CacheOpened { index, elapsed_ns } => {
+                    self.opening_cache = false;
+                    self.startup_mode = Some(StartupMode::OpenedCache);
+                    self.startup_ns = Some(elapsed_ns);
+                    for slot in &mut self.slots {
+                        if let Some(col) = index.collection(&slot.spec.name).cloned() {
+                            let file_count = col.files().count();
+                            slot.progress = BuildProgress {
+                                revision: col.revision(),
+                                state: BuildState::Complete,
+                                visible_files: file_count,
+                                failed_files: col.failed_files().len(),
+                                segments: col_segments(&col),
+                                records: col.catalog().len(),
+                            };
+                            slot.file_count = file_count;
+                            slot.collection = Some(col);
+                        }
+                    }
+                    self.set_toast(format!("Opened cache in {} ms", format_ms(elapsed_ns)));
+                    self.launch_query(false);
+                }
+                AppEvent::CacheMissStartLive => {
+                    self.spawn_live_builds();
+                }
+                AppEvent::BuildProgress {
+                    col_idx,
+                    progress,
+                    snapshot,
+                    elapsed_ms,
+                } => {
+                    if let Some(slot) = self.slots.get_mut(col_idx) {
+                        slot.progress = progress;
+                        slot.build_elapsed_ms = Some(elapsed_ms);
+                        if let Some(snap) = snapshot {
+                            slot.collection = Some(snap);
+                            progress_advanced = true;
+                        }
+                    }
+                }
+                AppEvent::BuildFinished {
+                    col_idx,
+                    result,
+                    elapsed_ms,
+                } => {
+                    let mut build_err_toast = None;
+                    if let Some(slot) = self.slots.get_mut(col_idx) {
+                        slot.build_elapsed_ms = Some(elapsed_ms);
+                        match result {
+                            Ok(col) => {
+                                let file_count = col.files().count();
+                                slot.progress = BuildProgress {
+                                    revision: col.revision(),
+                                    state: BuildState::Complete,
+                                    visible_files: file_count,
+                                    failed_files: col.failed_files().len(),
+                                    segments: col_segments(&col),
+                                    records: col.catalog().len(),
+                                };
+                                slot.file_count = file_count;
+                                slot.collection = Some(col);
+                            }
+                            Err(err) => {
+                                slot.progress.state =
+                                    BuildState::Failed(obj_core::Error::Storage(err.clone()));
+                                build_err_toast =
+                                    Some(format!("Build `{}` failed: {err}", slot.spec.name));
+                            }
+                        }
+                    }
+                    if let Some(msg) = build_err_toast {
+                        self.set_toast(msg);
+                    }
+                    if !self.is_indexing() {
+                        build_just_completed = true;
+                        self.startup_mode = Some(StartupMode::BuiltInMemory);
+                        self.startup_ns = Some(self.started_at.elapsed().as_nanos());
+                    }
+                }
+                AppEvent::QueryFinished {
+                    generation,
+                    append,
+                    delivery,
+                    result,
+                } => {
+                    if generation == self.generation {
+                        self.searching = false;
+                        self.loading_more = false;
+                        self.apply_query_result(append, delivery, result);
+                    }
+                }
+                AppEvent::RefreshDone { result } => {
+                    self.bg_op = None;
+                    match result {
+                        Ok((updates, elapsed_ns)) => {
+                            let (mut unch, mut meta, mut upd, mut add, mut rem) = (0, 0, 0, 0, 0);
+                            for (idx, col, s) in updates {
+                                unch += s.files_unchanged;
+                                meta += s.files_metadata_only;
+                                upd += s.files_updated;
+                                add += s.files_added;
+                                rem += s.files_removed;
+                                if let Some(slot) = self.slots.get_mut(idx) {
+                                    slot.file_count = col.files().count();
+                                    slot.progress.revision = col.revision();
+                                    slot.progress.records = col.catalog().len();
+                                    slot.progress.segments = col_segments(&col);
+                                    slot.progress.failed_files = col.failed_files().len();
+                                    slot.collection = Some(col);
+                                }
+                            }
+                            self.set_toast(format!(
+                                "Refresh {} ms · {} unch · {} meta · {} upd · +{} −{}",
+                                format_ms(elapsed_ns),
+                                unch,
+                                meta,
+                                upd,
+                                add,
+                                rem
+                            ));
+                            self.launch_query(false);
+                        }
+                        Err(err) => self.set_toast(format!("Refresh error: {err}")),
+                    }
+                }
+                AppEvent::SaveDone { result } => {
+                    self.bg_op = None;
+                    match result {
+                        Ok((bytes, elapsed_ns)) => {
+                            self.set_toast(format!(
+                                "Saved cache ({}) in {} ms",
+                                format_bytes(bytes),
+                                format_ms(elapsed_ns)
+                            ));
+                        }
+                        Err(err) => self.set_toast(format!("Save error: {err}")),
+                    }
+                }
+                AppEvent::CompactDone { result } => {
+                    self.bg_op = None;
+                    match result {
+                        Ok((updates, elapsed_ns)) => {
+                            let (mut before, mut after, mut reclaimed) = (0u32, 0u32, 0u64);
+                            for (idx, col, s) in updates {
+                                before += s.segments_before;
+                                after += s.segments_after;
+                                reclaimed += s.tombstones_reclaimed;
+                                if let Some(slot) = self.slots.get_mut(idx) {
+                                    slot.progress.revision = col.revision();
+                                    slot.progress.records = col.catalog().len();
+                                    slot.progress.segments = col_segments(&col);
+                                    slot.collection = Some(col);
+                                }
+                            }
+                            self.set_toast(format!(
+                                "Compacted {}→{} segs ({} reclaimed) in {} ms",
+                                before,
+                                after,
+                                reclaimed,
+                                format_ms(elapsed_ns)
+                            ));
+                            self.launch_query(false);
+                        }
+                        Err(err) => self.set_toast(format!("Compact error: {err}")),
+                    }
+                }
+            }
+        }
+
+        if build_just_completed {
+            self.launch_query(false);
+        } else if progress_advanced && !self.searching {
+            let ready_for_provisional = self
+                .last_provisional_query
+                .is_none_or(|t| now.duration_since(t) >= PROVISIONAL_REFRESH_INTERVAL);
+            if ready_for_provisional {
+                self.last_provisional_query = Some(now);
+                self.launch_query(false);
+            }
+        }
+
+        if let Some(deadline) = self.debounce_until
+            && now >= deadline
+        {
+            self.debounce_until = None;
+            self.launch_query(false);
+        }
+    }
+
+    fn apply_query_result(
+        &mut self,
+        append: bool,
+        delivery: FileDelivery,
+        result: Result<ExecutedQuery, String>,
+    ) {
+        match result {
+            Ok(exec) => {
+                self.query_error = None;
+                self.provisional = !exec.complete || self.is_indexing();
+                self.total = exec.total;
+                self.telemetry = Some(QueryTelemetry {
+                    elapsed_ns: exec.elapsed_ns,
+                    first_hit_ns: exec.first_hit_ns,
+                    io: exec.io,
+                    explanations: exec.explanations,
+                    delivery,
+                });
+                if append {
+                    self.hits.extend(exec.hits);
+                } else {
+                    self.hits = exec.hits;
+                    self.parsed_cache.clear();
+                    self.selected = 0;
+                    self.scroll = 0;
+                }
+            }
+            Err(err) => {
+                self.query_error = Some(err);
+            }
+        }
+    }
+
+    /// Schedule a debounced query refresh after typing.
+    pub fn schedule_query(&mut self) {
+        self.debounce_until = Some(Instant::now() + DEBOUNCE);
+    }
+
+    /// Immediately launch a query (cancelling any superseded in-flight task).
+    pub fn launch_query(&mut self, append: bool) {
+        self.debounce_until = None;
+        let offset = if append { self.hits.len() as u64 } else { 0 };
+        let query = match self.current_query(offset, Some(PAGE_SIZE as u64)) {
+            Ok(q) => q,
+            Err(err) => {
+                self.query_error = Some(err);
+                return;
+            }
+        };
+        let snapshots = self.active_snapshots();
+        if snapshots.is_empty() {
+            return;
+        }
+        if let Some(prev) = self.query_task.take() {
+            prev.abort();
+        }
+        self.generation += 1;
+        let generation = self.generation;
+        self.searching = true;
+        self.loading_more = append;
+        let delivery = self.delivery;
+        let tx = self.tx.clone();
+        self.query_task = Some(self.rt.spawn(async move {
+            let refs: Vec<(&str, &FileCollection<JsonLoader>)> =
+                snapshots.iter().map(|(n, c)| (n.as_str(), c)).collect();
+            let result = execute_on_collections(&refs, &query, delivery).await;
+            let _ = tx.send(AppEvent::QueryFinished {
+                generation,
+                append,
+                delivery,
+                result,
+            });
+        }));
+    }
+
+    /// Build the active `obj_core::Query` from `self.search` and `self.filter`.
+    pub fn current_query(&self, offset: u64, limit: Option<u64>) -> Result<Query<'static>, String> {
+        let filter = (!self.filter.text.trim().is_empty()).then_some(self.filter.text.as_str());
+        let fts = (!self.search.text.is_empty()).then_some(self.search.text.as_str());
+        build_query(filter, fts, self.case_sensitive, None, offset, limit)
+    }
+
+    /// Extract active `Sort` label if `Filter` contains a valid `SORT BY` clause.
+    pub fn active_sort_label(&self) -> Option<String> {
+        let q = self.current_query(0, Some(1)).ok()?;
+        let sort = q.sort?;
+        let arrow = match sort.direction {
+            SortDirection::Ascending => "↑",
+            SortDirection::Descending => "↓",
+        };
+        Some(format!("{} {arrow}", format_field_path(&sort.path)))
+    }
+
+    fn active_snapshots(&self) -> Vec<(String, FileCollection<JsonLoader>)> {
+        match self.scope {
+            Scope::All => self
+                .slots
+                .iter()
+                .filter_map(|s| s.collection.clone().map(|c| (s.spec.name.clone(), c)))
+                .collect(),
+            Scope::Single(idx) => self
+                .slots
+                .get(idx)
+                .and_then(|s| s.collection.clone().map(|c| vec![(s.spec.name.clone(), c)]))
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Human-readable active scope name shown in the top bar.
+    pub fn scope_label(&self) -> String {
+        match self.scope {
+            Scope::All => format!("{} · all ({})", self.config.label, self.slots.len()),
+            Scope::Single(idx) => self
+                .slots
+                .get(idx)
+                .map_or_else(|| self.config.label.clone(), |s| s.spec.name.clone()),
+        }
+    }
+
+    /// Display columns for the active scope (configured `columns`, falling back to indexed fields).
+    pub fn visible_columns(&self) -> Vec<String> {
+        let mut cols = Vec::new();
+        let indices: Vec<usize> = match self.scope {
+            Scope::All => (0..self.slots.len()).collect(),
+            Scope::Single(i) => vec![i],
+        };
+        for idx in indices {
+            let Some(slot) = self.slots.get(idx) else {
+                continue;
+            };
+            let source = if !slot.spec.columns.is_empty() {
+                &slot.spec.columns
+            } else {
+                &slot.spec.field_labels
+            };
+            for col in source {
+                if !cols.contains(col) {
+                    cols.push(col.clone());
+                }
+            }
+        }
+        cols
+    }
+
+    /// Look up or lazily parse the JSON value for `hit`.
+    pub fn parsed_hit(&mut self, hit: &OwnedHit) -> Option<Value> {
+        let key = (hit.collection.clone(), hit.id.clone(), hit.ordinal);
+        if let Some(cached) = self.parsed_cache.get(&key) {
+            return Some(cached.clone());
+        }
+        let parsed = parse_hit_json(hit)?;
+        if self.parsed_cache.len() > 2_000 {
+            self.parsed_cache.clear();
+        }
+        self.parsed_cache.insert(key, parsed.clone());
+        Some(parsed)
+    }
+
+    /// Currently selected hit in `View::Records` or `View::Detail`.
+    pub fn current_hit(&self) -> Option<&OwnedHit> {
+        if self.view == View::Detail
+            && let Some(hit) = &self.detail_standalone_hit
+        {
+            return Some(hit);
+        }
+        self.hits.get(self.selected)
+    }
+
+    /// Move selection in `View::Records` and auto-fetch the next virtual page near the bottom.
+    pub fn move_selection(&mut self, delta: isize) {
+        if self.hits.is_empty() {
+            self.selected = 0;
+            self.scroll = 0;
+            return;
+        }
+        let max_idx = self.hits.len() - 1;
+        let next = (self.selected as isize + delta).clamp(0, max_idx as isize) as usize;
+        self.selected = next;
+        let rows = self.viewport_rows.max(1);
+        if self.selected < self.scroll {
+            self.scroll = self.selected;
+        } else if self.selected >= self.scroll + rows {
+            self.scroll = self.selected + 1 - rows;
+        }
+        if !self.loading_more
+            && !self.searching
+            && (self.hits.len() as u64) < self.total
+            && self.selected + 12 >= self.hits.len()
+        {
+            self.launch_query(true);
+        }
+    }
+
+    /// Ensure cached `FileListRow`s reflect the active scope, filter, and collection revision.
+    pub fn refresh_file_rows(&mut self) -> &[FileListRow] {
+        let rev_sum: u64 = self.slots.iter().map(|s| s.progress.revision).sum();
+        let key = (
+            self.scope,
+            self.files_failed_only,
+            self.file_filter.text.clone(),
+            rev_sum,
+        );
+        if self.cached_file_key == key {
+            return &self.cached_file_rows;
+        }
+        self.cached_file_rows.clear();
+        let needle = self.file_filter.text.to_lowercase();
+        let indices: Vec<usize> = match self.scope {
+            Scope::All => (0..self.slots.len()).collect(),
+            Scope::Single(i) => vec![i],
+        };
+        const FILE_ROW_CAP: usize = 50_000;
+        for idx in indices {
+            let Some(slot) = self.slots.get(idx) else {
+                continue;
+            };
+            let Some(col) = &slot.collection else {
+                continue;
+            };
+            if self.files_failed_only {
+                for failed in col.failed_files() {
+                    let rel = relative_display(&slot.spec.path, &failed.path);
+                    if !needle.is_empty()
+                        && !rel.to_lowercase().contains(&needle)
+                        && !failed.message.to_lowercase().contains(&needle)
+                    {
+                        continue;
+                    }
+                    self.cached_file_rows.push(FileListRow {
+                        collection: slot.spec.name.clone(),
+                        handle: self.cached_file_rows.len(),
+                        relative_path: rel,
+                        full_path: failed.path.to_path_buf(),
+                        version: failed.version,
+                        status: FileRowStatus::Failed(failed.message.to_string()),
+                    });
+                }
+            } else {
+                for entry in col.files() {
+                    let rel = relative_display(&slot.spec.path, &entry.path);
+                    if !needle.is_empty() && !rel.to_lowercase().contains(&needle) {
+                        continue;
+                    }
+                    self.cached_file_rows.push(file_entry_to_row(
+                        &slot.spec.name,
+                        &slot.spec.path,
+                        entry,
+                    ));
+                    if self.cached_file_rows.len() >= FILE_ROW_CAP {
+                        break;
+                    }
+                }
+            }
+            if self.cached_file_rows.len() >= FILE_ROW_CAP {
+                break;
+            }
+        }
+        self.cached_file_key = key;
+        if self.file_selected >= self.cached_file_rows.len() {
+            self.file_selected = self.cached_file_rows.len().saturating_sub(1);
+        }
+        &self.cached_file_rows
+    }
+
+    pub fn move_file_selection(&mut self, delta: isize) {
+        let len = self.refresh_file_rows().len();
+        if len == 0 {
+            self.file_selected = 0;
+            self.file_scroll = 0;
+            return;
+        }
+        let next = (self.file_selected as isize + delta).clamp(0, (len - 1) as isize) as usize;
+        self.file_selected = next;
+        let rows = self.viewport_rows.max(1);
+        if self.file_selected < self.file_scroll {
+            self.file_scroll = self.file_selected;
+        } else if self.file_selected >= self.file_scroll + rows {
+            self.file_scroll = self.file_selected + 1 - rows;
+        }
+    }
+
+    /// Open the selected file from `View::Files` directly in `View::Detail`.
+    pub fn open_selected_file_detail(&mut self) {
+        let selected = self.file_selected;
+        let row = self.refresh_file_rows().get(selected).cloned();
+        let Some(row) = row else {
+            return;
+        };
+        let bytes = std::fs::read(&row.full_path).ok();
+        let version = row.version.unwrap_or(FileVersion {
+            len: bytes.as_ref().map_or(0, |b| b.len() as u64),
+            created: None,
+            modified: std::time::SystemTime::UNIX_EPOCH,
+        });
+        let end = version.len;
+        self.detail_standalone_hit = Some(OwnedHit {
+            collection: row.collection,
+            id: row.relative_path,
+            ordinal: row.handle as u64,
+            path: row.full_path,
+            range: 0..end,
+            version,
+            payload: bytes,
+        });
+        self.detail.reset();
+        self.detail_return_view = View::Files;
+        self.view = View::Detail;
+    }
+
+    /// Open the selected record from `View::Records` in `View::Detail`.
+    pub fn open_selected_record_detail(&mut self) {
+        if self.hits.get(self.selected).is_none() {
+            return;
+        }
+        // If we were in Locator mode, read the selected record's slice on demand for Detail.
+        if let Some(hit) = self.hits.get_mut(self.selected)
+            && hit.payload.is_none()
+            && let Ok(bytes) = std::fs::read(&hit.path)
+        {
+            let start = (hit.range.start as usize).min(bytes.len());
+            let end = (hit.range.end as usize).min(bytes.len());
+            hit.payload = Some(bytes[start..end].to_vec());
+        }
+        self.detail_standalone_hit = None;
+        self.detail.reset();
+        self.detail_return_view = View::Records;
+        self.view = View::Detail;
+    }
+
+    /// Build selectable choices for the `Alt+S` Sort overlay.
+    pub fn sort_choices(&self) -> Vec<SortChoice> {
+        let mut choices = vec![SortChoice {
+            label: "Input order (no sort)".into(),
+            path: None,
+            indexed: true,
+        }];
+        let indices: Vec<usize> = match self.scope {
+            Scope::All => (0..self.slots.len()).collect(),
+            Scope::Single(i) => vec![i],
+        };
+        for idx in indices {
+            let Some(slot) = self.slots.get(idx) else {
+                continue;
+            };
+            for field in &slot.spec.field_labels {
+                if !choices
+                    .iter()
+                    .any(|c| c.path.as_deref() == Some(field.as_str()))
+                {
+                    choices.push(SortChoice {
+                        label: field.clone(),
+                        path: Some(field.clone()),
+                        indexed: true,
+                    });
+                }
+            }
+            for col in &slot.spec.columns {
+                if !choices
+                    .iter()
+                    .any(|c| c.path.as_deref() == Some(col.as_str()))
+                {
+                    choices.push(SortChoice {
+                        label: col.clone(),
+                        path: Some(col.clone()),
+                        indexed: false,
+                    });
+                }
+            }
+        }
+        choices
+    }
+
+    /// Apply a chosen sort field and direction by rewriting/appending `SORT BY` in `Filter`.
+    pub fn apply_sort_choice(&mut self, path: Option<&str>, descending: bool) {
+        let base = strip_trailing_sort(&self.filter.text);
+        let updated = match path {
+            None => base.to_owned(),
+            Some(field) => {
+                let dir = if descending { "DESC" } else { "ASC" };
+                if base.is_empty() {
+                    format!("SORT BY {field} {dir}")
+                } else {
+                    format!("{base} SORT BY {field} {dir}")
+                }
+            }
+        };
+        self.filter.set_text(updated);
+        self.launch_query(false);
+    }
+
+    /// Trigger an asynchronous `refresh()` across all built collections without freezing the UI.
+    pub fn trigger_refresh(&mut self) {
+        if self.bg_op.is_some() || self.is_indexing() {
+            return;
+        }
+        let cloned: Vec<(usize, FileCollection<JsonLoader>)> = self
+            .slots
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| s.collection.clone().map(|c| (i, c)))
+            .collect();
+        if cloned.is_empty() {
+            return;
+        }
+        self.bg_op = Some("Refreshing…".into());
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            let started = Instant::now();
+            let mut updates = Vec::with_capacity(cloned.len());
+            for (idx, mut col) in cloned {
+                match col.refresh().await {
+                    Ok(summary) => updates.push((idx, col, summary)),
+                    Err(err) => {
+                        let _ = tx.send(AppEvent::RefreshDone {
+                            result: Err(err.to_string()),
+                        });
+                        return;
+                    }
+                }
+            }
+            let _ = tx.send(AppEvent::RefreshDone {
+                result: Ok((updates, started.elapsed().as_nanos())),
+            });
+        });
+    }
+
+    /// Trigger an asynchronous `JsonIndex::save()` to the configured cache directory.
+    pub fn trigger_save(&mut self) {
+        if self.bg_op.is_some() || self.is_indexing() {
+            return;
+        }
+        let Some(cache_dir) = self.config.cache_dir.clone() else {
+            self.set_toast(
+                "No cache directory configured (pass --cache DIR or set `cache` in obj.json)"
+                    .into(),
+            );
+            return;
+        };
+        let mut index = JsonIndex::new();
+        for slot in &self.slots {
+            if let Some(col) = slot.collection.clone() {
+                index.insert_collection(slot.spec.name.clone(), col);
+            }
+        }
+        self.bg_op = Some("Saving cache…".into());
+        let tx = self.tx.clone();
+        self.rt.spawn_blocking(move || {
+            let started = Instant::now();
+            let res = index.save(&cache_dir).map_err(|e| e.to_string()).map(|()| {
+                let bytes = dir_size_bytes(&cache_dir);
+                (bytes, started.elapsed().as_nanos())
+            });
+            let _ = tx.send(AppEvent::SaveDone { result: res });
+        });
+    }
+
+    /// Trigger an asynchronous `compact()` across all collections.
+    pub fn trigger_compact(&mut self) {
+        if self.bg_op.is_some() || self.is_indexing() {
+            return;
+        }
+        let cloned: Vec<(usize, FileCollection<JsonLoader>)> = self
+            .slots
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| s.collection.clone().map(|c| (i, c)))
+            .collect();
+        if cloned.is_empty() {
+            return;
+        }
+        self.bg_op = Some("Compacting…".into());
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            let started = Instant::now();
+            let mut updates = Vec::with_capacity(cloned.len());
+            for (idx, mut col) in cloned {
+                match col.compact(CompactPolicy::default()).await {
+                    Ok(summary) => updates.push((idx, col, summary)),
+                    Err(err) => {
+                        let _ = tx.send(AppEvent::CompactDone {
+                            result: Err(err.to_string()),
+                        });
+                        return;
+                    }
+                }
+            }
+            let _ = tx.send(AppEvent::CompactDone {
+                result: Ok((updates, started.elapsed().as_nanos())),
+            });
+        });
+    }
+
+    /// Execute one command chosen from the `Ctrl+K` Command Palette.
+    pub fn execute_palette_action(&mut self, action: PaletteAction) {
+        self.overlay = None;
+        match action {
+            PaletteAction::SwitchCollection => {
+                self.collection_picker = match self.scope {
+                    Scope::All => 0,
+                    Scope::Single(i) => i + 1,
+                };
+                self.overlay = Some(Overlay::Collections);
+            }
+            PaletteAction::ToggleFilesView => self.toggle_files_view(),
+            PaletteAction::ToggleCaseSensitivity => self.toggle_case_sensitivity(),
+            PaletteAction::ToggleDeliveryMode => self.toggle_delivery(),
+            PaletteAction::SortPicker => {
+                self.sort_picker = 0;
+                self.overlay = Some(Overlay::Sort);
+            }
+            PaletteAction::Diagnostics => self.overlay = Some(Overlay::Diagnostics),
+            PaletteAction::TogglePreview => self.show_preview = !self.show_preview,
+            PaletteAction::ToggleTheme => self.light_theme = !self.light_theme,
+            PaletteAction::RefreshFromDisk => self.trigger_refresh(),
+            PaletteAction::SaveCache => self.trigger_save(),
+            PaletteAction::CompactSegments => self.trigger_compact(),
+            PaletteAction::Help => self.overlay = Some(Overlay::Help),
+        }
+    }
+
+    pub fn toggle_files_view(&mut self) {
+        self.view = if self.view == View::Files {
+            View::Records
+        } else {
+            self.refresh_file_rows();
+            View::Files
+        };
+    }
+
+    pub fn toggle_case_sensitivity(&mut self) {
+        self.case_sensitive = !self.case_sensitive;
+        self.launch_query(false);
+    }
+
+    pub fn toggle_delivery(&mut self) {
+        self.delivery = match self.delivery {
+            FileDelivery::Bytes => FileDelivery::Locator,
+            FileDelivery::Locator => FileDelivery::Bytes,
+        };
+        self.launch_query(false);
+    }
+
+    pub fn set_toast(&mut self, msg: String) {
+        self.toast = Some((msg, Instant::now() + Duration::from_secs(6)));
+    }
+}
+
+fn col_segments(col: &FileCollection<JsonLoader>) -> usize {
+    col.indexes()
+        .map(|info| info.covered_segments as usize)
+        .max()
+        .unwrap_or(0)
+}
+
+fn cache_matches_config(opened: &JsonIndex, config: &WorkspaceConfig) -> bool {
+    if opened.len() != config.collections.len() {
+        return false;
+    }
+    for spec in &config.collections {
+        let Some(col) = opened.collection(&spec.name) else {
+            return false;
+        };
+        if col.settings() != &spec.settings {
+            return false;
+        }
+    }
+    true
+}
+
+fn file_entry_to_row(col: &str, root: &std::path::Path, entry: FileEntry) -> FileListRow {
+    let status = match entry.status {
+        FileStatus::Parsing => FileRowStatus::Parsing,
+        FileStatus::Indexed(n) => FileRowStatus::Indexed(n),
+        FileStatus::Failed(f) => FileRowStatus::Failed(f.message.to_string()),
+    };
+    FileListRow {
+        collection: col.to_owned(),
+        handle: entry.handle,
+        relative_path: relative_display(root, &entry.path),
+        full_path: entry.path.to_path_buf(),
+        version: entry.version,
+        status,
+    }
+}
+
+fn relative_display(root: &std::path::Path, path: &std::path::Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .display()
+        .to_string()
+}
+
+/// Format an `obj_core::Path` cleanly for display.
+pub fn format_field_path(path: &obj_core::Path) -> String {
+    let mut out = String::new();
+    for step in &path.0 {
+        match step {
+            obj_core::PathStep::Key(k) => {
+                if !out.is_empty() {
+                    out.push('.');
+                }
+                out.push_str(k);
+            }
+            obj_core::PathStep::Index(i) => {
+                out.push_str(&format!("[{i}]"));
+            }
+            obj_core::PathStep::Each => out.push_str("[*]"),
+        }
+    }
+    if out.is_empty() { "@root".into() } else { out }
+}
+
+/// Format an `IndexTarget` for the Diagnostics & Indexes popover.
+pub fn format_index_target(target: &IndexTarget) -> String {
+    match target {
+        IndexTarget::Field(path) => format!("field: {}", format_field_path(path)),
+        IndexTarget::WholeRecord => "whole-record FTS (bigrams)".into(),
+    }
+}
+
+/// Strip a trailing top-level `SORT BY ...` clause from a filter string (outside quotes).
+pub fn strip_trailing_sort(input: &str) -> &str {
+    let bytes = input.as_bytes();
+    let mut in_quote: Option<u8> = None;
+    let mut escaped = false;
+    let mut depth = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = in_quote {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == q {
+                in_quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'"' | b'\'' => in_quote = Some(b),
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            _ if depth == 0 && input[i..].len() >= 7 => {
+                let prev_ok = i == 0 || bytes[i - 1].is_ascii_whitespace();
+                if prev_ok && input[i..i + 4].eq_ignore_ascii_case("SORT") {
+                    let rest = &input[i + 4..];
+                    let trimmed = rest.trim_start();
+                    if rest.len() > trimmed.len()
+                        && trimmed.len() >= 2
+                        && trimmed[..2].eq_ignore_ascii_case("BY")
+                        && trimmed[2..].starts_with(char::is_whitespace)
+                    {
+                        return input[..i].trim_end();
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    input.trim()
+}
+
+fn dir_size_bytes(dir: &std::path::Path) -> u64 {
+    let mut total = 0u64;
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            total += dir_size_bytes(&path);
+        } else if let Ok(meta) = entry.metadata() {
+            total += meta.len();
+        }
+    }
+    total
+}
+
+#[cfg(test)]
+#[path = "app.test.rs"]
+mod tests;
