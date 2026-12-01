@@ -431,17 +431,33 @@ fn build_collections(
     })
 }
 
-/// Measure regex candidate verification across the same seven indexed collections.
+/// Measure regex and inline case-insensitive FTS verification across the indexed collections.
 async fn regex_bench(collections: &Collections) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
     let mut samples = Vec::new();
     // Counts come from an independent traversal of decoded strings and numeric tokens.
-    for (pattern, expected) in [("/Goethe|Schiller/", 1684), ("/180[0-9]/", 27975)] {
+    let cases = [
+        ("*", "/Goethe|Schiller/", 1684u64, true),
+        ("*", "/goethe|schiller/i", 1773, true),
+        ("*", "/^Goethe$/", 90, true),
+        ("*", "/180[0-9]/", 27975, false),
+        ("*", r#""goethe":i && "wien":insensitive"#, 11, true),
+        (
+            "entries",
+            "/Almanach/ && year >= 1800 && year < 1850",
+            823,
+            false,
+        ),
+    ];
+    for (scope, pattern, expected, require_high_prune) in cases {
         let start = Instant::now();
         let mut query = Query::parse(pattern)?;
         query.limit = Some(0);
         let query = Arc::new(query);
         let (mut records, mut scanned, mut matched) = (0u64, 0, 0);
-        for col in collections.values() {
+        for (name, col) in collections {
+            if scope != "*" && scope != name {
+                continue;
+            }
             records += col.catalog().len() as u64;
             let summary = col
                 .execute(query.clone(), FileDelivery::Locator, |_| Ok::<_, Error>(()))
@@ -449,15 +465,16 @@ async fn regex_bench(collections: &Collections) -> Result<Vec<Value>, Box<dyn st
             scanned += summary.candidates_scanned;
             matched += summary.total;
         }
-        if matched != expected || (pattern == "/Goethe|Schiller/" && scanned * 20 >= records) {
+        if matched != expected || (require_high_prune && scanned * 20 >= records) {
             return Err(format!(
                 "{pattern}: {matched} matches, expected {expected}; scanned {scanned} of {records}"
             )
             .into());
         }
         samples.push(json!({
-            "pattern":pattern, "records":records, "candidates":scanned, "matched":matched,
-            "pruned_percent":100.0*(records-scanned) as f64/records as f64, "ms":ms(start.elapsed()),
+            "collection":scope, "pattern":pattern, "records":records, "candidates":scanned,
+            "matched":matched, "pruned_percent":100.0*(records-scanned) as f64/records as f64,
+            "ms":ms(start.elapsed()),
         }));
     }
     Ok(samples)

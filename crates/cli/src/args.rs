@@ -192,10 +192,11 @@ impl Arguments {
             && !self.rebuild
             && !self.compact
         {
-            return Err(
-                "missing query (pass [QUERY], --fts, --regex, --query-file, --tui, --refresh, --rebuild, or --compact)"
-                    .into(),
-            );
+            return Err(concat!(
+                "missing query (pass [QUERY], --fts, --regex, --query-file, ",
+                "--tui, --refresh, --rebuild, or --compact)",
+            )
+            .into());
         }
         Ok(())
     }

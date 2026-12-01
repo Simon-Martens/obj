@@ -6,26 +6,32 @@ use memchr::memmem::Finder;
 pub struct TextFinder {
     matcher: Matcher,
 }
+
+/// Literal SIMD or compiled regex verifier wrapped inside [`TextFinder`].
 enum Matcher {
     Literal(Box<Finder<'static>>, CaseSensitivity),
     Regex(std::sync::Arc<crate::query::regex::CompiledRegex>),
 }
+
 impl TextFinder {
     pub(crate) fn regex(regex: std::sync::Arc<crate::query::regex::CompiledRegex>) -> Self {
         Self {
             matcher: Matcher::Regex(regex),
         }
     }
+
     pub(crate) fn compiled(&self) -> Option<&std::sync::Arc<crate::query::regex::CompiledRegex>> {
         match &self.matcher {
             Matcher::Regex(r) => Some(r),
             _ => None,
         }
     }
+
     /// Whether a nonmatching enclosing raw span can rule out all its decoded scalar spans.
     pub fn allows_raw_rejection(&self) -> bool {
         self.compiled().is_none_or(|r| r.raw_rejection_safe)
     }
+
     pub fn new(term: &str, case: CaseSensitivity) -> Result<Self, Error> {
         if term.is_empty() {
             return Err(Error::EmptyNeedle);

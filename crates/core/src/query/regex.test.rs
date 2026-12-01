@@ -150,6 +150,33 @@ fn lowering_keeps_scalar_alternatives_and_only_guaranteed_skip_bytes() {
             skip
         );
     }
+    // Case-insensitive words longer than 4 letters must still emit folded bigrams.
+    let ci = CompiledRegex::new(
+        "goethe|schiller",
+        RegexFlags {
+            case_insensitive: true,
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .condition
+    .unwrap();
+    let RegexCondition::Any(branches) = ci else {
+        panic!("expected Any for case-insensitive alternation");
+    };
+    assert_eq!(branches.len(), 2);
+    for branch in branches {
+        let RegexCondition::All(parts) = branch else {
+            panic!("expected All for case-insensitive word");
+        };
+        assert!(
+            parts.iter().any(|p| matches!(
+                p,
+                RegexCondition::Literal { grams, scalars } if !grams.is_empty() && scalars.is_empty()
+            )),
+            "missing folded bigrams in case-insensitive branch"
+        );
+    }
 }
 
 #[test]
