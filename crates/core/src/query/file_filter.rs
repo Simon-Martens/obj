@@ -188,6 +188,7 @@ impl FileFilter {
             .terms
             .iter()
             .map(|t| match t.predicate {
+                BoundTerm::Regex(r) => Ok(Some(TextFinder::regex(r.clone()))),
                 BoundTerm::Fts(n) => TextFinder::new(n.literal, n.case).map(Some),
                 _ => Ok(None),
             })
@@ -204,7 +205,36 @@ impl FileFilter {
     }
 
     pub fn bindings(&self) -> Result<Vec<BoundTerm<'_>>, Error> {
-        Ok(super::plan::bind_file(&self.query)?.terms)
+        // The plan already bounded the tree. Reborrow predicate literals for this worker
+        // and share the compiled automata created when the file query was planned.
+        fn visit<'a>(
+            term: &'a Term,
+            finders: &[Option<TextFinder>],
+            out: &mut Vec<BoundTerm<'a>>,
+        ) -> Result<(), Error> {
+            match term {
+                Term::And(parts) | Term::Or(parts) => {
+                    for part in parts {
+                        visit(part, finders, out)?;
+                    }
+                }
+                Term::Not(inner) => visit(inner, finders, out)?,
+                Term::FtsRegex { .. } => {
+                    let regex = finders[out.len()]
+                        .as_ref()
+                        .and_then(TextFinder::compiled)
+                        .expect("planned regex");
+                    out.push(BoundTerm::Regex(regex.clone()));
+                }
+                _ => out.push(BoundTerm::bind(term)?),
+            }
+            Ok(())
+        }
+        let mut terms = Vec::with_capacity(self.finders.len());
+        for term in &self.query.terms {
+            visit(term, &self.finders, &mut terms)?;
+        }
+        Ok(terms)
     }
 
     pub fn bounds(&self, s: usize, count: u32) -> (Slots, Slots) {

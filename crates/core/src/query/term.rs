@@ -21,6 +21,7 @@ pub(crate) enum BoundValue<'a> {
 
 /// A predicate validated once, with its literal prepared for repeated comparison.
 pub(crate) enum BoundTerm<'query> {
+    Regex(std::sync::Arc<super::regex::CompiledRegex>),
     Predicate(super::predicate::Predicate<'query>),
     Fts(Needle<'query>),
 }
@@ -40,6 +41,9 @@ impl<'query> BoundTerm<'query> {
                 *quantifier,
                 operand,
             )?),
+            Term::FtsRegex { pattern, flags } => Self::Regex(std::sync::Arc::new(
+                super::regex::CompiledRegex::new(pattern, *flags)?,
+            )),
             Term::Fts { needle, case } => Self::Fts(Needle::new(needle, *case)?),
         })
     }
@@ -47,6 +51,9 @@ impl<'query> BoundTerm<'query> {
     pub(crate) fn matches(&self, record: &dyn Record, folded: &mut String) -> Result<bool, Error> {
         match self {
             Self::Predicate(p) => p.matches(record, folded),
+            Self::Regex(regex) => {
+                crate::model::record::any_span(record, 0, &mut |s| regex.matcher.is_match(s))
+            }
             Self::Fts(needle) => needle.matches(record, folded),
         }
     }

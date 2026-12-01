@@ -2,6 +2,7 @@ use super::{
     Backend, Prepared, Slots,
     bigram::{self, BigramIndex},
 };
+use crate::query::regex::RegexCondition;
 use crate::{
     CaseSensitivity, Comparison, Error,
     diagnostics::{IndexInventory, ScanReason},
@@ -21,6 +22,7 @@ pub(crate) struct TextProbe {
 
 /// Required text from a full-text search or a field predicate.
 pub(crate) enum TextSource<'a> {
+    Regex(&'a RegexCondition),
     Fts(&'a Needle<'a>),
     ExactText(&'a str),
     Pattern(&'a [String]),
@@ -30,6 +32,7 @@ pub(crate) enum TextSource<'a> {
 impl TextSource<'_> {
     fn probe(&self) -> TextProbe {
         match self {
+            Self::Regex(_) => unreachable!("regex has a prepared condition tree"),
             Self::Fts(needle) => {
                 let sensitive = needle.case == CaseSensitivity::Sensitive;
                 let single = sensitive && needle.literal.chars().nth(1).is_none();
@@ -108,6 +111,15 @@ impl TextIndex {
         term: &'a BoundTerm<'a>,
     ) -> Result<Prepared<'a>, ScanReason> {
         let (source, verify) = match term {
+            BoundTerm::Regex(regex) => (
+                TextSource::Regex(
+                    regex
+                        .condition
+                        .as_ref()
+                        .ok_or(ScanReason::UnsupportedComparison)?,
+                ),
+                true,
+            ),
             BoundTerm::Fts(needle) => {
                 let exact = needle.case == CaseSensitivity::Sensitive
                     && needle.literal.chars().nth(1).is_none();
@@ -153,6 +165,9 @@ impl TextIndex {
         input: Option<&Slots>,
     ) -> Result<Option<Cow<'a, Slots>>, Error> {
         Ok(self.0.get(segment).map(|store| {
+            if let TextSource::Regex(cond) = source {
+                return regex_candidates(store, cond, input);
+            }
             let probe = probe.get_or_init(|| source.probe());
             store.candidates(&probe.grams, &probe.codepoints, input)
         }))
@@ -181,5 +196,34 @@ impl TextIndex {
                 >= (keys.len() * size_of::<u16>() + scalars.len() * size_of::<u32>()) as u64
         );
         Ok(())
+    }
+}
+
+fn regex_candidates<'a>(
+    store: &'a BigramIndex,
+    condition: &RegexCondition,
+    input: Option<&Slots>,
+) -> Cow<'a, Slots> {
+    match condition {
+        RegexCondition::Literal { grams, scalars } => store.candidates(grams, scalars, input),
+        RegexCondition::SkipGram(gram) => store.candidates(std::slice::from_ref(gram), &[], input),
+        RegexCondition::All(parts) => {
+            let (first, rest) = parts.split_first().expect("nonempty conjunction");
+            let mut rows = regex_candidates(store, first, input);
+            for part in rest {
+                if rows.is_empty() {
+                    break;
+                }
+                rows = regex_candidates(store, part, Some(&rows));
+            }
+            rows
+        }
+        RegexCondition::Any(parts) => {
+            let mut rows = Slots::default();
+            for part in parts {
+                rows.union(&regex_candidates(store, part, input));
+            }
+            Cow::Owned(rows)
+        }
     }
 }

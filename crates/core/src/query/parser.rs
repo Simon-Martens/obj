@@ -233,6 +233,9 @@ impl<'a> Parser<'_, 'a> {
         if negate {
             return Err(self.error("expected ( after !"));
         }
+        if self.eat("/") {
+            return self.regex();
+        }
         if self.rest().starts_with(['"', '\'']) {
             let needle = self.string(false)?;
             if needle.is_empty() {
@@ -312,6 +315,54 @@ impl<'a> Parser<'_, 'a> {
         .into_iter()
         .find_map(|(token, op)| self.eat(token).then_some(op))
         .ok_or_else(|| self.error("expected comparison operator"))
+    }
+
+    /// Consume escaped delimiters in pairs so a doubled backslash stays a regex escape.
+    fn regex(&mut self) -> Result<Term<'a>, Error> {
+        let mut pattern = String::new();
+        loop {
+            let ch = self
+                .rest()
+                .chars()
+                .next()
+                .ok_or_else(|| self.error("unterminated regex"))?;
+            self.pos += ch.len_utf8();
+            match ch {
+                '/' => break,
+                '\\' => {
+                    let next = self
+                        .rest()
+                        .chars()
+                        .next()
+                        .ok_or_else(|| self.error("unterminated regex escape"))?;
+                    self.pos += next.len_utf8();
+                    if next != '/' {
+                        pattern.push(ch);
+                    }
+                    pattern.push(next);
+                }
+                _ => pattern.push(ch),
+            }
+            if pattern.len() > super::regex::MAX_PATTERN_BYTES {
+                return Err(self.error("regex exceeds 4096 bytes"));
+            }
+        }
+        let mut flags = super::RegexFlags::default();
+        while let Some(flag) = self
+            .rest()
+            .as_bytes()
+            .first()
+            .filter(|b| b.is_ascii_alphabetic())
+        {
+            match flag {
+                b'i' => flags.case_insensitive = true,
+                b'm' => flags.multi_line = true,
+                b's' => flags.dot_matches_new_line = true,
+                _ => return Err(self.error("unknown regex flag")),
+            }
+            self.pos += 1;
+        }
+        Ok(Term::FtsRegex { pattern, flags })
     }
 
     fn eat_word_op(&mut self, token: &str) -> bool {

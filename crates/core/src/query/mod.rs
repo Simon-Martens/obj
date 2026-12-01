@@ -6,6 +6,7 @@ mod merge;
 mod parser;
 mod plan;
 mod predicate;
+pub(crate) mod regex;
 mod size_literal;
 pub use parser::{parse_filter, parse_filter_with};
 #[cfg(feature = "file-ingestion")]
@@ -46,6 +47,15 @@ pub enum CaseSensitivity {
     #[default]
     Sensitive,
     Insensitive,
+}
+
+/// Matching options supplied by the trailing regex flags.
+#[derive(serde::Deserialize, Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct RegexFlags {
+    pub case_insensitive: bool,
+    pub multi_line: bool,
+    pub dot_matches_new_line: bool,
 }
 
 /// How an operator combines the values selected from an array.
@@ -142,6 +152,11 @@ pub enum Term<'a> {
         comparison: Comparison,
         quantifier: Quantifier,
         operand: Operand<'a>,
+    },
+    FtsRegex {
+        pattern: String,
+        #[serde(default)]
+        flags: RegexFlags,
     },
     Fts {
         needle: String,

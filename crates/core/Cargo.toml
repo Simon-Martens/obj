@@ -5,6 +5,8 @@ edition = "2024"
 license = "Unlicense"
 
 [dependencies]
+regex = "=1.13.1"
+regex-syntax = "=0.8.11"
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.154", features = ["arbitrary_precision"] }
 unicode-casefold = "=0.2.0"

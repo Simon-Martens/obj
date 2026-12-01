@@ -498,3 +498,52 @@ fn malformed_unindexed_subtrees_are_reported_on_ingestion() {
         }
     });
 }
+
+#[test]
+fn regex_verification_uses_visible_decoded_scalar_spans() {
+    let dir = Directory::new();
+    dir.write(
+        "a.json",
+        r#"{"title":"Goethe","n":1808,"url":"https://gnd"}"#,
+    );
+    dir.write(
+        "b.json",
+        r#"{"middle":"b\u00fccher","x":{"a":"Goethe","a":"shadow"},"line":"one\ntwo"}"#,
+    );
+    dir.write(
+        "c.json",
+        r#"{"Goethe":true,"parts":["Goe","the"],"empty":""}"#,
+    );
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        for indexed in [true, false] {
+            let col = dir
+                .loader()
+                .load(
+                    Settings {
+                        auto_fts: indexed,
+                        ..Default::default()
+                    },
+                    BuildOptions::default(),
+                )
+                .await
+                .unwrap();
+            for (pattern, expected) in [
+                ("/^Goethe$/", vec!["a"]),
+                ("/^180[0-9]$/", vec!["a"]),
+                ("/^bücher$/i", vec!["b"]),
+                ("/^two$/m", vec!["b"]),
+                ("/^$/", vec!["c"]),
+                ("/Goethe/ && '1808':i", vec!["a"]),
+                (r"/https:\/\/gnd/", vec!["a"]),
+                ("/Goe.*the/", vec!["a"]),
+                ("/one.two/s", vec!["b"]),
+            ] {
+                assert_eq!(
+                    ids(&col, Query::parse(pattern).unwrap()).await,
+                    expected,
+                    "{pattern} indexed={indexed}"
+                );
+            }
+        }
+    });
+}

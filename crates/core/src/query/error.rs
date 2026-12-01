@@ -21,6 +21,7 @@ pub enum Error {
     TooManySegments,
     Storage(String),
     EmptyNeedle,
+    InvalidRegex(String),
     InvalidRangeLiteral,
     WildcardSort,
     ContainerSortKey {
@@ -59,6 +60,7 @@ impl fmt::Display for Error {
             Self::DuplicateField(path) => write!(formatter, "duplicate field path {path:?}"),
             Self::TooManySegments => formatter.write_str("segment count exceeds u32"),
             Self::Storage(message) => write!(formatter, "index storage error: {message}"),
+            Self::InvalidRegex(reason) => write!(formatter, "invalid FTS regex: {reason}"),
             Self::EmptyNeedle => formatter.write_str("text search requires a nonempty needle"),
             Self::InvalidRangeLiteral => {
                 formatter.write_str("ranges compare booleans, numbers or strings")

@@ -36,6 +36,9 @@
 //! searches one field. Use `~i` and `!~i` for Unicode case-insensitive substring comparisons. `%` spans any number of characters and `\%` is literal.
 //! `!()` binds before `&&`, which binds before `||`. Paths support dotted keys,
 //! bracket-quoted property names, fixed array indexes, `[*]`, and `@root`.
+//! A quoted FTS leaf accepts `:i` or `:insensitive` to fold case. A regex leaf such as
+//! `/Goethe|Schiller/i` searches each decoded string or number separately. The optional
+//! `i`, `m`, and `s` flags select Unicode case-insensitive, multiline, and dot-all modes.
 //! Ordinary comparisons require at least one selected element and require every
 //! selected element to match. Prefix the operator with `?` to match any element.
 //! Missing paths and empty selections have no match. A typed empty-array literal
@@ -72,7 +75,8 @@ pub use model::{
 };
 pub use query::{
     CaseSensitivity, Comparison, Error, ExecuteError, Hit, MetadataField, Operand, Quantifier,
-    Query, QuerySummary, Sort, SortDirection, Target, Term, parse_filter, parse_filter_with,
+    Query, QuerySummary, RegexFlags, Sort, SortDirection, Target, Term, parse_filter,
+    parse_filter_with,
 };
 
 pub use ingestion::Records;

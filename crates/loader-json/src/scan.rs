@@ -12,7 +12,8 @@ pub(super) fn matches(
     row: &SonicRecord<'_>,
     scratch: &mut String,
 ) -> Result<bool, Error> {
-    if let Some(raw) = row.unescaped_raw()
+    if term.allows_raw_rejection()
+        && let Some(raw) = row.unescaped_raw()
         && !scan_bytes(term, raw, scratch)?
     {
         return Ok(false);
