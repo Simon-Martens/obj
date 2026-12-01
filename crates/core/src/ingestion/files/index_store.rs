@@ -199,10 +199,7 @@ fn decode_index_entry(cursor: &mut Cursor<'_>) -> Result<IndexEntryMeta, Error> 
         subdir,
         source_dir_rel,
         path_order,
-        settings: Settings {
-            fields,
-            auto_fts,
-        },
+        settings: Settings { fields, auto_fts },
         loader_meta,
     })
 }

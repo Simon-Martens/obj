@@ -1092,7 +1092,7 @@ fn open_error_missing_incompatible_version_and_schema_changed() {
         // 2. Mutate version bytes [8..12] in manifest.bin -> IncompatibleVersion.
         let manifest = cache.path("manifest.bin");
         let mut bytes = fs::read(&manifest).unwrap();
-        bytes[8..12].copy_from_slice(&7u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&8u32.to_le_bytes());
         fs::write(&manifest, &bytes).unwrap();
         assert_open_err_then_rebuild_and_open(&data, &cache, base_settings(), strict, |e| {
             assert_eq!(e, &OpenError::IncompatibleVersion);
@@ -1922,10 +1922,10 @@ fn exact_scalars_survive_reopen_refresh_and_compaction() {
             check(&col, "🎉", &["3"]).await;
             check(&col, "中", &["0"]).await;
         }
-        // SEG v4 predates raw fallback slots.
+        // SEG v5 predates the native domain flags in each field directory entry.
         let seg = cache.path("seg_00000001.idx");
         let mut bytes = fs::read(&seg).unwrap();
-        bytes[8..12].copy_from_slice(&4u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&5u32.to_le_bytes());
         fs::write(seg, bytes).unwrap();
         assert!(
             FileCollection::open(

@@ -174,17 +174,14 @@ fn seed_three_collections(ws: &Workspace) {
 async fn build_three_collection_index(ws: &Workspace) -> JsonIndex {
     let mut idx = JsonIndex::new();
     let agents_settings = Settings {
-        field_types: Default::default(),
         fields: vec![field("name"), field("born")],
         auto_fts: true,
     };
     let entries_settings = Settings {
-        field_types: Default::default(),
         fields: vec![field("year")],
         auto_fts: true,
     };
     let contents_settings = Settings {
-        field_types: Default::default(),
         fields: vec![field("kind"), field("pages")],
         auto_fts: false,
     };
@@ -392,7 +389,6 @@ fn json_index_full_workspace_relocation_refresh_and_resave() {
     set_mtime(&p_a, past);
     set_mtime(&p_b, past);
     let settings = Settings {
-        field_types: Default::default(),
         fields: vec![field("tag"), field("v")],
         auto_fts: true,
     };
@@ -465,7 +461,6 @@ fn json_index_inline_add_and_add_record_persist_and_survive_refresh() {
     );
     let index_dir = ws.path("my.index");
     let settings = Settings {
-        field_types: Default::default(),
         fields: vec![field("group")],
         auto_fts: true,
     };
@@ -574,7 +569,6 @@ fn json_index_open_never_auto_refreshes_or_auto_compacts() {
         ..BuildOptions::default()
     };
     let settings = Settings {
-        field_types: Default::default(),
         fields: vec![field("group"), field("n")],
         auto_fts: true,
     };
@@ -613,7 +607,6 @@ fn json_index_clone_isolates_snapshot_during_refresh() {
     let p0 = ws.write("data/a.json", r#"{"group":"v1","n":1,"body":"alpha"}"#);
     let _p1 = ws.write("data/b.json", r#"{"group":"v1","n":2,"body":"beta"}"#);
     let settings = Settings {
-        field_types: Default::default(),
         fields: vec![field("group"), field("n")],
         auto_fts: true,
     };
@@ -672,7 +665,6 @@ fn json_loader_parent_dir_path_roundtrips_save_open_refresh_and_mutations() {
     let cache_dir = ws.path("cache");
     let index_dir = ws.path("my.index");
     let settings = Settings {
-        field_types: Default::default(),
         fields: vec![field("group"), field("n")],
         auto_fts: true,
     };
@@ -901,7 +893,6 @@ fn collated_pages_match_resident_order_and_retain_winning_bytes() {
     let mut rows = rows;
     rows.push(json!({"title":format!("Ähren{tail}z"),"year":0,"n":10}));
     let settings = Settings {
-        field_types: Default::default(),
         fields: vec![field("title"), field("year")],
         auto_fts: false,
     };
@@ -1007,18 +998,18 @@ fn typed_schema_and_facets_survive_reopen_refresh_and_compaction() {
         ws.write("docs/a.json", body);
         let settings = Settings {
             fields: vec![field("day"), field("ip")],
-            ..Default::default()
-        }
-        .with_field_type(field("day"), obj_core::FieldType::Date)
-        .with_field_type(field("ip"), obj_core::FieldType::Ip);
+            auto_fts: false,
+        };
+        let schema = std::collections::BTreeMap::from([
+            (field("day"), obj_core::FieldType::Date),
+            (field("ip"), obj_core::FieldType::Ip),
+        ]);
+        let loader = JsonLoader::new(ws.path("docs"))
+            .unwrap()
+            .field_types(schema.clone());
         let mut index = JsonIndex::new();
         index
-            .build_collection(
-                "docs",
-                JsonLoader::new(ws.path("docs")).unwrap(),
-                settings.clone(),
-                Default::default(),
-            )
+            .build_collection("docs", loader, settings.clone(), Default::default())
             .await
             .unwrap();
         index.save(ws.path("cache")).unwrap();
@@ -1034,7 +1025,18 @@ fn typed_schema_and_facets_survive_reopen_refresh_and_compaction() {
             .unwrap();
             let col = index.collection_mut("docs").unwrap();
             assert_eq!(col.settings(), &settings);
+            assert_eq!(col.loader().configured_field_types(), &schema);
             assert!(col.known_fields().iter().any(|f| f.path == field("seen")));
+            let summary = col
+                .execute(
+                    Query::parse(r#"day >= "1900-01-02""#).unwrap(),
+                    FileDelivery::Locator,
+                    |_| Ok::<_, Infallible>(()),
+                )
+                .await
+                .unwrap();
+            assert_eq!(summary.total, 1);
+            assert_eq!(summary.candidates_scanned, 0);
             ws.write("docs/b.json", body);
             col.refresh().await.unwrap();
             col.delete_by_id("a");
@@ -1048,7 +1050,8 @@ fn typed_schema_and_facets_survive_reopen_refresh_and_compaction() {
                 obj_core::Value::Date(obj_core::DateKey::parse("1900-01-02").unwrap())
             );
             assert_eq!(facets.buckets[0].count, 1);
-            let result = run_locator_ids(col, Query::parse("ip = 2001:db8::/32").unwrap()).await;
+            let result =
+                run_locator_ids(col, Query::parse(r#"ip = "2001:db8::/32""#).unwrap()).await;
             assert_eq!(result, ["b"]);
         }
     });
@@ -1096,6 +1099,48 @@ fn metadata_temporal_filters_use_only_the_file_catalog() {
                 0,
                 "{filter}"
             );
+        }
+    });
+}
+
+#[test]
+fn standalone_cache_rejects_a_changed_loader_schema() {
+    runtime().block_on(async {
+        let ws = Workspace::new("standalone-domain-schema");
+        ws.write("docs/a.json", r#"{"day":"1900-01-02"}"#);
+        let settings = Settings {
+            fields: vec![field("day")],
+            auto_fts: false,
+        };
+        let loader = || JsonLoader::new(ws.path("docs")).unwrap();
+        let typed = || loader().with_field_type(field("day"), obj_core::FieldType::Date);
+        let collection = FileCollection::build(typed(), settings.clone(), Default::default())
+            .await
+            .unwrap();
+        collection.save(ws.path("cache")).unwrap();
+        for use_mmap in [false, true] {
+            let open = |loader| {
+                FileCollection::open(
+                    loader,
+                    settings.clone(),
+                    Default::default(),
+                    ws.path("cache"),
+                    CacheOptions {
+                        use_mmap,
+                        ..Default::default()
+                    },
+                )
+            };
+            assert!(open(typed()).is_ok());
+            for changed in [
+                loader(),
+                loader().with_field_type(field("day"), obj_core::FieldType::Time),
+            ] {
+                assert_eq!(
+                    open(changed).err(),
+                    Some(obj_core::OpenError::SchemaMismatch)
+                );
+            }
         }
     });
 }
