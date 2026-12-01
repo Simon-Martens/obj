@@ -40,7 +40,8 @@ pub struct FieldMatch {
     /// Original byte offset of the returned snippet.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub value_start: usize,
-    /// Sorted, non-overlapping UTF-8 byte spans inside `value` (empty for structural/numeric equality).
+    /// Sorted, non-overlapping UTF-8 byte spans inside `value`
+    /// (empty for structural/numeric equality).
     pub spans: Vec<MatchSpan>,
 }
 

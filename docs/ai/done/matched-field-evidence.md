@@ -343,3 +343,9 @@ The integration base was merged main `380626a543`, which includes the cancellati
 - A clipped field snippet carries an additional `value_start` byte offset, omitted from serialized evidence when zero. This lets the detail view apply snippet-relative spans to the correct occurrence in a complete scalar, including repeated identical text.
 - An evidence-enabled globally sorted query across collections can read a winning record again after merge to collect its data evidence. Only final winners incur that work. Match and snippet limits are per hit.
 - The integration worktree at `/home/simon/source/obj-integration-matched-field-evidence` is retained pending merge. There are no subordinate worktrees or outstanding issues for this task.
+
+### Review Polish
+
+- Wrapped the 104-column doc comment in `crates/core/src/query/evidence.rs`, added vertical spacing and UTF-8 char-boundary assertions in `crates/core/src/query/evidence_spans.rs`.
+- Added `concrete_prefix_len` in `crates/core/src/query/predicate.rs` to align shared wildcard prefixes with concrete path indices defensively, with nested sibling-scope test coverage (`a[*].b[*].x ?= a[*].b[*].y`) in `evidence.test.rs`.
+- Re-validated `cargo fmt --check`, workspace tests, `--no-default-features`, and strict clippy.

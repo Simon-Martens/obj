@@ -97,4 +97,11 @@ fn patterns_and_regex_report_exact_disjoint_ranges() {
         assert_eq!(structural.matches[0].target.to_string(), "field");
         assert!(structural.matches[0].spans.is_empty());
     }
+    let sibling = check(
+        "a[*].b[*].x ?= a[*].b[*].y",
+        json!({"a":[{"b":[{"x":1,"y":2},{"x":2,"y":2}]}]}),
+        opts,
+    );
+    assert_eq!(sibling.matches.len(), 1);
+    assert_eq!(sibling.matches[0].target.to_string(), "a[0].b[1].x");
 }

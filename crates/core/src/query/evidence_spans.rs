@@ -42,6 +42,7 @@ impl<'a> SearchText<'a> {
         }
     }
     fn span(&self, start: usize, end: usize) -> MatchSpan {
+        assert!(start < end && end <= self.text.len());
         if self.map.is_empty() {
             MatchSpan { start, end }
         } else {
@@ -52,6 +53,7 @@ impl<'a> SearchText<'a> {
         }
     }
 }
+
 /// Retain the first distinct ranges and detect an actual omitted match.
 fn bounded(iter: impl Iterator<Item = MatchSpan>, limit: usize) -> (Vec<MatchSpan>, bool) {
     let mut out: Vec<MatchSpan> = Vec::new();
@@ -69,6 +71,7 @@ fn bounded(iter: impl Iterator<Item = MatchSpan>, limit: usize) -> (Vec<MatchSpa
     }
     (out, false)
 }
+
 pub(super) fn literal(text: &str, needle: &Needle, limit: usize) -> (Vec<MatchSpan>, bool) {
     let source = SearchText::new(text, needle.case);
     let search = if needle.case == CaseSensitivity::Sensitive {
@@ -84,6 +87,7 @@ pub(super) fn literal(text: &str, needle: &Needle, limit: usize) -> (Vec<MatchSp
         limit,
     )
 }
+
 pub(super) fn regex(text: &str, re: &regex::Regex, limit: usize) -> (Vec<MatchSpan>, bool) {
     bounded(
         re.find_iter(text).map(|m| MatchSpan {
@@ -93,6 +97,7 @@ pub(super) fn regex(text: &str, re: &regex::Regex, limit: usize) -> (Vec<MatchSp
         limit,
     )
 }
+
 pub(super) fn pattern(text: &str, pattern: &Pattern, limit: usize) -> (Vec<MatchSpan>, bool) {
     let source = SearchText::new(text, pattern.case);
     let mut pos = 0;
@@ -108,6 +113,7 @@ pub(super) fn pattern(text: &str, pattern: &Pattern, limit: usize) -> (Vec<Match
         limit,
     )
 }
+
 pub(super) fn window(
     text: &str,
     spans: &mut Vec<MatchSpan>,
@@ -124,6 +130,7 @@ pub(super) fn window(
         text.ceil_char_boundary(s.start.saturating_sub(lead).min(text.len() - limit))
     });
     let end = text.floor_char_boundary((start + limit).min(text.len()));
+    assert!(text.is_char_boundary(start) && text.is_char_boundary(end) && start <= end);
     spans.retain_mut(|s| {
         if start <= s.start && s.end <= end {
             s.start -= start;
@@ -133,5 +140,10 @@ pub(super) fn window(
             false
         }
     });
-    (Some(text[start..end].into()), start, true)
+    let slice = &text[start..end];
+    debug_assert!(spans.iter().all(|s| s.start <= s.end
+        && s.end <= slice.len()
+        && slice.is_char_boundary(s.start)
+        && slice.is_char_boundary(s.end)));
+    (Some(slice.into()), start, true)
 }

@@ -268,7 +268,8 @@ impl<'a> Predicate<'a> {
                 shared,
                 ..
             } => {
-                let mut rhs = path.0[..*shared].to_vec();
+                let prefix = concrete_prefix_len(&self.path.0[..*shared], &path.0);
+                let mut rhs = path.0[..prefix].to_vec();
                 rhs.extend_from_slice(&right.0[*shared..]);
                 Ok(self
                     .compare_paths(selected, right_row, &[], &rhs, false, scratch)?
@@ -424,6 +425,26 @@ impl<'a> Predicate<'a> {
                 && right_selection.count > 0,
         ))
     }
+}
+
+fn concrete_prefix_len(template: &[PathStep], concrete: &[PathStep]) -> usize {
+    let mut i = 0;
+    for step in template {
+        match step {
+            PathStep::Key(_) => {
+                while matches!(concrete.get(i), Some(PathStep::Index(_))) {
+                    i += 1;
+                }
+                debug_assert!(matches!(concrete.get(i), Some(PathStep::Key(_))));
+                i += 1;
+            }
+            PathStep::Each | PathStep::Index(_) => {
+                debug_assert!(matches!(concrete.get(i), Some(PathStep::Index(_))));
+                i += 1;
+            }
+        }
+    }
+    i
 }
 
 fn length_matches(
