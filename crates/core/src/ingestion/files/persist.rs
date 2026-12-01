@@ -140,6 +140,50 @@ fn segment_file_path(cache_dir: &Path, disk_id: u64) -> PathBuf {
     cache_dir.join(format!("seg_{disk_id:08}.idx"))
 }
 
+fn encode_presence(field: &FieldSegment) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    if let Some(slots) = &field.present {
+        let mut encoded = Vec::new();
+        if !slots.is_empty() {
+            encode_slots(&slots.iter().collect::<Vec<_>>(), &mut encoded);
+        }
+        push_u32(&mut bytes, encoded.len() as u32);
+        bytes.extend(encoded);
+    }
+    bytes
+}
+
+fn write_fts_directory(
+    channels: &crate::storage::bigram::PackedFtsChannels<'_>,
+    blob_offset: &mut u64,
+    body: &mut Vec<u8>,
+) {
+    for (keys, width, bytes) in [
+        (
+            channels.adjacent.len(),
+            channels.adjacent.dense_bytes(),
+            channels.adjacent.as_raw_bytes(),
+        ),
+        (
+            channels.skip_one.len(),
+            channels.skip_one.dense_bytes(),
+            channels.skip_one.as_raw_bytes(),
+        ),
+        (
+            channels.codepoints.len(),
+            channels.codepoints.dense_bytes(),
+            channels.codepoints.as_raw_bytes(),
+        ),
+    ] {
+        let blob_len = bytes.len() as u64;
+        push_u32(body, keys);
+        push_u32(body, width as u32);
+        push_u64(body, *blob_offset);
+        push_u64(body, blob_len);
+        *blob_offset += blob_len;
+    }
+}
+
 fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
     let record_count = segment.indexes.count;
     assert_eq!(segment.rows.len(), record_count as usize);
@@ -159,22 +203,7 @@ fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
         .indexes
         .text_ref()
         .map(|text| text.as_packed_channels(record_count));
-
-    let presence: Vec<_> = fields
-        .iter()
-        .map(|field| {
-            let mut bytes = Vec::new();
-            if let Some(slots) = &field.present {
-                let mut encoded = Vec::new();
-                if !slots.is_empty() {
-                    encode_slots(&slots.iter().collect::<Vec<_>>(), &mut encoded);
-                }
-                push_u32(&mut bytes, encoded.len() as u32);
-                bytes.extend(encoded);
-            }
-            bytes
-        })
-        .collect();
+    let presence: Vec<_> = fields.iter().map(encode_presence).collect();
     let field_dir_bytes =
         fields.len() * (1 + 4 * 4 + 8 * 2) + presence.iter().map(Vec::len).sum::<usize>();
     let fts_dir_bytes = if has_fts { 3 * (4 * 2 + 8 * 2) } else { 0 };
@@ -194,30 +223,7 @@ fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
         blob_offset += blob_len;
     }
     if let Some(channels) = &fts_channels {
-        for (keys, width, bytes) in [
-            (
-                channels.adjacent.len(),
-                channels.adjacent.dense_bytes(),
-                channels.adjacent.as_raw_bytes(),
-            ),
-            (
-                channels.skip_one.len(),
-                channels.skip_one.dense_bytes(),
-                channels.skip_one.as_raw_bytes(),
-            ),
-            (
-                channels.codepoints.len(),
-                channels.codepoints.dense_bytes(),
-                channels.codepoints.as_raw_bytes(),
-            ),
-        ] {
-            let blob_len = bytes.len() as u64;
-            push_u32(&mut body, keys);
-            push_u32(&mut body, width as u32);
-            push_u64(&mut body, blob_offset);
-            push_u64(&mut body, blob_len);
-            blob_offset += blob_len;
-        }
+        write_fts_directory(channels, &mut blob_offset, &mut body);
     }
     for store in &flat_fields {
         body.extend_from_slice(store.as_raw_bytes());

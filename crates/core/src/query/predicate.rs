@@ -206,53 +206,12 @@ impl<'a> Predicate<'a> {
         let state = match &self.right {
             Right::Literal(value) => {
                 use crate::Modifier::*;
-                if let (Some(kind @ (Exists | Null)), BoundValue::Bool(expected)) =
-                    (self.modifier, value)
-                {
-                    let mut found = false;
-                    select(
-                        row,
-                        &self.path.0,
-                        if kind == Null {
-                            Flatten::Recursive
-                        } else {
-                            Flatten::None
-                        },
-                        &mut |_, header, _| {
-                            found |= kind == Exists || matches!(header, Some(Event::Null));
-                            Ok(())
-                        },
-                    )?;
-                    return Ok((found == *expected) == (self.comparison == Comparison::Eq));
-                }
-                if let (Some(Length), BoundValue::Number(n)) = (self.modifier, value) {
-                    let state = select(row, &self.path.0, Flatten::None, &mut |selected, _, _| {
-                        let mut len = None;
-                        selected.read(&mut |event| {
-                            match event {
-                                Event::Text(s) => len = Some(s.chars().count() as u64),
-                                Event::Array => {
-                                    len = Some(0);
-                                    return Ok(Continue(()));
-                                }
-                                Event::Element(_) => {
-                                    *len.as_mut().expect("array header") += 1;
-                                    return Ok(Continue(()));
-                                }
-                                _ => {}
-                            }
-                            Ok(Break(()))
-                        })?;
-                        self.combine(
-                            &mut result,
-                            len.is_some_and(|len| {
-                                self.comparison
-                                    .matches_order(crate::model::NumberKey::cmp_u64_with(len, n))
-                            }),
-                        );
-                        Ok(())
-                    })?;
-                    return Ok(state.count != 0 && result);
+                match (self.modifier, value) {
+                    (Some(kind @ (Exists | Null)), BoundValue::Bool(expected)) => {
+                        return self.matches_presence(row, kind, *expected);
+                    }
+                    (Some(Length), BoundValue::Number(n)) => return self.matches_length(row, n),
+                    _ => {}
                 }
                 let flatten = if matches!(value, BoundValue::Container(_)) {
                     Flatten::None
@@ -291,6 +250,61 @@ impl<'a> Predicate<'a> {
             } => return self.fields(row, path, *shared, *wildcards, folded),
         };
         Ok(state.present && result && state.count != 0)
+    }
+
+    fn matches_presence(
+        &self,
+        row: &dyn Record,
+        kind: crate::Modifier,
+        expected: bool,
+    ) -> Result<bool, Error> {
+        use crate::Modifier::*;
+        let mut found = false;
+        select(
+            row,
+            &self.path.0,
+            if kind == Null {
+                Flatten::Recursive
+            } else {
+                Flatten::None
+            },
+            &mut |_, header, _| {
+                found |= kind == Exists || matches!(header, Some(Event::Null));
+                Ok(())
+            },
+        )?;
+        Ok((found == expected) == (self.comparison == Comparison::Eq))
+    }
+
+    fn matches_length(&self, row: &dyn Record, n: &crate::model::NumberKey) -> Result<bool, Error> {
+        let mut result = self.quantifier == Quantifier::All;
+        let state = select(row, &self.path.0, Flatten::None, &mut |selected, _, _| {
+            let mut len = None;
+            selected.read(&mut |event| {
+                match event {
+                    Event::Text(s) => len = Some(s.chars().count() as u64),
+                    Event::Array => {
+                        len = Some(0);
+                        return Ok(Continue(()));
+                    }
+                    Event::Element(_) => {
+                        *len.as_mut().expect("array header") += 1;
+                        return Ok(Continue(()));
+                    }
+                    _ => {}
+                }
+                Ok(Break(()))
+            })?;
+            self.combine(
+                &mut result,
+                len.is_some_and(|len| {
+                    self.comparison
+                        .matches_order(crate::model::NumberKey::cmp_u64_with(len, n))
+                }),
+            );
+            Ok(())
+        })?;
+        Ok(state.count != 0 && result)
     }
 
     fn fields(
@@ -529,6 +543,7 @@ struct Selection {
 
 type Visit<'a> = dyn FnMut(&dyn Record, Option<Event<'_>>, usize) -> Result<(), Error> + 'a;
 
+/// How array elements are flattened while traversing a path for a predicate.
 #[derive(Clone, Copy, PartialEq)]
 enum Flatten {
     None,

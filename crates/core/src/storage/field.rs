@@ -328,6 +328,7 @@ impl FieldIndex {
         let Some(field) = self.stores.get(segment) else {
             return Ok(None);
         };
+        assert!(field.count <= ELEMENT_BASE);
         if field.count == 0 {
             return Ok(Some(Cow::Owned(Slots::default())));
         }
@@ -377,6 +378,8 @@ impl FieldIndex {
             }
             _ => unreachable!("validated indexed modifier"),
         };
+        assert!(field.count <= ELEMENT_BASE);
+        debug_assert!(slots.iter().all(|slot| slot < field.count));
         Ok(Some(slots))
     }
 
@@ -409,6 +412,8 @@ fn length_slots(
     p: &crate::query::predicate::Predicate<'_>,
     n: &crate::model::NumberKey,
 ) -> Result<Slots, Error> {
+    assert!(field.count <= ELEMENT_BASE);
+    assert!(!field.has_terminal_array || array_shape_suffices(p));
     let matches = |len| {
         p.comparison
             .matches_order(crate::model::NumberKey::cmp_u64_with(len, n))
@@ -473,6 +478,7 @@ fn length_slots(
 }
 
 fn selected_slots(field: &FieldSegment, raw: &Slots, elements: bool) -> Slots {
+    assert!(field.count <= ELEMENT_BASE);
     if !field.has_terminal_array {
         return raw.clone();
     }
@@ -480,6 +486,7 @@ fn selected_slots(field: &FieldSegment, raw: &Slots, elements: bool) -> Slots {
     if elements {
         slots.union(&raw.window(ELEMENT_BASE..ELEMENT_BASE + field.count, 0));
     }
+    debug_assert!(slots.iter().all(|slot| slot < field.count));
     slots
 }
 

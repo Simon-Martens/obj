@@ -401,12 +401,18 @@ async fn modifier_bench(
         ("language:length > 0", 4925, 0..=0),
         ("editor:length = 0", 4803, 0..=0),
         ("editor:length > 0", 125, 0..=0),
+        ("content_type:length >= 2", 4903, rows..=rows),
         ("edit_state:length >= 6", 3330, 0..=0),
         ("preferred_title:length >= 6", 4928, rows..=rows),
         (
             "preferred_title:lower = 'TASCHENKALENDER, FRANKFURTER 1787'",
             1,
             1..=rows / 20,
+        ),
+        (
+            "preferred_title:lower ~ 'taschenkalender'",
+            253,
+            253..=rows / 10,
         ),
         ("edit_state:lower != 'REVIEW'", 4902, rows..=rows),
         ("edit_state:lower < 'REVIEW'", 2377, rows..=rows),

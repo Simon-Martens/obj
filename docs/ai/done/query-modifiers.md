@@ -153,3 +153,10 @@ Segment format 3 and manifest format 5 require rebuilding older caches. An all-p
 - Built and ran `bench_file_ingestion` in release mode for both revisions with `-p obj-core --features file-ingestion --example bench_file_ingestion`. Both completed the packed-file and separate-file cases with one and four workers.
 
 The benchmark retains explicit translations for manifest-only syntax such as universal `:each`, which accepts empty arrays, and the repository-root predicate. The original task source and active copy are eligible for cleanup once this report is pushed.
+
+### Review Polish
+
+- Extracted helpers from `serialize_segment` (`encode_presence`, `write_fts_directory`), `Parser::atom` (`fts_leaf`, `parse_modifier`), and `Predicate::matches_rows` (`matches_presence`, `matches_length`) so every touched function stays within the 70-line TigerStyle limit.
+- Added a doc comment on `enum Flatten` and invariant assertions in `storage/field.rs` (`modified`, `length_slots`, `selected_slots`).
+- Added two extra verified regression cases to `modifier_bench` (`content_type:length >= 2` -> 4,903 matches / 4,928 scans; `preferred_title:lower ~ 'taschenkalender'` -> 253 matches / 352 FTS candidates), bringing `modifier_queries` to 17 passing cases.
+- Re-validated `cargo fmt --check`, `cargo test --workspace`, `cargo test -p obj-core --no-default-features`, `cargo clippy --workspace --all-targets -- -D warnings`, and release `bench_musenalm_json`.

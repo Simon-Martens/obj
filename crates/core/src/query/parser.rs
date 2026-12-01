@@ -237,39 +237,11 @@ impl<'a> Parser<'_, 'a> {
             return self.regex();
         }
         if self.rest().starts_with(['"', '\'']) {
-            let needle = self.string(false)?;
-            if needle.is_empty() {
-                return Err(Error::EmptyNeedle);
-            }
-            let case = if self.eat(":") {
-                if !self.eat_keyword("insensitive") && !self.eat_keyword("i") {
-                    return Err(self.error("expected :i or :insensitive"));
-                }
-                CaseSensitivity::Insensitive
-            } else {
-                CaseSensitivity::Sensitive
-            };
-            return Ok(Term::Fts { needle, case });
+            return self.fts_leaf();
         }
         let path = self.target()?;
         self.space();
-        let modifier = if self.eat(":") {
-            use super::Modifier::*;
-            Some(
-                [
-                    ("exists", Exists),
-                    ("null", Null),
-                    ("length", Length),
-                    ("lower", Lower),
-                ]
-                .into_iter()
-                .find(|(name, _)| self.eat_keyword(name))
-                .ok_or_else(|| self.error("unknown query modifier"))?
-                .1,
-            )
-        } else {
-            None
-        };
+        let modifier = self.parse_modifier()?;
         self.space();
         // A bare metadata :null is the original shorthand for equality to null.
         if path.metadata().is_some()
@@ -291,21 +263,54 @@ impl<'a> Parser<'_, 'a> {
         let comparison = self.comparison_operator()?;
         self.space();
         let operand = self.operand(comparison.is_contains())?;
-        if let Some(modifier) = modifier {
-            return Ok(Term::ModifiedPredicate {
+        Ok(match modifier {
+            Some(modifier) => Term::ModifiedPredicate {
                 path,
                 modifier,
                 comparison,
                 quantifier,
                 operand,
-            });
-        }
-        Ok(Term::Predicate {
-            path,
-            comparison,
-            quantifier,
-            operand,
+            },
+            None => Term::Predicate {
+                path,
+                comparison,
+                quantifier,
+                operand,
+            },
         })
+    }
+
+    fn fts_leaf(&mut self) -> Result<Term<'a>, Error> {
+        let needle = self.string(false)?;
+        if needle.is_empty() {
+            return Err(Error::EmptyNeedle);
+        }
+        let case = if self.eat(":") {
+            if !self.eat_keyword("insensitive") && !self.eat_keyword("i") {
+                return Err(self.error("expected :i or :insensitive"));
+            }
+            CaseSensitivity::Insensitive
+        } else {
+            CaseSensitivity::Sensitive
+        };
+        Ok(Term::Fts { needle, case })
+    }
+
+    fn parse_modifier(&mut self) -> Result<Option<super::Modifier>, Error> {
+        if !self.eat(":") {
+            return Ok(None);
+        }
+        use super::Modifier::*;
+        [
+            ("exists", Exists),
+            ("null", Null),
+            ("length", Length),
+            ("lower", Lower),
+        ]
+        .into_iter()
+        .find(|(name, _)| self.eat_keyword(name))
+        .map(|(_, modifier)| Some(modifier))
+        .ok_or_else(|| self.error("unknown query modifier"))
     }
 
     fn comparison_operator(&mut self) -> Result<Comparison, Error> {
