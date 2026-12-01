@@ -1773,3 +1773,62 @@ fn open_refresh_and_remove_match_paths_containing_parent_dir_components() {
         assert_eq!(reopened.deleted_records(), 1);
     });
 }
+
+#[test]
+fn open_precomputes_file_order_and_sort_by_path_handles_shared_and_mixed_parents() {
+    use super::catalog::{FileTable, Placement, Source};
+    use std::sync::OnceLock;
+
+    let data = TestDir::new("precompute_bases_data");
+    let cache = TestDir::new("precompute_bases_cache");
+    let _docs = write_numbered_docs(&data, 20);
+
+    runtime().block_on(async {
+        let built = FileCollection::build(
+            PersistJsonLoader::new(&data),
+            base_settings(),
+            opts(1, Some(64)),
+        )
+        .await
+        .unwrap();
+        built.save(&cache.0).unwrap();
+
+        let reopened = FileCollection::open(
+            PersistJsonLoader::new(&data),
+            base_settings(),
+            opts(1, Some(64)),
+            &cache.0,
+            CacheOptions::default(),
+        )
+        .unwrap();
+        // Order must be populated before the first query executes.
+        assert!(reopened.catalog.bases.get().is_some());
+        assert_query_parity(&built, &reopened, Query::default()).await;
+    });
+
+    // Verify FileTable::order directly for unsorted shared-parent, mixed-parent, and path_order=false.
+    let make_table = |paths: &[&str]| {
+        let mut table = FileTable::default();
+        for (i, p) in paths.iter().enumerate() {
+            let mut src = Source::new(Arc::from(Path::new(p)));
+            src.placed = OnceLock::from(Placement {
+                first: i,
+                count: 1,
+                revision: 1,
+                range_order: None,
+            });
+            table.push(src);
+        }
+        table
+    };
+
+    let shared = make_table(&["/dir/c.json", "/dir/a.json", "/dir/b.json"]);
+    assert_eq!(shared.order(1, true).files, vec![1, 2, 0]);
+    assert_eq!(shared.order(1, false).files, vec![0, 1, 2]);
+
+    let already_sorted = make_table(&["/dir/a.json", "/dir/b.json", "/dir/c.json"]);
+    assert_eq!(already_sorted.order(1, true).files, vec![0, 1, 2]);
+
+    let mixed = make_table(&["/b/x.json", "/a/z.json", "/a/a.json"]);
+    assert_eq!(mixed.order(1, true).files, vec![2, 1, 0]);
+}
