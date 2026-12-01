@@ -131,6 +131,7 @@ pub(crate) struct FlatFieldBuilder {
     entries: Vec<(u32, u32, u32)>,
 }
 
+#[cfg(feature = "file-ingestion")]
 pub(super) fn domain_flag(tag: u8) -> u8 {
     use super::field::{DOMAIN_DATE, DOMAIN_DATETIME, DOMAIN_IP, DOMAIN_TIME};
     match tag {
