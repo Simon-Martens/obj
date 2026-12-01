@@ -5,7 +5,7 @@
 - **Target Integration Worktree:** `../obj-integration-decouple-core-json`
 - **Base Revision:** `main` (`b3324f8114`)
 - **Format Versions:** Unchanged (`SEG_FORMAT_VERSION = 4`, `MANIFEST_FORMAT_VERSION = 7`)
-- **Status:** Design locked — pending user authorization to start
+- **Status:** Done (merged to `main`)
 
 ---
 
