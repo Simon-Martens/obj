@@ -126,28 +126,108 @@ pub struct WorkspaceConfig {
     pub collections: Vec<CollectionSpec>,
 }
 
+fn dir_label(dir: &Path, fallback: &str) -> String {
+    dir.file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback)
+        .to_owned()
+}
+
+fn collection_from_config(
+    name: String,
+    entry: CollectionConfigFile,
+    base_dir: &Path,
+    workspace_locale: Option<&str>,
+    args: &Arguments,
+) -> Result<CollectionSpec, String> {
+    if name.trim().is_empty() {
+        return Err("collection names in config cannot be empty".into());
+    }
+    let dir = resolve_against(base_dir, &entry.path);
+    if !dir.is_dir() {
+        return Err(format!(
+            "collection `{name}` path is not a directory: {}",
+            dir.display()
+        ));
+    }
+    let fields = parse_field_paths(&name, &entry.fields)?;
+    let extensions = if entry.extensions.is_empty() {
+        default_extensions()
+    } else {
+        entry.extensions
+    };
+    let configured = entry.locale.as_deref().or(workspace_locale);
+    Ok(CollectionSpec {
+        name,
+        path: dir,
+        default_collation: default_collation(args, configured)?,
+        recursive: entry.recursive,
+        extensions,
+        settings: Settings {
+            fields,
+            auto_fts: entry.auto_fts,
+        },
+        field_labels: entry.fields,
+        columns: entry.columns,
+    })
+}
+
+fn adhoc_collection(
+    dir: PathBuf,
+    used_names: &mut HashSet<String>,
+    extensions: &[String],
+    collation: Option<obj_core::SortCollation>,
+    args: &Arguments,
+) -> Result<CollectionSpec, String> {
+    if !dir.is_dir() {
+        return Err(format!("not a directory: {}", dir.display()));
+    }
+    let base_name = dir_label(&dir, "files");
+    let mut name = base_name.clone();
+    let mut suffix = 2usize;
+    while !used_names.insert(name.clone()) {
+        name = format!("{base_name}-{suffix}");
+        suffix += 1;
+    }
+    let fields = parse_field_paths(&name, &args.index_field)?;
+    Ok(CollectionSpec {
+        name,
+        path: dir,
+        default_collation: collation,
+        recursive: args.recursive,
+        extensions: extensions.to_vec(),
+        settings: Settings {
+            fields,
+            auto_fts: !args.no_fts,
+        },
+        field_labels: args.index_field.clone(),
+        columns: args.index_field.clone(),
+    })
+}
+
 fn default_collation(
     args: &Arguments,
     configured: Option<&str>,
 ) -> Result<Option<obj_core::SortCollation>, String> {
-    let locale = args.locale.as_deref().or_else(|| {
-        if args.numeric_sort || args.collation_strength.is_some() {
-            Some("und")
-        } else {
-            configured
-        }
-    });
+    let locale = args
+        .locale
+        .as_deref()
+        .or(configured)
+        .or_else(|| (args.numeric_sort || args.collation_strength.is_some()).then_some("und"));
     let Some(locale) = locale else {
         return Ok(None);
     };
-    let mut collation = obj_core::SortCollation::new(locale);
+    let mut collation = obj_core::SortCollation::parse(locale).map_err(|e| e.to_string())?;
     if let Some(strength) = &args.collation_strength {
         let strength = strength
             .parse()
             .map_err(|e: obj_core::Error| e.to_string())?;
         collation = collation.with_strength(strength);
     }
-    collation.numeric = args.numeric_sort;
+    if args.numeric_sort {
+        collation.numeric = true;
+    }
     obj_core::CompiledCollation::compile(&collation).map_err(|e| e.to_string())?;
     Ok(Some(collation))
 }
@@ -214,38 +294,13 @@ impl WorkspaceConfig {
         let base_dir = path.parent().unwrap_or(cwd);
         let mut collections = Vec::with_capacity(parsed.collections.len());
         for (name, entry) in parsed.collections {
-            if name.trim().is_empty() {
-                return Err("collection names in config cannot be empty".into());
-            }
-            let dir = resolve_against(base_dir, &entry.path);
-            if !dir.is_dir() {
-                return Err(format!(
-                    "collection `{name}` path is not a directory: {}",
-                    dir.display()
-                ));
-            }
-            let fields = parse_field_paths(&name, &entry.fields)?;
-            let extensions = if entry.extensions.is_empty() {
-                default_extensions()
-            } else {
-                entry.extensions
-            };
-            collections.push(CollectionSpec {
+            collections.push(collection_from_config(
                 name,
-                path: dir,
-                default_collation: default_collation(
-                    args,
-                    entry.locale.as_deref().or(parsed.locale.as_deref()),
-                )?,
-                recursive: entry.recursive,
-                extensions,
-                settings: Settings {
-                    fields,
-                    auto_fts: entry.auto_fts,
-                },
-                field_labels: entry.fields,
-                columns: entry.columns,
-            });
+                entry,
+                base_dir,
+                parsed.locale.as_deref(),
+                args,
+            )?);
         }
         let cache_dir = if args.no_cache {
             None
@@ -263,12 +318,7 @@ impl WorkspaceConfig {
             },
             ..CacheOptions::default()
         };
-        let label = base_dir
-            .file_name()
-            .and_then(|s| s.to_str())
-            .filter(|s| !s.is_empty())
-            .unwrap_or("workspace")
-            .to_owned();
+        let label = dir_label(base_dir, "workspace");
         assert!(!collections.is_empty());
         Ok(Self {
             label,
@@ -295,38 +345,15 @@ impl WorkspaceConfig {
         };
         let mut used_names = HashSet::new();
         let mut collections = Vec::with_capacity(raw_dirs.len());
-        for (idx, dir) in raw_dirs.into_iter().enumerate() {
-            if !dir.is_dir() {
-                return Err(format!("not a directory: {}", dir.display()));
-            }
-            let base_name = dir
-                .file_name()
-                .and_then(|s| s.to_str())
-                .filter(|s| !s.is_empty())
-                .unwrap_or("files")
-                .to_owned();
-            let mut name = base_name.clone();
-            let mut suffix = 2usize;
-            while !used_names.insert(name.clone()) {
-                name = format!("{base_name}-{suffix}");
-                suffix += 1;
-            }
-            let fields = parse_field_paths(&name, &args.index_field)?;
-            let columns = args.index_field.clone();
-            let _ = idx;
-            collections.push(CollectionSpec {
-                name,
-                path: dir,
-                default_collation: default_collation(args, None)?,
-                recursive: args.recursive,
-                extensions: extensions.clone(),
-                settings: Settings {
-                    fields,
-                    auto_fts: !args.no_fts,
-                },
-                field_labels: args.index_field.clone(),
-                columns,
-            });
+        let collation = default_collation(args, None)?;
+        for dir in raw_dirs {
+            collections.push(adhoc_collection(
+                dir,
+                &mut used_names,
+                &extensions,
+                collation.clone(),
+                args,
+            )?);
         }
         let cache_dir = if args.no_cache {
             None
@@ -346,7 +373,7 @@ impl WorkspaceConfig {
         assert!(!collections.is_empty());
         Ok(Self {
             label,
-            default_collation: default_collation(args, None)?,
+            default_collation: collation,
             config_file: None,
             cache_dir,
             build_options,

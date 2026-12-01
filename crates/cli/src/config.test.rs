@@ -107,7 +107,7 @@ fn example_obj_json_files_all_parse_and_validate() {
 }
 
 #[test]
-fn cli_numeric_and_strength_defaults_use_und_and_override_tag_preferences() {
+fn cli_numeric_and_strength_defaults_use_und_and_preserve_configured_locale() {
     let args = Arguments::try_parse_from([
         "obj",
         "--numeric-sort",
@@ -116,11 +116,24 @@ fn cli_numeric_and_strength_defaults_use_und_and_override_tag_preferences() {
         "--tui",
     ])
     .unwrap();
+    let unconfigured = default_collation(&args, None).unwrap().unwrap();
+    assert_eq!(unconfigured.locale, "und");
     let spec = default_collation(&args, Some("sv-SE")).unwrap().unwrap();
-    assert_eq!(spec.locale, "und");
+    assert_eq!(spec.locale, "sv-SE");
+    assert!(spec.numeric);
     let cmp = obj_core::CompiledCollation::compile(&spec).unwrap();
     assert!(cmp.compare("Café 2", "cafe 10").is_lt());
     assert!(cmp.compare("Café 2", "cafe 2").is_eq());
+    assert!(cmp.compare("Zürich", "Ähren").is_lt());
+
+    let no_flags = Arguments::try_parse_from(["obj", "--tui"]).unwrap();
+    let parsed_spec = default_collation(&no_flags, Some("de-DE:primary:numeric"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(parsed_spec.locale, "de-DE");
+    assert!(parsed_spec.numeric);
+    assert_eq!(parsed_spec.strength, obj_core::CollationStrength::Primary);
+
     let args = Arguments::try_parse_from([
         "obj",
         "--locale",
@@ -130,7 +143,8 @@ fn cli_numeric_and_strength_defaults_use_und_and_override_tag_preferences() {
         "--tui",
     ])
     .unwrap();
-    let spec = default_collation(&args, None).unwrap().unwrap();
+    let spec = default_collation(&args, Some("sv-SE")).unwrap().unwrap();
+    assert_eq!(spec.locale, "de");
     let cmp = obj_core::CompiledCollation::compile(&spec).unwrap();
     assert!(cmp.compare("cafe", "Café").is_lt());
 }

@@ -1,5 +1,6 @@
 use crate::Error;
 use std::cmp::Ordering;
+
 /// Unicode Collation Algorithm comparison level.
 #[derive(
     serde::Deserialize, serde::Serialize, Clone, Copy, Debug, Default, Eq, PartialEq, Hash,
@@ -172,16 +173,13 @@ impl CompiledCollation {
     }
 }
 
-#[cfg(test)]
-#[path = "collation.test.rs"]
-mod tests;
-
 /// Direction and string comparator shared by all ordering phases of a query.
 #[derive(Clone)]
 pub(crate) struct CompiledSort {
     pub(crate) direction: crate::SortDirection,
     pub(crate) collation: Option<CompiledCollation>,
 }
+
 impl CompiledSort {
     pub(crate) fn compile_all(sorts: &[crate::Sort]) -> Result<Vec<Self>, Error> {
         sorts
@@ -198,6 +196,7 @@ impl CompiledSort {
             })
             .collect()
     }
+
     pub(crate) fn direct(&self, order: Ordering) -> Ordering {
         if self.direction == crate::SortDirection::Descending {
             order.reverse()
@@ -206,3 +205,7 @@ impl CompiledSort {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "collation.test.rs"]
+mod tests;

@@ -383,3 +383,9 @@ Using rustc 1.100.0 on Linux:
 - The specification describes explicit null both as always last and as retaining the existing ordering. Following its compatibility and string-only comparison requirements, explicit JSON null retains its existing scalar rank and missing fields remain last in either direction.
 - No preferred title in this fixture begins with Ä. The benchmark checks the full fixture order and separately asserts that German Ährenlese precedes Briefe. Resident and file-backed tests include initial umlauts and German/Swedish divergence.
 - The integration worktree is `/home/simon/source/obj-integration-locale-sorting`, retained for merge. There were no subordinate worktrees or outstanding issues.
+
+### Review Polish
+
+- Fixed `default_collation` precedence in `crates/cli/src/config.rs` so `--numeric-sort` and `--collation-strength` preserve a configured `obj.json` locale (falling back to `"und"` only when neither `--locale` nor `obj.json` sets a locale), and parse collation modifier specs via `SortCollation::parse`.
+- Extracted `collection_from_config` and `adhoc_collection` from `from_file` / `from_adhoc` to stay within the 70-line TigerStyle limit, and moved `#[cfg(test)] mod tests;` to the bottom of `crates/core/src/query/collation.rs` with clean vertical spacing.
+- Re-validated `cargo fmt --check`, workspace tests, `--no-default-features`, and strict clippy.
