@@ -5,14 +5,15 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use obj_core::diagnostics::{AccessRoute, Explanation, SortRoute};
-use obj_core::ingestion::{BuildProgress, BuildState, FileEntry, FileStatus, FileVersion};
+use obj_core::ingestion::{
+    BuildProgress, BuildState, FileEntry, FileStatus, FileVersion, RecordHandle,
+};
 use obj_core::{
     CompactPolicy, CompactSummary, FileCollection, FileDelivery, IndexInfo, IndexTarget, OpenError,
-    Query, RefreshSummary, SortDirection,
+    Query, RefreshSummary, SortDirection, Value,
 };
 use obj_loader_json::{JsonIndex, JsonLoader};
 use ratatui::layout::Rect;
-use serde_json::Value;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -108,7 +109,7 @@ impl PaletteAction {
             Self::SwitchCollection => ("Switch collection", "Ctrl+O"),
             Self::ToggleFilesView => ("Toggle Files / Records view", "Ctrl+I"),
             Self::ToggleCaseSensitivity => ("Toggle FTS case sensitivity", "Alt+C"),
-            Self::ToggleDeliveryMode => ("Toggle Bytes / Locator delivery", "Alt+D"),
+            Self::ToggleDeliveryMode => ("Cycle Record / Bytes / Locator delivery", "Alt+D"),
             Self::SortPicker => ("Sort results (ASC / DESC)", "Alt+S"),
             Self::Diagnostics => ("Query & Index Diagnostics", "Alt+I"),
             Self::TogglePreview => ("Toggle side Preview pane", "Ctrl+P"),
@@ -538,7 +539,7 @@ impl App {
             search: Input::default(),
             filter: Input::default(),
             case_sensitive: false,
-            delivery: FileDelivery::Bytes,
+            delivery: FileDelivery::Record,
             hits: Vec::new(),
             parsed_cache: HashMap::new(),
             total: 0,
@@ -1101,8 +1102,11 @@ impl App {
         cols
     }
 
-    /// Look up or lazily parse the JSON value for `hit`.
+    /// Look up the structured `Value` for `hit` (zero-parse in `Record` mode; lazy cache in `Bytes` mode).
     pub fn parsed_hit(&mut self, hit: &OwnedHit) -> Option<Value> {
+        if let Some(val) = &hit.value {
+            return Some(val.clone());
+        }
         let key = (hit.collection.clone(), hit.id.clone(), hit.ordinal);
         if let Some(cached) = self.parsed_cache.get(&key) {
             return Some(cached.clone());
@@ -1255,11 +1259,16 @@ impl App {
         self.detail_standalone_hit = Some(OwnedHit {
             collection: row.collection,
             id: row.relative_path,
+            handle: RecordHandle {
+                segment: 0,
+                slot: 0,
+            },
             ordinal: row.handle as u64,
             path: row.full_path,
             range: 0..end,
             version,
             payload: bytes,
+            value: None,
         });
         self.detail.reset();
         self.detail_return_view = View::Files;
@@ -1268,17 +1277,33 @@ impl App {
 
     /// Open the selected record from `View::Records` in `View::Detail`.
     pub fn open_selected_record_detail(&mut self) {
-        if self.hits.get(self.selected).is_none() {
+        let Some((collection_name, handle, needs_load)) = self.hits.get(self.selected).map(|h| {
+            (
+                h.collection.clone(),
+                h.handle,
+                h.value.is_none() && h.payload.is_none(),
+            )
+        }) else {
             return;
-        }
-        // If we were in Locator mode, read the selected record's slice on demand for Detail.
-        if let Some(hit) = self.hits.get_mut(self.selected)
-            && hit.payload.is_none()
-            && let Ok(bytes) = std::fs::read(&hit.path)
+        };
+        // In Locator mode, load the structured record on demand via `FileCollection::load_value`.
+        if needs_load
+            && let Some(col) = self
+                .slots
+                .iter()
+                .find(|s| s.spec.name == collection_name)
+                .and_then(|s| s.collection.clone())
         {
-            let start = (hit.range.start as usize).min(bytes.len());
-            let end = (hit.range.end as usize).min(bytes.len());
-            hit.payload = Some(bytes[start..end].to_vec());
+            match self.rt.block_on(col.load_value(handle)) {
+                Ok(val) => {
+                    if let Some(hit) = self.hits.get_mut(self.selected) {
+                        hit.value = Some(val);
+                    }
+                }
+                Err(err) => {
+                    self.set_toast(format!("Load record failed: {err}"));
+                }
+            }
         }
         self.detail_standalone_hit = None;
         self.detail.reset();
@@ -1524,8 +1549,9 @@ impl App {
 
     pub fn toggle_delivery(&mut self) {
         self.delivery = match self.delivery {
+            FileDelivery::Record => FileDelivery::Bytes,
             FileDelivery::Bytes => FileDelivery::Locator,
-            FileDelivery::Locator => FileDelivery::Bytes,
+            FileDelivery::Locator | FileDelivery::BytesAndRecord => FileDelivery::Record,
         };
         self.launch_query(false);
     }

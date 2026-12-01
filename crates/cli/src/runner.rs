@@ -1,6 +1,5 @@
 //! Workspace opening/building, query construction, and single/multi-collection execution.
 
-use std::cmp::Ordering;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::ops::Range;
@@ -9,13 +8,12 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use obj_core::diagnostics::Explanation;
-use obj_core::ingestion::FileVersion;
+use obj_core::ingestion::{FileVersion, RecordHandle};
 use obj_core::{
     CaseSensitivity, CompactPolicy, CompactSummary, FileCollection, FileDelivery, FileQuerySummary,
-    OpenError, Path as FieldPath, PathStep, Query, RefreshSummary, Sort, SortDirection, Term,
+    OpenError, Query, RefreshSummary, Sort, SortDirection, Term, Value, extract_field,
 };
 use obj_loader_json::{JsonIndex, JsonLoader};
-use serde_json::Value;
 
 use crate::args::Arguments;
 use crate::config::WorkspaceConfig;
@@ -45,11 +43,13 @@ impl StartupMode {
 pub struct OwnedHit {
     pub collection: String,
     pub id: String,
+    pub handle: RecordHandle,
     pub ordinal: u64,
     pub path: PathBuf,
     pub range: Range<u64>,
     pub version: FileVersion,
     pub payload: Option<Vec<u8>>,
+    pub value: Option<Value>,
 }
 
 /// Aggregated I/O and scan counters summed across all queried collections.
@@ -437,16 +437,23 @@ async fn execute_single(
     let shared = Arc::new(query.clone());
     let summary = col
         .execute(shared, delivery, |res| {
+            let value = res
+                .record
+                .map(Value::from_record)
+                .transpose()
+                .map_err(|err| err.to_string())?;
             hits.push(OwnedHit {
                 collection: name.to_owned(),
                 id: res.hit.id.to_owned(),
+                handle: res.hit.handle,
                 ordinal: res.hit.ordinal,
                 path: res.hit.path.to_path_buf(),
                 range: res.hit.range,
                 version: res.hit.version,
                 payload: res.payload.map(|b| b.to_vec()),
+                value,
             });
-            Ok::<_, std::convert::Infallible>(())
+            Ok::<_, String>(())
         })
         .await
         .map_err(|err| format!("collection `{name}`: {err}"))?;
@@ -486,16 +493,23 @@ async fn execute_multi_unsorted(
         let summary = col
             .execute(Arc::new(sub_query), delivery, |res| {
                 first_hit_ns.get_or_insert_with(|| started.elapsed().as_nanos());
+                let value = res
+                    .record
+                    .map(Value::from_record)
+                    .transpose()
+                    .map_err(|err| err.to_string())?;
                 hits.push(OwnedHit {
                     collection: name.to_owned(),
                     id: res.hit.id.to_owned(),
+                    handle: res.hit.handle,
                     ordinal: res.hit.ordinal,
                     path: res.hit.path.to_path_buf(),
                     range: res.hit.range,
                     version: res.hit.version,
                     payload: res.payload.map(|b| b.to_vec()),
+                    value,
                 });
-                Ok::<_, std::convert::Infallible>(())
+                Ok::<_, String>(())
             })
             .await
             .map_err(|err| format!("collection `{name}`: {err}"))?;
@@ -530,11 +544,18 @@ async fn execute_multi_sorted(
     started: Instant,
 ) -> Result<ExecutedQuery, String> {
     let per_col_limit = query.limit.map(|lim| query.offset.saturating_add(lim));
-    // We need payload bytes to compare sort keys across collections.
+    let keep_bytes = matches!(delivery, FileDelivery::Bytes | FileDelivery::BytesAndRecord);
+    let keep_value = matches!(
+        delivery,
+        FileDelivery::Record | FileDelivery::BytesAndRecord
+    );
+    // Request structured record delivery so sort keys are extracted directly without re-parsing.
     let fetch_delivery = if per_col_limit == Some(0) {
         FileDelivery::Locator
+    } else if keep_bytes {
+        FileDelivery::BytesAndRecord
     } else {
-        FileDelivery::Bytes
+        FileDelivery::Record
     };
     let mut ranked: Vec<(Option<Value>, usize, OwnedHit)> = Vec::new();
     let mut total = 0u64;
@@ -547,11 +568,20 @@ async fn execute_multi_sorted(
         sub_query.limit = per_col_limit;
         let summary = col
             .execute(Arc::new(sub_query), fetch_delivery, |res| {
-                let key = res
-                    .payload
-                    .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
-                    .and_then(|val| extract_json_path(&val, &sort.path).cloned());
-                let payload = (delivery == FileDelivery::Bytes)
+                let (key, value) = match res.record {
+                    Some(record) if keep_value => {
+                        let val = Value::from_record(record).map_err(|err| err.to_string())?;
+                        let key = val.get(&sort.path).cloned();
+                        (key, Some(val))
+                    }
+                    Some(record) => {
+                        let key =
+                            extract_field(record, &sort.path).map_err(|err| err.to_string())?;
+                        (key, None)
+                    }
+                    None => (None, None),
+                };
+                let payload = keep_bytes
                     .then(|| res.payload.map(|b| b.to_vec()))
                     .flatten();
                 ranked.push((
@@ -560,14 +590,16 @@ async fn execute_multi_sorted(
                     OwnedHit {
                         collection: name.to_owned(),
                         id: res.hit.id.to_owned(),
+                        handle: res.hit.handle,
                         ordinal: res.hit.ordinal,
                         path: res.hit.path.to_path_buf(),
                         range: res.hit.range,
                         version: res.hit.version,
                         payload,
+                        value,
                     },
                 ));
-                Ok::<_, std::convert::Infallible>(())
+                Ok::<_, String>(())
             })
             .await
             .map_err(|err| format!("collection `{name}`: {err}"))?;
@@ -578,7 +610,7 @@ async fn execute_multi_sorted(
 
     let descending = sort.direction == SortDirection::Descending;
     ranked.sort_by(|(ka, ca, ha), (kb, cb, hb)| {
-        compare_json_sort_keys(ka.as_ref(), kb.as_ref(), descending)
+        Value::compare_scalar(ka.as_ref(), kb.as_ref(), descending)
             .then_with(|| ca.cmp(cb))
             .then_with(|| ha.ordinal.cmp(&hb.ordinal))
     });
@@ -610,54 +642,6 @@ async fn execute_multi_sorted(
         io,
         explanations,
     })
-}
-
-/// Extract a scalar value from `root` along `path` (used for display columns and cross-collection sort).
-pub fn extract_json_path<'a>(root: &'a Value, path: &FieldPath) -> Option<&'a Value> {
-    let mut current = root;
-    for step in &path.0 {
-        match step {
-            PathStep::Key(key) => current = current.as_object()?.get(key)?,
-            PathStep::Index(idx) => current = current.as_array()?.get(*idx as usize)?,
-            PathStep::Each => current = current.as_array()?.first()?,
-        }
-    }
-    Some(current)
-}
-
-/// Compare two optional JSON scalar sort keys; missing/null/non-scalar always sort last.
-fn compare_json_sort_keys(a: Option<&Value>, b: Option<&Value>, descending: bool) -> Ordering {
-    let rank = |v: Option<&Value>| match v {
-        Some(Value::Bool(_)) => 0u8,
-        Some(Value::Number(_)) => 1,
-        Some(Value::String(_)) => 2,
-        _ => 3,
-    };
-    let (ra, rb) = (rank(a), rank(b));
-    if ra == 3 && rb == 3 {
-        return Ordering::Equal;
-    }
-    if ra == 3 {
-        return Ordering::Greater;
-    }
-    if rb == 3 {
-        return Ordering::Less;
-    }
-    let ord = if ra != rb {
-        ra.cmp(&rb)
-    } else {
-        match (a.unwrap(), b.unwrap()) {
-            (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
-            (Value::Number(x), Value::Number(y)) => {
-                let fx = x.as_f64().unwrap_or(f64::NAN);
-                let fy = y.as_f64().unwrap_or(f64::NAN);
-                fx.total_cmp(&fy)
-            }
-            (Value::String(x), Value::String(y)) => x.cmp(y),
-            _ => Ordering::Equal,
-        }
-    };
-    if descending { ord.reverse() } else { ord }
 }
 
 #[cfg(test)]

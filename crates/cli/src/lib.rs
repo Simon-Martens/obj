@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use obj_core::FileDelivery;
 
-use crate::args::Arguments;
+use crate::args::{Arguments, OutputFormat};
 use crate::config::WorkspaceConfig;
 use crate::output::{OutputWriter, default_table_columns, format_diagnostic_line, format_ms};
 use crate::runner::{OpenedWorkspace, QueryLineSource, build_query};
@@ -98,10 +98,12 @@ pub async fn run_cli<W: Write>(args: &Arguments, cwd: &Path, writer: W) -> ExitC
         }
     }
 
-    let delivery = if args.locator_only {
+    let delivery = if args.locator_only || args.format == OutputFormat::Ids {
         FileDelivery::Locator
-    } else {
+    } else if args.format == OutputFormat::Compact {
         FileDelivery::Bytes
+    } else {
+        FileDelivery::Record
     };
     let table_cols = default_table_columns(&ws, &selected);
     let mut out = OutputWriter::new(

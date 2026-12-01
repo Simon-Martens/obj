@@ -150,12 +150,28 @@ fn multi_collection_open_cache_refresh_and_sorted_merge_work_end_to_end() {
         )
         .unwrap();
         let res = ws1
-            .execute(&["a".into(), "b".into()], &q, FileDelivery::Bytes)
+            .execute(&["a".into(), "b".into()], &q, FileDelivery::Record)
             .await
             .unwrap();
         assert_eq!(res.total, 2);
         let ids: Vec<&str> = res.hits.iter().map(|h| h.id.as_str()).collect();
         assert_eq!(ids, vec!["a1", "b1"]);
+        assert!(
+            res.hits
+                .iter()
+                .all(|h| h.payload.is_none() && h.value.is_some())
+        );
+
+        let res_both = ws1
+            .execute(&["a".into(), "b".into()], &q, FileDelivery::BytesAndRecord)
+            .await
+            .unwrap();
+        assert!(
+            res_both
+                .hits
+                .iter()
+                .all(|h| h.payload.is_some() && h.value.is_some())
+        );
 
         // Reopen from cache with refresh.
         fs::write(

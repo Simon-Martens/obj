@@ -3,12 +3,11 @@
 use std::collections::BTreeSet;
 use std::str::FromStr;
 
-use obj_core::Path as FieldPath;
-use serde_json::Value;
+use obj_core::{Path as FieldPath, Value};
 use unicode_casefold::{Locale, UnicodeCaseFold, Variant};
 
 use crate::output::{compact_scalar, summarize_value};
-use crate::runner::{OwnedHit, extract_json_path};
+use crate::runner::OwnedHit;
 
 const MAX_TREE_ROWS: usize = 8_000;
 const MAX_TREE_DEPTH: usize = 32;
@@ -273,14 +272,20 @@ pub fn find_match_span(
     Some((start, end))
 }
 
-/// Parse a hit's JSON payload if bytes were delivered.
+/// Decode a hit's structured `Value` (returning `hit.value` directly in `Record` mode,
+/// or falling back to decoding raw JSON `hit.payload` in `Bytes` / `Files` mode).
 pub fn parse_hit_json(hit: &OwnedHit) -> Option<Value> {
-    hit.payload
-        .as_deref()
-        .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
+    if let Some(val) = &hit.value {
+        return Some(val.clone());
+    }
+    hit.payload.as_deref().and_then(|bytes| {
+        serde_json::from_slice::<serde_json::Value>(bytes)
+            .ok()
+            .and_then(|v| Value::from_record(&v).ok())
+    })
 }
 
-/// Extract a compact display cell for `field_label` from a parsed JSON value.
+/// Extract a compact display cell for `field_label` from a structured value.
 pub fn column_cell(parsed: Option<&Value>, field_label: &str) -> String {
     let Some(val) = parsed else {
         return String::new();
@@ -288,9 +293,7 @@ pub fn column_cell(parsed: Option<&Value>, field_label: &str) -> String {
     let Ok(path) = FieldPath::from_str(field_label) else {
         return String::new();
     };
-    extract_json_path(val, &path)
-        .map(compact_scalar)
-        .unwrap_or_default()
+    val.get(&path).map(compact_scalar).unwrap_or_default()
 }
 
 /// Build a single-line summary snippet for `hit`, centering on the matched FTS text
@@ -343,10 +346,10 @@ fn find_matching_string_field(
     match value {
         Value::Object(map) => {
             for (k, v) in map {
-                if let Some(s) = v.as_str()
+                if let Value::String(s) = v
                     && let Some(span) = find_match_span(s, needle, case_sensitive)
                 {
-                    return Some((k.clone(), s.to_owned(), span));
+                    return Some((k.clone(), s.as_ref().to_owned(), span));
                 }
             }
             for (k, v) in map {
@@ -371,13 +374,10 @@ fn find_matching_string_field(
             }
             None
         }
-        Value::String(s) => {
-            find_match_span(s, needle, case_sensitive).map(|span| (String::new(), s.clone(), span))
-        }
-        Value::Number(n) => {
-            let s = n.to_string();
-            find_match_span(&s, needle, case_sensitive).map(|span| (String::new(), s, span))
-        }
+        Value::String(s) => find_match_span(s, needle, case_sensitive)
+            .map(|span| (String::new(), s.as_ref().to_owned(), span)),
+        Value::Number(n) => find_match_span(n, needle, case_sensitive)
+            .map(|span| (String::new(), n.as_ref().to_owned(), span)),
         _ => None,
     }
 }
