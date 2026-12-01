@@ -21,7 +21,7 @@ use tokio::task::JoinHandle;
 use crate::config::{CollectionSpec, WorkspaceConfig};
 use crate::output::format_ms;
 use crate::runner::{
-    AggregatedIo, ExecutedQuery, OpenedWorkspace, OwnedHit, StartupMode, build_query,
+    AggregatedIo, ExecutedQuery, OpenedWorkspace, OwnedHit, OwnedRawHit, StartupMode, build_query,
     execute_on_collections_with_options,
 };
 use crate::tui::input::Input;
@@ -364,6 +364,8 @@ pub struct App {
     pub delivery: FileDelivery,
 
     pub hits: Vec<OwnedHit>,
+    pub raw_hits: Vec<OwnedRawHit>,
+    pub raw_total: u64,
     pub parsed_cache: HashMap<(String, String, u64), Value>,
     pub total: u64,
     pub selected: usize,
@@ -473,6 +475,8 @@ impl App {
             regex_search,
             delivery,
             hits: Vec::new(),
+            raw_hits: Vec::new(),
+            raw_total: 0,
             parsed_cache: HashMap::new(),
             total: 0,
             selected: 0,
@@ -573,6 +577,8 @@ impl App {
             regex_search: false,
             delivery: FileDelivery::Record,
             hits: Vec::new(),
+            raw_hits: Vec::new(),
+            raw_total: 0,
             parsed_cache: HashMap::new(),
             total: 0,
             selected: 0,
@@ -1026,6 +1032,7 @@ impl App {
                 self.query_error = None;
                 self.provisional = !exec.complete || self.is_indexing();
                 self.total = exec.total;
+                self.raw_total = exec.raw_total;
                 self.telemetry = Some(QueryTelemetry {
                     elapsed_ns: exec.elapsed_ns,
                     first_hit_ns: exec.first_hit_ns,
@@ -1034,9 +1041,15 @@ impl App {
                     delivery,
                 });
                 if append {
+                    if self.selected >= self.hits.len() && !self.raw_hits.is_empty() {
+                        self.selected += exec.hits.len();
+                        self.scroll += exec.hits.len();
+                    }
                     self.hits.extend(exec.hits);
+                    self.raw_hits.extend(exec.raw_hits);
                 } else {
                     self.hits = exec.hits;
+                    self.raw_hits = exec.raw_hits;
                     self.parsed_cache.clear();
                     self.selected = 0;
                     self.scroll = 0;
@@ -1070,7 +1083,11 @@ impl App {
     pub fn launch_query(&mut self, append: bool) {
         self.cancel_active_query();
         self.debounce_until = None;
-        let offset = if append { self.hits.len() as u64 } else { 0 };
+        let offset = if append {
+            self.hits.len().max(self.raw_hits.len()) as u64
+        } else {
+            0
+        };
         let query = match self.current_query(offset, Some(PAGE_SIZE as u64)) {
             Ok(q) => q,
             Err(err) => {
@@ -1282,26 +1299,53 @@ impl App {
         self.hits.get(self.selected)
     }
 
+    pub fn hit_count(&self) -> usize {
+        self.hits.len() + self.raw_hits.len()
+    }
+
+    pub fn current_raw_hit(&self) -> Option<&OwnedRawHit> {
+        if self.view == View::Detail && self.detail_standalone_hit.is_some() {
+            return None;
+        }
+        self.selected
+            .checked_sub(self.hits.len())
+            .and_then(|i| self.raw_hits.get(i))
+    }
+
+    /// The divider occupies a screen row but cannot receive selection.
+    pub fn index_at_row(&self, row: usize) -> Option<usize> {
+        let index = if row < self.hits.len() {
+            row
+        } else if row == self.hits.len() {
+            return None;
+        } else {
+            row - 1
+        };
+        (index < self.hit_count()).then_some(index)
+    }
+
     /// Move selection in `View::Records` and auto-fetch the next virtual page near the bottom.
     pub fn move_selection(&mut self, delta: isize) {
-        if self.hits.is_empty() {
+        if self.hit_count() == 0 {
             self.selected = 0;
             self.scroll = 0;
             return;
         }
-        let max_idx = self.hits.len() - 1;
+        let max_idx = self.hit_count() - 1;
         let next = (self.selected as isize + delta).clamp(0, max_idx as isize) as usize;
         self.selected = next;
         let rows = self.viewport_rows.max(1);
-        if self.selected < self.scroll {
-            self.scroll = self.selected;
-        } else if self.selected >= self.scroll + rows {
-            self.scroll = self.selected + 1 - rows;
+        let row = self.selected + usize::from(self.selected >= self.hits.len());
+        if row < self.scroll {
+            self.scroll = row;
+        } else if row >= self.scroll + rows {
+            self.scroll = row + 1 - rows;
         }
         if !self.loading_more
             && !self.searching
-            && (self.hits.len() as u64) < self.total
-            && self.selected + 12 >= self.hits.len()
+            && ((self.hits.len() as u64) < self.total && self.selected + 12 >= self.hits.len()
+                || (self.raw_hits.len() as u64) < self.raw_total
+                    && self.selected + 12 >= self.hit_count())
         {
             self.launch_query(true);
         }
@@ -1440,6 +1484,28 @@ impl App {
 
     /// Open the selected record from `View::Records` in `View::Detail`.
     pub fn open_selected_record_detail(&mut self) {
+        if let Some(raw) = self.current_raw_hit() {
+            if raw.payload.is_none()
+                && let Some(col) = self
+                    .slots
+                    .iter()
+                    .find(|s| s.spec.name == raw.collection)
+                    .and_then(|s| s.collection.as_ref())
+            {
+                match self.rt.block_on(col.load_raw_bytes(raw.handle)) {
+                    Ok(bytes) => {
+                        self.raw_hits[self.selected - self.hits.len()].payload = Some(bytes)
+                    }
+                    Err(err) => self.set_toast(format!("Load raw record failed: {err}")),
+                }
+            }
+            self.detail_standalone_hit = None;
+            self.detail.reset();
+            self.detail.raw = true;
+            self.detail_return_view = View::Records;
+            self.view = View::Detail;
+            return;
+        }
         let Some((collection_name, handle, needs_load)) = self.hits.get(self.selected).map(|h| {
             (
                 h.collection.clone(),
@@ -1648,6 +1714,8 @@ impl App {
         self.loading_more = false;
         self.provisional = true;
         self.hits.clear();
+        self.raw_hits.clear();
+        self.raw_total = 0;
         self.parsed_cache.clear();
         self.total = 0;
         self.selected = 0;

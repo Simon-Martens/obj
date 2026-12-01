@@ -12,7 +12,7 @@ use obj_core::{Path as FieldPath, SerializableValue, Value};
 use serde_json::{Value as JsonValue, json};
 
 use crate::args::OutputFormat;
-use crate::runner::{ExecutedQuery, OpenedWorkspace, OwnedHit};
+use crate::runner::{ExecutedQuery, OpenedWorkspace, OwnedHit, OwnedRawHit};
 
 /// Protocol version emitted in `ndjson` event streams.
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -96,6 +96,25 @@ struct NdjsonHit<'a> {
     matches_truncated: Option<bool>,
 }
 
+/// Raw hit protocol event with optional whole-file parse diagnostics.
+#[derive(Serialize)]
+struct NdjsonRawHit<'a> {
+    #[serde(flatten)]
+    hit: NdjsonHit<'a>,
+    error: Option<&'a str>,
+    failure_kind: Option<&'static str>,
+}
+
+fn failure_kind_name(kind: obj_core::ingestion::FailureKind) -> &'static str {
+    use obj_core::ingestion::FailureKind::*;
+    match kind {
+        Open => "open",
+        Read => "read",
+        Parse => "parse",
+        Schema => "schema",
+        InvalidRange => "invalid_range",
+    }
+}
 /// Stateful output sink formatting CLI run and query results.
 pub struct OutputWriter<W: Write> {
     writer: W,
@@ -295,6 +314,9 @@ impl<W: Write> OutputWriter<W> {
         for (pos, hit) in result.hits.iter().enumerate() {
             self.write_ndjson_hit(query_id, pos, hit)?;
         }
+        for (pos, hit) in result.raw_hits.iter().enumerate() {
+            self.write_raw_hit(query_id, pos, hit)?;
+        }
         let mut done = json!({
             "type": "query_done",
             "query_id": query_id,
@@ -305,6 +327,12 @@ impl<W: Write> OutputWriter<W> {
             "elapsed_ms": format_ms(result.elapsed_ns),
             "first_hit_ms": result.first_hit_ns.map(format_ms),
         });
+        if result.raw_total > 0 {
+            done["raw_total"] = result.raw_total.into();
+        }
+        if result.raw_emitted > 0 {
+            done["raw_emitted"] = result.raw_emitted.into();
+        }
         if self.diagnostic {
             let map = done.as_object_mut().unwrap();
             let plans: Vec<JsonValue> = result
@@ -368,6 +396,44 @@ impl<W: Write> OutputWriter<W> {
         self.writer.write_all(b"\n")
     }
 
+    fn write_raw_hit(
+        &mut self,
+        query_id: u64,
+        position: usize,
+        hit: &OwnedRawHit,
+    ) -> io::Result<()> {
+        self.sequence += 1;
+        let event = NdjsonRawHit {
+            hit: NdjsonHit {
+                protocol_version: PROTOCOL_VERSION,
+                sequence: self.sequence,
+                kind: "raw_hit",
+                query_id,
+                position,
+                collection: &hit.collection,
+                id: &hit.id,
+                ordinal: hit.ordinal,
+                path: &hit.path,
+                byte_start: hit.range.start,
+                byte_end: hit.range.end,
+                size: hit.version.len,
+                modified_ms: hit
+                    .version
+                    .modified
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |v| v.as_millis()),
+                data: None,
+                raw: hit.payload.as_deref().map(String::from_utf8_lossy),
+                matches: hit.evidence.as_ref().map(|e| e.matches.as_slice()),
+                matches_truncated: hit.evidence.as_ref().map(|e| e.truncated),
+            },
+            error: hit.error.as_deref(),
+            failure_kind: hit.failure_kind.map(failure_kind_name),
+        };
+        serde_json::to_writer(&mut self.writer, &event)?;
+        self.writer.write_all(b"\n")
+    }
+
     fn write_compact_query(&mut self, result: &ExecutedQuery) -> io::Result<()> {
         for hit in &result.hits {
             if let Some(e) = &hit.evidence {
@@ -401,6 +467,12 @@ impl<W: Write> OutputWriter<W> {
                 )?;
             }
         }
+        if result.raw_total > 0 {
+            eprintln!(
+                "note: {} raw fallback match(es) omitted from compact JSON; use --format ndjson or --format table to view",
+                result.raw_total
+            );
+        }
         Ok(())
     }
 
@@ -409,6 +481,15 @@ impl<W: Write> OutputWriter<W> {
             writeln!(
                 self.writer,
                 "{}\t{}\t{}",
+                hit.collection,
+                hit.id,
+                hit.path.display()
+            )?;
+        }
+        for hit in &result.raw_hits {
+            writeln!(
+                self.writer,
+                "{}\t{}\t{}\traw",
                 hit.collection,
                 hit.id,
                 hit.path.display()
@@ -480,7 +561,42 @@ impl<W: Write> OutputWriter<W> {
             result.total,
             result.emitted,
             format_ms(result.elapsed_ns),
-        )
+        )?;
+        self.write_raw_table(result)
+    }
+
+    fn write_raw_table(&mut self, result: &ExecutedQuery) -> io::Result<()> {
+        if !result.raw_hits.is_empty() {
+            writeln!(
+                self.writer,
+                "--- Raw fallback matches ({}) ---",
+                result.raw_total
+            )?;
+            for hit in &result.raw_hits {
+                let snippet = hit
+                    .evidence
+                    .as_ref()
+                    .and_then(|e| {
+                        e.matches.iter().find(
+                            |m| matches!(&m.target,obj_core::Target::Data(p) if p.0.is_empty()),
+                        )
+                    })
+                    .and_then(|m| m.value.as_deref())
+                    .map(Cow::Borrowed)
+                    .or_else(|| hit.payload.as_deref().map(String::from_utf8_lossy))
+                    .unwrap_or_default();
+                writeln!(
+                    self.writer,
+                    "{}  {}  {}  {}  {}",
+                    hit.collection,
+                    hit.id,
+                    hit.path.display(),
+                    hit.error.as_deref().unwrap_or("Malformed record"),
+                    truncate(&snippet, 60).replace(['\n', '\r', '\t'], " ")
+                )?;
+            }
+        }
+        Ok(())
     }
 }
 

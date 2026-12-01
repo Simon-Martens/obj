@@ -53,6 +53,61 @@ pub struct OwnedHit {
     pub value: Option<Value>,
 }
 
+/// A malformed record returned in the separate raw result page.
+#[derive(Clone, Debug)]
+pub struct OwnedRawHit {
+    pub evidence: Option<obj_core::MatchEvidence>,
+    pub collection: String,
+    pub id: String,
+    pub handle: RecordHandle,
+    pub ordinal: u64,
+    pub path: PathBuf,
+    pub range: Range<u64>,
+    pub version: FileVersion,
+    pub payload: Option<Vec<u8>>,
+    pub error: Option<String>,
+    pub failure_kind: Option<obj_core::ingestion::FailureKind>,
+}
+
+impl OwnedRawHit {
+    fn from_result(name: &str, result: obj_core::RawFallbackResult<'_, '_>) -> Self {
+        Self {
+            evidence: result.evidence,
+            collection: name.to_owned(),
+            id: result.hit.id.to_owned(),
+            handle: result.hit.handle,
+            ordinal: result.hit.ordinal,
+            path: result.hit.path.to_owned(),
+            range: result.hit.range,
+            version: result.hit.version,
+            payload: result.payload.map(<[u8]>::to_vec),
+            error: result.error.map(str::to_owned),
+            failure_kind: result.failure_kind,
+        }
+    }
+}
+
+impl OwnedHit {
+    fn from_result(name: &str, res: obj_core::FileResult<'_, '_>) -> Result<Self, String> {
+        let value = res
+            .record
+            .map(Value::from_record)
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            evidence: res.evidence,
+            collection: name.to_owned(),
+            id: res.hit.id.to_owned(),
+            handle: res.hit.handle,
+            ordinal: res.hit.ordinal,
+            path: res.hit.path.to_owned(),
+            range: res.hit.range,
+            version: res.hit.version,
+            payload: res.payload.map(<[u8]>::to_vec),
+            value,
+        })
+    }
+}
 /// Aggregated I/O and scan counters summed across all queried collections.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct AggregatedIo {
@@ -76,6 +131,9 @@ impl AggregatedIo {
 /// Complete outcome of executing one query across one or more collections.
 #[derive(Clone, Debug)]
 pub struct ExecutedQuery {
+    pub raw_hits: Vec<OwnedRawHit>,
+    pub raw_total: u64,
+    pub raw_emitted: u64,
     pub hits: Vec<OwnedHit>,
     pub total: u64,
     pub emitted: u64,
@@ -565,21 +623,6 @@ pub(crate) async fn execute_on_collections_with_options(
     }
 }
 
-async fn execute_local<'a>(
-    col: &'a FileCollection<JsonLoader>,
-    query: Arc<Query<'static>>,
-    delivery: FileDelivery,
-    evidence: Option<obj_core::EvidenceOptions>,
-    cancel: &obj_core::CancelToken,
-    emit: impl for<'b> FnMut(obj_core::FileResult<'a, 'b>) -> Result<(), String>,
-) -> Result<FileQuerySummary, obj_core::ExecuteError<String>> {
-    if let Some(options) = evidence {
-        col.execute_with_evidence_cancellable(query, delivery, options, cancel, emit)
-            .await
-    } else {
-        col.execute_cancellable(query, delivery, cancel, emit).await
-    }
-}
 async fn execute_single(
     cancel: &obj_core::CancelToken,
     name: &str,
@@ -593,32 +636,37 @@ async fn execute_single(
         .map_err(|err| format!("collection `{name}`: {err}"))?;
     let mut hits = Vec::new();
     let shared = Arc::new(query.clone());
-    let summary = execute_local(col, shared, delivery, evidence, cancel, |res| {
-        let value = res
-            .record
-            .map(Value::from_record)
-            .transpose()
-            .map_err(|err| err.to_string())?;
-        hits.push(OwnedHit {
-            evidence: res.evidence,
-            collection: name.to_owned(),
-            id: res.hit.id.to_owned(),
-            handle: res.hit.handle,
-            ordinal: res.hit.ordinal,
-            path: res.hit.path.to_path_buf(),
-            range: res.hit.range,
-            version: res.hit.version,
-            payload: res.payload.map(|b| b.to_vec()),
-            value,
-        });
-        Ok::<_, String>(())
-    })
-    .await
-    .map_err(|err| collection_error(name, err))?;
+    let mut raw_hits = Vec::new();
+    let raw = obj_core::RawQueryOptions {
+        offset: query.offset,
+        limit: query.limit,
+        evidence,
+    };
+    let summary = col
+        .execute_with_raw_cancellable(
+            shared,
+            delivery,
+            evidence,
+            raw,
+            cancel,
+            |res| {
+                hits.push(OwnedHit::from_result(name, res)?);
+                Ok(())
+            },
+            |r| {
+                raw_hits.push(OwnedRawHit::from_result(name, r));
+                Ok(())
+            },
+        )
+        .await
+        .map_err(|err| collection_error(name, err))?;
     let mut io = AggregatedIo::default();
     io.add_summary(&summary);
     Ok(ExecutedQuery {
         hits,
+        raw_hits,
+        raw_total: summary.raw_total,
+        raw_emitted: summary.raw_emitted,
         total: summary.total,
         emitted: summary.emitted,
         complete: summary.complete,
@@ -640,6 +688,13 @@ async fn execute_multi_unsorted(
 ) -> Result<ExecutedQuery, RunError> {
     let mut hits = Vec::new();
     let mut total = 0u64;
+    let mut raw_hits = Vec::new();
+    let mut raw_total = 0;
+    let mut raw = obj_core::RawQueryOptions {
+        offset: query.offset,
+        limit: query.limit,
+        evidence,
+    };
     let mut remaining_offset = query.offset;
     let mut remaining_limit = query.limit;
     let mut complete = true;
@@ -651,41 +706,30 @@ async fn execute_multi_unsorted(
         let mut sub_query = query.clone();
         sub_query.offset = remaining_offset;
         sub_query.limit = remaining_limit;
-        let sub_delivery = if remaining_limit == Some(0) {
-            FileDelivery::Locator
-        } else {
-            delivery
-        };
-        let summary = execute_local(
-            col,
-            Arc::new(sub_query),
-            sub_delivery,
-            evidence,
-            cancel,
-            |res| {
-                first_hit_ns.get_or_insert_with(|| started.elapsed().as_nanos());
-                let value = res
-                    .record
-                    .map(Value::from_record)
-                    .transpose()
-                    .map_err(|err| err.to_string())?;
-                hits.push(OwnedHit {
-                    evidence: res.evidence,
-                    collection: name.to_owned(),
-                    id: res.hit.id.to_owned(),
-                    handle: res.hit.handle,
-                    ordinal: res.hit.ordinal,
-                    path: res.hit.path.to_path_buf(),
-                    range: res.hit.range,
-                    version: res.hit.version,
-                    payload: res.payload.map(|b| b.to_vec()),
-                    value,
-                });
-                Ok::<_, String>(())
-            },
-        )
-        .await
-        .map_err(|err| collection_error(name, err))?;
+        let summary = col
+            .execute_with_raw_cancellable(
+                Arc::new(sub_query),
+                delivery,
+                evidence,
+                raw.clone(),
+                cancel,
+                |res| {
+                    hits.push(OwnedHit::from_result(name, res)?);
+                    Ok(())
+                },
+                |r| {
+                    raw_hits.push(OwnedRawHit::from_result(name, r));
+                    Ok(())
+                },
+            )
+            .await
+            .map_err(|err| collection_error(name, err))?;
+        if summary.first_hit_ns.is_some() {
+            first_hit_ns.get_or_insert_with(|| started.elapsed().as_nanos());
+        }
+        raw_total += summary.raw_total;
+        raw.offset = raw.offset.saturating_sub(summary.raw_total);
+        raw.limit = raw.limit.map(|lim| lim.saturating_sub(summary.raw_emitted));
         total += summary.total;
         complete &= summary.complete;
         io.add_summary(&summary);
@@ -697,6 +741,9 @@ async fn execute_multi_unsorted(
 
     let emitted = hits.len() as u64;
     Ok(ExecutedQuery {
+        raw_emitted: raw_hits.len() as u64,
+        raw_hits,
+        raw_total,
         hits,
         total,
         emitted,
@@ -708,120 +755,139 @@ async fn execute_multi_unsorted(
     })
 }
 
-async fn execute_multi_sorted(
-    cancel: &obj_core::CancelToken,
-    collections: &[(&str, &FileCollection<JsonLoader>)],
-    query: &Query<'static>,
-    evidence: Option<obj_core::EvidenceOptions>,
-    delivery: FileDelivery,
-    explanations: Vec<(String, Explanation)>,
-    started: Instant,
-) -> Result<ExecutedQuery, RunError> {
-    let sorts = &query.sort;
-    let collators = sorts
+/// Sort keys and deterministic collection/ordinal tie breakers for a local page winner.
+type Ranked<T> = (Vec<Option<Value>>, usize, u64, T);
+
+/// Local page candidates accumulated before merging the two independent result sections.
+#[derive(Default)]
+struct Candidates {
+    hits: Vec<Ranked<OwnedHit>>,
+    raw: Vec<Ranked<OwnedRawHit>>,
+}
+
+fn ranked_sort_keys(
+    col: &FileCollection<JsonLoader>,
+    sorts: &[Sort],
+    hit: &obj_core::ingestion::FileHit<'_>,
+    row: Option<&dyn obj_core::Record>,
+) -> Result<Vec<Option<Value>>, String> {
+    sorts
         .iter()
-        .map(|s| {
-            s.collation
-                .as_ref()
-                .map(obj_core::CompiledCollation::compile)
-                .transpose()
+        .map(|sort| match &sort.path {
+            obj_core::Target::Metadata(f) => col
+                .metadata_value(*f, hit)
+                .map(|v| (v != Value::Null).then_some(v)),
+            obj_core::Target::Data(p) => match row {
+                Some(row) => extract_field(row, p)
+                    .map(|v| v.map(|v| col.settings().field_type(p).sort_value(v))),
+                None => Ok(None),
+            },
         })
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
-    let per_col_limit = query.limit.map(|lim| query.offset.saturating_add(lim));
-    let keep_bytes = matches!(delivery, FileDelivery::Bytes | FileDelivery::BytesAndRecord);
-    let keep_value = matches!(
-        delivery,
-        FileDelivery::Record | FileDelivery::BytesAndRecord
-    );
-    // Request structured record delivery so sort keys are extracted directly without re-parsing.
-    let fetch_delivery = if per_col_limit == Some(0) {
-        FileDelivery::Locator
-    } else if sorts.iter().all(|s| s.path.metadata().is_some()) {
-        delivery
-    } else if keep_bytes {
-        FileDelivery::BytesAndRecord
-    } else {
-        FileDelivery::Record
-    };
-    let mut ranked: Vec<(Vec<Option<Value>>, usize, OwnedHit)> = Vec::new();
-    let mut total = 0u64;
-    let mut complete = true;
-    let mut io = AggregatedIo::default();
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())
+}
 
-    for (col_idx, &(name, col)) in collections.iter().enumerate() {
-        check_query(cancel)?;
-        let mut sub_query = query.clone();
-        sub_query.offset = 0;
-        sub_query.limit = per_col_limit;
-        let summary = col
-            .execute_cancellable(Arc::new(sub_query), fetch_delivery, cancel, |res| {
-                let key = sorts
-                    .iter()
-                    .map(|sort| match &sort.path {
-                        obj_core::Target::Data(path) => {
-                            extract_field(res.record.expect("requested structured sort key"), path)
-                                .map(|v| v.map(|v| col.settings().field_type(path).sort_value(v)))
-                        }
-                        obj_core::Target::Metadata(field) => col
-                            .metadata_value(*field, &res.hit)
-                            .map(|v| (v != Value::Null).then_some(v)),
-                    })
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(|e| e.to_string())?;
-                let value = if keep_value {
-                    res.record
-                        .map(Value::from_record)
-                        .transpose()
-                        .map_err(|e| e.to_string())?
-                } else {
-                    None
-                };
-                let payload = keep_bytes
-                    .then(|| res.payload.map(|b| b.to_vec()))
-                    .flatten();
-                ranked.push((
-                    key,
-                    col_idx,
-                    OwnedHit {
-                        evidence: None,
-                        collection: name.to_owned(),
-                        id: res.hit.id.to_owned(),
-                        handle: res.hit.handle,
-                        ordinal: res.hit.ordinal,
-                        path: res.hit.path.to_path_buf(),
-                        range: res.hit.range,
-                        version: res.hit.version,
-                        payload,
-                        value,
-                    },
+impl Candidates {
+    #[allow(clippy::too_many_arguments)]
+    async fn collect(
+        &mut self,
+        index: usize,
+        name: &str,
+        col: &FileCollection<JsonLoader>,
+        query: Arc<Query<'static>>,
+        delivery: FileDelivery,
+        cancel: &obj_core::CancelToken,
+    ) -> Result<FileQuerySummary, RunError> {
+        let keep_bytes = matches!(delivery, FileDelivery::Bytes | FileDelivery::BytesAndRecord);
+        let keep_value = matches!(
+            delivery,
+            FileDelivery::Record | FileDelivery::BytesAndRecord
+        );
+        let sorts = &query.sort;
+        let fetch = if query.limit == Some(0) {
+            FileDelivery::Locator
+        } else if sorts.iter().all(|s| s.path.metadata().is_some()) {
+            delivery
+        } else if keep_bytes {
+            FileDelivery::BytesAndRecord
+        } else {
+            FileDelivery::Record
+        };
+        let raw_options = obj_core::RawQueryOptions {
+            limit: query.limit,
+            ..Default::default()
+        };
+        col.execute_with_raw_cancellable(
+            query.clone(),
+            fetch,
+            None,
+            raw_options,
+            cancel,
+            |mut res| {
+                let keys = ranked_sort_keys(col, sorts, &res.hit, res.record)?;
+                if !keep_value {
+                    res.record = None;
+                }
+                if !keep_bytes {
+                    res.payload = None;
+                }
+                self.hits.push((
+                    keys,
+                    index,
+                    res.hit.ordinal,
+                    OwnedHit::from_result(name, res)?,
                 ));
-                Ok::<_, String>(())
-            })
-            .await
-            .map_err(|err| collection_error(name, err))?;
-        total += summary.total;
-        complete &= summary.complete;
-        io.add_summary(&summary);
+                Ok(())
+            },
+            |mut res| {
+                let keys = ranked_sort_keys(col, sorts, &res.hit, None)?;
+                if delivery == FileDelivery::Locator {
+                    res.payload = None;
+                }
+                self.raw.push((
+                    keys,
+                    index,
+                    res.hit.ordinal,
+                    OwnedRawHit::from_result(name, res),
+                ));
+                Ok(())
+            },
+        )
+        .await
+        .map_err(|e| collection_error(name, e))
     }
+}
 
-    sort_cancellable(&mut ranked, cancel, |(ka, ca, ha), (kb, cb, hb)| {
-        ka.iter()
-            .zip(kb)
+fn order_candidates<T>(
+    rows: &mut [Ranked<T>],
+    sorts: &[Sort],
+    collators: &[Option<obj_core::CompiledCollation>],
+    cancel: &obj_core::CancelToken,
+) -> Result<(), RunError> {
+    sort_cancellable(rows, cancel, |a, b| {
+        a.0.iter()
+            .zip(&b.0)
             .zip(sorts)
-            .zip(&collators)
+            .zip(collators)
             .map(|(((a, b), s), c)| {
                 compare_sort_values(a.as_ref(), b.as_ref(), s.direction, c.as_ref())
             })
             .find(|o| !o.is_eq())
             .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| ca.cmp(cb))
-            .then_with(|| ha.ordinal.cmp(&hb.ordinal))
-    })?;
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.cmp(&b.2))
+    })
+}
 
+fn validate_tied_keys(
+    ranked: &[Ranked<OwnedHit>],
+    query: &Query<'_>,
+    collator: Option<&obj_core::CompiledCollation>,
+    cancel: &obj_core::CancelToken,
+) -> Result<(), RunError> {
     let start = usize::try_from(query.offset).unwrap_or(usize::MAX);
     // A primary group can become tied only after merging the per-collection pages.
-    if sorts.len() > 1 {
+    if query.sort.len() > 1 {
         let page_end = start.saturating_add(
             query
                 .limit
@@ -833,14 +899,14 @@ async fn execute_multi_sorted(
             compare_sort_values(
                 a.0[0].as_ref(),
                 b.0[0].as_ref(),
-                sorts[0].direction,
-                collators[0].as_ref(),
+                query.sort[0].direction,
+                collator,
             )
             .is_eq()
         }) {
             let group_end = group_start + group.len();
             if group_start < page_end && group_end > start && group.len() > 1 {
-                for (i, (keys, _, hit)) in group.iter().enumerate() {
+                for (i, (keys, _, _, hit)) in group.iter().enumerate() {
                     if i.is_multiple_of(64) {
                         check_query(cancel)?;
                     }
@@ -860,50 +926,126 @@ async fn execute_multi_sorted(
             group_start = group_end;
         }
     }
-    let mut hits: Vec<OwnedHit> = match query.limit {
-        Some(limit) => ranked
-            .into_iter()
-            .skip(start)
-            .take(usize::try_from(limit).unwrap_or(usize::MAX))
-            .map(|(_, _, hit)| hit)
-            .collect(),
-        None => ranked
-            .into_iter()
-            .skip(start)
-            .map(|(_, _, hit)| hit)
-            .collect(),
-    };
-    if let Some(options) = evidence {
-        for &(name, col) in collections {
-            let mut winners = hits
-                .iter_mut()
-                .filter(|h| h.collection == name)
-                .collect::<Vec<_>>();
-            if winners.is_empty() {
-                continue;
-            }
-            let handles = winners.iter().map(|h| h.handle).collect::<Vec<_>>();
-            let mut iter = winners.iter_mut();
-            let summary = col
-                .collect_page_evidence(query, &handles, options, cancel, |e| {
-                    iter.next().expect("one result per handle").evidence = Some(e);
-                    Ok::<_, String>(())
-                })
-                .await
-                .map_err(|e| collection_error(name, e))?;
-            io.add_summary(&summary);
+    Ok(())
+}
+
+fn merged_page<T>(rows: Vec<Ranked<T>>, query: &Query<'_>) -> Vec<T> {
+    rows.into_iter()
+        .skip(usize::try_from(query.offset).unwrap_or(usize::MAX))
+        .take(
+            query
+                .limit
+                .and_then(|n| n.try_into().ok())
+                .unwrap_or(usize::MAX),
+        )
+        .map(|(_, _, _, hit)| hit)
+        .collect()
+}
+
+async fn merge_page_evidence(
+    collections: &[(&str, &FileCollection<JsonLoader>)],
+    query: &Query<'static>,
+    hits: &mut [OwnedHit],
+    raw: &mut [OwnedRawHit],
+    options: obj_core::EvidenceOptions,
+    cancel: &obj_core::CancelToken,
+    io: &mut AggregatedIo,
+) -> Result<(), RunError> {
+    for &(name, col) in collections {
+        let winners = hits
+            .iter_mut()
+            .filter(|h| h.collection == name)
+            .map(|h| (h.handle, &mut h.evidence))
+            .chain(
+                raw.iter_mut()
+                    .filter(|h| h.collection == name)
+                    .map(|h| (h.handle, &mut h.evidence)),
+            );
+        let (handles, mut evidence): (Vec<_>, Vec<_>) = winners.unzip();
+        if handles.is_empty() {
+            continue;
         }
+        let mut iter = evidence.iter_mut();
+        let summary = col
+            .collect_page_evidence(query, &handles, options, cancel, |e| {
+                **iter.next().expect("one result per handle") = Some(e);
+                Ok::<_, String>(())
+            })
+            .await
+            .map_err(|e| collection_error(name, e))?;
+        io.add_summary(&summary);
     }
-    let emitted = hits.len() as u64;
+    Ok(())
+}
+
+async fn execute_multi_sorted(
+    cancel: &obj_core::CancelToken,
+    collections: &[(&str, &FileCollection<JsonLoader>)],
+    query: &Query<'static>,
+    evidence: Option<obj_core::EvidenceOptions>,
+    delivery: FileDelivery,
+    explanations: Vec<(String, Explanation)>,
+    started: Instant,
+) -> Result<ExecutedQuery, RunError> {
+    let collators = query
+        .sort
+        .iter()
+        .map(|s| {
+            s.collation
+                .as_ref()
+                .map(obj_core::CompiledCollation::compile)
+                .transpose()
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    let sub_query = Arc::new(Query {
+        offset: 0,
+        limit: query.limit.map(|lim| query.offset.saturating_add(lim)),
+        ..query.clone()
+    });
+    let mut candidates = Candidates::default();
+    let mut io = AggregatedIo::default();
+    let mut total = 0;
+    let mut raw_total = 0;
+    let mut complete = true;
+    for (index, &(name, col)) in collections.iter().enumerate() {
+        check_query(cancel)?;
+        let summary = candidates
+            .collect(index, name, col, sub_query.clone(), delivery, cancel)
+            .await?;
+        total += summary.total;
+        raw_total += summary.raw_total;
+        complete &= summary.complete;
+        io.add_summary(&summary);
+    }
+    order_candidates(&mut candidates.hits, &query.sort, &collators, cancel)?;
+    order_candidates(&mut candidates.raw, &query.sort, &collators, cancel)?;
+    validate_tied_keys(&candidates.hits, query, collators[0].as_ref(), cancel)?;
+    let mut hits = merged_page(candidates.hits, query);
+    let mut raw_hits = merged_page(candidates.raw, query);
+    if let Some(options) = evidence {
+        merge_page_evidence(
+            collections,
+            query,
+            &mut hits,
+            &mut raw_hits,
+            options,
+            cancel,
+            &mut io,
+        )
+        .await?;
+    }
     let elapsed_ns = started.elapsed().as_nanos();
-    let first_hit_ns = (emitted > 0).then_some(elapsed_ns);
     Ok(ExecutedQuery {
+        first_hit_ns: (!hits.is_empty() || !raw_hits.is_empty()).then_some(elapsed_ns),
+        emitted: hits.len() as u64,
+        raw_emitted: raw_hits.len() as u64,
         hits,
+        raw_hits,
         total,
-        emitted,
+        raw_total,
         complete,
         elapsed_ns,
-        first_hit_ns,
         io,
         explanations,
     })

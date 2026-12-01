@@ -289,9 +289,7 @@ fn handle_records_key(app: &mut App, key: KeyEvent) {
             app.scroll = 0;
         }
         KeyCode::Char('G') if app.focus == Focus::Results => {
-            if !app.hits.is_empty() {
-                app.move_selection(app.hits.len() as isize);
-            }
+            app.move_selection(app.hit_count() as isize);
         }
         KeyCode::Char('?') if app.focus == Focus::Results => {
             app.overlay = Some(Overlay::Help);
@@ -358,7 +356,7 @@ fn handle_detail_key(app: &mut App, key: KeyEvent) {
             app.view = app.detail_return_view;
             app.detail_standalone_hit = None;
         }
-        KeyCode::Char('r') => {
+        KeyCode::Char('r') if app.current_raw_hit().is_none() => {
             app.detail.raw = !app.detail.raw;
             app.detail.raw_scroll = 0;
         }
@@ -423,7 +421,7 @@ fn toggle_detail_cursor_branch(app: &mut App) {
 }
 
 fn step_detail_hit(app: &mut App, delta: isize) {
-    if app.detail_standalone_hit.is_some() || app.hits.is_empty() {
+    if app.detail_standalone_hit.is_some() || app.hit_count() == 0 {
         return;
     }
     app.move_selection(delta);
@@ -556,8 +554,7 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
                 && mouse.column < app.results_area.right() =>
         {
             let row = (mouse.row - app.results_area.y - 1) as usize;
-            let idx = app.scroll + row;
-            if idx < app.hits.len() {
+            if let Some(idx) = app.index_at_row(app.scroll + row) {
                 app.focus = Focus::Results;
                 app.selected = idx;
             }
