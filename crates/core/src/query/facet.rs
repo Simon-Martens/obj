@@ -79,7 +79,8 @@ pub struct FacetPage {
     pub distinct_total: u64,
     /// True when more buckets exist after `offset + buckets.len()`.
     pub truncated: bool,
-    /// Number of candidate records verified from source files to resolve `query` (0 when unscoped or exact-indexed).
+    /// Number of candidate records verified from source files to resolve `query`
+    /// (0 when unscoped or exact-indexed).
     pub scanned_candidates: u64,
 }
 
@@ -263,9 +264,12 @@ pub(super) fn enumerate_facets<'a>(
     }
     cancel.check()?;
     let result = page(totals, req, scanned);
+    assert!(result.buckets.len() <= req.limit);
+    assert!(result.buckets.len() as u64 <= result.distinct_total);
     cancel.check()?;
     Ok(result)
 }
+
 fn page(
     totals: BTreeMap<ScalarKey, u64>,
     req: &FacetRequest,

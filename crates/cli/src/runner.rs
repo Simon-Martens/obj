@@ -902,9 +902,10 @@ pub fn format_field_path(path: &obj_core::Path) -> String {
     }
     if out.is_empty() { "@root".into() } else { out }
 }
+
 /// Merge complete local dictionaries before applying the global page.
 pub(crate) async fn collection_facets<'a>(
-    collections: impl IntoIterator<Item = &'a obj_core::FileCollection<obj_loader_json::JsonLoader>>,
+    collections: impl IntoIterator<Item = &'a FileCollection<JsonLoader>>,
     req: &obj_core::FacetRequest<'_>,
     cancel: &obj_core::CancelToken,
 ) -> Result<obj_core::FacetPage, obj_core::Error> {

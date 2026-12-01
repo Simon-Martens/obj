@@ -62,9 +62,12 @@ fn find_operator(s: &str, cursor: usize) -> (usize, Option<(usize, usize)>) {
             start = pos + 1;
             op = None;
         } else if op.is_none()
-            && let Some(symbol) = ["!=", "?=", "~i", "<=", ">=", "=", "~", "<", ">"]
-                .iter()
-                .find(|x| tail.starts_with(**x))
+            && let Some(symbol) = [
+                "?!~i", "?!~", "?~i", "?!=", "?<=", "?>=", "!~i", "?=", "?~", "?<", "?>", "!~",
+                "!=", "~i", "<=", ">=", "=", "~", "<", ">",
+            ]
+            .iter()
+            .find(|x| tail.starts_with(**x))
         {
             op = Some((pos, pos + symbol.len()));
             pos += symbol.len();
@@ -134,20 +137,23 @@ fn parse_completion_context(input: &Input) -> Option<Context> {
     Some(Context {
         kind,
         prefix,
-        pattern: op.is_some_and(|(i, _)| s[i..].starts_with('~')),
+        pattern: op.is_some_and(|(i, op_end)| s[i..op_end].contains('~')),
         range: s[..begin].chars().count()..s[..end].chars().count(),
     })
 }
+
 impl AutocompleteState {
     pub fn open(&self) -> bool {
         !self.items.is_empty()
     }
+
     pub fn accept(&mut self, input: &mut Input) {
         if let Some(item) = self.items.get(self.selected) {
             input.replace(self.range.start, self.range.end, &item.insert);
         }
         *self = Self::default();
     }
+
     pub fn step(&mut self, down: bool) {
         if down {
             self.selected = (self.selected + 1) % self.items.len();
@@ -155,6 +161,7 @@ impl AutocompleteState {
             self.selected = (self.selected + self.items.len() - 1) % self.items.len();
         }
     }
+
     pub async fn update(
         &mut self,
         input: &Input,

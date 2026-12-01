@@ -23,6 +23,7 @@ impl SeenPathTrie {
         if self.nodes.is_empty() {
             self.nodes.push(Node::default());
         }
+        assert!(parent < self.nodes.len());
         let node = &self.nodes[parent];
         if node.dynamic {
             return None;
@@ -44,19 +45,24 @@ impl SeenPathTrie {
                 let id = self.nodes.len();
                 self.nodes[parent].children.insert(i, (key.into(), id));
                 self.nodes.push(Node::default());
+                assert!(self.nodes.len() <= SEEN_PATHS_MAX + 1);
                 Some(id)
             }
         }
     }
+
     #[cfg(feature = "file-ingestion")]
     pub(crate) fn revision(&self) -> usize {
         self.nodes.len() + self.dynamic_count
     }
+
     pub(crate) fn merge(&mut self, other: &Self) {
         if !other.nodes.is_empty() {
             self.merge_node(0, other, 0);
         }
+        assert!(self.nodes.len() <= SEEN_PATHS_MAX + 1);
     }
+
     fn merge_node(&mut self, parent: usize, other: &Self, i: usize) {
         for (key, next) in &other.nodes[i].children {
             if let Some(id) = self.enter(parent, key) {
@@ -68,6 +74,7 @@ impl SeenPathTrie {
             self.dynamic_count += 1;
         }
     }
+
     pub(crate) fn to_paths(&self) -> Vec<Path> {
         let count = self.nodes.len().saturating_sub(1);
         let mut out = Vec::with_capacity(count);
@@ -77,6 +84,7 @@ impl SeenPathTrie {
         debug_assert_eq!(out.len(), count);
         out
     }
+
     fn collect(&self, id: usize, path: &mut Path, out: &mut Vec<Path>) {
         for (name, child) in &self.nodes[id].children {
             path.0.push(PathStep::Key(name.to_string()));
@@ -85,6 +93,7 @@ impl SeenPathTrie {
             path.0.pop();
         }
     }
+
     #[cfg(feature = "file-ingestion")]
     pub(crate) fn from_paths(paths: &[Path]) -> Self {
         let mut trie = Self::default();

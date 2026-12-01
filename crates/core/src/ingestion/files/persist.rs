@@ -37,7 +37,7 @@ const TOMB_MAGIC: &[u8; 8] = b"OBJTMB01";
 const MANIFEST_MAGIC: &[u8; 8] = b"OBJMNF01";
 const TOMB_FORMAT_VERSION: u32 = 1;
 const SEG_FORMAT_VERSION: u32 = 3;
-/// Manifest v4 requires segments with exact Unicode scalar postings.
+/// Manifest v6 persists bounded observed field paths alongside segments and files.
 const MANIFEST_FORMAT_VERSION: u32 = 6;
 /// Header flag bit indicating paths are relative to the collection's `source_dir` (set by `FileIndex`).
 const MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR: u32 = 1 << 2;

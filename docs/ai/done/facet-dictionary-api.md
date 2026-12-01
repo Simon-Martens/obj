@@ -619,3 +619,10 @@ size. Insensitive prefixes examine the string portion of the dictionary.
 
 All changes were made directly on the integration branch. No new dependencies or
 subordinate worktrees were needed.
+
+### Review Polish
+
+- Split `FileCollection::facets_cancellable` (`crates/core/src/query/files.rs`) into `scoped_facets` and `unscoped_facets` to stay within the 70-line TigerStyle limit.
+- Wrapped the two > 100-column lines in `crates/core/src/query/facet.rs` and `crates/cli/src/runner.rs`, updated the `MANIFEST_FORMAT_VERSION = 6` doc comment in `crates/core/src/ingestion/files/persist.rs`, added vertical spacing and invariant assertions in `paths.rs` and `facet.rs`.
+- Expanded `find_operator` and `pattern` detection in `crates/cli/src/tui/autocomplete.rs` to handle all compound operators (`!~`, `!~i`, `?!=`, `?~`, `?~i`, `?!~`, `?!~i`, `?<`, `?<=`, `?>`, `?>=`) with unit test coverage.
+- Re-validated `cargo fmt --check`, workspace tests, `--no-default-features`, and strict clippy.

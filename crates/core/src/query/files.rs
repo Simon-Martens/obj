@@ -35,70 +35,89 @@ impl<L: FileLoader> FileCollection<L> {
         cancel.check()?;
         let field = super::facet::resolve(&self.indexes, self.segments.len(), &req.path)?;
         if let Some(query) = req.query {
-            let terms = query
-                .terms
-                .iter()
-                .map(|term| term.owned_filter_term(0))
-                .collect::<Result<_, _>>()?;
-            let (_, filter) = self.plan_file_query(
-                Arc::new(Query {
-                    terms,
-                    ..Default::default()
-                }),
-                cancel,
-            )?;
-            let (mut hits, pending) = self.collect_segment_bounds(&filter)?;
-            if hits.is_empty() {
-                return super::facet::enumerate_facets(field, std::iter::empty(), req, cancel, 0);
-            }
-            let scan = if pending.is_empty() {
-                ScanOutput::default()
-            } else {
-                self.scan_files(
-                    filter,
-                    pending,
-                    ScanSort::None,
-                    RetainStrategy::None,
-                    Default::default(),
-                )
-                .await?
-            };
-            for (i, (ordinal, _)) in scan.verified.into_iter().enumerate() {
-                cancel.check_stride(i)?;
-                let handle = self.catalog.sources.handle(ordinal);
-                hits[handle.segment].slots.insert(handle.slot);
-            }
-            super::facet::enumerate_facets(
-                field,
-                hits.iter().map(|h| SegmentScope::Mask(&h.slots)),
-                req,
-                cancel,
-                scan.candidates_scanned,
-            )
+            self.scoped_facets(field, query, req, cancel).await
         } else {
-            let masks = self
-                .segments
-                .iter()
-                .enumerate()
-                .map(|(i, seg)| {
-                    let deleted = self.catalog.tombstones.segment(i);
-                    (!deleted.is_empty()).then(|| {
-                        let mut live = crate::storage::Slots::all(seg.count());
-                        live.subtract(deleted);
-                        live
-                    })
-                })
-                .collect::<Vec<_>>();
-            super::facet::enumerate_facets(
-                field,
-                masks
-                    .iter()
-                    .map(|m| m.as_ref().map_or(SegmentScope::All, SegmentScope::Mask)),
-                req,
-                cancel,
-                0,
-            )
+            self.unscoped_facets(field, req, cancel)
         }
+    }
+
+    async fn scoped_facets(
+        &self,
+        field: &crate::storage::field::FieldIndex,
+        query: &Query<'_>,
+        req: &crate::FacetRequest<'_>,
+        cancel: &crate::CancelToken,
+    ) -> Result<crate::FacetPage, Error> {
+        let terms = query
+            .terms
+            .iter()
+            .map(|term| term.owned_filter_term(0))
+            .collect::<Result<_, _>>()?;
+        let (_, filter) = self.plan_file_query(
+            Arc::new(Query {
+                terms,
+                ..Default::default()
+            }),
+            cancel,
+        )?;
+        let (mut hits, pending) = self.collect_segment_bounds(&filter)?;
+        if hits.is_empty() {
+            return super::facet::enumerate_facets(field, std::iter::empty(), req, cancel, 0);
+        }
+        let scan = if pending.is_empty() {
+            ScanOutput::default()
+        } else {
+            self.scan_files(
+                filter,
+                pending,
+                ScanSort::None,
+                RetainStrategy::None,
+                Default::default(),
+            )
+            .await?
+        };
+        for (i, (ordinal, _)) in scan.verified.into_iter().enumerate() {
+            cancel.check_stride(i)?;
+            let handle = self.catalog.sources.handle(ordinal);
+            hits[handle.segment].slots.insert(handle.slot);
+        }
+        super::facet::enumerate_facets(
+            field,
+            hits.iter().map(|h| SegmentScope::Mask(&h.slots)),
+            req,
+            cancel,
+            scan.candidates_scanned,
+        )
+    }
+
+    fn unscoped_facets(
+        &self,
+        field: &crate::storage::field::FieldIndex,
+        req: &crate::FacetRequest<'_>,
+        cancel: &crate::CancelToken,
+    ) -> Result<crate::FacetPage, Error> {
+        let masks = self
+            .segments
+            .iter()
+            .enumerate()
+            .map(|(i, seg)| {
+                let deleted = self.catalog.tombstones.segment(i);
+                (!deleted.is_empty()).then(|| {
+                    let mut live = crate::storage::Slots::all(seg.count());
+                    live.subtract(deleted);
+                    live
+                })
+            })
+            .collect::<Vec<_>>();
+        super::facet::enumerate_facets(
+            field,
+            masks
+                .iter()
+                .map(|m| m.as_ref().map_or(SegmentScope::All, SegmentScope::Mask)),
+            req,
+            cancel,
+            0,
+        )
     }
     pub(super) fn metadata_context(&self) -> super::metadata::Metadata {
         super::metadata::Metadata {
