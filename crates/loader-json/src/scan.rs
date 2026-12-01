@@ -1,6 +1,5 @@
 //! Search only decoded string and number values, with an escape-aware raw rejection.
 use crate::record::{Node, SonicRecord, decoded, invalid};
-use crate::types::Step;
 use memchr::{memchr, memmem};
 use obj_core::{
     Error,
@@ -47,11 +46,11 @@ fn contains(term: &TextFinder, node: Node<'_>, scratch: &mut String) -> Result<b
             if let Some(lazy) = node.lazy {
                 for (i, value) in lazy.clone().into_array_iter().unwrap().enumerate() {
                     let value = value.map_err(|e| invalid(node.path, e))?;
-                    let child = node.types.and_then(|c| c.child(Step::Index(i)));
+                    let child = node.types.and_then(|c| c.index(i));
                     if contains(
                         term,
                         Node {
-                            types: child.as_ref(),
+                            types: child,
                             raw: value.as_raw_str(),
                             lazy: Some(&value),
                             ..node
@@ -77,11 +76,11 @@ fn object_contains(term: &TextFinder, node: Node<'_>, scratch: &mut String) -> R
     for field in lazy.clone().into_object_iter().unwrap() {
         let (key, value) = field.map_err(|e| invalid(node.path, e))?;
         let raw = value.as_raw_str();
-        let child = node.types.and_then(|c| c.child(Step::Key(&key)));
+        let child = node.types.and_then(|c| c.key(&key));
         if contains(
             term,
             Node {
-                types: child.as_ref(),
+                types: child,
                 raw,
                 lazy: Some(&value),
                 ..node

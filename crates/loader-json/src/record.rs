@@ -1,14 +1,14 @@
 //! Lend validated JSON spans directly to the core's shallow record visitor.
 use crate::{
     layout::Layout,
-    types::{Cursor, Step, TypeTrie},
+    types::{Cursor, TypeTrie},
 };
 use memchr::{memchr, memchr2_iter};
 use obj_core::{Error, Event, Record, Visitor};
 use sonic_rs::LazyValue;
 use std::{borrow::Cow, path::Path};
 
-const DEPTH_MAX: usize = 128;
+pub(super) const DEPTH_MAX: usize = 128;
 
 /// A validated JSON record with borrowed scalar spans and lazy compound values.
 pub(super) struct SonicRecord<'a> {
@@ -71,9 +71,9 @@ impl<'a> SonicRecord<'a> {
         &self,
         mut visit: impl FnMut(Option<&str>, Node<'_>) -> Result<std::ops::ControlFlow<()>, Error>,
     ) -> Result<(), Error> {
-        let cursor = self.types.map(Cursor::One);
+        let cursor = self.types.map(TypeTrie::root);
         let root = Node {
-            types: cursor.as_ref(),
+            types: cursor,
             raw: self.raw,
             path: self.path,
             escaped: self.escaped,
@@ -84,13 +84,11 @@ impl<'a> SonicRecord<'a> {
             return Ok(());
         }
         for field in self.layout.fields.iter().filter(|field| field.visible) {
-            let child = cursor
-                .as_ref()
-                .and_then(|c| c.child(Step::Key(&field.name)));
+            let child = cursor.and_then(|c| c.key(&field.name));
             if visit(
                 Some(&field.name),
                 Node {
-                    types: child.as_ref(),
+                    types: child,
                     raw: &self.raw[field.current.clone()],
                     lazy: field.child.map(|i| &self.children[i]),
                     ..root
@@ -122,7 +120,7 @@ impl Record for SonicRecord<'_> {
 /// A child borrows one complete value from the already validated input.
 #[derive(Clone, Copy)]
 pub(super) struct Node<'a> {
-    pub(super) types: Option<&'a Cursor<'a>>,
+    pub(super) types: Option<Cursor<'a>>,
     pub(super) raw: &'a str,
     pub(super) path: &'a Path,
     pub(super) escaped: bool,
@@ -149,7 +147,7 @@ fn object(
     value: &LazyValue,
     path: &Path,
     escaped: bool,
-    types: Option<&Cursor<'_>>,
+    types: Option<Cursor<'_>>,
     emit: &mut Visitor<'_>,
 ) -> Result<(), Error> {
     let mut fields = value
@@ -161,11 +159,11 @@ fn object(
     fields.sort_by(|a, b| a.0.cmp(&b.0));
     for group in fields.chunk_by(|a, b| a.0 == b.0) {
         let (key, value) = group.last().unwrap();
-        let child = types.and_then(|c| c.child(Step::Key(key)));
+        let child = types.and_then(|c| c.key(key));
         if emit(Event::Field(
             key,
             &Node {
-                types: child.as_ref(),
+                types: child,
                 path,
                 raw: value.as_raw_str(),
                 lazy: Some(value),
@@ -214,9 +212,9 @@ impl Record for Node<'_> {
                 {
                     for (i, value) in lazy.clone().into_array_iter().unwrap().enumerate() {
                         let value = value.map_err(|e| invalid(self.path, e))?;
-                        let child = self.types.and_then(|c| c.child(Step::Index(i)));
+                        let child = self.types.and_then(|c| c.index(i));
                         if emit(Event::Element(&Node {
-                            types: child.as_ref(),
+                            types: child,
                             raw: value.as_raw_str(),
                             lazy: Some(&value),
                             ..*self

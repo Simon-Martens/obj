@@ -1,98 +1,128 @@
-//! Borrowed schema cursors over an immutable trie of exact object keys and array selectors.
+//! Compile field declarations into shared trie nodes before reading any JSON.
 use obj_core::{FieldType, Path, PathStep};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
-/// One type-schema prefix. Overlapping fixed and wildcard declarations share their stored paths.
+/// All transitions are owned by the schema, including the resolved wildcard/fixed-index overlaps.
 #[derive(Default)]
 pub(super) struct TypeTrie {
-    leaf: Option<FieldType>,
-    keys: BTreeMap<String, TypeTrie>,
-    indices: BTreeMap<u32, TypeTrie>,
-    each: Option<Box<TypeTrie>>,
+    nodes: Vec<Node>,
+    keys: Vec<(Box<str>, usize)>,
+    indices: Vec<(u32, usize)>,
 }
+
+/// One prefix references sorted edge slices in the two shared arenas.
+struct Node {
+    leaf: Option<FieldType>,
+    each: Option<usize>,
+    keys: Range<usize>,
+    indices: Range<usize>,
+}
+
+/// Borrowed schema and node ID. A missing child drops the cursor for that entire JSON subtree.
+#[derive(Clone, Copy)]
+pub(super) struct Cursor<'a>(&'a TypeTrie, usize);
 
 impl TypeTrie {
     pub fn compile(types: &BTreeMap<Path, FieldType>) -> Option<Self> {
         if types.values().all(|ty| *ty == FieldType::Auto) {
             return None;
         }
-        let mut root = Self::default();
-        for (path, ty) in types {
-            let mut node = &mut root;
-            for step in &path.0 {
-                node = match step {
-                    PathStep::Key(name) => node.keys.entry(name.clone()).or_default(),
-                    PathStep::Index(i) => node.indices.entry(*i).or_default(),
-                    PathStep::Each => node.each.get_or_insert_with(Default::default),
-                };
-            }
-            node.leaf = Some(*ty);
+        let mut trie = Self::default();
+        let paths = types
+            .iter()
+            .filter(|(p, _)| p.0.len() <= crate::record::DEPTH_MAX)
+            .map(|(p, ty)| (p.0.as_slice(), *ty))
+            .collect::<Vec<_>>();
+        let root = trie.compile_node(&paths, &mut BTreeMap::new());
+        assert_eq!(root + 1, trie.nodes.len());
+        Some(trie)
+    }
+
+    pub fn root(&self) -> Cursor<'_> {
+        Cursor(self, self.nodes.len() - 1)
+    }
+
+    fn compile_node<'a>(&mut self, paths: &[Rule<'a>], memo: &mut NodeCache<'a>) -> usize {
+        let signature = paths
+            .iter()
+            .map(|(p, t)| (*p, *t as u8))
+            .collect::<Vec<_>>();
+        if let Some(&known) = memo.get(&signature) {
+            return known;
         }
-        Some(root)
+        let mut keys = BTreeMap::<&str, Vec<Rule>>::new();
+        let mut indices = BTreeSet::new();
+        let mut each = Vec::new();
+        let mut leaf = None;
+        for &(path, ty) in paths {
+            match path.split_first() {
+                None => leaf = Some(ty),
+                Some((PathStep::Key(name), tail)) => keys.entry(name).or_default().push((tail, ty)),
+                Some((PathStep::Index(i), _)) => {
+                    indices.insert(*i);
+                }
+                Some((PathStep::Each, tail)) => each.push((tail, ty)),
+            }
+        }
+        let each = (!each.is_empty()).then(|| self.compile_node(&each, memo));
+        let keys: Vec<_> = keys
+            .into_iter()
+            .map(|(k, rules)| (k.into(), self.compile_node(&rules, memo)))
+            .collect();
+        let indices: Vec<_> = indices
+            .into_iter()
+            .map(|i| {
+                // Path order puts wildcard declarations first. At equal concrete paths the more
+                // specific declaration (including Auto) wins, and other descendants are inherited.
+                let rules = paths
+                    .iter()
+                    .filter_map(|(path, ty)| match path.split_first()? {
+                        (PathStep::Index(n), tail) if *n == i => Some((tail, *ty)),
+                        (PathStep::Each, tail) => Some((tail, *ty)),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                (i, self.compile_node(&rules, memo))
+            })
+            .collect();
+        let node = self.nodes.len();
+        self.nodes.push(Node {
+            leaf,
+            each,
+            keys: self.keys.len()..self.keys.len() + keys.len(),
+            indices: self.indices.len()..self.indices.len() + indices.len(),
+        });
+        self.keys.extend(keys);
+        self.indices.extend(indices);
+        memo.insert(signature, node);
+        node
     }
 }
 
-/// A concrete step in the current record, borrowed only during a shallow visit.
-#[derive(Clone, Copy)]
-pub(super) enum Step<'a> {
-    Key(&'a str),
-    Index(usize),
-}
-
-impl Step<'_> {
-    fn visit(self, node: &TypeTrie, emit: &mut dyn FnMut(&TypeTrie) -> bool) -> bool {
-        match self {
-            Self::Key(k) => node.keys.get(k).is_some_and(emit),
-            Self::Index(i) => {
-                let exact = u32::try_from(i).ok().and_then(|i| node.indices.get(&i));
-                exact.is_some_and(&mut *emit) || node.each.as_deref().is_some_and(emit)
-            }
-        }
-    }
-}
-
-/// Most paths borrow one schema node. Only overlapping selectors need to revisit alternatives.
-#[derive(Clone, Copy)]
-pub(super) enum Cursor<'a> {
-    One(&'a TypeTrie),
-    Overlap(&'a Cursor<'a>, Step<'a>),
-}
+type Rule<'a> = (&'a [PathStep], FieldType);
+type NodeCache<'a> = BTreeMap<Vec<(&'a [PathStep], u8)>, usize>;
 
 impl<'a> Cursor<'a> {
-    pub fn child(&'a self, step: Step<'a>) -> Option<Self> {
-        if let Self::One(node) = *self {
-            return match step {
-                Step::Key(k) => node.keys.get(k).map(Self::One),
-                Step::Index(i) => {
-                    let exact = u32::try_from(i).ok().and_then(|i| node.indices.get(&i));
-                    match (exact, node.each.as_deref()) {
-                        (Some(_), Some(_)) => Some(Self::Overlap(self, step)),
-                        (a, b) => a.or(b).map(Self::One),
-                    }
-                }
-            };
-        }
-        let child = Self::Overlap(self, step);
-        child.visit(&mut |_| true).then_some(child)
+    pub fn leaf(self) -> Option<FieldType> {
+        self.0.nodes[self.1].leaf
     }
 
-    fn visit(&self, emit: &mut dyn FnMut(&TypeTrie) -> bool) -> bool {
-        match *self {
-            Self::One(node) => emit(node),
-            Self::Overlap(parent, step) => parent.visit(&mut |n| step.visit(n, emit)),
-        }
+    pub fn key(self, key: &str) -> Option<Self> {
+        let edges = &self.0.keys[self.0.nodes[self.1].keys.clone()];
+        let i = edges
+            .binary_search_by(|(name, _)| name.as_ref().cmp(key))
+            .ok()?;
+        Some(Self(self.0, edges[i].1))
     }
 
-    pub fn leaf(&self) -> Option<FieldType> {
-        if let Self::One(node) = self {
-            return node.leaf;
-        }
-        // Visit concrete indices before wildcards. An explicit Auto leaf shadows an inherited type.
-        let mut found = None;
-        self.visit(&mut |node| {
-            found = node.leaf;
-            found.is_some()
-        });
-        found
+    pub fn index(self, index: usize) -> Option<Self> {
+        let node = &self.0.nodes[self.1];
+        let edges = &self.0.indices[node.indices.clone()];
+        let exact = u32::try_from(index)
+            .ok()
+            .and_then(|i| edges.binary_search_by_key(&i, |&(n, _)| n).ok())
+            .map(|i| edges[i].1);
+        exact.or(node.each).map(|child| Self(self.0, child))
     }
 }
