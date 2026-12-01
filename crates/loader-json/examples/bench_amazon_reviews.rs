@@ -91,6 +91,16 @@ impl FileLoader for CountingLoader {
         self.json.inline_records(id, input, scratch, emit).await
     }
 
+    fn decode(
+        &self,
+        hit: obj_core::ingestion::FileHit<'_>,
+        bytes: &[u8],
+        scratch: &mut Self::Scratch,
+        emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.json.decode(hit, bytes, scratch, emit)
+    }
+
     async fn scan(
         &self,
         query: ScanQuery<'_>,

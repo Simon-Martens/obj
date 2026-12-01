@@ -161,6 +161,18 @@ impl FileLoader for CountingJsonLoader {
         emit_jsonl(input, Some(id), emit)
     }
 
+    fn decode(
+        &self,
+        _: FileHit<'_>,
+        bytes: &[u8],
+        _: &mut String,
+        emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let value: Value =
+            crate::helpers::json_from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
+        emit(&value)
+    }
+
     async fn scan(
         &self,
         query: ScanQuery<'_>,

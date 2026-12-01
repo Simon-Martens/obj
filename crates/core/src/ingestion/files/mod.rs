@@ -80,13 +80,35 @@ pub trait FileLoader: Send + Sync + 'static {
         let _ = id;
         self.records(input, scratch, emit)
     }
+    /// Decode one already-read record slice and lend it as a structured [`Record`].
+    /// Invoked during [`FileDelivery::Record`], [`FileDelivery::BytesAndRecord`], and
+    /// [`FileCollection::load_value`].
+    fn decode(
+        &self,
+        hit: FileHit<'_>,
+        bytes: &[u8],
+        scratch: &mut Self::Scratch,
+        emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
+    ) -> Result<(), Error>;
     /// Decode the candidate once, then evaluate its predicates and ordering using the same record.
+    /// Defaults to delegating to [`FileLoader::decode`]; loaders may override for specialized scans.
     fn scan(
         &self,
         query: ScanQuery<'_>,
         bytes: &[u8],
         scratch: &mut Self::Scratch,
-    ) -> impl Future<Output = Result<ScanResult, Error>> + Send;
+    ) -> impl Future<Output = Result<ScanResult, Error>> + Send {
+        let mut outcome = None;
+        let result = self.decode(query.hit().clone(), bytes, scratch, &mut |record| {
+            let mut text = String::new();
+            outcome = Some(query.evaluate(record, &mut text)?);
+            Ok(())
+        });
+        async move {
+            result?;
+            outcome.ok_or_else(|| Error::Reader("loader decode emitted no record".into()))
+        }
+    }
 }
 
 /// Bounded source channel; a batch must contain at most 64 paths.

@@ -2,16 +2,31 @@
 use super::{execute::SegmentHits, file_filter::FileFilter, merge, plan};
 use crate::{
     Error, ExecuteError, FileCollection, FileDelivery, FileLoader, FileQuerySummary, FileResult,
-    Query, SortDirection,
+    Query, SortDirection, Value,
     diagnostics::{Explanation, SortRoute},
     ingestion::{
-        BuildState,
+        BuildState, RecordHandle,
         scan::{self, RetainStrategy, ScanOutput},
     },
 };
 use std::{sync::Arc, time::Instant};
 
 impl<L: FileLoader> FileCollection<L> {
+    /// Read and decode one live record by [`RecordHandle`] into an owned format-independent [`Value`].
+    ///
+    /// Enforces `FileVersion` stability for on-disk files and works transparently for inline records.
+    pub async fn load_value(&self, handle: RecordHandle) -> Result<Value, Error> {
+        let (ordinal, bytes) = self.catalog.read_handle_bytes(handle).await?;
+        let hit = self.catalog.hit(ordinal);
+        let mut scratch = L::Scratch::default();
+        let mut value = None;
+        self.loader
+            .decode(hit, &bytes, &mut scratch, &mut |record| {
+                value = Some(Value::from_record(record)?);
+                Ok(())
+            })?;
+        value.ok_or_else(|| Error::Reader("loader decode emitted no record".into()))
+    }
     /// Describe planned index and sort routes without performing lookups or disk I/O.
     pub fn explain(&self, query: &Query<'_>) -> Result<Explanation, Error> {
         let bindings = plan::bind(query)?;
@@ -54,32 +69,76 @@ impl<L: FileLoader> FileCollection<L> {
             .await?;
         let mut summary = self.file_summary(total, page.len(), &scan);
         let mut first_hit_ns = None;
-        let mut deliver = |ordinal, payload: Option<&[u8]>| {
-            assert!(
-                !self
-                    .catalog
-                    .tombstones
-                    .is_deleted(self.catalog.sources.handle(ordinal))
-            );
-            let hit = self.catalog.hit(ordinal);
-            first_hit_ns.get_or_insert_with(|| started.elapsed().as_nanos());
-            emit(FileResult { hit, payload }).map_err(ExecuteError::Callback)
-        };
-        if delivery == FileDelivery::Locator || page.is_empty() {
+        if !delivery.needs_bytes() || page.is_empty() {
             drop(scan.retained);
             for ordinal in page {
-                deliver(ordinal, None)?;
+                assert!(
+                    !self
+                        .catalog
+                        .tombstones
+                        .is_deleted(self.catalog.sources.handle(ordinal))
+                );
+                let hit = self.catalog.hit(ordinal);
+                first_hit_ns.get_or_insert_with(|| started.elapsed().as_nanos());
+                emit(FileResult {
+                    hit,
+                    payload: None,
+                    record: None,
+                })
+                .map_err(ExecuteError::Callback)?;
             }
-        } else {
+        } else if !delivery.needs_record() {
             self.catalog
                 .deliver_bytes(&page, scan.retained, &mut summary, |ordinal, bytes| {
-                    deliver(ordinal, Some(bytes))
+                    let hit = self.catalog.hit(ordinal);
+                    first_hit_ns.get_or_insert_with(|| started.elapsed().as_nanos());
+                    emit(FileResult {
+                        hit,
+                        payload: Some(bytes),
+                        record: None,
+                    })
+                    .map_err(ExecuteError::Callback)
+                })
+                .await?;
+        } else {
+            let mut scratch = L::Scratch::default();
+            let expose_bytes = delivery.exposes_bytes();
+            self.catalog
+                .deliver_bytes(&page, scan.retained, &mut summary, |ordinal, bytes| {
+                    let hit = self.catalog.hit(ordinal);
+                    let mut callback_err: Option<E> = None;
+                    let mut emitted = false;
+                    let decode_res =
+                        self.loader
+                            .decode(hit.clone(), bytes, &mut scratch, &mut |record| {
+                                emitted = true;
+                                first_hit_ns.get_or_insert_with(|| started.elapsed().as_nanos());
+                                match emit(FileResult {
+                                    hit: hit.clone(),
+                                    payload: expose_bytes.then_some(bytes),
+                                    record: Some(record),
+                                }) {
+                                    Ok(()) => Ok(()),
+                                    Err(err) => {
+                                        callback_err = Some(err);
+                                        Err(Error::Cancelled)
+                                    }
+                                }
+                            });
+                    if let Some(err) = callback_err {
+                        return Err(ExecuteError::Callback(err));
+                    }
+                    decode_res?;
+                    if !emitted {
+                        return Err(Error::Reader("loader decode emitted no record".into()).into());
+                    }
+                    Ok(())
                 })
                 .await?;
         }
         summary.first_hit_ns = first_hit_ns;
         assert_eq!(summary.first_hit_ns.is_some(), summary.emitted > 0);
-        if delivery == FileDelivery::Locator {
+        if !delivery.needs_bytes() {
             assert_eq!(summary.delivery_files_opened, 0);
             assert_eq!(summary.payload_bytes_reused, 0);
             assert_eq!(summary.payload_bytes_read, 0);
@@ -231,7 +290,7 @@ impl<L: FileLoader> FileCollection<L> {
 }
 
 fn retain_strategy(query: &Query<'_>, route: SortRoute, delivery: FileDelivery) -> RetainStrategy {
-    if delivery == FileDelivery::Locator || query.limit == Some(0) {
+    if !delivery.needs_bytes() || query.limit == Some(0) {
         return RetainStrategy::None;
     }
     let top_k = query

@@ -1,14 +1,21 @@
-//! Owned query constants. Record ingestion never constructs a Literal.
+//! Owned format-independent values and query constants. Record ingestion never constructs a Literal.
 use std::{
     borrow::Cow,
+    cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
     ops::ControlFlow::{Break, Continue},
+    str::FromStr,
 };
 
-use super::{Event, NumberKey, Record, Visitor};
+use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
+
+use super::{Event, NumberKey, Path, PathStep, Record, Visitor};
 use crate::Error;
 
-/// Format-independent query literal. Numeric tokens retain exact decimal precision.
+/// Owned format-independent structured record value preserving exact decimal numbers.
+pub type Value = Literal<'static>;
+
+/// Format-independent value or query literal. Numeric tokens retain exact decimal precision.
 #[derive(serde::Deserialize, Debug, Clone, Eq, PartialEq)]
 pub enum Literal<'a> {
     Null,
@@ -17,6 +24,50 @@ pub enum Literal<'a> {
     String(Cow<'a, str>),
     Array(Vec<Literal<'a>>),
     Object(BTreeMap<String, Literal<'a>>),
+}
+
+/// Borrowed `serde::Serialize` adapter for [`Literal`] / [`Value`], preserving exact decimals.
+///
+/// Kept as a wrapper so `Literal` retains its direct zero-overhead `impl Record` without
+/// conflicting with the blanket `impl<T: Serialize> Record for T`.
+pub struct SerializableValue<'a, 'b>(&'a Literal<'b>);
+
+impl Serialize for SerializableValue<'_, '_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.0 {
+            Literal::Null => serializer.serialize_unit(),
+            Literal::Bool(v) => serializer.serialize_bool(*v),
+            Literal::Number(n) => {
+                if let Ok(num) = serde_json::Number::from_str(n) {
+                    num.serialize(serializer)
+                } else {
+                    serializer.serialize_str(n)
+                }
+            }
+            Literal::String(s) => serializer.serialize_str(s),
+            Literal::Array(items) => {
+                let mut seq = serializer.serialize_seq(Some(items.len()))?;
+                for item in items {
+                    seq.serialize_element(&SerializableValue(item))?;
+                }
+                seq.end()
+            }
+            Literal::Object(fields) => {
+                let mut map = serializer.serialize_map(Some(fields.len()))?;
+                for (k, v) in fields {
+                    map.serialize_entry(k, &SerializableValue(v))?;
+                }
+                map.end()
+            }
+        }
+    }
+}
+
+impl<'b> Literal<'b> {
+    /// Borrow this value as a `serde::Serialize` adapter (e.g. for `serde_json::to_string`).
+    pub fn as_serializable(&self) -> SerializableValue<'_, 'b> {
+        SerializableValue(self)
+    }
 }
 
 impl Record for Literal<'_> {
@@ -91,6 +142,70 @@ impl Literal<'static> {
 }
 
 impl Literal<'_> {
+    /// Look up a nested value along `path` (`PathStep::Each` selects the first element).
+    pub fn get(&self, path: &Path) -> Option<&Self> {
+        let mut current = self;
+        for step in &path.0 {
+            match step {
+                PathStep::Key(key) => {
+                    let Self::Object(fields) = current else {
+                        return None;
+                    };
+                    current = fields.get(key)?;
+                }
+                PathStep::Index(idx) => {
+                    let Self::Array(items) = current else {
+                        return None;
+                    };
+                    current = items.get(*idx as usize)?;
+                }
+                PathStep::Each => {
+                    let Self::Array(items) = current else {
+                        return None;
+                    };
+                    current = items.first()?;
+                }
+            }
+        }
+        Some(current)
+    }
+
+    /// Compare two optional scalar values in engine sort order (missing/null/containers last).
+    pub fn compare_scalar(left: Option<&Self>, right: Option<&Self>, descending: bool) -> Ordering {
+        let rank = |v: Option<&Self>| match v {
+            Some(Self::Bool(_)) => 0u8,
+            Some(Self::Number(_)) => 1,
+            Some(Self::String(_)) => 2,
+            _ => 3,
+        };
+        let (ra, rb) = (rank(left), rank(right));
+        if ra == 3 && rb == 3 {
+            return Ordering::Equal;
+        }
+        if ra == 3 {
+            return Ordering::Greater;
+        }
+        if rb == 3 {
+            return Ordering::Less;
+        }
+        let ord = if ra != rb {
+            ra.cmp(&rb)
+        } else {
+            match (left.unwrap(), right.unwrap()) {
+                (Self::Bool(a), Self::Bool(b)) => a.cmp(b),
+                (Self::Number(a), Self::Number(b)) => {
+                    match (NumberKey::parse(a), NumberKey::parse(b)) {
+                        (Ok(ka), Ok(kb)) => ka.cmp(&kb),
+                        _ => a.cmp(b),
+                    }
+                }
+                (Self::String(a), Self::String(b)) => a.cmp(b),
+                _ => Ordering::Equal,
+            }
+        };
+        if descending { ord.reverse() } else { ord }
+    }
+
     pub(crate) fn validate(&self, depth: usize) -> Result<(), Error> {
         if depth > super::record::DEPTH_MAX {
             return Err(Error::DepthLimit);
@@ -171,6 +286,52 @@ impl Literal<'_> {
                 _ => true,
             })
     }
+}
+
+/// Extract one field from a streaming [`Record`] along `path` without materializing sibling fields.
+pub fn extract_field(record: &dyn Record, path: &Path) -> Result<Option<Value>, Error> {
+    extract_steps(record, &path.0, 0)
+}
+
+fn extract_steps(
+    record: &dyn Record,
+    steps: &[PathStep],
+    depth: usize,
+) -> Result<Option<Value>, Error> {
+    if depth > super::record::DEPTH_MAX {
+        return Err(Error::DepthLimit);
+    }
+    let Some((first, rest)) = steps.split_first() else {
+        return Value::from_record(record).map(Some);
+    };
+    let mut found = None;
+    let mut index = 0u32;
+    record.read(&mut |event| {
+        match (first, event) {
+            (PathStep::Key(target), Event::Field(name, child)) if name == target => {
+                found = extract_steps(child, rest, depth + 1)?;
+                return Ok(Break(()));
+            }
+            (PathStep::Index(target), Event::Element(child)) => {
+                let current = index;
+                index += 1;
+                if current == *target {
+                    found = extract_steps(child, rest, depth + 1)?;
+                    return Ok(Break(()));
+                }
+            }
+            (PathStep::Each, Event::Element(child)) => {
+                found = extract_steps(child, rest, depth + 1)?;
+                return Ok(Break(()));
+            }
+            (PathStep::Key(_), Event::Object)
+            | (PathStep::Index(_) | PathStep::Each, Event::Array)
+            | (PathStep::Key(_), Event::Field(_, _)) => {}
+            _ => return Ok(Break(())),
+        }
+        Ok(Continue(()))
+    })?;
+    Ok(found)
 }
 
 impl<'a> From<&'a str> for Literal<'a> {

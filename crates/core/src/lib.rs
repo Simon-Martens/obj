@@ -62,7 +62,10 @@ mod storage;
 pub use index::{IndexInfo, IndexTarget};
 
 pub use collection::{BuildOptions, Collection, FieldBackend, FtsBackend, Settings};
-pub use model::{Event, Literal, NumberError, Path, PathStep, Record, Visitor};
+pub use model::{
+    Event, Literal, NumberError, Path, PathStep, Record, SerializableValue, Value, Visitor,
+    extract_field,
+};
 pub use query::{
     CaseSensitivity, Comparison, Error, ExecuteError, Hit, Operand, Quantifier, Query,
     QuerySummary, Sort, SortDirection, Term, parse_filter, parse_filter_with,

@@ -130,6 +130,18 @@ impl FileLoader for MultiJsonLoader {
         emit_jsonl_lines(input, emit)
     }
 
+    fn decode(
+        &self,
+        _: FileHit<'_>,
+        bytes: &[u8],
+        _: &mut String,
+        emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let value: Value =
+            crate::helpers::json_from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
+        emit(&value)
+    }
+
     async fn scan(
         &self,
         query: ScanQuery<'_>,
@@ -190,6 +202,18 @@ impl FileLoader for GatedJsonLoader {
             self.gates.failed_release.notified().await;
         }
         emit_jsonl_lines(input, emit)
+    }
+
+    fn decode(
+        &self,
+        _: FileHit<'_>,
+        bytes: &[u8],
+        _: &mut String,
+        emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let value: Value =
+            crate::helpers::json_from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
+        emit(&value)
     }
 
     async fn scan(

@@ -4,7 +4,7 @@ mod literal;
 mod number;
 mod path;
 pub(crate) mod record;
-pub use literal::Literal;
+pub use literal::{Literal, SerializableValue, Value, extract_field};
 pub use record::{Event, Record, Visitor};
 
 #[cfg(any(feature = "file-ingestion", test))]

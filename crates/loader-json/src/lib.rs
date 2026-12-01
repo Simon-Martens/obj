@@ -259,6 +259,17 @@ impl FileLoader for JsonLoader {
         emit(0..input.version.len, id, &row)
     }
 
+    fn decode(
+        &self,
+        hit: obj_core::ingestion::FileHit<'_>,
+        bytes: &[u8],
+        _: &mut String,
+        emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let row = parse(hit.path, bytes)?;
+        emit(&row)
+    }
+
     async fn scan(
         &self,
         query: ScanQuery<'_>,

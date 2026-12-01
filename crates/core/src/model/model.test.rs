@@ -208,3 +208,71 @@ fn ordered_scalar_variants_define_the_field_index_range_boundaries() {
     ];
     assert!(keys.windows(2).all(|pair| pair[0] < pair[1]));
 }
+
+#[test]
+fn value_serialize_get_compare_and_streaming_extract_preserve_datatypes() {
+    use std::cmp::Ordering;
+
+    use crate::{Path, Value, extract_field};
+    use serde_json::json;
+
+    let raw = json!({
+        "title": "Faust",
+        "year": 1808,
+        "exact": 123456789012345678901234567890_u128,
+        "flag": true,
+        "empty": null,
+        "tags": ["drama", "classic"],
+        "meta": {"city": "Weimar"}
+    });
+    let val = Value::from_record(&raw).unwrap();
+    assert_eq!(
+        val.get(&"meta.city".parse::<Path>().unwrap()),
+        Some(&Value::from("Weimar"))
+    );
+    assert_eq!(
+        val.get(&"tags[1]".parse::<Path>().unwrap()),
+        Some(&Value::from("classic"))
+    );
+    assert_eq!(
+        val.get(&"tags[*]".parse::<Path>().unwrap()),
+        Some(&Value::from("drama"))
+    );
+    assert_eq!(
+        extract_field(&raw, &"meta.city".parse::<Path>().unwrap()).unwrap(),
+        Some(Value::from("Weimar"))
+    );
+    assert_eq!(
+        extract_field(&raw, &"tags[1]".parse::<Path>().unwrap()).unwrap(),
+        Some(Value::from("classic"))
+    );
+
+    // Exact decimal serialization round-trip.
+    let encoded = serde_json::to_string(&val.as_serializable()).unwrap();
+    let decoded: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded["title"], "Faust");
+    assert_eq!(decoded["year"], 1808);
+    assert_eq!(decoded["flag"], true);
+    assert!(decoded["empty"].is_null());
+
+    // Exact numeric ordering and missing/null-last semantics.
+    let small = Value::Number("9".into());
+    let big = Value::Number("10".into());
+    let null = Value::Null;
+    assert_eq!(
+        Value::compare_scalar(Some(&small), Some(&big), false),
+        Ordering::Less
+    );
+    assert_eq!(
+        Value::compare_scalar(Some(&small), Some(&big), true),
+        Ordering::Greater
+    );
+    assert_eq!(
+        Value::compare_scalar(Some(&null), Some(&big), false),
+        Ordering::Greater
+    );
+    assert_eq!(
+        Value::compare_scalar(Some(&null), Some(&big), true),
+        Ordering::Greater
+    );
+}

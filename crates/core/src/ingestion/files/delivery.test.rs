@@ -23,9 +23,23 @@ async fn check_page(
             expected.len() as u64
         );
         match delivery {
-            FileDelivery::Locator => assert!(result.payload.is_none()),
+            FileDelivery::Locator => {
+                assert!(result.payload.is_none());
+                assert!(result.record.is_none());
+            }
             FileDelivery::Bytes => {
                 assert_eq!(result.payload.unwrap(), expected);
+                assert!(result.record.is_none());
+                bytes += expected.len() as u64;
+            }
+            FileDelivery::Record => {
+                assert!(result.payload.is_none());
+                assert!(result.record.is_some());
+                bytes += expected.len() as u64;
+            }
+            FileDelivery::BytesAndRecord => {
+                assert_eq!(result.payload.unwrap(), expected);
+                assert!(result.record.is_some());
                 bytes += expected.len() as u64;
             }
         }
@@ -350,5 +364,106 @@ fn bounded_packed_scan_delivers_exact_slices_from_one_arena() {
         );
         assert_eq!(summary.delivery_files_opened, 0);
         assert_eq!(summary.payload_bytes_read, 0);
+    });
+}
+
+#[test]
+fn record_and_bytes_and_record_delivery_and_load_value_work_across_disk_and_inline() {
+    use crate::{ExecuteError, Value, extract_field};
+
+    let folder = Folder::new();
+    let path = folder.0.join("items.jsonl");
+    let rows = [
+        r#"{"id":"r0","tag":"alpha","score":10,"note":"hello world"}"#,
+        r#"{"id":"r1","tag":"alpha","score":25,"note":"second match"}"#,
+        r#"{"id":"r2","tag":"beta","score":5,"note":"other"}"#,
+    ];
+    let (mut loader, raw) = (JsonLoader::default(), rows.join("\n"));
+    let mut offset = 0u64;
+    for row in &rows {
+        let len = row.len() as u64;
+        loader.locations.push((path.clone(), offset..offset + len));
+        offset += len + 1;
+    }
+    fs::write(&path, &raw).unwrap();
+
+    let settings = Settings {
+        fields: vec![field("tag"), field("score")],
+        auto_fts: true,
+    };
+    runtime().block_on(async {
+        let mut files = FileCollection::build(loader, settings, workers(1))
+            .await
+            .unwrap();
+        let inline_raw = br#"{"id":"mem0","tag":"alpha","score":99,"note":"hello inline"}"#;
+        let inline_doc: serde_json::Value = serde_json::from_slice(inline_raw).unwrap();
+        let inline_handle = files
+            .add_record("mem0", inline_raw.to_vec(), &inline_doc)
+            .unwrap();
+        assert_eq!(inline_handle.slot, 0);
+
+        // 1. FileDelivery::Record on scanned FTS query reuses Phase 1 retained bytes.
+        let query = Query::parse(r#"tag = "alpha" && "hello" SORT BY score DESC"#).unwrap();
+        let mut decoded = Vec::new();
+        let mut handles = Vec::new();
+        let summary = files
+            .execute(query.clone(), FileDelivery::Record, |res| {
+                assert!(res.payload.is_none());
+                let rec = res
+                    .record
+                    .expect("FileDelivery::Record must lend &dyn Record");
+                let val = Value::from_record(rec).unwrap();
+                let score = extract_field(rec, &field("score")).unwrap();
+                assert_eq!(score.as_ref(), val.get(&field("score")));
+                decoded.push((res.hit.id.to_owned(), val));
+                handles.push(res.hit.handle);
+                Ok::<_, ()>(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(summary.total, 2);
+        assert_eq!(summary.delivery_files_opened, 0);
+        assert_eq!(decoded[0].0, "mem0");
+        assert_eq!(decoded[0].1.get(&field("score")), Some(&Value::from(99u64)));
+        assert_eq!(decoded[1].0, "r0");
+        assert_eq!(decoded[1].1.get(&field("score")), Some(&Value::from(10u64)));
+
+        // 2. FileDelivery::BytesAndRecord exposes both raw slice and structured record.
+        let mut both_count = 0usize;
+        files
+            .execute(query.clone(), FileDelivery::BytesAndRecord, |res| {
+                assert!(res.payload.is_some());
+                assert!(res.record.is_some());
+                both_count += 1;
+                Ok::<_, ()>(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(both_count, 2);
+
+        // 3. Callback error propagation short-circuits cleanly.
+        let err = files
+            .execute(query, FileDelivery::Record, |_| Err::<(), &str>("stop"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ExecuteError::Callback("stop")));
+
+        // 4. load_value works for both inline and disk handles, and detects stale sources.
+        let mem_val = files.load_value(handles[0]).await.unwrap();
+        assert_eq!(
+            mem_val.get(&field("note")),
+            Some(&Value::from("hello inline"))
+        );
+        let disk_val = files.load_value(handles[1]).await.unwrap();
+        assert_eq!(
+            disk_val.get(&field("note")),
+            Some(&Value::from("hello world"))
+        );
+
+        fs::write(&path, b"{}").unwrap();
+        assert!(matches!(
+            files.load_value(handles[1]).await,
+            Err(Error::StaleSource(_))
+        ));
     });
 }
