@@ -2,7 +2,7 @@
 //! cargo run --release --features file-ingestion --example bench_file_ingestion
 use obj_core::{
     BuildOptions, Error, FileCollection, FileDelivery, FileLoader, Query, Record, Settings,
-    helpers::scan_bytes,
+    helpers::{RawTextLoader, RawTextMode, scan_bytes},
     ingestion::{FileInput, ScanQuery, ScanResult},
 };
 use std::{
@@ -189,6 +189,47 @@ async fn measure(
     }
     Ok(())
 }
+/// Check the public plain-text loader in both modes on the same bytes and report build throughput.
+async fn measure_raw_loader(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let source = dir.join("lines");
+    fs::create_dir(&source)?;
+    let bytes = "ordinary text\nneedle 123\r\n".repeat(128);
+    let files = 16;
+    for i in 0..files {
+        fs::write(source.join(format!("{i}.txt")), bytes.as_bytes())?;
+    }
+    for (mode, expected) in [
+        (RawTextMode::WholeFile, files),
+        (RawTextMode::Lines, files * 128),
+    ] {
+        let start = Instant::now();
+        let col = FileCollection::build(
+            RawTextLoader::new(&source)?.mode(mode),
+            Settings::default(),
+            BuildOptions::default(),
+        )
+        .await?;
+        let seconds = start.elapsed().as_secs_f64();
+        for filter in [r#""needle""#, r"/needle [0-9]+/"] {
+            let start = Instant::now();
+            let summary = col
+                .execute(Query::parse(filter)?, FileDelivery::Locator, |_| {
+                    Ok::<_, Error>(())
+                })
+                .await?;
+            assert_eq!(summary.total, expected);
+            assert_eq!(summary.raw_total, 0);
+            eprintln!(
+                "RawTextLoader {mode:?} {filter}: {} hits, {:.0} build bytes/s, {:.0} query hits/s",
+                summary.total,
+                files as f64 * bytes.len() as f64 / seconds,
+                expected as f64 / start.elapsed().as_secs_f64()
+            );
+        }
+    }
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = fixture()?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -202,5 +243,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             runtime.block_on(measure(&fixture.0, packed, workers))?;
         }
     }
+    runtime.block_on(measure_raw_loader(&fixture.0))?;
     Ok(())
 }

@@ -28,4 +28,10 @@ mod scan;
 pub use scan::{TextFinder, scan_bytes};
 
 mod raw_text;
+#[cfg(feature = "file-ingestion")]
+pub use raw_text::{RawTextLoader, RawTextMode};
 pub use raw_text::{RawTextRecord, is_likely_binary};
+
+#[cfg(test)]
+#[path = "raw_text.test.rs"]
+mod raw_text_tests;
