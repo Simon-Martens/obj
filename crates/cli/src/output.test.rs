@@ -24,8 +24,37 @@ fn compact_json_strips_whitespace_outside_strings_only() {
 
 #[test]
 fn ndjson_and_ids_output_emit_expected_events() {
+    let result = sample_result();
+    let mut ndjson_buf = Vec::new();
+    let mut writer = OutputWriter::new(&mut ndjson_buf, OutputFormat::Ndjson, true);
+    writer
+        .write_query_result(1, r#"name = "Goethe""#, &result, &[])
+        .unwrap();
+    writer.write_run_done(1, 0, 2_000_000).unwrap();
+    let text = String::from_utf8(ndjson_buf).unwrap();
+    let lines: Vec<JsonValue> = text
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 3);
+    assert_eq!(lines[0]["type"], "hit");
+    assert_eq!(lines[0]["data"]["name"], "Goethe");
+    assert_eq!(lines[1]["type"], "query_done");
+    assert_eq!(lines[1]["plans"][0]["plan"]["terms"][0]["route"], "Exact");
+    assert_eq!(lines[2]["type"], "run_done");
+
+    let mut ids_buf = Vec::new();
+    let mut ids_writer = OutputWriter::new(&mut ids_buf, OutputFormat::Ids, false);
+    ids_writer.write_query_result(1, "", &result, &[]).unwrap();
+    assert_eq!(
+        String::from_utf8(ids_buf).unwrap(),
+        "people\tgoethe\t/tmp/goethe.json\n"
+    );
+}
+
+fn sample_result() -> ExecutedQuery {
     let doc = Value::from_record(&json!({"name":"Goethe","y":1})).unwrap();
-    let result = ExecutedQuery {
+    ExecutedQuery {
         hits: vec![OwnedHit {
             collection: "people".into(),
             id: "goethe".into(),
@@ -61,31 +90,41 @@ fn ndjson_and_ids_output_emit_expected_events() {
                 sort: SortRoute::InputOrder,
             },
         )],
-    };
+    }
+}
 
-    let mut ndjson_buf = Vec::new();
-    let mut writer = OutputWriter::new(&mut ndjson_buf, OutputFormat::Ndjson, true);
-    writer
-        .write_query_result(1, r#"name = "Goethe""#, &result, &[])
+#[test]
+fn ndjson_hit_streams_sequence_data_raw_and_locator_variants() {
+    let mut result = sample_result();
+    let hit = &mut result.hits[0];
+    hit.payload = Some(b"ignored when decoded".to_vec());
+    let mut raw = hit.clone();
+    raw.value = None;
+    raw.payload = Some(b"raw bytes".to_vec());
+    let mut locator = raw.clone();
+    locator.payload = None;
+    result.hits.extend([raw, locator]);
+    result.total = 3;
+    result.emitted = 3;
+    let mut buf = Vec::new();
+    OutputWriter::new(&mut buf, OutputFormat::Ndjson, false)
+        .write_query_result(1, "", &result, &[])
         .unwrap();
-    writer.write_run_done(1, 0, 2_000_000).unwrap();
-    let text = String::from_utf8(ndjson_buf).unwrap();
-    let lines: Vec<JsonValue> = text
+    let events: Vec<JsonValue> = std::str::from_utf8(&buf)
+        .unwrap()
         .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
+        .map(|line| serde_json::from_str(line).unwrap())
         .collect();
-    assert_eq!(lines.len(), 3);
-    assert_eq!(lines[0]["type"], "hit");
-    assert_eq!(lines[0]["data"]["name"], "Goethe");
-    assert_eq!(lines[1]["type"], "query_done");
-    assert_eq!(lines[1]["plans"][0]["plan"]["terms"][0]["route"], "Exact");
-    assert_eq!(lines[2]["type"], "run_done");
-
-    let mut ids_buf = Vec::new();
-    let mut ids_writer = OutputWriter::new(&mut ids_buf, OutputFormat::Ids, false);
-    ids_writer.write_query_result(1, "", &result, &[]).unwrap();
-    assert_eq!(
-        String::from_utf8(ids_buf).unwrap(),
-        "people\tgoethe\t/tmp/goethe.json\n"
-    );
+    assert_eq!(events.len(), 4);
+    for (index, event) in events.iter().enumerate() {
+        assert_eq!(event["sequence"], index + 1);
+        assert_eq!(event["protocol_version"], PROTOCOL_VERSION);
+    }
+    assert_eq!(events[0]["data"]["name"], "Goethe");
+    assert!(events[0].get("raw").is_none());
+    assert_eq!(events[1]["raw"], "raw bytes");
+    assert!(events[1].get("data").is_none());
+    assert!(events[2].get("data").is_none());
+    assert!(events[2].get("raw").is_none());
+    assert_eq!(events[3]["type"], "query_done");
 }
