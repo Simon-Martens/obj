@@ -522,6 +522,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if options.refresh_bench {
         return run_refresh_bench(&runtime, &mut built.collections, &built.times);
     }
+    let source = obj_core::CancelSource::new();
+    source.cancel();
+    let query = Query::parse("preferred_title:length > 7")?;
+    let token = source.token();
+    let started_cancel = Instant::now();
+    let result = runtime.block_on(built.collections["entries"].execute_cancellable(
+        query,
+        FileDelivery::Locator,
+        &token,
+        |_| Ok::<_, Error>(()),
+    ));
+    assert!(matches!(
+        result,
+        Err(obj_core::ExecuteError::Query(Error::Cancelled))
+    ));
+    assert!(started_cancel.elapsed() < std::time::Duration::from_millis(1));
     let query_start = Instant::now();
     let cols = collection_refs(&built.collections);
     let mut results = Vec::new();

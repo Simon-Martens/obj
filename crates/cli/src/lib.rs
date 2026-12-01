@@ -29,6 +29,19 @@ pub enum ExitCode {
 
 /// Run the non-interactive CLI pipeline against `cwd`, writing formatted output to `writer`.
 pub async fn run_cli<W: Write>(args: &Arguments, cwd: &Path, writer: W) -> ExitCode {
+    run_cli_with_cancel(args, cwd, writer, &obj_core::CancelToken::none()).await
+}
+
+/// Run the CLI with cooperative request cancellation.
+pub async fn run_cli_with_cancel<W: Write>(
+    args: &Arguments,
+    cwd: &Path,
+    writer: W,
+    cancel: &obj_core::CancelToken,
+) -> ExitCode {
+    if cancel.is_cancelled() {
+        return ExitCode::Cancelled;
+    }
     let started = Instant::now();
     let config = match WorkspaceConfig::resolve(args, cwd) {
         Ok(cfg) => cfg,
@@ -119,6 +132,9 @@ pub async fn run_cli<W: Write>(args: &Arguments, cwd: &Path, writer: W) -> ExitC
     let mut queries_ok = 0u64;
     let mut queries_err = 0u64;
     loop {
+        if cancel.is_cancelled() {
+            return ExitCode::Cancelled;
+        }
         let req = match source.next_request() {
             Ok(Some(req)) => req,
             Ok(None) => break,
@@ -150,7 +166,10 @@ pub async fn run_cli<W: Write>(args: &Arguments, cwd: &Path, writer: W) -> ExitC
                 .terms
                 .push(runner::regex_term(pattern, args.case_sensitive));
         }
-        match ws.execute(&selected, &query, delivery).await {
+        match ws
+            .execute_cancellable(&selected, &query, delivery, cancel)
+            .await
+        {
             Ok(res) => {
                 if args.diagnostic {
                     eprintln!("obj: {}", format_diagnostic_line(&res));
@@ -161,7 +180,8 @@ pub async fn run_cli<W: Write>(args: &Arguments, cwd: &Path, writer: W) -> ExitC
                 }
                 queries_ok += 1;
             }
-            Err(err) => {
+            Err(runner::RunError::Cancelled) => return ExitCode::Cancelled,
+            Err(runner::RunError::Failed(err)) => {
                 eprintln!("obj: query {query_id}: {err}");
                 let _ = out.write_query_error(query_id, &req.display, &err);
                 queries_err += 1;

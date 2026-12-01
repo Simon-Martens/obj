@@ -353,6 +353,23 @@ impl OpenedWorkspace {
         query: &Query<'static>,
         delivery: FileDelivery,
     ) -> Result<ExecutedQuery, String> {
+        self.execute_cancellable(
+            selected_names,
+            query,
+            delivery,
+            &obj_core::CancelToken::none(),
+        )
+        .await
+        .map_err(|err| err.to_string())
+    }
+
+    pub async fn execute_cancellable(
+        &self,
+        selected_names: &[String],
+        query: &Query<'static>,
+        delivery: FileDelivery,
+        cancel: &obj_core::CancelToken,
+    ) -> Result<ExecutedQuery, RunError> {
         let mut targets = Vec::with_capacity(selected_names.len());
         for name in selected_names {
             let col = self
@@ -361,7 +378,7 @@ impl OpenedWorkspace {
                 .ok_or_else(|| format!("unknown collection `{name}`"))?;
             targets.push((name.as_str(), col));
         }
-        execute_on_collections(&targets, query, delivery).await
+        execute_on_collections_cancellable(&targets, query, delivery, cancel).await
     }
 }
 
@@ -415,19 +432,62 @@ async fn build_index(config: &WorkspaceConfig) -> Result<JsonIndex, String> {
 }
 
 /// Execute `query` across one or more named collections, merging unsorted or sorted results.
+/// Query cancellation has its own exit status and never becomes a TUI error message.
+#[derive(Debug)]
+pub enum RunError {
+    Cancelled,
+    Failed(String),
+}
+impl From<String> for RunError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+impl std::fmt::Display for RunError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Cancelled => obj_core::Error::Cancelled.fmt(f),
+            Self::Failed(s) => f.write_str(s),
+        }
+    }
+}
+fn check_query(cancel: &obj_core::CancelToken) -> Result<(), RunError> {
+    cancel.check().map_err(|_| RunError::Cancelled)
+}
+fn collection_error(name: &str, err: obj_core::ExecuteError<String>) -> RunError {
+    match err {
+        obj_core::ExecuteError::Query(obj_core::Error::Cancelled) => RunError::Cancelled,
+        err => RunError::Failed(format!("collection `{name}`: {err}")),
+    }
+}
+
 pub async fn execute_on_collections(
     collections: &[(&str, &FileCollection<JsonLoader>)],
     query: &Query<'static>,
     delivery: FileDelivery,
 ) -> Result<ExecutedQuery, String> {
+    execute_on_collections_cancellable(collections, query, delivery, &obj_core::CancelToken::none())
+        .await
+        .map_err(|err| err.to_string())
+}
+
+/// Execute across selected collections with one shared request token.
+pub async fn execute_on_collections_cancellable(
+    collections: &[(&str, &FileCollection<JsonLoader>)],
+    query: &Query<'static>,
+    delivery: FileDelivery,
+    cancel: &obj_core::CancelToken,
+) -> Result<ExecutedQuery, RunError> {
+    check_query(cancel)?;
     assert!(!collections.is_empty());
     if collections.len() == 1 {
         let (name, col) = collections[0];
-        return execute_single(name, col, query, delivery).await;
+        return execute_single(cancel, name, col, query, delivery).await;
     }
     let started = Instant::now();
     let mut explanations = Vec::with_capacity(collections.len());
     for &(name, col) in collections {
+        check_query(cancel)?;
         let exp = col
             .explain(query)
             .map_err(|err| format!("collection `{name}`: {err}"))?;
@@ -435,6 +495,7 @@ pub async fn execute_on_collections(
     }
     if !query.sort.is_empty() {
         execute_multi_sorted(
+            cancel,
             collections,
             query,
             &query.sort,
@@ -444,23 +505,24 @@ pub async fn execute_on_collections(
         )
         .await
     } else {
-        execute_multi_unsorted(collections, query, delivery, explanations, started).await
+        execute_multi_unsorted(cancel, collections, query, delivery, explanations, started).await
     }
 }
 
 async fn execute_single(
+    cancel: &obj_core::CancelToken,
     name: &str,
     col: &FileCollection<JsonLoader>,
     query: &Query<'static>,
     delivery: FileDelivery,
-) -> Result<ExecutedQuery, String> {
+) -> Result<ExecutedQuery, RunError> {
     let explanation = col
         .explain(query)
         .map_err(|err| format!("collection `{name}`: {err}"))?;
     let mut hits = Vec::new();
     let shared = Arc::new(query.clone());
     let summary = col
-        .execute(shared, delivery, |res| {
+        .execute_cancellable(shared, delivery, cancel, |res| {
             let value = res
                 .record
                 .map(Value::from_record)
@@ -480,7 +542,7 @@ async fn execute_single(
             Ok::<_, String>(())
         })
         .await
-        .map_err(|err| format!("collection `{name}`: {err}"))?;
+        .map_err(|err| collection_error(name, err))?;
     let mut io = AggregatedIo::default();
     io.add_summary(&summary);
     Ok(ExecutedQuery {
@@ -496,12 +558,13 @@ async fn execute_single(
 }
 
 async fn execute_multi_unsorted(
+    cancel: &obj_core::CancelToken,
     collections: &[(&str, &FileCollection<JsonLoader>)],
     query: &Query<'static>,
     delivery: FileDelivery,
     explanations: Vec<(String, Explanation)>,
     started: Instant,
-) -> Result<ExecutedQuery, String> {
+) -> Result<ExecutedQuery, RunError> {
     let mut hits = Vec::new();
     let mut total = 0u64;
     let mut remaining_offset = query.offset;
@@ -511,6 +574,7 @@ async fn execute_multi_unsorted(
     let mut io = AggregatedIo::default();
 
     for &(name, col) in collections {
+        check_query(cancel)?;
         let mut sub_query = query.clone();
         sub_query.offset = remaining_offset;
         sub_query.limit = remaining_limit;
@@ -520,7 +584,7 @@ async fn execute_multi_unsorted(
             delivery
         };
         let summary = col
-            .execute(Arc::new(sub_query), sub_delivery, |res| {
+            .execute_cancellable(Arc::new(sub_query), sub_delivery, cancel, |res| {
                 first_hit_ns.get_or_insert_with(|| started.elapsed().as_nanos());
                 let value = res
                     .record
@@ -541,7 +605,7 @@ async fn execute_multi_unsorted(
                 Ok::<_, String>(())
             })
             .await
-            .map_err(|err| format!("collection `{name}`: {err}"))?;
+            .map_err(|err| collection_error(name, err))?;
         total += summary.total;
         complete &= summary.complete;
         io.add_summary(&summary);
@@ -565,13 +629,14 @@ async fn execute_multi_unsorted(
 }
 
 async fn execute_multi_sorted(
+    cancel: &obj_core::CancelToken,
     collections: &[(&str, &FileCollection<JsonLoader>)],
     query: &Query<'static>,
     sorts: &[Sort],
     delivery: FileDelivery,
     explanations: Vec<(String, Explanation)>,
     started: Instant,
-) -> Result<ExecutedQuery, String> {
+) -> Result<ExecutedQuery, RunError> {
     let per_col_limit = query.limit.map(|lim| query.offset.saturating_add(lim));
     let keep_bytes = matches!(delivery, FileDelivery::Bytes | FileDelivery::BytesAndRecord);
     let keep_value = matches!(
@@ -594,11 +659,12 @@ async fn execute_multi_sorted(
     let mut io = AggregatedIo::default();
 
     for (col_idx, &(name, col)) in collections.iter().enumerate() {
+        check_query(cancel)?;
         let mut sub_query = query.clone();
         sub_query.offset = 0;
         sub_query.limit = per_col_limit;
         let summary = col
-            .execute(Arc::new(sub_query), fetch_delivery, |res| {
+            .execute_cancellable(Arc::new(sub_query), fetch_delivery, cancel, |res| {
                 let key = sorts
                     .iter()
                     .map(|sort| match &sort.path {
@@ -640,13 +706,13 @@ async fn execute_multi_sorted(
                 Ok::<_, String>(())
             })
             .await
-            .map_err(|err| format!("collection `{name}`: {err}"))?;
+            .map_err(|err| collection_error(name, err))?;
         total += summary.total;
         complete &= summary.complete;
         io.add_summary(&summary);
     }
 
-    ranked.sort_by(|(ka, ca, ha), (kb, cb, hb)| {
+    sort_cancellable(&mut ranked, cancel, |(ka, ca, ha), (kb, cb, hb)| {
         ka.iter()
             .zip(kb)
             .zip(sorts)
@@ -655,7 +721,7 @@ async fn execute_multi_sorted(
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| ca.cmp(cb))
             .then_with(|| ha.ordinal.cmp(&hb.ordinal))
-    });
+    })?;
 
     let start = usize::try_from(query.offset).unwrap_or(usize::MAX);
     // A primary group can become tied only after merging the per-collection pages.
@@ -672,7 +738,10 @@ async fn execute_multi_sorted(
         }) {
             let group_end = group_start + group.len();
             if group_start < page_end && group_end > start && group.len() > 1 {
-                for (keys, _, hit) in group {
+                for (i, (keys, _, hit)) in group.iter().enumerate() {
+                    if i.is_multiple_of(64) {
+                        check_query(cancel)?;
+                    }
                     if keys
                         .iter()
                         .skip(1)
@@ -681,7 +750,8 @@ async fn execute_multi_sorted(
                         return Err(obj_core::Error::ContainerSortKey {
                             ordinal: hit.ordinal,
                         }
-                        .to_string());
+                        .to_string()
+                        .into());
                     }
                 }
             }
@@ -714,6 +784,45 @@ async fn execute_multi_sorted(
         io,
         explanations,
     })
+}
+
+/// Heap-sort the combined collection page. Each sift takes at most log2(len) comparisons.
+fn sort_cancellable<T>(
+    rows: &mut [T],
+    cancel: &obj_core::CancelToken,
+    compare: impl Fn(&T, &T) -> std::cmp::Ordering,
+) -> Result<(), RunError> {
+    let sift = |rows: &mut [T], mut root: usize| {
+        while root < rows.len() / 2 {
+            let left = 2 * root + 1;
+            let right = left + 1;
+            let child = if right < rows.len() && compare(&rows[left], &rows[right]).is_lt() {
+                right
+            } else {
+                left
+            };
+            if !compare(&rows[root], &rows[child]).is_lt() {
+                break;
+            }
+            rows.swap(root, child);
+            root = child;
+        }
+    };
+    check_query(cancel)?;
+    for root in (0..rows.len() / 2).rev() {
+        if root.is_multiple_of(64) {
+            check_query(cancel)?;
+        }
+        sift(rows, root);
+    }
+    for end in (1..rows.len()).rev() {
+        if end.is_multiple_of(64) {
+            check_query(cancel)?;
+        }
+        rows.swap(0, end);
+        sift(&mut rows[..end], 0);
+    }
+    check_query(cancel)
 }
 
 #[cfg(test)]

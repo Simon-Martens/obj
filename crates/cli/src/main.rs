@@ -7,7 +7,7 @@ use clap::Parser;
 use obj_cli::args::Arguments;
 #[cfg(feature = "tui")]
 use obj_cli::config::WorkspaceConfig;
-use obj_cli::{ExitCode, run_cli};
+use obj_cli::{ExitCode, run_cli_with_cancel};
 
 fn main() -> ProcessExit {
     let args = Arguments::parse();
@@ -35,10 +35,19 @@ fn main() -> ProcessExit {
     }
 
     let code = rt.block_on(async {
-        tokio::select! {
-            code = run_cli(&args, &cwd, io::stdout().lock()) => code,
-            _ = tokio::signal::ctrl_c() => ExitCode::Cancelled,
-        }
+        let source = obj_core::CancelSource::new();
+        let token = source.token();
+        let listener = tokio::spawn(async move {
+            if tokio::signal::ctrl_c().await.is_ok() {
+                source.cancel();
+            }
+        });
+        let result = tokio::select! {
+            code = run_cli_with_cancel(&args, &cwd, io::stdout().lock(), &token) => code,
+            () = token.cancelled() => ExitCode::Cancelled,
+        };
+        listener.abort();
+        result
     });
     ProcessExit::from(code as u8)
 }

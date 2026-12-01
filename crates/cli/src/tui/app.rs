@@ -408,9 +408,16 @@ pub struct App {
     debounce_until: Option<Instant>,
     last_provisional_query: Option<Instant>,
     loading_more: bool,
+    query_cancel: Option<obj_core::CancelSource>,
     query_task: Option<JoinHandle<()>>,
     tx: mpsc::UnboundedSender<AppEvent>,
     rx: mpsc::UnboundedReceiver<AppEvent>,
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        self.cancel_active_query();
+    }
 }
 
 impl App {
@@ -501,6 +508,7 @@ impl App {
             last_provisional_query: None,
             loading_more: false,
             query_task: None,
+            query_cancel: None,
             tx,
             rx,
         };
@@ -599,6 +607,7 @@ impl App {
             last_provisional_query: None,
             loading_more: false,
             query_task: None,
+            query_cancel: None,
             tx,
             rx,
         }
@@ -1028,13 +1037,27 @@ impl App {
         }
     }
 
+    fn cancel_active_query(&mut self) {
+        if let Some(source) = self.query_cancel.take() {
+            source.cancel();
+            self.generation += 1;
+        }
+        if let Some(task) = self.query_task.take() {
+            task.abort();
+        }
+        self.searching = false;
+        self.loading_more = false;
+    }
+
     /// Schedule a debounced query refresh after typing.
     pub fn schedule_query(&mut self) {
+        self.cancel_active_query();
         self.debounce_until = Some(Instant::now() + DEBOUNCE);
     }
 
     /// Immediately launch a query (cancelling any superseded in-flight task).
     pub fn launch_query(&mut self, append: bool) {
+        self.cancel_active_query();
         self.debounce_until = None;
         let offset = if append { self.hits.len() as u64 } else { 0 };
         let query = match self.current_query(offset, Some(PAGE_SIZE as u64)) {
@@ -1048,19 +1071,26 @@ impl App {
         if snapshots.is_empty() {
             return;
         }
-        if let Some(prev) = self.query_task.take() {
-            prev.abort();
-        }
         self.generation += 1;
         let generation = self.generation;
         self.searching = true;
         self.loading_more = append;
         let delivery = self.delivery;
         let tx = self.tx.clone();
+        let source = obj_core::CancelSource::new();
+        let token = source.token();
+        self.query_cancel = Some(source);
         self.query_task = Some(self.rt.spawn(async move {
             let refs: Vec<(&str, &FileCollection<JsonLoader>)> =
                 snapshots.iter().map(|(n, c)| (n.as_str(), c)).collect();
-            let result = execute_on_collections(&refs, &query, delivery).await;
+            let result = match crate::runner::execute_on_collections_cancellable(
+                &refs, &query, delivery, &token,
+            )
+            .await
+            {
+                Err(crate::runner::RunError::Cancelled) => return,
+                other => other.map_err(|err| err.to_string()),
+            };
             let _ = tx.send(AppEvent::QueryFinished {
                 generation,
                 append,
@@ -1570,10 +1600,7 @@ impl App {
         if self.bg_op.is_some() || self.is_indexing() {
             return;
         }
-        if let Some(prev) = self.query_task.take() {
-            prev.abort();
-        }
-        self.generation += 1;
+        self.cancel_active_query();
         self.build_epoch += 1;
         self.searching = false;
         self.loading_more = false;

@@ -75,6 +75,11 @@ fn app_executes_fts_filter_sort_case_toggle_and_files_view() {
 
     let mut app = App::from_opened(ws, rt.handle().clone(), false);
     assert!(!app.case_sensitive);
+    app.launch_query(false);
+    let active = app.query_cancel.as_ref().unwrap().token();
+    app.schedule_query();
+    assert!(active.is_cancelled());
+    assert!(app.query_task.is_none());
     assert_eq!(app.delivery, FileDelivery::Record);
     app.search.set_text("goethe");
     app.filter.set_text("year >= 1700 SORT BY year DESC");
