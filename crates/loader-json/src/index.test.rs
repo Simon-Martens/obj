@@ -1138,7 +1138,7 @@ fn standalone_cache_rejects_a_changed_loader_schema() {
             ] {
                 assert_eq!(
                     open(changed).err(),
-                    Some(obj_core::OpenError::SchemaMismatch)
+                    Some(obj_core::OpenError::SchemaChanged)
                 );
             }
         }

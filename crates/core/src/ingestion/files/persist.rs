@@ -73,12 +73,6 @@ pub enum OpenError {
     Io(String),
 }
 
-impl OpenError {
-    /// The persisted schema differs from the configured settings or loader fingerprint.
-    #[allow(non_upper_case_globals)]
-    pub const SchemaMismatch: Self = Self::SchemaChanged;
-}
-
 impl fmt::Display for OpenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -1063,7 +1057,7 @@ fn validate_manifest_header(
     }
     let stored_schema_flags = flags & !MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR;
     if stored_schema_flags != schema.flags || stored_hash != schema.hash {
-        return Err(OpenError::SchemaMismatch);
+        return Err(OpenError::SchemaChanged);
     }
     decode_system_time(saved_secs, saved_nanos).map_err(|e| OpenError::CorruptCache(e.to_string()))
 }

@@ -4,7 +4,7 @@
 - **Target Integration Branch:** `integration/loader-owned-domain-types`
 - **Target Integration Worktree:** `../obj-integration-loader-owned-domain-types`
 - **Base Revision:** `main` (bump `SEG_FORMAT_VERSION` and `MANIFEST_FORMAT_VERSION` by `+1` from whatever `main` has at task start, and bump `JSON_LOADER_CONFIG_VERSION` `1 -> 2`)
-- **Status:** Design locked — pending user authorization to start
+- **Status:** Done (merged to `main`)
 
 ---
 
