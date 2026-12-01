@@ -54,6 +54,11 @@ pub(super) fn validate(sorts: &[Sort]) -> Result<(), Error> {
     }) {
         return Err(Error::WildcardSort);
     }
+    for sort in sorts {
+        if let Some(spec) = &sort.collation {
+            super::CompiledCollation::compile(spec)?;
+        }
+    }
     Ok(())
 }
 

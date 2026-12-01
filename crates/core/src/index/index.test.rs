@@ -103,6 +103,7 @@ fn an_uncovered_segment_scans_and_prevents_index_order() {
             operand: crate::Operand::Literal(1.into()),
         }],
         sort: vec![Sort {
+            collation: None,
             path: path.into(),
             direction: SortDirection::Ascending,
         }],
@@ -191,6 +192,7 @@ fn worker_caps_preserve_exact_dictionaries_and_coverage() {
             let mut hits = Vec::new();
             let query = crate::Query {
                 sort: vec![crate::Sort {
+                    collation: None,
                     path: bucket.clone().into(),
                     direction: crate::SortDirection::Ascending,
                 }],

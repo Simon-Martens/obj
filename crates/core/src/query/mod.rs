@@ -16,8 +16,10 @@ pub(crate) mod predicate;
 pub(crate) mod regex;
 mod size_literal;
 pub use parser::{parse_filter, parse_filter_with};
+pub(crate) mod collation;
 #[cfg(feature = "file-ingestion")]
 mod metadata;
+pub use collation::{CollationStrength, CompiledCollation, SortCollation};
 mod sort;
 pub(crate) mod term;
 pub(crate) mod text;
@@ -261,6 +263,8 @@ pub enum SortDirection {
 #[derive(serde::Deserialize, Clone, Debug, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Sort {
+    #[serde(default)]
+    pub collation: Option<SortCollation>,
     #[serde(deserialize_with = "deserialize_target")]
     pub path: Target,
     pub direction: SortDirection,

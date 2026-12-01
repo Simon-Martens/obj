@@ -8,6 +8,7 @@ fn parse_sort_flag_handles_directions_and_quoted_colons() {
     assert_eq!(
         parse_sort_flag("year").unwrap(),
         Sort {
+            collation: None,
             path: FieldPath(vec![PathStep::Key("year".into())]).into(),
             direction: SortDirection::Ascending,
         }
@@ -15,6 +16,7 @@ fn parse_sort_flag_handles_directions_and_quoted_colons() {
     assert_eq!(
         parse_sort_flag("helpful_vote:desc").unwrap(),
         Sort {
+            collation: None,
             path: FieldPath(vec![PathStep::Key("helpful_vote".into())]).into(),
             direction: SortDirection::Descending,
         }
@@ -22,6 +24,7 @@ fn parse_sort_flag_handles_directions_and_quoted_colons() {
     assert_eq!(
         parse_sort_flag(r#"["a:b"]:ASC"#).unwrap(),
         Sort {
+            collation: None,
             path: FieldPath(vec![PathStep::Key("a:b".into())]).into(),
             direction: SortDirection::Ascending,
         }

@@ -720,6 +720,7 @@ fn query_parse_supports_sort_by_asc_desc_and_preserves_filter_edge_cases() {
     assert_eq!(
         q1.sort,
         vec![Sort {
+            collation: None,
             path: path("n").into(),
             direction: SortDirection::Descending,
         }]
@@ -730,6 +731,7 @@ fn query_parse_supports_sort_by_asc_desc_and_preserves_filter_edge_cases() {
     assert_eq!(
         q2.sort,
         vec![Sort {
+            collation: None,
             path: Path(vec![
                 PathStep::Key("items".into()),
                 PathStep::Index(0),
@@ -745,6 +747,7 @@ fn query_parse_supports_sort_by_asc_desc_and_preserves_filter_edge_cases() {
     assert_eq!(
         q3.sort,
         vec![Sort {
+            collation: None,
             path: path("n").into(),
             direction: SortDirection::Ascending,
         }]
@@ -758,6 +761,7 @@ fn query_parse_supports_sort_by_asc_desc_and_preserves_filter_edge_cases() {
     assert_eq!(
         field_named_sort.sort,
         vec![Sort {
+            collation: None,
             path: path("sort").into(),
             direction: SortDirection::Descending,
         }]
@@ -771,6 +775,7 @@ fn query_parse_supports_sort_by_asc_desc_and_preserves_filter_edge_cases() {
     assert_eq!(
         commented.sort,
         vec![Sort {
+            collation: None,
             path: path("n").into(),
             direction: SortDirection::Descending,
         }]

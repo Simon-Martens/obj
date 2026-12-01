@@ -167,6 +167,14 @@ impl<'a> Parser<'_, 'a> {
     fn sort_clause(&mut self) -> Result<Sort, Error> {
         let path = self.target()?;
         self.space();
+        let collation = if self.eat_keyword("COLLATE") {
+            self.space();
+            let spec = self.string(false)?;
+            self.space();
+            Some(super::SortCollation::parse(&spec).map_err(|e| self.error(e.to_string()))?)
+        } else {
+            None
+        };
         let direction = if self.eat_keyword("ASC") {
             SortDirection::Ascending
         } else if self.eat_keyword("DESC") {
@@ -175,7 +183,11 @@ impl<'a> Parser<'_, 'a> {
             SortDirection::Ascending
         };
         self.space();
-        Ok(Sort { path, direction })
+        Ok(Sort {
+            path,
+            direction,
+            collation,
+        })
     }
 
     fn require(&mut self, token: &str) -> Result<(), Error> {

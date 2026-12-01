@@ -241,6 +241,7 @@ fn file_queries_match_direct_order_counts_and_pages() {
                     query.sort = sort
                         .into_iter()
                         .map(|name| Sort {
+                            collation: None,
                             path: field(name).into(),
                             direction: SortDirection::Descending,
                         })
@@ -323,6 +324,7 @@ fn interleaved_segments_page_in_logical_path_order() {
                     sort: key
                         .into_iter()
                         .map(|name| Sort {
+                            collation: None,
                             path: field(name).into(),
                             direction,
                         })
@@ -365,6 +367,7 @@ fn exact_index_and_sort_need_no_source_and_stale_scans_fail() {
         fs::write(path, "changed").unwrap();
         let mut exact = Query::parse(r#"rank = "2""#).unwrap();
         exact.sort = vec![Sort {
+            collation: None,
             path: field("rank").into(),
             direction: SortDirection::Ascending,
         }];
@@ -631,6 +634,7 @@ fn compound_filter_and_computed_order_share_one_decode_per_candidate() {
         let mut query =
             Query::parse(r#"rank = "2" && ("Faust" || "Else") && !("missing")"#).unwrap();
         query.sort = vec![Sort {
+            collation: None,
             path: field("note").into(),
             direction: SortDirection::Ascending,
         }];
@@ -665,6 +669,7 @@ fn computed_sort_opens_proven_matches_only_when_page_needs_them() {
         .unwrap();
         let mut query = Query::parse(r#"rank = "2" || "FaXs""#).unwrap();
         query.sort = vec![Sort {
+            collation: None,
             path: field("title").into(),
             direction: SortDirection::Ascending,
         }];
@@ -767,6 +772,7 @@ fn file_and_resident_sort_validate_the_same_pages() {
                 offset,
                 limit: Some(limit),
                 sort: vec![Sort {
+                    collation: None,
                     path: field("v").into(),
                     direction: SortDirection::Ascending,
                 }],

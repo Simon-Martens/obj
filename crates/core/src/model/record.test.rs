@@ -129,6 +129,7 @@ fn custom_loader_keeps_long_sort_keys_and_hits_in_the_source() {
     let rows = labels.each_ref().map(|s| Line(s));
     let query = Query {
         sort: vec![Sort {
+            collation: None,
             path: path("label").into(),
             direction: SortDirection::Ascending,
         }],

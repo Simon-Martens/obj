@@ -248,6 +248,7 @@ fn collection_backend_matrix_produces_identical_query_results() {
     };
     let mut sorted = Query::parse("bucket >= 2 && bucket <= 4").unwrap();
     sorted.sort = vec![Sort {
+        collation: None,
         path: "rank".parse().unwrap(),
         direction: SortDirection::Descending,
     }];

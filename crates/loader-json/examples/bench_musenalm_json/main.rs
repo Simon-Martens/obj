@@ -178,6 +178,7 @@ fn prepare(c: &Case) -> Result<Query<'static>, Error> {
     }
     for order in &c.sort {
         query.sort.push(Sort {
+            collation: None,
             path: order.field.parse()?,
             direction: if order.descending {
                 SortDirection::Descending

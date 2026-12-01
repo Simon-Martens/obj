@@ -315,6 +315,7 @@ fn build_queries(auto_fts: bool) -> Result<Vec<(&'static str, Query<'static>)>, 
             parsed_query(
                 "rating = 5",
                 Some(Sort {
+                    collation: None,
                     path: FieldPath(vec![PathStep::Key("helpful_vote".into())]).into(),
                     direction: SortDirection::Descending,
                 }),

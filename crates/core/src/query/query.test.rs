@@ -232,6 +232,7 @@ fn scan_oracle_matches_the_worked_fixture() {
 
     let mut query = Query {
         sort: vec![Sort {
+            collation: None,
             path: path("year").into(),
             direction: SortDirection::Descending,
         }],
@@ -271,6 +272,7 @@ fn computed_order_is_total_for_scalars_and_keeps_missing_values_last() {
     ] {
         let query = Query {
             sort: vec![Sort {
+                collation: None,
                 path: path("a").into(),
                 direction,
             }],
@@ -286,6 +288,7 @@ fn validates_every_term_and_sort_before_delivering_a_page() {
     let collection = scan(&records);
     let mut query = Query {
         sort: vec![Sort {
+            collation: None,
             path: path("a").into(),
             direction: SortDirection::Ascending,
         }],
@@ -428,6 +431,7 @@ fn computed_pages_cross_sort_windows_with_stable_ties_and_missing_keys() {
         ] {
             let query = Query {
                 sort: vec![Sort {
+                    collation: None,
                     path: path("v").into(),
                     direction,
                 }],
@@ -455,6 +459,7 @@ fn limited_sort_validates_late_keys_before_delivering_any_hit() {
             offset,
             limit: Some(limit),
             sort: vec![Sort {
+                collation: None,
                 path: path("v").into(),
                 direction: SortDirection::Ascending,
             }],
@@ -501,6 +506,7 @@ fn large_computed_pages_extract_each_numeric_key_once() {
     }
     let query = Query {
         sort: vec![Sort {
+            collation: None,
             path: Path(vec![]).into(),
             direction: SortDirection::Descending,
         }],

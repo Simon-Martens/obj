@@ -141,6 +141,7 @@ fn scan_reasons_and_sort_route_are_explained() {
     let mut query = Query {
         terms: vec![compare(path("year"), Comparison::Ne, json!(1808))],
         sort: vec![Sort {
+            collation: None,
             path: path("year").into(),
             direction: SortDirection::Descending,
         }],

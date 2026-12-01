@@ -321,6 +321,7 @@ fn flat_and_btree_backends_agree_on_queries_sorts_and_inventory() {
         );
         for direction in [SortDirection::Ascending, SortDirection::Descending] {
             query.sort = vec![Sort {
+                collation: None,
                 path: rank_path.clone().into(),
                 direction,
             }];

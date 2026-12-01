@@ -42,6 +42,7 @@ fn field_indexes_and_ordering_agree_with_scans_on_both_backends() {
         ] {
             let mut query = Query {
                 sort: vec![Sort {
+                    collation: None,
                     path: path("year").into(),
                     direction,
                 }],
@@ -195,6 +196,7 @@ fn ordered_merge_preserves_ties_and_missing_across_segments() {
         ] {
             let query = Query {
                 sort: vec![Sort {
+                    collation: None,
                     path: path("v").into(),
                     direction,
                 }],
@@ -233,6 +235,7 @@ fn a_container_in_an_excluded_record_allows_computed_order() {
             operand: crate::Operand::Literal(1.into()),
         }],
         sort: vec![Sort {
+            collation: None,
             path: path("v").into(),
             direction: SortDirection::Ascending,
         }],

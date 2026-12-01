@@ -178,10 +178,12 @@ fn assert_parity(
             for sort in [
                 None,
                 Some(Sort {
+                    collation: None,
                     path: path("score").into(),
                     direction: SortDirection::Descending,
                 }),
                 Some(Sort {
+                    collation: None,
                     path: path("title").into(),
                     direction: SortDirection::Ascending,
                 }),

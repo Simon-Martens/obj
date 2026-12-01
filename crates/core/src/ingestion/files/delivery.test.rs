@@ -98,6 +98,7 @@ fn deferred_workers_overlap_after_pending_hits_fill_the_byte_budget() {
                 .unwrap();
             let mut query = Query::parse(r#"certain = true || text = "yes""#).unwrap();
             query.sort = vec![Sort {
+                collation: None,
                 path: field("order").into(),
                 direction: SortDirection::Ascending,
             }];
@@ -157,6 +158,7 @@ fn packed_records_use_scan_bytes_or_one_delivery_open() {
             }
             let mut query = Query::parse("group = 1").unwrap();
             query.sort = vec![Sort {
+                collation: None,
                 path: field("group").into(),
                 direction: SortDirection::Descending,
             }];
@@ -240,6 +242,7 @@ fn top_k_prefers_present_keys_and_unbounded_page_falls_back_within_budget() {
         ] {
             query.limit = Some(10);
             query.sort = vec![Sort {
+                collation: None,
                 path: field("rank").into(),
                 direction,
             }];

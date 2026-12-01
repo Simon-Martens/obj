@@ -294,7 +294,11 @@ pub fn parse_sort_flag(spec: &str) -> Result<Sort, String> {
     let path = obj_core::Target::from_str(raw_path)
         .map_err(|err| format!("invalid sort path `{raw_path}`: {err}"))?;
     assert!(!raw_path.is_empty());
-    Ok(Sort { path, direction })
+    Ok(Sort {
+        path,
+        direction,
+        collation: None,
+    })
 }
 
 /// Split a trailing `:asc` / `:desc` (or `:word`) outside bracket-quoted keys.
