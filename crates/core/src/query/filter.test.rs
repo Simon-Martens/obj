@@ -1170,3 +1170,31 @@ fn implicit_array_traversal_uses_matching_and_nonmatching_leaves_for_all() {
         ],
     );
 }
+
+#[test]
+fn bracket_keys_accept_valid_escapes_and_reject_malformed_unicode() {
+    let spelling = r#"["\"\\\/\b\f\n\r\t\u0020\uD834\uDD1E"]"#;
+    let key = "\"\\/\u{08}\u{0c}\n\r\t 𝄞";
+    assert_eq!(
+        spelling.parse::<Path>().unwrap(),
+        Path(vec![PathStep::Key(key.into())])
+    );
+    assert!(parse_filter(&format!("{spelling} = 1")).is_ok());
+    for inner in [
+        r"\x",
+        r"\u00",
+        r"\u-001",
+        r"\u00xz",
+        r"\ud800",
+        r"\ud800\ud800",
+        r"\udc00",
+        r"\ud800x",
+        "\u{0}",
+        "\n",
+        "\u{1f}",
+    ] {
+        let path = format!(r#"["{inner}"]"#);
+        assert!(path.parse::<Path>().is_err(), "{inner:?}");
+        assert!(parse_filter(&format!("{path} = 1")).is_err());
+    }
+}

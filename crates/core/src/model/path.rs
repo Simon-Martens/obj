@@ -38,7 +38,7 @@ impl std::fmt::Display for Path {
                 }
                 PathStep::Key(k) => {
                     out.push('[');
-                    out.push_str(&serde_json::to_string(k).unwrap());
+                    write_quoted_key(k, &mut out);
                     out.push(']');
                 }
                 other => {
@@ -55,4 +55,24 @@ impl std::fmt::Display for Path {
         }
         f.write_str(if out.is_empty() { "@root" } else { &out })
     }
+}
+
+/// Append a bracket key's quoted spelling directly to the formatted path.
+fn write_quoted_key(key: &str, out: &mut String) {
+    use std::fmt::Write;
+    out.push('"');
+    for ch in key.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0c}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\0'..='\u{1f}' => write!(out, "\\u{:04x}", ch as u32).expect("String write"),
+            _ => out.push(ch),
+        }
+    }
+    out.push('"');
 }

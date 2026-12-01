@@ -4,7 +4,6 @@ use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
     ops::ControlFlow::{Break, Continue},
-    str::FromStr,
 };
 
 use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
@@ -36,8 +35,8 @@ pub enum Literal<'a> {
 
 /// Borrowed `serde::Serialize` adapter for [`Literal`] / [`Value`].
 ///
-/// Numbers serialize via `serde_json::Number` (exact 64-bit signed/unsigned integers and
-/// IEEE-754 `f64` floats), falling back to a string token for numbers outside `f64` range.
+/// Numbers use native Serde integers through 128 bits, then finite `f64` values.
+/// Tokens outside those ranges serialize as strings.
 /// Kept as a wrapper so `Literal` retains its direct zero-overhead `impl Record` without
 /// conflicting with the blanket `impl<T: Serialize> Record for T`.
 pub struct SerializableValue<'a, 'b>(&'a Literal<'b>);
@@ -58,13 +57,7 @@ impl Serialize for SerializableValue<'_, '_> {
             Literal::TemporalMacro(v) => serializer.collect_str(v),
             Literal::Null => serializer.serialize_unit(),
             Literal::Bool(v) => serializer.serialize_bool(*v),
-            Literal::Number(n) => {
-                if let Ok(num) = serde_json::Number::from_str(n) {
-                    num.serialize(serializer)
-                } else {
-                    serializer.serialize_str(n)
-                }
-            }
+            Literal::Number(n) => serialize_number(n, serializer),
             Literal::String(s) => serializer.serialize_str(s),
             Literal::Array(items) => {
                 let mut seq = serializer.serialize_seq(Some(items.len()))?;
@@ -84,8 +77,24 @@ impl Serialize for SerializableValue<'_, '_> {
     }
 }
 
+fn serialize_number<S: Serializer>(token: &str, serializer: S) -> Result<S::Ok, S::Error> {
+    if let Ok(value) = token.parse::<i64>() {
+        serializer.serialize_i64(value)
+    } else if let Ok(value) = token.parse::<u64>() {
+        serializer.serialize_u64(value)
+    } else if let Ok(value) = token.parse::<i128>() {
+        serializer.serialize_i128(value)
+    } else if let Ok(value) = token.parse::<u128>() {
+        serializer.serialize_u128(value)
+    } else if let Some(value) = token.parse::<f64>().ok().filter(|v| v.is_finite()) {
+        serializer.serialize_f64(value)
+    } else {
+        serializer.serialize_str(token)
+    }
+}
+
 impl<'b> Literal<'b> {
-    /// Borrow this value as a `serde::Serialize` adapter (e.g. for `serde_json::to_string`).
+    /// Borrow this value as a `serde::Serialize` adapter.
     pub fn as_serializable(&self) -> SerializableValue<'_, 'b> {
         SerializableValue(self)
     }

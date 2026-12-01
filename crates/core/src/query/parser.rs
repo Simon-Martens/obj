@@ -605,9 +605,8 @@ impl<'a> Parser<'_, 'a> {
             } else if ch == quote {
                 let token = &self.input[start..self.pos];
                 if quote == '"' {
-                    return crate::helpers::json_string(token.as_bytes())
-                        .map(|v| v.into_owned())
-                        .map_err(|e| self.error(e.to_string()));
+                    return unescape_double_quoted_key(&token[1..token.len() - 1])
+                        .map_err(|e| self.error(e));
                 }
                 let mut chars = token[1..token.len() - 1].chars();
                 let mut key = String::new();
@@ -740,4 +739,56 @@ impl std::str::FromStr for crate::Target {
         }
         Ok(path)
     }
+}
+
+/// Decode a double-quoted bracket key after its enclosing quotes have been consumed.
+fn unescape_double_quoted_key(inner: &str) -> Result<String, &'static str> {
+    let mut chars = inner.chars();
+    let mut key = String::with_capacity(inner.len());
+    while let Some(ch) = chars.next() {
+        let decoded = match ch {
+            '\0'..='\u{1f}' => return Err("unescaped control character in quoted key"),
+            '\\' => match chars.next() {
+                Some(escaped @ ('"' | '\\' | '/')) => escaped,
+                Some('b') => '\u{08}',
+                Some('f') => '\u{0c}',
+                Some('n') => '\n',
+                Some('r') => '\r',
+                Some('t') => '\t',
+                Some('u') => {
+                    let first = parse_hex4(&mut chars)?;
+                    let code = if (0xd800..=0xdbff).contains(&first) {
+                        if chars.next() != Some('\\') || chars.next() != Some('u') {
+                            return Err("missing low surrogate");
+                        }
+                        let low = parse_hex4(&mut chars)?;
+                        if !(0xdc00..=0xdfff).contains(&low) {
+                            return Err("expected low surrogate");
+                        }
+                        0x10000 + ((first - 0xd800) << 10) + (low - 0xdc00)
+                    } else {
+                        first
+                    };
+                    char::from_u32(code).ok_or("unpaired surrogate")?
+                }
+                _ => return Err("invalid quoted key escape"),
+            },
+            _ => ch,
+        };
+        key.push(decoded);
+    }
+    Ok(key)
+}
+
+fn parse_hex4(chars: &mut std::str::Chars<'_>) -> Result<u32, &'static str> {
+    let mut unit = 0;
+    for _ in 0..4 {
+        let digit = chars
+            .next()
+            .and_then(|ch| ch.to_digit(16))
+            .ok_or("invalid Unicode escape")?;
+        unit = (unit << 4) | digit;
+    }
+    debug_assert!(unit <= u32::from(u16::MAX));
+    Ok(unit)
 }

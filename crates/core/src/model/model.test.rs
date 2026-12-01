@@ -276,3 +276,39 @@ fn value_serialize_get_compare_and_streaming_extract_preserve_datatypes() {
         Ordering::Greater
     );
 }
+
+#[test]
+fn bracket_key_display_round_trips_every_control_and_unicode() {
+    let controls: String = ('\0'..='\u{1f}').collect();
+    for key in ["", "\"\\", "a.b", "two words", "a/🙂", &controls] {
+        let path = Path(vec![PathStep::Key(key.into())]);
+        let displayed = path.to_string();
+        assert_eq!(
+            displayed,
+            format!("[{}]", serde_json::to_string(key).unwrap())
+        );
+        assert_eq!(displayed.parse::<Path>().unwrap(), path);
+    }
+}
+
+#[test]
+fn serializable_numbers_use_native_serde_numbers_or_string_fallback() {
+    for number in [
+        "-7".to_owned(),
+        u64::MAX.to_string(),
+        i128::MIN.to_string(),
+        u128::MAX.to_string(),
+        "123.25".to_owned(),
+    ] {
+        let value = crate::Literal::Number(number.as_str().into());
+        assert_eq!(
+            serde_json::to_string(&value.as_serializable()).unwrap(),
+            number
+        );
+    }
+    let huge = crate::Value::Number("1e500".into());
+    assert_eq!(
+        serde_json::to_value(huge.as_serializable()).unwrap(),
+        "1e500"
+    );
+}
