@@ -631,6 +631,7 @@ impl<'a> Parser<'_, 'a> {
             return self.path().map(Target::Data);
         }
         let field = match word {
+            "@record.raw" => RecordRaw,
             "@record.id" => RecordId,
             "@record.collection" => RecordCollection,
             "@record.ordinal" => RecordOrdinal,

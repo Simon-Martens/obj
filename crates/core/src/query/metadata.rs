@@ -26,6 +26,7 @@ impl Metadata {
         use MetadataField::*;
         match field {
             RecordCollection => self.collection(),
+            RecordRaw => Literal::Bool(hit.is_raw_fallback),
             RecordId => Literal::String(hit.id.into()),
             RecordOrdinal => hit.ordinal.into(),
             RecordByteStart => hit.range.start.into(),

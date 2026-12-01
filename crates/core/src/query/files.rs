@@ -137,12 +137,20 @@ impl<L: FileLoader> FileCollection<L> {
     ) -> Result<Value, Error> {
         Value::from_record(&self.metadata_context().value(field, hit))
     }
+    /// Read the exact, version-checked byte range of a live record.
+    pub async fn load_raw_bytes(&self, handle: RecordHandle) -> Result<Vec<u8>, Error> {
+        Ok(self.catalog.read_handle_bytes(handle).await?.1)
+    }
+
     /// Read and decode one live record by [`RecordHandle`] into an owned format-independent [`Value`].
     ///
     /// Enforces `FileVersion` stability for on-disk files and works transparently for inline records.
     pub async fn load_value(&self, handle: RecordHandle) -> Result<Value, Error> {
         let (ordinal, bytes) = self.catalog.read_handle_bytes(handle).await?;
         let hit = self.catalog.hit(ordinal);
+        if hit.is_raw_fallback {
+            return Value::from_record(&crate::helpers::RawTextRecord::fallback(&bytes));
+        }
         let mut scratch = L::Scratch::default();
         let mut value = None;
         self.loader
@@ -176,6 +184,13 @@ impl<L: FileLoader> FileCollection<L> {
             return prepared.file(&Value::Null, &meta, &hit);
         }
         let (_, bytes) = self.catalog.read_handle_bytes(handle).await?;
+        if hit.is_raw_fallback {
+            return prepared.file(
+                &crate::helpers::RawTextRecord::fallback(&bytes),
+                &meta,
+                &hit,
+            );
+        }
         let mut evidence = None;
         self.loader.decode(
             hit.clone(),
@@ -265,39 +280,64 @@ impl<L: FileLoader> FileCollection<L> {
         delivery: FileDelivery,
         options: crate::EvidenceOptions,
         cancel: &crate::CancelToken,
-        mut emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
+        emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
     ) -> Result<FileQuerySummary, ExecuteError<E>> {
-        cancel.check()?;
-        let started = Instant::now();
-        let query = query.into();
-        let prepared = super::evidence::PreparedEvidence::new(
-            &query,
-            options,
-            true,
-            &self.settings().field_types,
-        )?;
-        let meta = self.metadata_context();
-        let internal = if prepared.catalog_only() || delivery.needs_record() {
-            delivery
-        } else if delivery.exposes_bytes() {
-            FileDelivery::BytesAndRecord
-        } else {
-            FileDelivery::Record
-        };
-        let plan = self.plan_bound_query(&query, &prepared.bound, cancel)?;
-        self.execute_planned(plan, started, internal, cancel, |mut res| {
-            res.evidence =
-                Some(prepared.file(res.record.unwrap_or(&Value::Null), &meta, &res.hit)?);
-            if !delivery.needs_record() {
-                res.record = None;
-            }
-            emit(res).map_err(ExecuteError::Callback)
-        })
+        self.execute_sections(
+            query.into(),
+            delivery,
+            Some(options),
+            None,
+            cancel,
+            emit,
+            |_| Ok(()),
+        )
         .await
-        .map_err(|e| match e {
-            ExecuteError::Query(e) => ExecuteError::Query(e),
-            ExecuteError::Callback(e) => e,
-        })
+    }
+
+    /// Deliver independent structured and raw fallback pages in one query.
+    pub async fn execute_with_raw<'a, E>(
+        &'a self,
+        query: impl Into<Arc<Query<'static>>>,
+        delivery: FileDelivery,
+        evidence: Option<crate::EvidenceOptions>,
+        raw_options: crate::RawQueryOptions,
+        emit_structured: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
+        emit_raw: impl for<'b> FnMut(crate::RawFallbackResult<'a, 'b>) -> Result<(), E>,
+    ) -> Result<FileQuerySummary, ExecuteError<E>> {
+        self.execute_with_raw_cancellable(
+            query,
+            delivery,
+            evidence,
+            raw_options,
+            &crate::CancelToken::none(),
+            emit_structured,
+            emit_raw,
+        )
+        .await
+    }
+
+    /// Cancellable query with independent raw pagination and evidence.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn execute_with_raw_cancellable<'a, E>(
+        &'a self,
+        query: impl Into<Arc<Query<'static>>>,
+        delivery: FileDelivery,
+        evidence: Option<crate::EvidenceOptions>,
+        raw_options: crate::RawQueryOptions,
+        cancel: &crate::CancelToken,
+        emit_structured: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
+        emit_raw: impl for<'b> FnMut(crate::RawFallbackResult<'a, 'b>) -> Result<(), E>,
+    ) -> Result<FileQuerySummary, ExecuteError<E>> {
+        self.execute_sections(
+            query.into(),
+            delivery,
+            evidence,
+            Some(raw_options),
+            cancel,
+            emit_structured,
+            emit_raw,
+        )
+        .await
     }
     /// Describe planned index and sort routes without performing lookups or disk I/O.
     pub fn explain(&self, query: &Query<'_>) -> Result<Explanation, Error> {
@@ -329,22 +369,138 @@ impl<L: FileLoader> FileCollection<L> {
         cancel: &crate::CancelToken,
         emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
     ) -> Result<FileQuerySummary, ExecuteError<E>> {
-        cancel.check()?;
-        let started = Instant::now();
-        let plan = self.plan_file_query(query.into(), cancel)?;
-        self.execute_planned(plan, started, delivery, cancel, emit)
+        self.execute_sections(query.into(), delivery, None, None, cancel, emit, |_| Ok(()))
             .await
     }
 
-    async fn execute_planned<'a, E>(
+    #[allow(clippy::too_many_arguments)]
+    async fn execute_sections<'a, E>(
         &'a self,
-        (route, filter): (SortRoute, Arc<FileFilter>),
-        started: Instant,
+        mut query: Arc<Query<'static>>,
         delivery: FileDelivery,
+        evidence: Option<crate::EvidenceOptions>,
+        raw: Option<crate::RawQueryOptions>,
         cancel: &crate::CancelToken,
         mut emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
+        mut emit_raw: impl for<'b> FnMut(crate::RawFallbackResult<'a, 'b>) -> Result<(), E>,
     ) -> Result<FileQuerySummary, ExecuteError<E>> {
-        let (hits, mut pending) = self.collect_segment_bounds(&filter)?;
+        cancel.check()?;
+        let started = Instant::now();
+        if query.now_utc_ns.is_none()
+            && (evidence.is_some() || raw.as_ref().is_some_and(|r| r.evidence.is_some()))
+        {
+            Arc::make_mut(&mut query).now_utc_ns =
+                Some(crate::DatetimeKey::from_system_time(std::time::SystemTime::now()).0);
+        }
+        let prepare = |opts| {
+            super::evidence::PreparedEvidence::new(&query, opts, true, &self.settings().field_types)
+        };
+        let prepared = evidence.map(prepare).transpose()?;
+        let raw_evidence = raw
+            .as_ref()
+            .and_then(|r| r.evidence)
+            .map(prepare)
+            .transpose()?;
+        let internal =
+            if prepared.as_ref().is_some_and(|p| !p.catalog_only()) && !delivery.needs_record() {
+                if delivery.exposes_bytes() {
+                    FileDelivery::BytesAndRecord
+                } else {
+                    FileDelivery::Record
+                }
+            } else {
+                delivery
+            };
+        let (route, filter) = if let Some(p) = prepared.as_ref().or(raw_evidence.as_ref()) {
+            self.plan_bound_query(&query, &p.bound, cancel)?
+        } else {
+            self.plan_file_query(query.clone(), cancel)?
+        };
+        let (page, raw_page, scan, mut summary) = self
+            .select_sections(route, filter, internal, raw.as_ref())
+            .await?;
+        let meta = self.metadata_context();
+        let mut first = None;
+        self.deliver_page(cancel, &page, scan, internal, &mut summary, |mut result| {
+            first.get_or_insert_with(|| started.elapsed().as_nanos());
+            if let Some(p) = &prepared {
+                result.evidence =
+                    Some(p.file(result.record.unwrap_or(&Value::Null), &meta, &result.hit)?);
+                if !delivery.needs_record() {
+                    result.record = None;
+                }
+            }
+            emit(result).map_err(ExecuteError::Callback)
+        })
+        .await
+        .map_err(flatten_callback)?;
+        if !raw_page.is_empty() {
+            let bytes =
+                delivery.needs_bytes() || raw_evidence.as_ref().is_some_and(|p| !p.catalog_only());
+            let mode = if bytes {
+                FileDelivery::Bytes
+            } else {
+                FileDelivery::Locator
+            };
+            self.deliver_page(
+                cancel,
+                &raw_page,
+                ScanOutput::default(),
+                mode,
+                &mut summary,
+                |res| {
+                    first.get_or_insert_with(|| started.elapsed().as_nanos());
+                    let record =
+                        crate::helpers::RawTextRecord::fallback(res.payload.unwrap_or_default());
+                    let evidence = raw_evidence
+                        .as_ref()
+                        .map(|p| p.file(&record, &meta, &res.hit))
+                        .transpose()?;
+                    let failure = self
+                        .catalog
+                        .raw_failure(self.catalog.live_ordinal(res.hit.handle)?);
+                    emit_raw(crate::RawFallbackResult {
+                        hit: res.hit,
+                        payload: res.payload.filter(|_| delivery.needs_bytes()),
+                        error: failure.map(|f| f.message.as_ref()),
+                        failure_kind: failure.map(|f| f.kind),
+                        evidence,
+                    })
+                    .map_err(ExecuteError::Callback)
+                },
+            )
+            .await
+            .map_err(flatten_callback)?;
+        }
+        cancel.check()?;
+        summary.first_hit_ns = first;
+        summary.elapsed_ns = started.elapsed().as_nanos();
+        Ok(summary)
+    }
+
+    async fn select_sections(
+        &self,
+        route: SortRoute,
+        filter: Arc<FileFilter>,
+        delivery: FileDelivery,
+        raw: Option<&crate::RawQueryOptions>,
+    ) -> Result<(Vec<usize>, Vec<usize>, ScanOutput, FileQuerySummary), Error> {
+        let (mut hits, mut pending) = self.collect_segment_bounds(&filter)?;
+        let mut raw_hits = Vec::new();
+        let has_raw = self.catalog.has_raw_fallback();
+        if has_raw {
+            for (i, h) in hits.iter_mut().enumerate() {
+                if let Some(mask) = self.catalog.raw_slots(i) {
+                    raw_hits.extend(
+                        h.slots
+                            .intersected_with(mask)
+                            .iter()
+                            .map(|s| h.segment.ordinal(s)),
+                    );
+                    h.slots.subtract(mask);
+                }
+            }
+        }
         let certain: u64 = hits.iter().map(|hit| hit.slots.len()).sum();
         let query = &filter.query;
         let page_possible = query.limit != Some(0) && certain + pending.len() as u64 > query.offset;
@@ -371,26 +527,77 @@ impl<L: FileLoader> FileCollection<L> {
                 Default::default(),
             )
             .await?;
+        if has_raw {
+            scan.verified.retain(|(ordinal, _)| {
+                if self
+                    .catalog
+                    .is_raw_fallback(self.catalog.sources.handle(*ordinal))
+                {
+                    raw_hits.push(*ordinal);
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        let raw_total = raw_hits.len() as u64;
+        let raw_page = match raw {
+            Some(options) if !raw_hits.is_empty() => self.raw_page(raw_hits, &filter, options)?,
+            _ => Vec::new(),
+        };
         let (total, page) = self
             .select_page(filter, route, hits, deferred, strategy, &mut scan)
             .await?;
         let mut summary = self.file_summary(total, page.len(), &scan);
-        let mut first_hit_ns = None;
-        self.deliver_page(cancel, &page, scan, delivery, &mut summary, |hit| {
-            first_hit_ns.get_or_insert_with(|| started.elapsed().as_nanos());
-            emit(hit)
-        })
-        .await?;
-        cancel.check()?;
-        summary.first_hit_ns = first_hit_ns;
-        assert_eq!(summary.first_hit_ns.is_some(), summary.emitted > 0);
-        if !delivery.needs_bytes() {
-            assert_eq!(summary.delivery_files_opened, 0);
-            assert_eq!(summary.payload_bytes_reused, 0);
-            assert_eq!(summary.payload_bytes_read, 0);
+        summary.raw_total = raw_total;
+        summary.raw_emitted = raw_page.len() as u64;
+        Ok((page, raw_page, scan, summary))
+    }
+
+    fn raw_page(
+        &self,
+        rows: Vec<usize>,
+        filter: &FileFilter,
+        options: &crate::RawQueryOptions,
+    ) -> Result<Vec<usize>, Error> {
+        let sorts: Vec<_> = filter
+            .query
+            .sort
+            .iter()
+            .zip(filter.compiled.iter())
+            .filter(|(s, _)| s.path.metadata().is_some())
+            .collect();
+        let mut ranks = Vec::with_capacity(rows.len());
+        for (i, ordinal) in rows.into_iter().enumerate() {
+            filter.cancel.check_stride(i)?;
+            let hit = self.catalog.hit(ordinal);
+            let keys = sorts
+                .iter()
+                .map(|(s, _)| filter.metadata.key(s.path.metadata().unwrap(), &hit))
+                .collect::<Result<Vec<_>, _>>()?;
+            ranks.push((keys, hit.ordinal, ordinal));
         }
-        summary.elapsed_ns = started.elapsed().as_nanos();
-        Ok(summary)
+        ranks.sort_unstable_by(|a, b| {
+            for (i, (_, cmp)) in sorts.iter().enumerate() {
+                let order =
+                    scan::compare_key_slices(&a.0[i..=i], &b.0[i..=i], std::slice::from_ref(*cmp));
+                if !order.is_eq() {
+                    return order;
+                }
+            }
+            a.1.cmp(&b.1)
+        });
+        Ok(ranks
+            .into_iter()
+            .skip(options.offset.try_into().unwrap_or(usize::MAX))
+            .take(
+                options
+                    .limit
+                    .and_then(|n| n.try_into().ok())
+                    .unwrap_or(usize::MAX),
+            )
+            .map(|(_, _, i)| i)
+            .collect())
     }
 
     async fn deliver_page<'a, E>(
@@ -461,6 +668,16 @@ impl<L: FileLoader> FileCollection<L> {
         self.catalog
             .deliver_bytes(cancel, page, scan.retained, summary, |ordinal, bytes| {
                 let hit = self.catalog.hit(ordinal);
+                if hit.is_raw_fallback {
+                    let record = crate::helpers::RawTextRecord::fallback(bytes);
+                    return emit(FileResult {
+                        hit,
+                        payload: expose_bytes.then_some(bytes),
+                        record: Some(&record),
+                        evidence: None,
+                    })
+                    .map_err(ExecuteError::Callback);
+                }
                 let mut callback_err: Option<E> = None;
                 let mut emitted = false;
                 cancel.check()?;
@@ -557,6 +774,8 @@ impl<L: FileLoader> FileCollection<L> {
         assert!(total <= self.catalog.len() as u64);
         assert!(emitted as u64 <= total);
         FileQuerySummary {
+            raw_total: 0,
+            raw_emitted: 0,
             total,
             emitted: emitted as u64,
             revision: self.revision(),
@@ -870,5 +1089,12 @@ fn retain_strategy(
             sorts: compiled.clone(),
         },
         _ => RetainStrategy::Bounded,
+    }
+}
+
+fn flatten_callback<E>(err: ExecuteError<ExecuteError<E>>) -> ExecuteError<E> {
+    match err {
+        ExecuteError::Query(e) => ExecuteError::Query(e),
+        ExecuteError::Callback(e) => e,
     }
 }

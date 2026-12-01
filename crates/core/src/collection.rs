@@ -118,8 +118,10 @@ pub enum FtsBackend {
 }
 
 /// Construction limits and backend selection for a single collection.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BuildOptions {
+    /// Publish readable malformed files as searchable raw records.
+    pub index_failed_as_raw_text: bool,
     /// Defaults to available CPUs. One selects inline construction.
     pub max_workers: Option<NonZeroUsize>,
     /// Maximum records per sealed segment. `None` uses `RECORDS_PER_SEGMENT` (4,096).
@@ -131,6 +133,19 @@ pub struct BuildOptions {
     pub field_backend: FieldBackend,
     /// Whole-record bigram FTS storage backend.
     pub fts_backend: FtsBackend,
+}
+
+impl Default for BuildOptions {
+    fn default() -> Self {
+        Self {
+            index_failed_as_raw_text: true,
+            max_workers: None,
+            segment_records: None,
+            segment_bytes: None,
+            field_backend: FieldBackend::default(),
+            fts_backend: FtsBackend::default(),
+        }
+    }
 }
 
 impl BuildOptions {

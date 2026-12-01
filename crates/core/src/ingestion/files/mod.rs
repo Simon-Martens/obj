@@ -13,7 +13,9 @@ mod persist;
 mod persist_codec;
 mod relpath;
 pub use compact::{CompactPolicy, CompactSummary};
-pub use delivery::{FileDelivery, FileQuerySummary, FileResult};
+pub use delivery::{
+    FileDelivery, FileQuerySummary, FileResult, RawFallbackResult, RawQueryOptions,
+};
 pub use delta::{DiscoveredFile, FileMutation, RefreshSummary};
 pub use failure::{FailedFile, FailureKind};
 pub use index_store::{FileIndex, IndexLoader};

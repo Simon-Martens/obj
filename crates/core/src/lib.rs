@@ -91,5 +91,5 @@ pub use ingestion::Records;
 pub use ingestion::{
     CacheOptions, CompactPolicy, CompactSummary, DiscoveredFile, FileCatalog, FileCollection,
     FileDelivery, FileIndex, FileLoader, FileMutation, FileQuerySummary, FileResult, IndexLoader,
-    OpenError, RefreshSummary,
+    OpenError, RawFallbackResult, RawQueryOptions, RefreshSummary,
 };

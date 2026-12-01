@@ -17,6 +17,11 @@ use std::ops::ControlFlow::{self, Break, Continue};
 /// map can lend key and value together with serialize_entry. When a serializer
 /// provides a transient key separately, the adapter retains it until the value.
 pub trait Record {
+    /// Mark a malformed record slice for raw full-text indexing and core decoding.
+    fn is_raw_fallback(&self) -> bool {
+        false
+    }
+
     fn read(&self, emit: &mut Visitor<'_>) -> Result<(), Error>;
 }
 

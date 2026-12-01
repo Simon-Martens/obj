@@ -267,12 +267,20 @@ impl Publisher {
         let observed = !self.unobserved.load(Ordering::Relaxed);
         let mut changed = Vec::with_capacity(if observed { files.len() } else { 0 });
         for FileExtent {
+            failure,
             file: id,
             count,
             range_order,
             content_hash,
         } in files
         {
+            if let Some(failure) = failure {
+                state.files[id]
+                    .failure
+                    .set(Box::new((revision, failure.clone())))
+                    .unwrap();
+                state.failures.push(failure);
+            }
             if let Some(hash) = content_hash {
                 let _ = state.files[id].content_hash.set(hash);
             }

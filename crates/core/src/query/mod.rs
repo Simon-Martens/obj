@@ -76,6 +76,7 @@ pub enum Quantifier {
 #[derive(serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum MetadataField {
     RecordId,
+    RecordRaw,
     RecordCollection,
     RecordOrdinal,
     RecordByteStart,
@@ -104,6 +105,7 @@ impl From<Path> for Target {
 impl MetadataField {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::RecordRaw => "@record.raw",
             Self::RecordId => "@record.id",
             Self::RecordCollection => "@record.collection",
             Self::RecordOrdinal => "@record.ordinal",

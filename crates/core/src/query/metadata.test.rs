@@ -60,6 +60,7 @@ fn unavailable_creation_time_and_pre_epoch_modification_use_catalog_semantics() 
         root: None,
     };
     let hit = FileHit {
+        is_raw_fallback: false,
         ordinal: 0,
         handle: RecordHandle {
             segment: 0,
@@ -132,6 +133,7 @@ fn integer_metadata_fast_path_matches_exact_decimal_semantics() {
         root: None,
     };
     let hit = FileHit {
+        is_raw_fallback: false,
         ordinal: 7,
         handle: RecordHandle {
             segment: 0,

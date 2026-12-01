@@ -40,6 +40,7 @@ impl TextSpans {
 /// Stages only selected fields and text spans; no parsed document survives the callback.
 #[derive(Default)]
 pub(crate) struct Projection {
+    pub(super) raw: bool,
     pub(super) fields: Vec<FieldOp>,
     pub(super) spans: TextSpans,
     text_window: Option<(std::sync::Arc<super::ProjectedTextWord>, u8, u8)>,
@@ -107,6 +108,10 @@ impl Projection {
         assert!(self.text_window.is_none() || text.is_some());
         assert!(self.text_window.is_none() || self.spans.is_empty());
         let before_count = batch.count;
+        if self.raw {
+            std::sync::Arc::make_mut(batch.raw_fallback.get_or_insert_with(Default::default))
+                .insert(before_count);
+        }
         for op in self.fields {
             match op {
                 FieldOp::Implicit(field) => batch.fields[field].implicit_array(),

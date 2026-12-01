@@ -24,6 +24,7 @@ pub struct RecordHandle {
 
 /// Placement queued alongside the sealed segments, in worker emission order.
 pub(super) struct FileExtent {
+    pub failure: Option<FailedFile>,
     pub file: usize,
     pub count: usize,
     pub range_order: Option<Box<[usize]>>,
@@ -423,6 +424,7 @@ pub struct FileCatalog {
 /// (dense when no records are deleted), and handle survives later snapshots.
 #[derive(Debug, Clone)]
 pub struct FileHit<'a> {
+    pub is_raw_fallback: bool,
     pub ordinal: u64,
     pub handle: RecordHandle,
     pub id: &'a str,
@@ -431,6 +433,28 @@ pub struct FileHit<'a> {
     pub version: FileVersion,
 }
 impl FileCatalog {
+    pub(crate) fn raw_slots(&self, segment: usize) -> Option<&crate::storage::Slots> {
+        self.sources.chunks[segment].indexes.raw_fallback.as_deref()
+    }
+    pub(crate) fn has_raw_fallback(&self) -> bool {
+        self.sources
+            .chunks
+            .iter()
+            .any(|s| s.indexes.raw_fallback.is_some())
+    }
+    pub(crate) fn is_raw_fallback(&self, handle: RecordHandle) -> bool {
+        self.raw_slots(handle.segment)
+            .is_some_and(|s| s.contains(handle.slot))
+    }
+    pub(crate) fn raw_failure(&self, ordinal: usize) -> Option<&FailedFile> {
+        let file = self.sources.row(ordinal).loc.file;
+        self.sources
+            .source(file)
+            .failure
+            .get()
+            .filter(|v| v.0 <= self.source_revision)
+            .map(|v| &v.1)
+    }
     /// Total published physical slots across all sealed segments, including tombstones.
     pub(crate) fn physical_len(&self) -> usize {
         let len = self.sources.ranges.last().map_or(0, |s| s.ordinals().end);
@@ -605,6 +629,7 @@ impl FileCatalog {
         let row = &self.sources.chunks[handle.segment].rows[handle.slot as usize];
         let file = self.sources.source(row.loc.file);
         FileHit {
+            is_raw_fallback: self.is_raw_fallback(handle),
             ordinal: self.ordinal_in_file(i, row.loc.file) as u64,
             handle,
             id: &row.id,

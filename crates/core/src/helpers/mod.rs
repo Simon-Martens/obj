@@ -26,3 +26,6 @@ mod tests;
 mod scan;
 #[cfg(feature = "file-ingestion")]
 pub use scan::{TextFinder, scan_bytes};
+
+mod raw_text;
+pub use raw_text::{RawTextRecord, is_likely_binary};

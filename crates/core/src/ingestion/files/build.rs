@@ -234,6 +234,7 @@ impl Staging {
         local.rows.append(&mut self.tail);
         local.files.push(LocalFile {
             extent: FileExtent {
+                failure: None,
                 file: id,
                 count,
                 range_order,
@@ -396,10 +397,37 @@ async fn parse<L: FileLoader>(
         }
         Err((kind, message)) => {
             staged.clear();
-            publisher.failed(
-                id,
-                FailedFile::new(path.into(), Some(version), kind, message, Some(bytes)),
-            );
+            if !publisher.options.index_failed_as_raw_text {
+                publisher.failed(
+                    id,
+                    FailedFile::new(path.into(), Some(version), kind, message, Some(bytes)),
+                );
+            } else {
+                let name = loader
+                    .metadata_root()
+                    .and_then(|root| path.strip_prefix(root).ok())
+                    .unwrap_or_else(|| path.file_name().map(Path::new).unwrap_or(path));
+                let row = Row {
+                    id: name.to_string_lossy().as_ref().into(),
+                    loc: Location {
+                        file: id,
+                        start: 0,
+                        end: version.len,
+                    },
+                };
+                let projection = worker
+                    .projector
+                    .project(&crate::helpers::RawTextRecord::fallback(bytes))?;
+                staged.emit(row, projection, &mut worker.sealer, publisher)?;
+                staged.commit(id, content_hash, None, &mut worker.local);
+                worker.local.files.last_mut().unwrap().extent.failure = Some(FailedFile::new(
+                    path.into(),
+                    Some(version),
+                    kind,
+                    message,
+                    None,
+                ));
+            }
             Ok(())
         }
     }

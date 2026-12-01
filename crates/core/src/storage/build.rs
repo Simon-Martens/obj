@@ -18,6 +18,8 @@ use crate::{
 /// Sealed dictionaries in settings order, plus optional worker phase measurements.
 #[derive(Clone)]
 pub(crate) struct SegmentIndexes {
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) raw_fallback: Option<std::sync::Arc<super::Slots>>,
     pub(crate) seen: super::paths::SeenPathTrie,
     pub(super) fields: Vec<FieldSegment>,
     text: Option<std::sync::Arc<BigramIndex>>,
@@ -44,6 +46,7 @@ impl SegmentIndexes {
     ) -> Self {
         assert!(count > 0);
         Self {
+            raw_fallback: None,
             fields,
             text,
             count,
@@ -139,6 +142,8 @@ impl<'a> SegmentBuilder<'a> {
 
     pub(crate) fn empty_indexes(&self) -> SegmentIndexes {
         SegmentIndexes {
+            #[cfg(feature = "file-ingestion")]
+            raw_fallback: None,
             fields: (0..self.field_count)
                 .map(|field| FieldSegment::new(self.backend, self.routes.field_types[field]))
                 .collect(),

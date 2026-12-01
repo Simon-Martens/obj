@@ -61,9 +61,29 @@ impl fmt::Debug for FileResult<'_, '_> {
     }
 }
 
+/// One raw fallback match, with a diagnostic for whole-file failures.
+#[derive(Debug)]
+pub struct RawFallbackResult<'a, 'b> {
+    pub hit: FileHit<'a>,
+    pub payload: Option<&'b [u8]>,
+    pub error: Option<&'a str>,
+    pub failure_kind: Option<super::FailureKind>,
+    pub evidence: Option<crate::MatchEvidence>,
+}
+
+/// Independent pagination and evidence settings for raw fallback records.
+#[derive(Clone, Debug, Default)]
+pub struct RawQueryOptions {
+    pub offset: u64,
+    pub limit: Option<u64>,
+    pub evidence: Option<crate::EvidenceOptions>,
+}
+
 /// Counts, timings, and file I/O for one completed [query](crate::FileCollection::execute).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FileQuerySummary {
+    pub raw_total: u64,
+    pub raw_emitted: u64,
     /// Exact total matches across the snapshot, including matches outside the requested page.
     pub total: u64,
     /// Number of hits delivered to the callback (bounded by `offset` and `limit`).

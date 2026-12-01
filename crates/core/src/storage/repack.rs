@@ -214,24 +214,30 @@ pub(crate) fn repack(
         assert_eq!(parts[0].index.count, count);
         return Ok(parts.into_iter().next().unwrap().index);
     }
-    let (fields, text) = if parts[0].index.text_ref().is_some() {
-        join(
+    let mut indexes = if parts[0].index.text_ref().is_some() {
+        let (fields, text) = join(
             workers,
             |workers| repack_fields(&parts, count, options.field_backend, workers),
             |workers| repack_text(&parts, count, options.fts_backend, workers),
-        )
+        );
+        SegmentIndexes::from_persisted(count, fields?, Some(Arc::new(text)))
     } else {
-        return Ok(SegmentIndexes::from_persisted(
+        SegmentIndexes::from_persisted(
             count,
             repack_fields(&parts, count, options.field_backend, workers)?,
             None,
-        ));
+        )
     };
-    Ok(SegmentIndexes::from_persisted(
-        count,
-        fields?,
-        Some(Arc::new(text)),
-    ))
+    for (index, range, base) in slices(&parts) {
+        if let Some(mask) = &index.raw_fallback {
+            let translated = mask.window(range.clone(), base);
+            if !translated.is_empty() {
+                Arc::make_mut(indexes.raw_fallback.get_or_insert_with(Default::default))
+                    .union(&translated);
+            }
+        }
+    }
+    Ok(indexes)
 }
 
 /// Divide idle workers among independent dictionaries in a small set of destination segments.

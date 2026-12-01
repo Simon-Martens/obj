@@ -345,6 +345,12 @@ fn classify_active_file(
         return false;
     };
     let prev = source.version.get().copied();
+    if is_indexed
+        && source.failure.get().is_some()
+        && prev.is_some_and(|p| p.len == version.len && p.modified == version.modified)
+    {
+        return true;
+    }
     if is_indexed && prev.is_some_and(|p| p.len == version.len) {
         let prev = prev.unwrap();
         let mtime_changed = prev.modified != version.modified;

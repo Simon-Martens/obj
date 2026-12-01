@@ -354,6 +354,7 @@ impl<L: FileLoader> ScanPass<L> {
         let bindings = self.filter.bindings()?;
         let mut reader = read::Reader::default();
         let mut scratch = L::Scratch::default();
+        let mut raw_fold = String::new();
         let mut verified = Vec::new();
         let mut scanned = 0;
         loop {
@@ -379,12 +380,16 @@ impl<L: FileLoader> ScanPass<L> {
                     };
                     self.filter.cancel.check()?;
                     scanned += 1;
-                    if let Some(key) = self
-                        .loader
-                        .scan(request, window.reader.bytes(j), &mut scratch)
-                        .await?
-                        .0
-                    {
+                    let bytes = window.reader.bytes(j);
+                    let result = if request.hit.is_raw_fallback {
+                        request.evaluate(
+                            &crate::helpers::RawTextRecord::fallback(bytes),
+                            &mut raw_fold,
+                        )?
+                    } else {
+                        self.loader.scan(request, bytes, &mut scratch).await?
+                    };
+                    if let Some(key) = result.0 {
                         retainer.consider(ordinal, logical, &key, window.reader, j, mapped);
                         verified.push((ordinal, key));
                     }
