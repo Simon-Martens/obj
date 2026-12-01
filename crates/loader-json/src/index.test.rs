@@ -998,7 +998,7 @@ fn typed_schema_and_facets_survive_reopen_refresh_and_compaction() {
         ws.write("docs/a.json", body);
         let settings = Settings {
             fields: vec![field("day"), field("ip")],
-            auto_fts: false,
+            auto_fts: true,
         };
         let schema = std::collections::BTreeMap::from([
             (field("day"), obj_core::FieldType::Date),
