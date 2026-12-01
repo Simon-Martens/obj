@@ -105,3 +105,32 @@ fn example_obj_json_files_all_parse_and_validate() {
         }
     }
 }
+
+#[test]
+fn cli_numeric_and_strength_defaults_use_und_and_override_tag_preferences() {
+    let args = Arguments::try_parse_from([
+        "obj",
+        "--numeric-sort",
+        "--collation-strength",
+        "primary",
+        "--tui",
+    ])
+    .unwrap();
+    let spec = default_collation(&args, Some("sv-SE")).unwrap().unwrap();
+    assert_eq!(spec.locale, "und");
+    let cmp = obj_core::CompiledCollation::compile(&spec).unwrap();
+    assert!(cmp.compare("Café 2", "cafe 10").is_lt());
+    assert!(cmp.compare("Café 2", "cafe 2").is_eq());
+    let args = Arguments::try_parse_from([
+        "obj",
+        "--locale",
+        "de-u-ks-level1",
+        "--collation-strength",
+        "tertiary",
+        "--tui",
+    ])
+    .unwrap();
+    let spec = default_collation(&args, None).unwrap().unwrap();
+    let cmp = obj_core::CompiledCollation::compile(&spec).unwrap();
+    assert!(cmp.compare("cafe", "Café").is_lt());
+}

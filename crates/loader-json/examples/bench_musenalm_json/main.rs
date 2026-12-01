@@ -385,6 +385,78 @@ fn build_collections(
     })
 }
 
+/// Sort a full unsorted reference page independently, then check both optimized query routes.
+async fn collation_bench(
+    collections: &Collections,
+) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
+    use obj_core::{CompiledCollation, SortCollation, diagnostics::SortRoute};
+    let entries = &collections["entries"];
+    let mut reference = Vec::new();
+    entries
+        .execute(Query::default(), FileDelivery::Bytes, |r| {
+            let doc: Value = serde_json::from_slice(r.payload.unwrap())?;
+            reference.push((
+                r.hit.ordinal,
+                doc["year"].as_i64().unwrap(),
+                doc["preferred_title"].as_str().unwrap().to_owned(),
+            ));
+            Ok::<_, serde_json::Error>(())
+        })
+        .await?;
+    assert_eq!(reference.len(), 4928);
+    let mut samples = Vec::new();
+    for (spec, filter, secondary) in [
+        (
+            "de-DE",
+            r#"SORT BY preferred_title COLLATE "de-DE" ASC"#,
+            false,
+        ),
+        (
+            "de-DE:primary",
+            r#"year >= 1800 && year < 1810 SORT BY year ASC, preferred_title COLLATE "de-DE:primary" ASC"#,
+            true,
+        ),
+    ] {
+        let cmp = CompiledCollation::compile(&SortCollation::parse(spec)?)?;
+        assert!(cmp.compare("Ährenlese", "Briefe").is_lt());
+        let mut expected = reference
+            .iter()
+            .filter(|(_, y, _)| !secondary || (1800..1810).contains(y))
+            .collect::<Vec<_>>();
+        expected.sort_unstable_by(|a, b| {
+            let year = if secondary {
+                a.1.cmp(&b.1)
+            } else {
+                std::cmp::Ordering::Equal
+            };
+            year.then_with(|| cmp.compare(&a.2, &b.2))
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        let mut query = Query::parse(filter)?;
+        query.limit = Some(25);
+        let route = entries.explain(&query)?.sort;
+        assert!(matches!(
+            (secondary, route),
+            (true, SortRoute::IndexedPrefix { .. }) | (false, SortRoute::Computed)
+        ));
+        let mut page = Vec::new();
+        let started = Instant::now();
+        let summary = entries
+            .execute(query, FileDelivery::Locator, |r| {
+                page.push(r.hit.ordinal);
+                Ok::<_, Error>(())
+            })
+            .await?;
+        assert_eq!(summary.total as usize, expected.len());
+        assert_eq!(page, expected[..25].iter().map(|r| r.0).collect::<Vec<_>>());
+        samples.push(
+            json!({"filter":filter,"hits":summary.emitted,"total":summary.total,
+                            "ms":ms(started.elapsed())}),
+        );
+    }
+    Ok(samples)
+}
+
 /// Verify final-page evidence, including metadata-only locator delivery.
 async fn evidence_bench(
     collections: &Collections,
@@ -752,6 +824,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         runtime.block_on(facet_bench(&built.collections))?
     };
+    let collation = if options.scan_comparison {
+        Vec::new()
+    } else {
+        runtime.block_on(collation_bench(&built.collections))?
+    };
     let evidence = if options.scan_comparison {
         Vec::new()
     } else {
@@ -763,7 +840,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         serde_json::to_string_pretty(&json!({
             "setup_ms":setup_ms, "query_pass_ms":query_pass_ms, "total_ms":total_ms,
             "builds":built.builds, "queries":results, "regex_queries":regex_samples,
-            "modifier_queries":modifiers,"facets":facets,"evidence":evidence
+            "modifier_queries":modifiers,"facets":facets,"evidence":evidence,"collation":collation
         }))?
     );
     if !invalid.is_empty() {

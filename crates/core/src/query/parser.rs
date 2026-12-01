@@ -163,7 +163,7 @@ impl<'a> Parser<'_, 'a> {
         Ok(sorts)
     }
 
-    /// Parse `<path> [ASC|DESC]` after `SORT BY` has been consumed.
+    /// Parse `<path> [COLLATE "locale"] [ASC|DESC]` after `SORT BY` has been consumed.
     fn sort_clause(&mut self) -> Result<Sort, Error> {
         let path = self.target()?;
         self.space();

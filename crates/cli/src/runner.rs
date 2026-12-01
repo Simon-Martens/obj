@@ -120,7 +120,8 @@ impl QueryLineSource {
                 first_line: true,
             });
         }
-        let direct = if args.facets.is_some()
+        let direct = if args.sort.is_some()
+            || args.facets.is_some()
             || args.query.is_some()
             || args.fts.is_some()
             || args.regex.is_some()
@@ -134,7 +135,11 @@ impl QueryLineSource {
                 (Some(fts), Some(q)) => format!("{option} {fts:?} && {q}"),
                 (Some(fts), None) => format!("{option} {fts:?}"),
                 (None, Some(q)) => q.clone(),
-                (None, None) => String::new(),
+                (None, None) => args
+                    .sort
+                    .as_ref()
+                    .map(|s| format!("--sort {s}"))
+                    .unwrap_or_default(),
             };
             Some(QueryRequest {
                 display,
@@ -246,6 +251,17 @@ pub fn build_query(
     query.offset = offset;
     query.limit = limit;
     Ok(query)
+}
+
+pub(crate) fn apply_default_collation(
+    query: &mut Query,
+    default: Option<&obj_core::SortCollation>,
+) {
+    if let Some(default) = default {
+        for sort in &mut query.sort {
+            sort.collation.get_or_insert_with(|| default.clone());
+        }
+    }
 }
 
 /// Opened or built multi-collection workspace with startup and lifecycle telemetry.
@@ -700,6 +716,16 @@ async fn execute_multi_sorted(
     started: Instant,
 ) -> Result<ExecutedQuery, RunError> {
     let sorts = &query.sort;
+    let collators = sorts
+        .iter()
+        .map(|s| {
+            s.collation
+                .as_ref()
+                .map(obj_core::CompiledCollation::compile)
+                .transpose()
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
     let per_col_limit = query.limit.map(|lim| query.offset.saturating_add(lim));
     let keep_bytes = matches!(delivery, FileDelivery::Bytes | FileDelivery::BytesAndRecord);
     let keep_value = matches!(
@@ -780,7 +806,10 @@ async fn execute_multi_sorted(
         ka.iter()
             .zip(kb)
             .zip(sorts)
-            .map(|((a, b), s)| compare_sort_values(a.as_ref(), b.as_ref(), s.direction))
+            .zip(&collators)
+            .map(|(((a, b), s), c)| {
+                compare_sort_values(a.as_ref(), b.as_ref(), s.direction, c.as_ref())
+            })
             .find(|o| !o.is_eq())
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| ca.cmp(cb))
@@ -798,7 +827,13 @@ async fn execute_multi_sorted(
         );
         let mut group_start = 0;
         for group in ranked.chunk_by(|a, b| {
-            compare_sort_values(a.0[0].as_ref(), b.0[0].as_ref(), sorts[0].direction).is_eq()
+            compare_sort_values(
+                a.0[0].as_ref(),
+                b.0[0].as_ref(),
+                sorts[0].direction,
+                collators[0].as_ref(),
+            )
+            .is_eq()
         }) {
             let group_end = group_start + group.len();
             if group_start < page_end && group_end > start && group.len() > 1 {
@@ -919,6 +954,7 @@ fn compare_sort_values(
     left: Option<&Value>,
     right: Option<&Value>,
     direction: SortDirection,
+    collation: Option<&obj_core::CompiledCollation>,
 ) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     let descending = direction == SortDirection::Descending;
@@ -939,6 +975,10 @@ fn compare_sort_values(
             } else {
                 Ordering::Greater
             }
+        }
+        (Some(Value::String(a)), Some(Value::String(b))) if let Some(c) = collation => {
+            let order = c.compare(a, b);
+            if descending { order.reverse() } else { order }
         }
         _ => Value::compare_scalar(left, right, descending),
     }

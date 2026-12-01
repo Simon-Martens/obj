@@ -428,3 +428,70 @@ fn cli_emits_optional_evidence_for_final_sorted_winners() {
         }
     }
 }
+
+#[test]
+fn cli_locale_defaults_and_inline_overrides_apply_to_the_merged_page() {
+    let dir = TempDir::new("locales");
+    for (name, titles) in [("a", ["Ähre", "Zürich"]), ("b", ["Öl", "Buch"])] {
+        let collection = dir.0.join(name);
+        fs::create_dir(&collection).unwrap();
+        for (i, title) in titles.into_iter().enumerate() {
+            fs::write(
+                collection.join(format!("{i}.json")),
+                serde_json::json!({"title":title}).to_string(),
+            )
+            .unwrap();
+        }
+    }
+    fs::write(
+        dir.0.join("obj.json"),
+        r#"{"locale":"de-DE","collections":{
+        "a":{"path":"a","locale":"sv-SE"},"b":{"path":"b"}}}"#,
+    )
+    .unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .build()
+        .unwrap();
+    for (args, expected) in [
+        (
+            vec!["obj", "--sort", "title"],
+            vec!["Ähre", "Buch", "Öl", "Zürich"],
+        ),
+        (
+            vec!["obj", "SORT BY title COLLATE \"sv-SE\""],
+            vec!["Buch", "Zürich", "Ähre", "Öl"],
+        ),
+        (
+            vec!["obj", "--collection", "a", "--sort", "title"],
+            vec!["Zürich", "Ähre"],
+        ),
+        (
+            vec![
+                "obj",
+                "--collection",
+                "a",
+                "--locale",
+                "de",
+                "--sort",
+                "title",
+            ],
+            vec!["Ähre", "Zürich"],
+        ),
+    ] {
+        let args = Arguments::try_parse_from(args).unwrap();
+        let mut buf = Vec::new();
+        assert_eq!(
+            rt.block_on(crate::run_cli(&args, &dir.0, &mut buf)),
+            crate::ExitCode::Success
+        );
+        let titles = std::str::from_utf8(&buf)
+            .unwrap()
+            .lines()
+            .map(|s| serde_json::from_str::<serde_json::Value>(s).unwrap())
+            .filter(|v| v["type"] == "hit")
+            .map(|v| v["data"]["title"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(titles, expected);
+    }
+}

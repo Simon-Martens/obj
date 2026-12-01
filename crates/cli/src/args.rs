@@ -87,6 +87,18 @@ pub struct Arguments {
     #[arg(long, value_name = "SPEC")]
     pub sort: Option<String>,
 
+    /// Default BCP-47 locale for sort clauses without COLLATE.
+    #[arg(long, value_name = "BCP47")]
+    pub locale: Option<String>,
+
+    /// Unicode comparison strength for the default collation.
+    #[arg(long, value_parser=["primary","secondary","tertiary","quaternary","identical"])]
+    pub collation_strength: Option<String>,
+
+    /// Compare embedded digit runs by their numeric value.
+    #[arg(long)]
+    pub numeric_sort: bool,
+
     /// Read one query per non-empty physical line; `-` reads stdin.
     #[arg(long = "query-file", value_name = "FILE")]
     pub query_file: Option<String>,
@@ -235,6 +247,7 @@ impl Arguments {
         if !self.tui
             && !self.fields
             && self.facets.is_none()
+            && self.sort.is_none()
             && self.query.is_none()
             && self.fts.is_none()
             && self.regex.is_none()
@@ -244,7 +257,7 @@ impl Arguments {
             && !self.compact
         {
             return Err(concat!(
-                "missing query (pass [QUERY], --fts, --regex, --query-file, ",
+                "missing query (pass [QUERY], --sort, --fts, --regex, --query-file, ",
                 "--tui, --refresh, --rebuild, or --compact)",
             )
             .into());

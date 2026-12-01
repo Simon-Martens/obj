@@ -20,6 +20,8 @@ pub const DEFAULT_CONFIG_FILE: &str = "obj.json";
 #[serde(deny_unknown_fields)]
 struct ConfigFile {
     #[serde(default)]
+    locale: Option<String>,
+    #[serde(default)]
     cache: Option<PathBuf>,
     #[serde(default)]
     build: BuildConfigFile,
@@ -64,6 +66,8 @@ enum FtsBackendName {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CollectionConfigFile {
+    #[serde(default)]
+    locale: Option<String>,
     path: PathBuf,
     #[serde(default)]
     recursive: bool,
@@ -88,6 +92,7 @@ fn default_true() -> bool {
 /// Fully validated runtime specification for one JSON collection.
 #[derive(Clone, Debug)]
 pub struct CollectionSpec {
+    pub default_collation: Option<obj_core::SortCollation>,
     pub name: String,
     pub path: PathBuf,
     pub recursive: bool,
@@ -112,6 +117,7 @@ impl CollectionSpec {
 /// Fully resolved workspace configuration ready to open, build, or launch the TUI.
 #[derive(Clone, Debug)]
 pub struct WorkspaceConfig {
+    pub default_collation: Option<obj_core::SortCollation>,
     pub label: String,
     pub config_file: Option<PathBuf>,
     pub cache_dir: Option<PathBuf>,
@@ -120,7 +126,46 @@ pub struct WorkspaceConfig {
     pub collections: Vec<CollectionSpec>,
 }
 
+fn default_collation(
+    args: &Arguments,
+    configured: Option<&str>,
+) -> Result<Option<obj_core::SortCollation>, String> {
+    let locale = args.locale.as_deref().or_else(|| {
+        if args.numeric_sort || args.collation_strength.is_some() {
+            Some("und")
+        } else {
+            configured
+        }
+    });
+    let Some(locale) = locale else {
+        return Ok(None);
+    };
+    let mut collation = obj_core::SortCollation::new(locale);
+    if let Some(strength) = &args.collation_strength {
+        let strength = strength
+            .parse()
+            .map_err(|e: obj_core::Error| e.to_string())?;
+        collation = collation.with_strength(strength);
+    }
+    collation.numeric = args.numeric_sort;
+    obj_core::CompiledCollation::compile(&collation).map_err(|e| e.to_string())?;
+    Ok(Some(collation))
+}
+
 impl WorkspaceConfig {
+    /// A merged page needs one order. Use the workspace default when collection settings differ.
+    pub(crate) fn scope_collation<'a>(
+        &'a self,
+        mut specs: impl Iterator<Item = &'a CollectionSpec>,
+    ) -> Option<&'a obj_core::SortCollation> {
+        let first = specs.next()?.default_collation.as_ref();
+        if specs.all(|s| s.default_collation.as_ref() == first) {
+            first
+        } else {
+            self.default_collation.as_ref()
+        }
+    }
+
     pub(crate) fn set_metadata_roots(&self, index: &mut obj_loader_json::JsonIndex) {
         if let Some(root) = self.config_file.as_deref().and_then(Path::parent) {
             index.set_path_root(root);
@@ -188,6 +233,10 @@ impl WorkspaceConfig {
             collections.push(CollectionSpec {
                 name,
                 path: dir,
+                default_collation: default_collation(
+                    args,
+                    entry.locale.as_deref().or(parsed.locale.as_deref()),
+                )?,
                 recursive: entry.recursive,
                 extensions,
                 settings: Settings {
@@ -223,6 +272,7 @@ impl WorkspaceConfig {
         assert!(!collections.is_empty());
         Ok(Self {
             label,
+            default_collation: default_collation(args, parsed.locale.as_deref())?,
             config_file: Some(path.to_path_buf()),
             cache_dir,
             build_options,
@@ -267,6 +317,7 @@ impl WorkspaceConfig {
             collections.push(CollectionSpec {
                 name,
                 path: dir,
+                default_collation: default_collation(args, None)?,
                 recursive: args.recursive,
                 extensions: extensions.clone(),
                 settings: Settings {
@@ -295,6 +346,7 @@ impl WorkspaceConfig {
         assert!(!collections.is_empty());
         Ok(Self {
             label,
+            default_collation: default_collation(args, None)?,
             config_file: None,
             cache_dir,
             build_options,

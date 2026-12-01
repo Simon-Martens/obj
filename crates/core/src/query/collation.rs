@@ -42,6 +42,24 @@ impl SortCollation {
         }
     }
 
+    /// Override a strength supplied by the locale's Unicode ks extension.
+    pub fn with_strength(mut self, strength: CollationStrength) -> Self {
+        self.strength = strength;
+        #[cfg(feature = "locale-sort")]
+        if let Ok(mut locale) = self.locale.parse::<icu_locale::Locale>()
+            && locale
+                .extensions
+                .unicode
+                .keywords
+                .remove(icu_locale::extensions::unicode::key!("ks"))
+                .is_some()
+        {
+            self.locale = locale.to_string();
+        }
+        self
+    }
+
+    /// Parse a BCP-47 tag followed by optional strength and numeric modifiers.
     pub fn parse(spec: &str) -> Result<Self, Error> {
         let invalid = Error::InvalidPredicate("invalid collation specification");
         let mut parts = spec.split(':');
@@ -60,17 +78,7 @@ impl SortCollation {
             }
         }
         if let Some(strength) = strength {
-            result.strength = strength;
-            // An explicit modifier takes precedence over a language-tag preference.
-            #[cfg(feature = "locale-sort")]
-            if let Ok(mut locale) = result.locale.parse::<icu_locale::Locale>() {
-                locale
-                    .extensions
-                    .unicode
-                    .keywords
-                    .remove(icu_locale::extensions::unicode::key!("ks"));
-                result.locale = locale.to_string();
-            }
+            result = result.with_strength(strength);
         }
         Ok(result)
     }

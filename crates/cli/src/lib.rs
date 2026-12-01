@@ -118,6 +118,12 @@ pub async fn run_cli_with_cancel<W: Write>(
     } else {
         FileDelivery::Record
     };
+    let default_collation = ws.config.scope_collation(
+        ws.config
+            .collections
+            .iter()
+            .filter(|s| selected.contains(&s.name)),
+    );
     let table_cols = default_table_columns(&ws, &selected);
     let mut out = OutputWriter::new(
         BufWriter::with_capacity(64 * 1024, writer),
@@ -173,6 +179,7 @@ pub async fn run_cli_with_cancel<W: Write>(
                 continue;
             }
         };
+        runner::apply_default_collation(&mut query, default_collation);
         if let Some(pattern) = &args.regex {
             query
                 .terms

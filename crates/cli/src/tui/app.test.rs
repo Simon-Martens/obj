@@ -115,6 +115,12 @@ fn app_executes_fts_filter_sort_case_toggle_and_files_view() {
     let tel = app.telemetry.as_ref().unwrap();
     assert_eq!(tel.sort_route(), SortRoute::Indexed { index: 0 });
 
+    app.slots[0].spec.default_collation = Some(obj_core::SortCollation::new("de-DE"));
+    app.apply_sort_choice(Some("title"), true);
+    assert_eq!(app.active_sort_label().as_deref(), Some("title ↓ [de-DE]"));
+    app.apply_sort_choice(Some("author"), false);
+    assert_eq!(app.active_sort_label().as_deref(), Some("author ↑ [de-DE]"));
+
     // Flip to case-sensitive: only "GOETHE" matches "GOETHE".
     app.case_sensitive = true;
     app.search.set_text("GOETHE");

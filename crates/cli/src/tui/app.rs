@@ -1121,6 +1121,15 @@ impl App {
         let fts = (!self.search.text.is_empty()).then_some(self.search.text.as_str());
         let literal = fts.filter(|_| !self.regex_search);
         let mut query = build_query(filter, literal, self.case_sensitive, vec![], offset, limit)?;
+        let specs = self
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| {
+                matches!(self.scope, Scope::All) || matches!(self.scope,Scope::Single(n) if n == *i)
+            })
+            .map(|(_, slot)| &slot.spec);
+        crate::runner::apply_default_collation(&mut query, self.config.scope_collation(specs));
         if self.regex_search
             && let Some(pattern) = fts
         {
@@ -1140,11 +1149,15 @@ impl App {
             SortDirection::Descending => "↓",
         };
         Some(format!(
-            "{} {arrow}",
+            "{} {arrow}{}",
             match &sort.path {
                 obj_core::Target::Data(p) => format_field_path(p),
                 obj_core::Target::Metadata(f) => f.as_str().to_owned(),
-            }
+            },
+            sort.collation
+                .as_ref()
+                .map(|c| format!(" [{}]", c.locale))
+                .unwrap_or_default()
         ))
     }
 
