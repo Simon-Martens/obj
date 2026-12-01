@@ -490,8 +490,13 @@ async fn execute_multi_unsorted(
         let mut sub_query = query.clone();
         sub_query.offset = remaining_offset;
         sub_query.limit = remaining_limit;
+        let sub_delivery = if remaining_limit == Some(0) {
+            FileDelivery::Locator
+        } else {
+            delivery
+        };
         let summary = col
-            .execute(Arc::new(sub_query), delivery, |res| {
+            .execute(Arc::new(sub_query), sub_delivery, |res| {
                 first_hit_ns.get_or_insert_with(|| started.elapsed().as_nanos());
                 let value = res
                     .record

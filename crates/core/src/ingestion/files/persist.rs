@@ -11,7 +11,7 @@ use std::{
 
 use super::{
     BuildState, FailedFile, FileCatalog, FileCollection, FileLoader,
-    catalog::{FileTable, Location, Placement, Routes, Row, Segment, Source, Sources},
+    catalog::{FileOrder, FileTable, Location, Placement, Routes, Row, Segment, Source, Sources},
     persist_codec::{
         Cursor, bytes_to_arc_path, bytes_to_path, decode_failure_kind, decode_system_time,
         decode_version, encode_failure_kind, encode_system_time, encode_version, fnv1a_64,
@@ -1056,11 +1056,12 @@ fn cleanup_orphaned_segments(cache_dir: &Path, live_ids: &HashSet<u64>) -> Resul
     Ok(())
 }
 
-/// Opened segment chunks, ranges, and populated ID/path routes loaded from `cache_dir`.
+/// Opened segment chunks, ranges, populated ID/path routes, and precomputed file order.
 struct MappedSegments {
     chunks: Vec<Arc<Segment>>,
     ranges: Vec<segmentation::SegmentRange>,
     routes: Routes,
+    order: Arc<FileOrder>,
 }
 
 fn open_segments_parallel(
@@ -1133,6 +1134,7 @@ fn map_manifest_segments(
     manifest: &ParsedManifest,
     tombstones: &Tombstones,
     settings: &Settings,
+    path_order: bool,
     cache_dir: &Path,
     cache_options: CacheOptions,
 ) -> Result<MappedSegments, OpenError> {
@@ -1144,29 +1146,35 @@ fn map_manifest_segments(
         cache_options,
     )?;
     let total_records: usize = manifest.segments.iter().map(|&(_, c)| c as usize).sum();
-    let mut ranges = Vec::with_capacity(chunks.len());
-    let mut routes = Routes::with_capacity(manifest.files.len(), total_records);
-    for i in 0..manifest.files.len() {
-        let source = &manifest.files[i];
-        if !source.is_inline() && !tombstones.is_file_removed(i) {
-            routes.paths.insert(source.path.clone(), i);
+    let (ranges, routes, order) = std::thread::scope(|scope| -> Result<_, OpenError> {
+        let order_handle = scope.spawn(|| manifest.files.order(manifest.revision, path_order));
+        let mut ranges = Vec::with_capacity(chunks.len());
+        let mut routes = Routes::with_capacity(manifest.files.len(), total_records);
+        for i in 0..manifest.files.len() {
+            let source = &manifest.files[i];
+            if !source.is_inline() && !tombstones.is_file_removed(i) {
+                routes.paths.insert(source.path.clone(), i);
+            }
         }
-    }
-    for segment in &chunks {
-        let seg_base = ranges
-            .last()
-            .map_or(0, |r: &segmentation::SegmentRange| r.ordinals().end);
-        for (physical, row) in (seg_base..).zip(&segment.rows) {
-            routes.index_id(&row.id, physical);
+        for segment in &chunks {
+            let seg_base = ranges
+                .last()
+                .map_or(0, |r: &segmentation::SegmentRange| r.ordinals().end);
+            for (physical, row) in (seg_base..).zip(&segment.rows) {
+                routes.index_id(&row.id, physical);
+            }
+            segmentation::append(&mut ranges, segment.indexes.count)
+                .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
         }
-        segmentation::append(&mut ranges, segment.indexes.count)
-            .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
-    }
+        let order = order_handle.join().expect("file order worker panicked");
+        Ok((ranges, routes, order))
+    })?;
     assert_eq!(chunks.len(), manifest.segments.len());
     Ok(MappedSegments {
         chunks,
         ranges,
         routes,
+        order,
     })
 }
 
@@ -1210,7 +1218,7 @@ fn assemble_opened_collection<L: FileLoader>(
             collection_uid: manifest.collection_uid,
             saved_at: Some(manifest.saved_at),
             path_order,
-            bases: OnceLock::new(),
+            bases: OnceLock::from(mapped.order),
             tombstones,
         }),
     }
@@ -1249,7 +1257,14 @@ pub(super) fn open_collection_with_base<L: FileLoader>(
         manifest.files.len(),
     )
     .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
-    let mapped = map_manifest_segments(&manifest, &tombstones, settings, cache_dir, cache_options)?;
+    let mapped = map_manifest_segments(
+        &manifest,
+        &tombstones,
+        settings,
+        path_order,
+        cache_dir,
+        cache_options,
+    )?;
     Ok(assemble_opened_collection(
         loader, settings, options, path_order, manifest, tombstones, mapped,
     ))

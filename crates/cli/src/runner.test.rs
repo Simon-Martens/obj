@@ -201,5 +201,47 @@ fn multi_collection_open_cache_refresh_and_sorted_merge_work_end_to_end() {
             .await
             .unwrap();
         assert_eq!(res3.total, 3);
+
+        // Unsorted multi-collection parallel path (offset=0) preserves deterministic collection order and limit.
+        let unsorted_all = build_query(None, Some("goethe"), false, None, 0, None).unwrap();
+        let all_res = ws3
+            .execute(
+                &["a".into(), "b".into()],
+                &unsorted_all,
+                FileDelivery::Record,
+            )
+            .await
+            .unwrap();
+        let all_ids: Vec<&str> = all_res.hits.iter().map(|h| h.id.as_str()).collect();
+        assert_eq!(all_res.total, 3);
+        assert_eq!(all_ids, vec!["a1", "b1", "b2"]);
+
+        let unsorted_lim = build_query(None, Some("goethe"), false, None, 0, Some(2)).unwrap();
+        let lim_res = ws3
+            .execute(
+                &["a".into(), "b".into()],
+                &unsorted_lim,
+                FileDelivery::Record,
+            )
+            .await
+            .unwrap();
+        let lim_ids: Vec<&str> = lim_res.hits.iter().map(|h| h.id.as_str()).collect();
+        assert_eq!(lim_res.total, 3);
+        assert_eq!(lim_res.emitted, 2);
+        assert_eq!(lim_ids, vec!["a1", "b1"]);
+
+        // Paged multi-collection path (offset > 0) matches the exact tail slice.
+        let unsorted_page = build_query(None, Some("goethe"), false, None, 1, Some(2)).unwrap();
+        let page_res = ws3
+            .execute(
+                &["a".into(), "b".into()],
+                &unsorted_page,
+                FileDelivery::Record,
+            )
+            .await
+            .unwrap();
+        let page_ids: Vec<&str> = page_res.hits.iter().map(|h| h.id.as_str()).collect();
+        assert_eq!(page_res.total, 3);
+        assert_eq!(page_ids, vec!["b1", "b2"]);
     });
 }

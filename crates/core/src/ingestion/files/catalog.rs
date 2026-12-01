@@ -302,17 +302,7 @@ impl FileTable {
             .filter(|&i| self[i].placed.get().is_some_and(|p| p.revision <= revision))
             .collect();
         if path_order && files.len() > 1 {
-            let parent = self[files[0]].path.parent();
-            let shared_parent = files.iter().all(|&index| {
-                self[index].path.parent() == parent && self[index].path.file_name().is_some()
-            });
-            if shared_parent {
-                files.sort_unstable_by(|&a, &b| {
-                    self[a].path.file_name().cmp(&self[b].path.file_name())
-                });
-            } else {
-                files.sort_unstable_by(|&a, &b| self[a].path.cmp(&self[b].path));
-            }
+            self.sort_by_path(&mut files);
         }
         let mut bases = vec![0; self.len];
         let mut next = 0;
@@ -320,7 +310,43 @@ impl FileTable {
             bases[i] = next;
             next += self[i].placed.get().unwrap().count;
         }
+        assert_eq!(bases.len(), self.len);
         Arc::new(FileOrder { files, bases })
+    }
+
+    fn sort_by_path(&self, files: &mut Vec<usize>) {
+        let parent = self[files[0]].path.parent();
+        let mut by_name: Vec<(&std::ffi::OsStr, usize)> = Vec::with_capacity(files.len());
+        let mut shared_parent = true;
+        for &index in files.iter() {
+            let path = &self[index].path;
+            if path.parent() == parent
+                && let Some(name) = path.file_name()
+            {
+                by_name.push((name, index));
+            } else {
+                shared_parent = false;
+                break;
+            }
+        }
+        if shared_parent {
+            if !by_name.is_sorted_by_key(|&(name, _)| name) {
+                by_name.sort_unstable_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.cmp(&b.1)));
+            }
+            files.clear();
+            files.extend(by_name.into_iter().map(|(_, index)| index));
+            return;
+        }
+        drop(by_name);
+        let mut by_path: Vec<(&Path, usize)> = files
+            .iter()
+            .map(|&index| (self[index].path.as_ref(), index))
+            .collect();
+        if !by_path.is_sorted_by_key(|&(path, _)| path) {
+            by_path.sort_unstable_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.cmp(&b.1)));
+        }
+        files.clear();
+        files.extend(by_path.into_iter().map(|(_, index)| index));
     }
 }
 impl std::ops::Index<usize> for FileTable {
