@@ -207,5 +207,15 @@ fn choose_access<'a>(
             }
         }
     }
+    if matches!(term, BoundTerm::Predicate(_)) {
+        for (id, index) in indexes.iter().enumerate() {
+            if index.info.target == IndexTarget::WholeRecord
+                && let Ok(prepared) = index.prepare(term)
+            {
+                assert!(prepared.needs_verify());
+                return Ok((id, prepared));
+            }
+        }
+    }
     Err(fallback)
 }

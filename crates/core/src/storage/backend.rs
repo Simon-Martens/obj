@@ -4,16 +4,13 @@ use std::{borrow::Cow, sync::OnceLock};
 use super::{
     Cursor, Slots,
     field::FieldIndex,
-    text::{TextIndex, TextProbe},
+    text::{TextIndex, TextProbe, TextSource},
 };
 use crate::{
     Comparison, Error,
     diagnostics::{IndexInventory, ScanReason},
     model::ScalarKey,
-    query::{
-        term::{BoundTerm, BoundValue},
-        text::Needle,
-    },
+    query::term::{BoundTerm, BoundValue},
 };
 
 /// One collection-wide index implementation spanning its covered segments.
@@ -46,7 +43,7 @@ pub(crate) enum Prepared<'a> {
     },
     Text {
         index: &'a TextIndex,
-        needle: &'a Needle<'a>,
+        source: TextSource<'a>,
         probe: OnceLock<TextProbe>,
         verify: bool,
     },
@@ -119,6 +116,17 @@ impl<'a> Prepared<'a> {
         }
     }
 
+    /// Whether lookup incorporates the supplied slot set into its result.
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn accepts_input(&self) -> bool {
+        match self {
+            Self::Field { comparison, .. } => comparison.is_range(),
+            Self::Text { .. } => true,
+            #[cfg(test)]
+            Self::Stub { .. } => false,
+        }
+    }
+
     /// Input bounds the slots useful to the caller. Diagnostics request an unrestricted posting.
     pub(crate) fn lookup(
         &self,
@@ -135,10 +143,10 @@ impl<'a> Prepared<'a> {
             } => index.lookup(segment, *comparison, value, key, input),
             Self::Text {
                 index,
-                needle,
+                source,
                 probe,
                 ..
-            } => index.lookup(segment, needle, probe, input),
+            } => index.lookup(segment, source, probe, input),
             #[cfg(test)]
             Self::Stub { slots, .. } => Ok((segment == 0).then_some(Cow::Borrowed(slots))),
         }

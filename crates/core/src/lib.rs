@@ -36,9 +36,10 @@
 //! searches one field. `%` spans any number of characters and `\%` is literal.
 //! `!()` binds before `&&`, which binds before `||`. Paths support dotted keys,
 //! bracket-quoted property names, fixed array indexes, `[*]`, and `@root`.
-//! Ordinary comparisons require all selected elements to match. Prefix the
-//! operator with `?` for any element. Missing paths have no match. An empty
-//! selection satisfies an all-comparison except for substring operators.
+//! Ordinary comparisons require at least one selected element and require every
+//! selected element to match. Prefix the operator with `?` to match any element.
+//! Missing paths and empty selections have no match. A typed empty-array literal
+//! compares the array itself and matches an empty array.
 //! Use [parse_filter_with] for value parameters such as `year >= $minimum`.
 //! Supply ordering and pagination through [Query] fields.
 //!

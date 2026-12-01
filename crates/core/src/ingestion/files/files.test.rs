@@ -1021,8 +1021,10 @@ fn file_collection_explain_and_indexes_report_exact_candidate_scan_and_sort_rout
             .explain(&Query::parse(r#"other = "beta" && "headphones" SORT BY other ASC"#).unwrap())
             .unwrap();
         assert_eq!(mixed.terms.len(), 2);
+        assert_eq!(mixed.terms[0].route, AccessRoute::Candidates { index: 1 });
+        let numeric = files.explain(&Query::parse("other = 1").unwrap()).unwrap();
         assert_eq!(
-            mixed.terms[0].route,
+            numeric.terms[0].route,
             AccessRoute::Scan(ScanReason::UnindexedPath)
         );
         assert_eq!(mixed.terms[1].route, AccessRoute::Candidates { index: 1 });
@@ -1031,5 +1033,60 @@ fn file_collection_explain_and_indexes_report_exact_candidate_scan_and_sort_rout
         let input_order = files.explain(&Query::default()).unwrap();
         assert!(input_order.terms.is_empty());
         assert_eq!(input_order.sort, SortRoute::InputOrder);
+    });
+}
+
+#[test]
+fn string_predicates_open_only_files_with_uncertain_field_matches() {
+    let folder = Folder::new();
+    let mut loader = JsonLoader::default();
+    for i in 0..20 {
+        let path = folder.0.join(format!("{i:02}.json"));
+        let mut row = serde_json::json!({"id":i.to_string(),"year":if i<5 {1808} else {2000}});
+        match i {
+            0 => row["title"] = "rare_needle".into(),
+            9 => row["notes"] = "rare_needle".into(),
+            19 => row["title"] = serde_json::json!([]),
+            _ => {}
+        }
+        let bytes = row.to_string();
+        fs::write(&path, &bytes).unwrap();
+        loader.locations.push((path, 0..bytes.len() as u64));
+    }
+    let settings = Settings {
+        fields: vec![field("year")],
+        auto_fts: true,
+    };
+    runtime().block_on(async {
+        let files = FileCollection::build(loader, settings, workers(1))
+            .await
+            .unwrap();
+        for (filter, scans, total) in [
+            (r#"title ?= "rare_needle""#, 2, 1),
+            (r#"title ~ "rare_needle""#, 2, 1),
+            (r#"title = "never_present_xyz""#, 0, 0),
+            (r#"!(title ?= "rare_needle")"#, 2, 19),
+            (r#"year = 1808 && title ~ "rare_needle""#, 1, 1),
+            (r#""rare_needle" && title ?= "rare_needle""#, 2, 1),
+            (r#"title = "rare_needle""#, 2, 1),
+            (r#"!(title = "rare_needle")"#, 2, 19),
+        ] {
+            let mut ids = Vec::new();
+            let summary = files
+                .execute(Query::parse(filter).unwrap(), FileDelivery::Locator, |r| {
+                    ids.push(r.hit.id.to_owned());
+                    Ok::<_, ()>(())
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                (summary.scan_files_opened, summary.total),
+                (scans, total),
+                "{filter}"
+            );
+            if filter.starts_with("!(") {
+                assert!(ids.iter().any(|id| id == "19"));
+            }
+        }
     });
 }

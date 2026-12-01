@@ -915,13 +915,13 @@ fn query_parity_fts_and_unindexed_skip_tombstones_and_deleted_disk_files() {
                 .iter()
                 .all(|p| p != &file_one && p != &file_four)
         );
-        // Unindexed filter scans only live records and never touches deleted disk files.
+        // Whole-record candidates for this field exclude the live rows without "keep".
         let tag_expected: Vec<_> = live.iter().copied().filter(|r| r.tag == "keep").collect();
         let tag_q = Query::parse(r#"tag = "keep""#).unwrap();
         let tag_summary =
             assert_query_parity(&fixture.col, tag_q, FileDelivery::Bytes, &tag_expected).await;
         let (tag_ords, tag_paths) = fixture.col.loader.take_scanned();
-        assert_eq!(tag_summary.candidates_scanned, live.len() as u64);
+        assert_eq!(tag_summary.candidates_scanned, tag_expected.len() as u64);
         assert!(tag_ords.iter().all(|&o| !deleted.contains(&(o as usize))));
         assert!(tag_paths.iter().all(|p| p != &file_one && p != &file_four));
     });

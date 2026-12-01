@@ -6,7 +6,6 @@ use std::{
 
 use super::packed::{Column, Packed, PackedBuilder, PackedKey};
 use crate::FtsBackend;
-#[cfg(feature = "file-ingestion")]
 use crate::query::text::for_each_folded;
 use crate::storage::Slots;
 
@@ -43,7 +42,6 @@ fn pair_walker(mut emit: impl FnMut(Gram)) -> impl FnMut(u8) {
     }
 }
 
-#[cfg(feature = "file-ingestion")]
 pub(crate) fn folded_pairs(span: &str, emit: impl FnMut(Gram)) {
     let mut walk = pair_walker(emit);
     for_each_folded(span, |scalar| {
