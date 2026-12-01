@@ -167,3 +167,34 @@ impl CompiledCollation {
 #[cfg(test)]
 #[path = "collation.test.rs"]
 mod tests;
+
+/// Direction and string comparator shared by all ordering phases of a query.
+#[derive(Clone)]
+pub(crate) struct CompiledSort {
+    pub(crate) direction: crate::SortDirection,
+    pub(crate) collation: Option<CompiledCollation>,
+}
+impl CompiledSort {
+    pub(crate) fn compile_all(sorts: &[crate::Sort]) -> Result<Vec<Self>, Error> {
+        sorts
+            .iter()
+            .map(|s| {
+                Ok(Self {
+                    direction: s.direction,
+                    collation: s
+                        .collation
+                        .as_ref()
+                        .map(CompiledCollation::compile)
+                        .transpose()?,
+                })
+            })
+            .collect()
+    }
+    pub(crate) fn direct(&self, order: Ordering) -> Ordering {
+        if self.direction == crate::SortDirection::Descending {
+            order.reverse()
+        } else {
+            order
+        }
+    }
+}

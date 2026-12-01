@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     Error, ExecuteError, FileCollection, FileDelivery, FileLoader, FileQuerySummary, FileResult,
-    Query, SortDirection, Value,
+    Query, Value,
     diagnostics::{Explanation, SortRoute},
     ingestion::{
         BuildState, RecordHandle,
@@ -345,7 +345,7 @@ impl<L: FileLoader> FileCollection<L> {
         } else if sort == ScanSort::All {
             deferred.extend(super::execute::input_order(&hits));
         }
-        let strategy = retain_strategy(query, route, delivery);
+        let strategy = retain_strategy(query, route, delivery, &filter.compiled);
         let mut scan = self
             .scan_files(
                 filter.clone(),
@@ -632,7 +632,7 @@ impl<L: FileLoader> FileCollection<L> {
         count: usize,
     ) -> Result<Vec<usize>, Error> {
         let cancel = filter.cancel.clone();
-        let directions: Vec<_> = filter.query.sort.iter().map(|s| s.direction).collect();
+        let compiled = filter.compiled.clone();
         if !deferred.is_empty() {
             let second = self
                 .scan_files(
@@ -651,7 +651,7 @@ impl<L: FileLoader> FileCollection<L> {
         self.computed_page(
             &cancel,
             std::mem::take(&mut scan.verified),
-            &directions,
+            &compiled,
             start,
             count,
         )
@@ -702,7 +702,7 @@ impl<L: FileLoader> FileCollection<L> {
             .take_while(|s| s.path.metadata().is_some())
             .count();
         assert!(prefix > 0);
-        let directions: Vec<_> = query.sort[..prefix].iter().map(|s| s.direction).collect();
+        let compiled = &filter.compiled[..prefix];
         let mut rows = Vec::with_capacity(total);
         for (i, physical) in super::execute::input_order(hits).enumerate() {
             filter.cancel.check_stride(i)?;
@@ -712,14 +712,14 @@ impl<L: FileLoader> FileCollection<L> {
         }
         filter.cancel.check()?;
         rows.sort_unstable_by(|a, b| {
-            scan::compare_key_slices(&a.0, &b.0, &directions).then(a.1.cmp(&b.1))
+            scan::compare_key_slices(&a.0, &b.0, compiled).then(a.1.cmp(&b.1))
         });
         if route == SortRoute::Metadata {
             return Ok(rows[start..start + count].iter().map(|r| r.2).collect());
         }
         let mut buckets = Vec::new();
         let mut base = 0;
-        for group in rows.chunk_by(|a, b| a.0 == b.0) {
+        for group in rows.chunk_by(|a, b| scan::compare_key_slices(&a.0, &b.0, compiled).is_eq()) {
             let end = base + group.len();
             if end > start {
                 let skip = start.saturating_sub(base);
@@ -752,10 +752,7 @@ impl<L: FileLoader> FileCollection<L> {
             .filter(|b| b.ordinals.len() > 1)
             .flat_map(|b| b.ordinals.iter().copied())
             .collect();
-        let directions: Vec<_> = filter.query.sort[prefix..]
-            .iter()
-            .map(|s| s.direction)
-            .collect();
+        let compiled = filter.compiled.clone();
         let keys = if filter.query.sort[prefix..]
             .iter()
             .all(|s| s.path.metadata().is_some())
@@ -795,7 +792,7 @@ impl<L: FileLoader> FileCollection<L> {
             // Singleton groups require no suffix read, including for locator delivery.
             if bucket.ordinals.len() > 1 {
                 bucket.ordinals.sort_unstable_by(|a, b| {
-                    scan::compare_key_slices(&keys[a], &keys[b], &directions)
+                    scan::compare_key_slices(&keys[a], &keys[b], &compiled[prefix..])
                         .then_with(|| self.catalog.ordinal(*a).cmp(&self.catalog.ordinal(*b)))
                 });
             }
@@ -808,7 +805,7 @@ impl<L: FileLoader> FileCollection<L> {
         &self,
         cancel: &crate::CancelToken,
         verified: Vec<scan::Verified>,
-        directions: &[SortDirection],
+        compiled: &[super::collation::CompiledSort],
         start: usize,
         count: usize,
     ) -> Result<Vec<usize>, Error> {
@@ -824,7 +821,7 @@ impl<L: FileLoader> FileCollection<L> {
             .collect::<Result<Vec<_>, Error>>()?;
         cancel.check()?;
         ranks.sort_unstable_by(|(left, left_order, _), (right, right_order, _)| {
-            scan::compare_key_slices(left, right, directions)
+            scan::compare_key_slices(left, right, compiled)
                 .then_with(|| left_order.cmp(right_order))
         });
         Ok(ranks
@@ -836,7 +833,12 @@ impl<L: FileLoader> FileCollection<L> {
     }
 }
 
-fn retain_strategy(query: &Query<'_>, route: SortRoute, delivery: FileDelivery) -> RetainStrategy {
+fn retain_strategy(
+    query: &Query<'_>,
+    route: SortRoute,
+    delivery: FileDelivery,
+    compiled: &Arc<[super::collation::CompiledSort]>,
+) -> RetainStrategy {
     if !delivery.needs_bytes() || query.limit == Some(0) {
         return RetainStrategy::None;
     }
@@ -849,7 +851,7 @@ fn retain_strategy(query: &Query<'_>, route: SortRoute, delivery: FileDelivery) 
         (SortRoute::InputOrder, Some(top_k)) => RetainStrategy::InputOrder { top_k },
         (SortRoute::Computed, Some(top_k)) => RetainStrategy::Computed {
             top_k,
-            directions: query.sort.iter().map(|s| s.direction).collect(),
+            sorts: compiled.clone(),
         },
         _ => RetainStrategy::Bounded,
     }

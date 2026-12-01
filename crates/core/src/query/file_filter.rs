@@ -136,6 +136,7 @@ impl Expr {
 
 /// Query-wide immutable state owned by the asynchronous scan workers.
 pub(crate) struct FileFilter {
+    pub(super) compiled: Arc<[super::collation::CompiledSort]>,
     pub(crate) cancel: crate::CancelToken,
     pub query: Arc<Query<'static>>,
     expr: Expr,
@@ -200,6 +201,7 @@ impl FileFilter {
             .collect::<Result<_, Error>>()?;
         assert!(collection_excluded || evidence.len() == collection.segments.len());
         Ok(Self {
+            compiled: plan.compiled.clone(),
             cancel: cancel.clone(),
             query,
             expr,

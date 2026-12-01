@@ -1,4 +1,4 @@
-use super::{Error, Sort, SortDirection};
+use super::{Error, Sort, collation::CompiledSort};
 use crate::{Event, PathStep, Record, Records, model::NumberKey};
 use std::{cmp::Ordering, ops::ControlFlow::Continue};
 
@@ -28,6 +28,7 @@ enum Key {
     Bool(bool),
     Number(NumberKey),
     Text(Prefix),
+    CollatedText(Box<str>),
 }
 impl Key {
     fn kind(&self) -> u8 {
@@ -35,7 +36,7 @@ impl Key {
             Self::Null => 0,
             Self::Bool(_) => 1,
             Self::Number(_) => 2,
-            Self::Text(_) => 3,
+            Self::Text(_) | Self::CollatedText(_) => 3,
         }
     }
 }
@@ -46,7 +47,7 @@ struct Rank {
 }
 const WINDOW_MAX: usize = 4096;
 
-pub(super) fn validate(sorts: &[Sort]) -> Result<(), Error> {
+pub(super) fn validate(sorts: &[Sort]) -> Result<Vec<CompiledSort>, Error> {
     if sorts.iter().any(|sort| {
         sort.path
             .data()
@@ -54,12 +55,7 @@ pub(super) fn validate(sorts: &[Sort]) -> Result<(), Error> {
     }) {
         return Err(Error::WildcardSort);
     }
-    for sort in sorts {
-        if let Some(spec) = &sort.collation {
-            super::CompiledCollation::compile(spec)?;
-        }
-    }
-    Ok(())
+    CompiledSort::compile_all(sorts)
 }
 
 pub(super) fn computed_order<R>(
@@ -67,10 +63,11 @@ pub(super) fn computed_order<R>(
     records: Records<'_, R>,
     matches: impl Iterator<Item = usize>,
     sorts: &[Sort],
+    compiled: &[CompiledSort],
     end: usize,
 ) -> Result<impl Iterator<Item = Result<usize, Error>>, Error> {
     assert!(end > 0 && !sorts.is_empty());
-    let compare = |left: &Rank, right: &Rank| compare(left, right, records, sorts);
+    let compare = |left: &Rank, right: &Rank| compare(left, right, records, sorts, compiled);
     let mut keys = matches.enumerate().map(|(i, ordinal)| {
         cancel.check_stride(i)?;
         let record = records.view(ordinal);
@@ -109,6 +106,7 @@ fn rank_key(ordinal: usize, record: &dyn Record, sort: &Sort) -> Result<Option<K
                     Event::Null => Key::Null,
                     Event::Bool(b) => Key::Bool(b),
                     Event::Number(n) => Key::Number(NumberKey::parse(n)?),
+                    Event::Text(s) if sort.collation.is_some() => Key::CollatedText(s.into()),
                     Event::Text(s) => Key::Text(Prefix::new(s)),
                     _ => {
                         return Err(Error::ContainerSortKey {
@@ -146,16 +144,21 @@ fn compare<R>(
     b: &Rank,
     records: Records<'_, R>,
     sorts: &[Sort],
+    compiled: &[CompiledSort],
 ) -> Result<Ordering, Error> {
     assert_eq!(a.keys.len(), sorts.len());
     assert_eq!(b.keys.len(), sorts.len());
-    for ((left, right), sort) in a.keys.iter().zip(&b.keys).zip(sorts) {
+    assert_eq!(compiled.len(), sorts.len());
+    for (((left, right), sort), cmp) in a.keys.iter().zip(&b.keys).zip(sorts).zip(compiled) {
         let order = match (left, right) {
             (None, Some(_)) => return Ok(Ordering::Greater),
             (Some(_), None) => return Ok(Ordering::Less),
             (None, None) => continue,
             (Some(Key::Bool(x)), Some(Key::Bool(y))) => x.cmp(y),
             (Some(Key::Number(x)), Some(Key::Number(y))) => x.cmp(y),
+            (Some(Key::CollatedText(x)), Some(Key::CollatedText(y))) => {
+                cmp.collation.as_ref().expect("collated key").compare(x, y)
+            }
             (Some(Key::Text(x)), Some(Key::Text(y))) => {
                 let mut order = x.prefix().cmp(y.prefix());
                 if order.is_eq() {
@@ -174,10 +177,7 @@ fn compare<R>(
             }
             (Some(x), Some(y)) => x.kind().cmp(&y.kind()),
         };
-        let directed = match sort.direction {
-            SortDirection::Ascending => order,
-            SortDirection::Descending => order.reverse(),
-        };
+        let directed = cmp.direct(order);
         if !directed.is_eq() {
             return Ok(directed);
         }

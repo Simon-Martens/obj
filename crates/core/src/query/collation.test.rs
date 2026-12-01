@@ -39,3 +39,24 @@ fn planning_reports_disabled_feature() {
         ))
     ));
 }
+
+#[cfg(feature = "locale-sort")]
+#[test]
+fn resident_collation_and_default_byte_order() {
+    let rows = ["Ähren", "Zürich", "Öl", "Aachen", "äpfel"].map(|s| serde_json::json!({"t":s}));
+    let col = crate::Collection::build(&rows, Default::default()).unwrap();
+    for (tail, expected) in [
+        ("", [3, 1, 0, 2, 4]),
+        (r#" COLLATE "de-DE""#, [3, 0, 4, 2, 1]),
+        (r#" COLLATE "sv-SE""#, [3, 1, 0, 4, 2]),
+    ] {
+        let q = crate::Query::parse(&format!("SORT BY t{tail}")).unwrap();
+        let mut ids = Vec::new();
+        col.execute(&q, |hit| {
+            ids.push(hit.ordinal);
+            Ok::<_, std::convert::Infallible>(())
+        })
+        .unwrap();
+        assert_eq!(ids, expected);
+    }
+}

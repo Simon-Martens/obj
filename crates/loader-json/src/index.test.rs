@@ -869,3 +869,123 @@ fn evidence_respects_delivery_page_handles_and_metadata_only_io() {
         );
     });
 }
+
+#[test]
+fn collated_pages_match_resident_order_and_retain_winning_bytes() {
+    use obj_core::diagnostics::SortRoute;
+    let ws = Workspace::new("collated");
+    let tail = "a".repeat(48);
+    let rows = [
+        "Zürich", "Ähren", "Öl", "Aachen", "äpfel", "Ähre", "AHRE", "A", "B", "C",
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, title)| {
+        let row = json!({"title":format!("{title}{tail}"),"year":i%2,"n":i});
+        ws.write(&format!("data/vol{i}.json"), &row.to_string());
+        row
+    })
+    .collect::<Vec<_>>();
+    ws.write(
+        "data/vol10.json",
+        &json!({"title":format!("Ähren{tail}z"),"year":0,"n":10}).to_string(),
+    );
+    let mut rows = rows;
+    rows.push(json!({"title":format!("Ähren{tail}z"),"year":0,"n":10}));
+    let settings = Settings {
+        fields: vec![field("title"), field("year")],
+        auto_fts: false,
+    };
+    let resident = obj_core::Collection::build(rows.as_slice(), settings.clone()).unwrap();
+    runtime().block_on(async {
+        let mut idx = JsonIndex::new();
+        let col = idx
+            .build_collection(
+                "docs",
+                JsonLoader::new(ws.path("data")).unwrap(),
+                settings,
+                BuildOptions::default(),
+            )
+            .await
+            .unwrap();
+        for filter in [
+            r#"SORT BY title COLLATE "de-DE""#,
+            r#"SORT BY year, title COLLATE "de-DE:primary""#,
+        ] {
+            let mut query = Query::parse(filter).unwrap();
+            query.offset = 2;
+            query.limit = Some(5);
+            let route = col.explain(&query).unwrap().sort;
+            assert_eq!(resident.explain(&query).unwrap().sort, route);
+            assert!(matches!(
+                (query.sort.len(), route),
+                (1, SortRoute::Computed) | (2, SortRoute::IndexedPrefix { .. })
+            ));
+            let mut expected = Vec::new();
+            resident
+                .execute(&query, |hit| {
+                    expected.push(hit.record["n"].as_u64().unwrap());
+                    Ok::<_, Infallible>(())
+                })
+                .unwrap();
+            for delivery in [FileDelivery::Bytes, FileDelivery::Locator] {
+                let mut actual = Vec::new();
+                col.execute(query.clone(), delivery, |r| {
+                    let n = r.hit.path.file_stem().unwrap().to_str().unwrap()[3..]
+                        .parse::<u64>()
+                        .unwrap();
+                    if delivery == FileDelivery::Bytes {
+                        let value: Value = serde_json::from_slice(r.payload.unwrap()).unwrap();
+                        assert_eq!(value["n"], n);
+                    }
+                    actual.push(n);
+                    Ok::<_, Infallible>(())
+                })
+                .await
+                .unwrap();
+                assert_eq!(actual, expected);
+            }
+        }
+        let query = Query::parse(r#"SORT BY @file.name COLLATE "de-DE:numeric""#).unwrap();
+        let mut names = vec![];
+        let stats = col
+            .execute(query, FileDelivery::Locator, |r| {
+                names.push(r.hit.path.file_name().unwrap().to_owned());
+                Ok::<_, Infallible>(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(stats.scan_files_opened + stats.delivery_files_opened, 0);
+        assert_eq!(names.last().unwrap().to_str(), Some("vol10.json"));
+    });
+}
+
+#[test]
+fn equal_collated_metadata_prefix_orders_the_whole_bucket_by_suffix() {
+    let ws = Workspace::new("collated-prefix");
+    ws.write("data/CAFE.json", r#"{"n":3}"#);
+    ws.write("data/Café.json", r#"{"n":1}"#);
+    ws.write("data/cafe.json", r#"{"n":2}"#);
+    runtime().block_on(async {
+        let mut idx = JsonIndex::new();
+        let col = idx
+            .build_collection(
+                "docs",
+                JsonLoader::new(ws.path("data")).unwrap(),
+                Default::default(),
+                BuildOptions::default(),
+            )
+            .await
+            .unwrap();
+        let mut q = Query::parse(r#"SORT BY @file.name COLLATE "de:primary", n"#).unwrap();
+        q.limit = Some(2);
+        let (page, stats) = run_bytes(col, q).await;
+        assert_eq!(stats.total, 3);
+        assert_eq!(
+            page.iter()
+                .map(|r| r.payload.as_slice())
+                .collect::<Vec<_>>(),
+            [br#"{"n":1}"#, br#"{"n":2}"#]
+        );
+    });
+}

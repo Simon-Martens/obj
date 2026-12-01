@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    SortDirection,
     model::ScalarKey,
+    query::collation::CompiledSort,
     query::file_filter::{FileFilter, ScanSort},
 };
 use read::{RetainedEntry, WorkerRetained};
@@ -31,7 +31,7 @@ pub(crate) enum RetainStrategy {
     },
     Computed {
         top_k: usize,
-        directions: Arc<[SortDirection]>,
+        sorts: Arc<[CompiledSort]>,
     },
     Bounded,
 }
@@ -87,11 +87,15 @@ impl ScanOutput {
 pub(crate) fn compare_keys(
     a: Option<&ScalarKey>,
     b: Option<&ScalarKey>,
-    descending: bool,
+    spec: &CompiledSort,
 ) -> Ordering {
     match (a, b) {
-        (Some(a), Some(b)) if descending => b.cmp(a),
-        (Some(a), Some(b)) => a.cmp(b),
+        (Some(ScalarKey::String(a)), Some(ScalarKey::String(b)))
+            if let Some(c) = &spec.collation =>
+        {
+            spec.direct(c.compare(a, b))
+        }
+        (Some(a), Some(b)) => spec.direct(a.cmp(b)),
         _ => b.is_some().cmp(&a.is_some()),
     }
 }
@@ -99,22 +103,19 @@ pub(crate) fn compare_keys(
 pub(crate) fn compare_key_slices(
     a: &[Option<ScalarKey>],
     b: &[Option<ScalarKey>],
-    directions: &[SortDirection],
+    sorts: &[CompiledSort],
 ) -> Ordering {
-    assert_eq!(a.len(), directions.len());
-    assert_eq!(b.len(), directions.len());
+    assert_eq!(a.len(), sorts.len());
+    assert_eq!(b.len(), sorts.len());
     a.iter()
         .zip(b)
-        .zip(directions)
-        .map(|((x, y), dir)| {
-            compare_keys(x.as_ref(), y.as_ref(), *dir == SortDirection::Descending)
-        })
+        .zip(sorts)
+        .map(|((x, y), dir)| compare_keys(x.as_ref(), y.as_ref(), dir))
         .find(|ord| !ord.is_eq())
         .unwrap_or(Ordering::Equal)
 }
 
 /// Greater ranks appear later on the page. A candidate borrows its key until admitted.
-#[derive(Eq, PartialEq)]
 enum RetainRank<'a> {
     InputOrder {
         logical: usize,
@@ -122,7 +123,7 @@ enum RetainRank<'a> {
     Computed {
         key: Cow<'a, [Option<ScalarKey>]>,
         logical: usize,
-        directions: Arc<[SortDirection]>,
+        sorts: Arc<[CompiledSort]>,
     },
 }
 
@@ -133,11 +134,11 @@ impl RetainRank<'_> {
             Self::Computed {
                 key,
                 logical,
-                directions,
+                sorts,
             } => RetainRank::Computed {
                 key: Cow::Owned(key.into_owned()),
                 logical,
-                directions,
+                sorts,
             },
         }
     }
@@ -151,15 +152,15 @@ impl Ord for RetainRank<'_> {
                 Self::Computed {
                     key: a,
                     logical: i,
-                    directions: ad,
+                    sorts: ad,
                 },
                 Self::Computed {
                     key: b,
                     logical: j,
-                    directions: bd,
+                    sorts: bd,
                 },
             ) => {
-                assert_eq!(ad, bd);
+                debug_assert!(Arc::ptr_eq(ad, bd));
                 compare_key_slices(a, b, ad).then_with(|| i.cmp(j))
             }
             _ => unreachable!("all heap entries in one retainer share one rank variant"),
@@ -167,6 +168,12 @@ impl Ord for RetainRank<'_> {
     }
 }
 
+impl Eq for RetainRank<'_> {}
+impl PartialEq for RetainRank<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
 impl PartialOrd for RetainRank<'_> {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
@@ -246,14 +253,14 @@ impl Retainer {
                 return;
             }
             RetainStrategy::InputOrder { top_k } => (*top_k, RetainRank::InputOrder { logical }),
-            RetainStrategy::Computed { top_k, directions } => {
+            RetainStrategy::Computed { top_k, sorts } => {
                 let Ok(key) = result else { return };
                 (
                     *top_k,
                     RetainRank::Computed {
                         key: Cow::Borrowed(key),
                         logical,
-                        directions: directions.clone(),
+                        sorts: sorts.clone(),
                     },
                 )
             }

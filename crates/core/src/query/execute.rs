@@ -160,6 +160,7 @@ impl<'a, R> Collection<'a, R> {
                     index,
                     matches,
                     &query.sort,
+                    &plan.compiled,
                     start as usize,
                     count as usize,
                 )?;
@@ -174,6 +175,7 @@ impl<'a, R> Collection<'a, R> {
                     self.records,
                     input_order(&matches),
                     &query.sort,
+                    &plan.compiled,
                     end,
                 )?;
                 self.emit_page(cancel, page, total, ordinals, emit)
@@ -181,12 +183,14 @@ impl<'a, R> Collection<'a, R> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn prefix_ordinals(
         &self,
         cancel: &crate::CancelToken,
         index: usize,
         matches: Vec<SegmentHits>,
         sorts: &[crate::Sort],
+        compiled: &[super::collation::CompiledSort],
         start: usize,
         count: usize,
     ) -> Result<Vec<usize>, Error> {
@@ -210,6 +214,7 @@ impl<'a, R> Collection<'a, R> {
                 self.records,
                 bucket.ordinals.into_iter(),
                 &sorts[1..],
+                &compiled[1..],
                 bucket.skip + bucket.take,
             )?;
             for ordinal in order.skip(bucket.skip) {

@@ -10,6 +10,7 @@ use super::{Error, Query, sort, term::BoundTerm};
 pub(crate) struct Plan<'query> {
     pub(super) terms: Vec<PlannedTerm<'query>>,
     pub(super) sort: SortRoute,
+    pub(super) compiled: std::sync::Arc<[super::collation::CompiledSort]>,
     pub(super) program: &'query [Instruction],
 }
 
@@ -197,7 +198,7 @@ pub(super) fn plan_indexes<'a>(
             access: choose_access(indexes, predicate),
         })
         .collect();
-    sort::validate(&query.sort)?;
+    let compiled = sort::validate(&query.sort)?.into();
     let sort = match query.sort.first() {
         None => SortRoute::InputOrder,
         Some(sort) if sort.path.metadata().is_some() => {
@@ -207,6 +208,7 @@ pub(super) fn plan_indexes<'a>(
                 SortRoute::MetadataPrefix
             }
         }
+        Some(sort) if sort.collation.is_some() => SortRoute::Computed,
         Some(sort) => {
             let index = indexes.iter().position(|index| {
                 index.can_order(sort.path.data().expect("data sort"), segment_count)
@@ -219,6 +221,7 @@ pub(super) fn plan_indexes<'a>(
         }
     };
     Ok(Plan {
+        compiled,
         terms,
         sort,
         program: &bindings.program,
