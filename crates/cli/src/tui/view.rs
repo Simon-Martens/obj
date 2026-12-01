@@ -229,8 +229,10 @@ fn draw_search_bar(frame: &mut Frame<'_>, app: &App, theme: &Theme, area: Rect) 
         " Aa: Insens "
     };
     let delivery_badge = match app.delivery {
+        FileDelivery::Record => " Record ",
         FileDelivery::Bytes => " Bytes ",
         FileDelivery::Locator => " Locator ",
+        FileDelivery::BytesAndRecord => " Bytes+Rec ",
     };
     let badges_width = (case_badge.width() + delivery_badge.width() + 3) as u16;
     let show_badges = area.width > badges_width + 24;
@@ -266,7 +268,8 @@ fn draw_search_bar(frame: &mut Frame<'_>, app: &App, theme: &Theme, area: Rect) 
             theme.dim
         };
         let deliv_color = match app.delivery {
-            FileDelivery::Bytes => theme.dim,
+            FileDelivery::Record => theme.green,
+            FileDelivery::Bytes | FileDelivery::BytesAndRecord => theme.dim,
             FileDelivery::Locator => theme.amber,
         };
         let line = Line::from(vec![
@@ -736,7 +739,7 @@ fn draw_preview_pane(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: 
         let msg = vec![
             Line::from(""),
             Line::from(Span::styled(
-                " Locator-only mode active (Alt+D for Bytes)",
+                " Locator-only mode active (Alt+D for Record)",
                 Style::new().fg(theme.amber),
             )),
             Line::from(Span::styled(
@@ -983,7 +986,7 @@ fn draw_detail_view(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: R
     if app.detail.raw {
         let raw_text = parsed
             .as_ref()
-            .and_then(|v| serde_json::to_string_pretty(v).ok())
+            .and_then(|v| serde_json::to_string_pretty(&v.as_serializable()).ok())
             .or_else(|| {
                 hit.payload
                     .as_deref()
@@ -1452,7 +1455,7 @@ fn draw_help_overlay(frame: &mut Frame<'_>, theme: &Theme, area: Rect) {
         ("  Ctrl+O", "Switch collection (All or single)"),
         ("Search & Performance", ""),
         ("  Alt+C", "Toggle FTS Case Sensitivity (Insens ↔ Sens)"),
-        ("  Alt+D", "Toggle Delivery Mode (Bytes ↔ Locator)"),
+        ("  Alt+D", "Cycle Delivery Mode (Record → Bytes → Locator)"),
         ("  Alt+S", "Sort picker (ASC / DESC, indexed vs computed)"),
         ("  Alt+I", "Query Plan, I/O & Index Diagnostics"),
         ("  Ctrl+P / Alt+T", "Toggle Preview pane / Dark↔Light theme"),

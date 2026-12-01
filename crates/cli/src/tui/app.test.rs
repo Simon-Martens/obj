@@ -75,12 +75,15 @@ fn app_executes_fts_filter_sort_case_toggle_and_files_view() {
 
     let mut app = App::from_opened(ws, rt.handle().clone(), false);
     assert!(!app.case_sensitive);
+    assert_eq!(app.delivery, FileDelivery::Record);
     app.search.set_text("goethe");
     app.filter.set_text("year >= 1700 SORT BY year DESC");
     app.execute_query_blocking();
     assert_eq!(app.total, 2);
     assert_eq!(app.hits[0].id, "a");
     assert_eq!(app.hits[1].id, "b");
+    assert!(app.hits[0].payload.is_none());
+    assert!(app.hits[0].value.is_some());
     let tel = app.telemetry.as_ref().unwrap();
     assert_eq!(tel.sort_route(), SortRoute::Indexed { index: 0 });
 
@@ -91,10 +94,23 @@ fn app_executes_fts_filter_sort_case_toggle_and_files_view() {
     assert_eq!(app.total, 1);
     assert_eq!(app.hits[0].id, "b");
 
-    // Locator delivery produces zero payload bytes.
-    app.delivery = FileDelivery::Locator;
+    // Alt+D cycles Record -> Bytes -> Locator -> Record.
+    app.toggle_delivery();
+    assert_eq!(app.delivery, FileDelivery::Bytes);
+    app.toggle_delivery();
+    assert_eq!(app.delivery, FileDelivery::Locator);
     app.execute_query_blocking();
     assert!(app.hits[0].payload.is_none());
+    assert!(app.hits[0].value.is_none());
+
+    // Opening Detail from Locator mode loads the structured Value via load_value(handle).
+    app.open_selected_record_detail();
+    assert_eq!(app.view, View::Detail);
+    assert!(app.hits[0].value.is_some());
+    app.view = View::Records;
+
+    app.toggle_delivery();
+    assert_eq!(app.delivery, FileDelivery::Record);
 
     // Files view exposes both indexed and failed files.
     let all_files = app.refresh_file_rows().len();

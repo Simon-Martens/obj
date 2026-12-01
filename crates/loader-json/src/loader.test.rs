@@ -397,3 +397,47 @@ fn json_loader_inline_add_delta_refresh_and_compact_end_to_end() {
         assert_compacted_json_collection(&mut col, dir.0.join("c.json"), mem.as_bytes()).await;
     });
 }
+
+#[test]
+fn json_loader_delivers_structured_records_and_loads_values_by_handle() {
+    use obj_core::{FileDelivery, Path, Value};
+
+    let dir = Directory::new();
+    dir.write(
+        "doc.json",
+        r#"{"title":"Faust","year":1808,"nested":{"ok":true}}"#,
+    );
+    let schema = Settings {
+        fields: vec!["year".parse().unwrap()],
+        auto_fts: true,
+    };
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let col = dir
+            .loader()
+            .load(schema, BuildOptions::default())
+            .await
+            .unwrap();
+        let mut got = Vec::new();
+        let mut handle = None;
+        col.execute(
+            Query::parse("year = 1808").unwrap(),
+            FileDelivery::Record,
+            |res| {
+                assert!(res.payload.is_none());
+                let val = Value::from_record(res.record.unwrap()).unwrap();
+                got.push(val);
+                handle = Some(res.hit.handle);
+                Ok::<_, ()>(())
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(
+            got[0].get(&"nested.ok".parse::<Path>().unwrap()),
+            Some(&Value::Bool(true))
+        );
+        let loaded = col.load_value(handle.unwrap()).await.unwrap();
+        assert_eq!(loaded, got[0]);
+    });
+}

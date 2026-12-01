@@ -75,6 +75,16 @@ impl FileLoader for PlainText {
         }
         Ok(())
     }
+    fn decode(
+        &self,
+        _: obj_core::ingestion::FileHit<'_>,
+        bytes: &[u8],
+        _: &mut String,
+        emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let text = std::str::from_utf8(bytes).map_err(|e| Error::Reader(e.to_string()))?;
+        emit(&text)
+    }
     async fn scan(
         &self,
         query: ScanQuery<'_>,

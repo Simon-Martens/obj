@@ -37,7 +37,7 @@ pub fn run_tui(
     let delivery = if args.locator_only {
         FileDelivery::Locator
     } else {
-        FileDelivery::Bytes
+        FileDelivery::Record
     };
     let initial_search = args.fts.clone().unwrap_or_default();
     let initial_filter = args.query.clone().unwrap_or_default();

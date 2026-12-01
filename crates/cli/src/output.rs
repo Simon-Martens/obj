@@ -4,12 +4,12 @@ use std::io::{self, Write};
 use std::str::FromStr;
 use std::time::UNIX_EPOCH;
 
-use obj_core::Path as FieldPath;
 use obj_core::diagnostics::{AccessRoute, Explanation, ScanReason, SortRoute};
-use serde_json::{Value, json};
+use obj_core::{Path as FieldPath, Value};
+use serde_json::{Value as JsonValue, json};
 
 use crate::args::OutputFormat;
-use crate::runner::{ExecutedQuery, OpenedWorkspace, OwnedHit, extract_json_path};
+use crate::runner::{ExecutedQuery, OpenedWorkspace, OwnedHit};
 
 /// Protocol version emitted in `ndjson` event streams.
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -44,8 +44,8 @@ pub fn format_sort_route(route: SortRoute) -> &'static str {
 }
 
 /// Serialize an `Explanation` into structured JSON for `--diagnostic` NDJSON output.
-pub fn explanation_json(explanation: &Explanation) -> Value {
-    let terms: Vec<Value> = explanation
+pub fn explanation_json(explanation: &Explanation) -> JsonValue {
+    let terms: Vec<JsonValue> = explanation
         .terms
         .iter()
         .map(|t| {
@@ -85,7 +85,7 @@ impl<W: Write> OutputWriter<W> {
         if self.format != OutputFormat::Ndjson {
             return Ok(());
         }
-        let cols: Vec<Value> = ws
+        let cols: Vec<JsonValue> = ws
             .config
             .collections
             .iter()
@@ -168,7 +168,7 @@ impl<W: Write> OutputWriter<W> {
         self.writer.flush()
     }
 
-    fn emit_ndjson(&mut self, mut value: Value) -> io::Result<()> {
+    fn emit_ndjson(&mut self, mut value: JsonValue) -> io::Result<()> {
         self.sequence += 1;
         let map = value
             .as_object_mut()
@@ -204,15 +204,15 @@ impl<W: Write> OutputWriter<W> {
                 "size": hit.version.len,
                 "modified_ms": modified_ms,
             });
-            if let Some(bytes) = &hit.payload {
-                if let Ok(parsed) = serde_json::from_slice::<Value>(bytes) {
-                    event.as_object_mut().unwrap().insert("data".into(), parsed);
-                } else {
-                    event
-                        .as_object_mut()
-                        .unwrap()
-                        .insert("raw".into(), json!(String::from_utf8_lossy(bytes)));
+            if let Some(val) = &hit.value {
+                if let Ok(data) = serde_json::to_value(val.as_serializable()) {
+                    event.as_object_mut().unwrap().insert("data".into(), data);
                 }
+            } else if let Some(bytes) = &hit.payload {
+                event
+                    .as_object_mut()
+                    .unwrap()
+                    .insert("raw".into(), json!(String::from_utf8_lossy(bytes)));
             }
             self.emit_ndjson(event)?;
         }
@@ -228,7 +228,7 @@ impl<W: Write> OutputWriter<W> {
         });
         if self.diagnostic {
             let map = done.as_object_mut().unwrap();
-            let plans: Vec<Value> = result
+            let plans: Vec<JsonValue> = result
                 .explanations
                 .iter()
                 .map(|(col, exp)| {
@@ -238,7 +238,7 @@ impl<W: Write> OutputWriter<W> {
                     })
                 })
                 .collect();
-            map.insert("plans".into(), Value::Array(plans));
+            map.insert("plans".into(), JsonValue::Array(plans));
             map.insert(
                 "io".into(),
                 json!({
@@ -257,6 +257,10 @@ impl<W: Write> OutputWriter<W> {
         for hit in &result.hits {
             if let Some(bytes) = &hit.payload {
                 compact_json(bytes, &mut self.writer)?;
+                self.writer.write_all(b"\n")?;
+            } else if let Some(val) = &hit.value {
+                serde_json::to_writer(&mut self.writer, &val.as_serializable())
+                    .map_err(io::Error::other)?;
                 self.writer.write_all(b"\n")?;
             } else {
                 writeln!(
@@ -304,23 +308,21 @@ impl<W: Write> OutputWriter<W> {
         }
         writeln!(self.writer, "  SUMMARY")?;
         for hit in &result.hits {
-            let parsed = hit
-                .payload
-                .as_deref()
-                .and_then(|b| serde_json::from_slice::<Value>(b).ok());
             if show_col {
                 write!(self.writer, "{:<14} ", truncate(&hit.collection, 14))?;
             }
             write!(self.writer, "{:<22}", truncate(&hit.id, 22))?;
             for (_, path) in &parsed_cols {
-                let cell = parsed
+                let cell = hit
+                    .value
                     .as_ref()
-                    .and_then(|v| extract_json_path(v, path))
+                    .and_then(|v| v.get(path))
                     .map(compact_scalar)
                     .unwrap_or_default();
                 write!(self.writer, "  {:<20}", truncate(&cell, 20))?;
             }
-            let summary = parsed
+            let summary = hit
+                .value
                 .as_ref()
                 .map(summarize_value)
                 .unwrap_or_else(|| hit.path.display().to_string());
@@ -373,7 +375,7 @@ pub fn format_diagnostic_line(result: &ExecutedQuery) -> String {
     )
 }
 
-/// Format a compact one-line preview of a JSON value.
+/// Format a compact one-line preview of a structured record value.
 pub fn summarize_value(value: &Value) -> String {
     match value {
         Value::Object(map) => {
@@ -394,7 +396,7 @@ pub fn summarize_value(value: &Value) -> String {
     }
 }
 
-/// Format one JSON value as a short single-line cell string.
+/// Format one structured value as a short single-line cell string.
 pub fn compact_scalar(value: &Value) -> String {
     match value {
         Value::Null => "null".into(),
@@ -404,7 +406,10 @@ pub fn compact_scalar(value: &Value) -> String {
         Value::Array(items) => {
             if items.is_empty() {
                 "[]".into()
-            } else if items.iter().all(|v| v.is_string() || v.is_number()) {
+            } else if items
+                .iter()
+                .all(|v| matches!(v, Value::String(_) | Value::Number(_)))
+            {
                 let joined = items
                     .iter()
                     .take(4)

@@ -96,6 +96,16 @@ impl FileLoader for Loader {
         }
         Ok(())
     }
+    fn decode(
+        &self,
+        _: FileHit<'_>,
+        bytes: &[u8],
+        _: &mut String,
+        emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let text = std::str::from_utf8(bytes).map_err(|e| Error::Reader(e.to_string()))?;
+        emit(&text)
+    }
     async fn scan(&self, q: ScanQuery<'_>, _: &[u8], s: &mut String) -> Result<ScanResult, Error> {
         q.evaluate(&"ok", s)
     }

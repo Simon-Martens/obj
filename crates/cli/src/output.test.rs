@@ -2,7 +2,8 @@ use std::path::PathBuf;
 use std::time::UNIX_EPOCH;
 
 use obj_core::diagnostics::{AccessRoute, ExplainedTerm, Explanation, SortRoute};
-use obj_core::ingestion::FileVersion;
+use obj_core::ingestion::{FileVersion, RecordHandle};
+use serde_json::{Value as JsonValue, json};
 
 use super::*;
 use crate::runner::AggregatedIo;
@@ -23,10 +24,15 @@ fn compact_json_strips_whitespace_outside_strings_only() {
 
 #[test]
 fn ndjson_and_ids_output_emit_expected_events() {
+    let doc = Value::from_record(&json!({"name":"Goethe","y":1})).unwrap();
     let result = ExecutedQuery {
         hits: vec![OwnedHit {
             collection: "people".into(),
             id: "goethe".into(),
+            handle: RecordHandle {
+                segment: 0,
+                slot: 0,
+            },
             ordinal: 0,
             path: PathBuf::from("/tmp/goethe.json"),
             range: 0..24,
@@ -35,7 +41,8 @@ fn ndjson_and_ids_output_emit_expected_events() {
                 created: None,
                 modified: UNIX_EPOCH,
             },
-            payload: Some(br#"{"name":"Goethe","y":1}"#.to_vec()),
+            payload: None,
+            value: Some(doc),
         }],
         total: 1,
         emitted: 1,
@@ -63,7 +70,7 @@ fn ndjson_and_ids_output_emit_expected_events() {
         .unwrap();
     writer.write_run_done(1, 0, 2_000_000).unwrap();
     let text = String::from_utf8(ndjson_buf).unwrap();
-    let lines: Vec<Value> = text
+    let lines: Vec<JsonValue> = text
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();

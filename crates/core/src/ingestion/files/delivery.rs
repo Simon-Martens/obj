@@ -1,6 +1,8 @@
-//! Exact-range payloads borrowed for the duration of one page callback.
+//! Exact-range payloads and decoded records borrowed for the duration of one page callback.
+use std::fmt;
+
 use super::{FileCatalog, FileHit, read, workers};
-use crate::ExecuteError;
+use crate::{Error, ExecuteError, Record};
 use read::{RetainedEntry, WorkerRetained};
 
 /// Payload delivery mode for [`FileCollection::execute`](crate::FileCollection::execute).
@@ -9,20 +11,53 @@ pub enum FileDelivery {
     /// Emit only record locators and file metadata (`FileHit`), performing zero delivery I/O.
     #[default]
     Locator,
-    /// Emit record locators plus the exact `hit.range` bytes (`&[u8]`) for each page hit.
+    /// Emit record locators plus the exact `hit.range` raw bytes (`&[u8]`) for each page hit.
     Bytes,
+    /// Emit record locators plus a format-independent decoded [`Record`] for each page hit.
+    Record,
+    /// Emit record locators plus both raw `hit.range` bytes (`&[u8]`) and decoded [`Record`].
+    BytesAndRecord,
+}
+
+impl FileDelivery {
+    /// True when delivery requires reading or reusing record bytes.
+    pub(crate) const fn needs_bytes(self) -> bool {
+        !matches!(self, Self::Locator)
+    }
+
+    /// True when delivery requires calling `FileLoader::decode` on each delivered hit.
+    pub(crate) const fn needs_record(self) -> bool {
+        matches!(self, Self::Record | Self::BytesAndRecord)
+    }
+
+    /// True when `FileResult.payload` should expose the raw byte slice.
+    pub(crate) const fn exposes_bytes(self) -> bool {
+        matches!(self, Self::Bytes | Self::BytesAndRecord)
+    }
 }
 
 /// One page hit yielded by [`FileCollection::execute`](crate::FileCollection::execute).
 ///
 /// `hit` borrows immutable catalog metadata for the collection lifetime `'a` so callers may
 /// collect `FileHit<'a>` values across the callback. `payload` borrows the exact `hit.range`
-/// bytes for the callback lifetime `'b` when [`FileDelivery::Bytes`] is requested, and is
-/// `None` when [`FileDelivery::Locator`] is requested.
-#[derive(Clone, Debug)]
+/// bytes when [`FileDelivery::Bytes`] or [`FileDelivery::BytesAndRecord`] is requested, and
+/// `record` borrows the decoded structured [`Record`] when [`FileDelivery::Record`] or
+/// [`FileDelivery::BytesAndRecord`] is requested.
+#[derive(Clone)]
 pub struct FileResult<'a, 'b> {
     pub hit: FileHit<'a>,
     pub payload: Option<&'b [u8]>,
+    pub record: Option<&'b dyn Record>,
+}
+
+impl fmt::Debug for FileResult<'_, '_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FileResult")
+            .field("hit", &self.hit)
+            .field("payload_len", &self.payload.map(<[u8]>::len))
+            .field("has_record", &self.record.is_some())
+            .finish()
+    }
 }
 
 /// Counts, timings, and file I/O for one completed [query](crate::FileCollection::execute).
@@ -192,6 +227,30 @@ impl FileCatalog {
             expected_bytes
         );
         Ok(())
+    }
+
+    /// Resolve a live [`RecordHandle`] and read its exact byte slice, enforcing version stability.
+    pub(crate) async fn read_handle_bytes(
+        self: &std::sync::Arc<Self>,
+        handle: super::RecordHandle,
+    ) -> Result<(usize, Vec<u8>), Error> {
+        let range = self
+            .sources
+            .ranges
+            .get(handle.segment)
+            .ok_or_else(|| Error::Storage("record handle segment out of bounds".into()))?;
+        if handle.slot >= range.count() || self.tombstones.is_deleted(handle) {
+            return Err(Error::Storage("record handle is not live".into()));
+        }
+        let ordinal = range.ordinal(handle.slot);
+        let loc = self.sources.row(ordinal).loc;
+        let mut reader = read::Reader::default();
+        let jobs = workers::Jobs::single();
+        let window = reader.window(self, &[ordinal], &jobs).await?;
+        assert_eq!(window.count, 1);
+        let bytes = window.reader.bytes(0);
+        assert_eq!(bytes.len() as u64, loc.end - loc.start);
+        Ok((ordinal, bytes.to_vec()))
     }
 }
 
