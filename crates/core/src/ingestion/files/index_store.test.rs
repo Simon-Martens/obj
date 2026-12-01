@@ -107,7 +107,7 @@ impl FileLoader for TestIndexLoader {
         mut emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         assert_eq!(input.bytes.len() as u64, input.version.len);
-        let value: Value = crate::helpers::json_from_slice(input.bytes)
+        let value: Value = serde_json::from_slice(input.bytes)
             .map_err(|err| Error::FileSchema(err.to_string()))?;
         let id = value["id"]
             .as_str()
@@ -124,7 +124,7 @@ impl FileLoader for TestIndexLoader {
         emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let value: Value =
-            crate::helpers::json_from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
+            serde_json::from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
         emit(&value)
     }
 
@@ -136,7 +136,7 @@ impl FileLoader for TestIndexLoader {
     ) -> Result<ScanResult, Error> {
         assert!(!bytes.is_empty());
         let value: Value =
-            crate::helpers::json_from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
+            serde_json::from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
         assert!(value.is_object());
         query.evaluate(&value, scratch)
     }

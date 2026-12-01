@@ -586,7 +586,7 @@ impl<'a> Parser<'_, 'a> {
         }
         Err(self.error("unterminated string"))
     }
-    // Double-quoted bracket keys use the JSON string grammar, including surrogate
+    // Double-quoted bracket keys support Unicode escapes, including surrogate
     // pairs. Single-quoted bracket keys only escape a quote or a backslash.
     fn quoted_key(&mut self) -> Result<String, Error> {
         let start = self.pos;
@@ -652,7 +652,7 @@ impl<'a> Parser<'_, 'a> {
         let mut steps = Vec::new();
         if self.rest().starts_with('@') {
             if !self.eat("@root") || (!self.rest().starts_with('.') && !self.word().is_empty()) {
-                return Err(self.error("expected JSON record path"));
+                return Err(self.error("expected record path"));
             }
         } else if !self.rest().starts_with('[') {
             steps.push(self.key()?);

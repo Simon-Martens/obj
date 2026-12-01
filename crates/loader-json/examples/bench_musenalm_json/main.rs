@@ -205,7 +205,7 @@ fn deliver(
         }
         "logical" => {
             black_box(
-                obj_core::helpers::json_from_slice::<Value>(
+                serde_json::from_slice::<Value>(
                     payload.ok_or_else(|| Error::Reader("expected record bytes".into()))?,
                 )
                 .map_err(|e| Error::Reader(e.to_string()))?,

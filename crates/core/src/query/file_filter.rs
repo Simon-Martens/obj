@@ -284,7 +284,9 @@ fn freeze_operands<'a>(
                     *value = match p.literal().expect("resolved temporal literal") {
                         BoundValue::Datetime(v) => crate::Literal::Datetime(*v),
                         BoundValue::DatePeriod(v) => crate::Literal::DatePeriod(*v),
-                        BoundValue::Number(v) => crate::Literal::Number(v.to_json_string().into()),
+                        BoundValue::Number(v) => {
+                            crate::Literal::Number(v.to_decimal_string().into())
+                        }
                         _ => unreachable!("temporal resolution result"),
                     };
                 }

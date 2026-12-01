@@ -110,7 +110,7 @@ impl FileLoader for JsonLoader {
                 .lock()
                 .unwrap()
                 .push((r.start, bytes.as_ptr() as usize));
-            let value: Value = match crate::helpers::json_from_slice(bytes) {
+            let value: Value = match serde_json::from_slice(bytes) {
                 Ok(value) => value,
                 Err(_) if self.recover_lines => {
                     emit(
@@ -134,7 +134,7 @@ impl FileLoader for JsonLoader {
         emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let value: Value =
-            crate::helpers::json_from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
+            serde_json::from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
         emit(&value)
     }
     async fn scan(
@@ -154,8 +154,7 @@ impl FileLoader for JsonLoader {
         {
             gate.wait().await;
         }
-        let row: Value =
-            crate::helpers::json_from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
+        let row: Value = serde_json::from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
         let mut scanned = self.scanned.lock().unwrap();
         scanned.push(query.hit().ordinal);
         if scanned.len() == 2

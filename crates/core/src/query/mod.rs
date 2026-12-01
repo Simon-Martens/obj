@@ -89,7 +89,7 @@ pub enum MetadataField {
     FileCreated,
 }
 
-/// A JSON traversal or a reserved catalog field.
+/// A record traversal or a reserved catalog field.
 #[derive(serde::Deserialize, Clone, Debug, Eq, PartialEq)]
 pub enum Target {
     Data(Path),

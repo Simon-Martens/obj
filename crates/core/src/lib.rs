@@ -46,12 +46,12 @@
 //! Use [parse_filter_with] for value parameters such as `year >= $minimum`.
 //! File-backed collections also accept catalog fields such as `@record.id` and `@file.size`.
 //! For example, `@file.size >= 4KB SORT BY @file.modified DESC` uses only catalog metadata
-//! for filtering and ordering. Use bracket quotes to select a JSON key such as `["@file"]`.
+//! for filtering and ordering. Use bracket quotes to select a record key such as `["@file"]`.
 //! Supply ordering and pagination through [Query] fields.
 //!
 //! ```
-//! use obj_core::{parse_filter, Term};
-//! let tree: Term = serde_json::from_str(r#"{"Fts":{"needle":"Faust","case":"Sensitive"}}"#)?;
+//! use obj_core::{parse_filter, CaseSensitivity, Term};
+//! let tree = Term::Fts { needle: "Faust".into(), case: CaseSensitivity::Sensitive };
 //! assert_eq!(tree, parse_filter(r#""Faust""#)?);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```

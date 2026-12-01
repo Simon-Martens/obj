@@ -1,16 +1,28 @@
 //! Decoding at loader boundaries. Unescaped text borrows the input bytes.
-use std::{borrow::Cow, io};
+use std::borrow::Cow;
+#[cfg(any(feature = "xml-helpers", feature = "json-helpers"))]
+use std::io;
 
+#[cfg(any(feature = "xml-helpers", feature = "json-helpers"))]
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
 /// Deserialize an entire raw JSON document, including into types borrowing its input.
+#[cfg(feature = "json-helpers")]
 pub fn json_from_slice<'a, T: serde::Deserialize<'a>>(input: &'a [u8]) -> serde_json::Result<T> {
     serde_json::from_slice(input)
 }
 
 /// Decode a complete quoted JSON string token.
+///
+/// ```
+/// use obj_core::helpers::{json_from_slice, json_string};
+/// let plain: &str = json_from_slice(br#""ger""#)?;
+/// assert_eq!(json_string(br#""g\u0065r""#)?, plain);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[cfg(feature = "json-helpers")]
 pub fn json_string(input: &[u8]) -> io::Result<Cow<'_, str>> {
     if !matches!(input, [b'"', .., b'"']) {
         return Err(invalid("expected quoted JSON string"));
@@ -24,6 +36,7 @@ pub fn json_string(input: &[u8]) -> io::Result<Cow<'_, str>> {
 }
 
 /// Decode the UTF-8 contents of a JSON string, without surrounding quotes.
+#[cfg(feature = "json-helpers")]
 pub fn json_unescape(input: &[u8]) -> io::Result<Cow<'_, str>> {
     if !input.iter().any(|&b| matches!(b, 0..=31 | b'"' | b'\\')) {
         return std::str::from_utf8(input)
@@ -38,6 +51,7 @@ pub fn json_unescape(input: &[u8]) -> io::Result<Cow<'_, str>> {
 }
 
 /// Decode the five predefined XML entities and XML 1.0 numeric references.
+#[cfg(feature = "xml-helpers")]
 pub fn xml_text(text: &str) -> io::Result<Cow<'_, str>> {
     let Some((prefix, tail)) = text.split_once('&') else {
         return Ok(Cow::Borrowed(text));
@@ -68,12 +82,24 @@ pub fn xml_text(text: &str) -> io::Result<Cow<'_, str>> {
 }
 
 /// Decode HTML character references in text context.
+///
+/// ```
+/// use obj_core::helpers::html_text;
+/// assert!(matches!(html_text("Goethe"), std::borrow::Cow::Borrowed(_)));
+/// assert_eq!(html_text("A &amp; B"), "A & B");
+/// ```
+#[cfg(feature = "html-helpers")]
 pub fn html_text(text: &str) -> Cow<'_, str> {
     htmlize::unescape(text)
 }
 
 /// Decode references in HTML attribute context. A legacy name followed by an
 /// ASCII letter, digit, or equals sign requires a semicolon.
+#[cfg(feature = "html-helpers")]
 pub fn html_attribute(text: &str) -> Cow<'_, str> {
     htmlize::unescape_attribute(text)
 }
+
+#[cfg(test)]
+#[path = "decode.test.rs"]
+mod tests;

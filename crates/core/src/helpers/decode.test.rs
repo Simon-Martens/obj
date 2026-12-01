@@ -1,6 +1,8 @@
 use super::*;
-use std::{borrow::Cow, ptr};
+#[cfg(feature = "json-helpers")]
+use std::ptr;
 
+#[cfg(feature = "json-helpers")]
 #[test]
 fn loaders_borrow_unchanged_input_and_retain_decoded_output_when_needed() {
     let quoted = br#""Goethe""#;
@@ -8,8 +10,6 @@ fn loaders_borrow_unchanged_input_and_retain_decoded_output_when_needed() {
     assert_eq!(raw.as_ptr(), quoted[1..].as_ptr());
     assert!(matches!(json_string(quoted),Ok(Cow::Borrowed(s)) if ptr::eq(s,raw)));
     assert!(matches!(json_unescape(b"ger"), Ok(Cow::Borrowed("ger"))));
-    assert!(matches!(html_text("Goethe & unknown"), Cow::Borrowed(_)));
-    assert!(matches!(xml_text("Goethe"), Ok(Cow::Borrowed(_))));
     assert!(matches!(json_unescape(br"g\u0065r"),Ok(Cow::Owned(s)) if s=="ger"));
     assert_eq!(
         json_string(br#""\uD834\uDD1E\/\n\t\"\\""#).unwrap(),
@@ -28,6 +28,7 @@ fn loaders_borrow_unchanged_input_and_retain_decoded_output_when_needed() {
     assert!(json_string(b"unquoted").is_err());
 }
 
+#[cfg(feature = "json-helpers")]
 #[test]
 fn json_helpers_require_one_exact_string_and_agree_on_its_contents() {
     for text in [
@@ -63,8 +64,10 @@ fn json_helpers_require_one_exact_string_and_agree_on_its_contents() {
     }
 }
 
+#[cfg(feature = "xml-helpers")]
 #[test]
-fn xml_and_html_follow_their_respective_character_reference_rules() {
+fn xml_decodes_valid_entities_and_rejects_invalid_references() {
+    assert!(matches!(xml_text("Goethe"), Ok(Cow::Borrowed(_))));
     assert_eq!(
         xml_text("&lt;&amp;&quot;&apos;&gt;&#x1f642;&#65;").unwrap(),
         "<&\"'>🙂A"
@@ -93,6 +96,12 @@ fn xml_and_html_follow_their_respective_character_reference_rules() {
             "{bad}"
         );
     }
+}
+
+#[cfg(feature = "html-helpers")]
+#[test]
+fn html_text_decodes_character_references() {
+    assert!(matches!(html_text("Goethe & unknown"), Cow::Borrowed(_)));
     assert_eq!(
         html_text("&copy &NotEqualTilde; &amp;lt; &#x80 &#0; &#x110000; &#xD800;"),
         "© ≂̸ &lt; € � � �"
@@ -100,6 +109,7 @@ fn xml_and_html_follow_their_respective_character_reference_rules() {
     assert_eq!(html_text("&notin; &notit; &unknown;"), "∉ ¬it; &unknown;");
 }
 
+#[cfg(feature = "html-helpers")]
 #[test]
 fn html_attributes_preserve_ambiguous_legacy_names() {
     assert!(matches!(

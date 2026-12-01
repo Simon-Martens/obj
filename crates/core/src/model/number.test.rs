@@ -16,6 +16,6 @@ fn canonical_json_round_trips() {
         &format!("{long}e3"),
     ] {
         let n = super::NumberKey::parse(token).unwrap();
-        assert_eq!(super::NumberKey::parse(&n.to_json_string()).unwrap(), n);
+        assert_eq!(super::NumberKey::parse(&n.to_decimal_string()).unwrap(), n);
     }
 }

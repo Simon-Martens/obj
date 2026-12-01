@@ -342,7 +342,7 @@ fn page(
             let value = match key {
                 ScalarKey::Null => Value::Null,
                 ScalarKey::Bool(b) => Value::Bool(b),
-                ScalarKey::Number(n) => Value::Number(n.to_json_string().into()),
+                ScalarKey::Number(n) => Value::Number(n.to_decimal_string().into()),
                 ScalarKey::String(s) => Value::String(s.into()),
                 ScalarKey::Date(v) => Value::Date(v),
                 ScalarKey::Time(v) => Value::Time(v),

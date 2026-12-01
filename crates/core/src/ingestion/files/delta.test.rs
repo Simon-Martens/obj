@@ -104,8 +104,8 @@ fn emit_jsonl(
         if chunk.is_empty() {
             continue;
         }
-        let value: Value = crate::helpers::json_from_slice(chunk)
-            .map_err(|err| Error::FileSchema(err.to_string()))?;
+        let value: Value =
+            serde_json::from_slice(chunk).map_err(|err| Error::FileSchema(err.to_string()))?;
         let id = value["id"]
             .as_str()
             .or(fallback_id)
@@ -169,7 +169,7 @@ impl FileLoader for CountingJsonLoader {
         emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let value: Value =
-            crate::helpers::json_from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
+            serde_json::from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
         emit(&value)
     }
 
@@ -180,7 +180,7 @@ impl FileLoader for CountingJsonLoader {
         scratch: &mut String,
     ) -> Result<ScanResult, Error> {
         let value: Value =
-            crate::helpers::json_from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
+            serde_json::from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
         query.evaluate(&value, scratch)
     }
 }

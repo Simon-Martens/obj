@@ -2,7 +2,7 @@ use std::{cmp::Ordering, error::Error, fmt};
 
 pub(crate) const COEFFICIENT_DIGITS_MAX: usize = 4096;
 
-/// A JSON decimal normalized to a sign, coefficient and base-ten exponent.
+/// A decimal normalized to a sign, coefficient and base-ten exponent.
 ///
 /// The coefficient omits leading and trailing zeroes. Zero has an empty
 /// coefficient, positive sign and exponent zero.
@@ -13,7 +13,7 @@ pub struct NumberKey {
     exponent: i64,
 }
 
-/// A JSON number token outside the supported decimal representation.
+/// A numeric token outside the supported decimal representation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NumberError {
     InvalidToken,
@@ -24,14 +24,14 @@ pub enum NumberError {
 impl fmt::Display for NumberError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidToken => formatter.write_str("invalid JSON number token"),
+            Self::InvalidToken => formatter.write_str("invalid decimal number token"),
             Self::CoefficientTooLong => {
                 write!(
                     formatter,
-                    "JSON number exceeds {COEFFICIENT_DIGITS_MAX} coefficient digits"
+                    "decimal number exceeds {COEFFICIENT_DIGITS_MAX} coefficient digits"
                 )
             }
-            Self::ExponentOutOfRange => formatter.write_str("JSON number exponent exceeds i64"),
+            Self::ExponentOutOfRange => formatter.write_str("decimal number exponent exceeds i64"),
         }
     }
 }
@@ -39,7 +39,7 @@ impl fmt::Display for NumberError {
 impl Error for NumberError {}
 
 impl NumberKey {
-    pub(crate) fn to_json_string(&self) -> String {
+    pub(crate) fn to_decimal_string(&self) -> String {
         let (negative, exp, digits) = self.parts();
         if digits.is_empty() {
             return "0".into();

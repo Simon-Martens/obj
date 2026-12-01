@@ -123,7 +123,7 @@ impl FailedFile {
     }
 }
 
-/// Query failed files using their raw contents, including keys and invalid JSON syntax.
+/// Query failed files using their raw contents, including keys and malformed record syntax.
 pub(super) fn search(
     files: &[FailedFile],
     term: &str,

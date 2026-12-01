@@ -508,7 +508,7 @@ fn size_operands_and_root_paths_respect_token_boundaries() {
     assert!(parse_filter(&format!("v = 1.{}B", "0".repeat(bound))).is_err());
     assert!(matches!(
         parse_filter("@rootfoo = 1"),
-        Err(Error::FilterSyntax { message, .. }) if message == "expected JSON record path"
+        Err(Error::FilterSyntax { message, .. }) if message == "expected record path"
     ));
     for source in ["@root=1", "@root.a=1", "@root[0]=1", "@root// comment\n=1"] {
         assert!(parse_filter(source).is_ok(), "{source}");

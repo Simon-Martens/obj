@@ -328,7 +328,7 @@ fn scanned_payloads_decode_into_matching_documents_without_reopening() {
                 Query::parse(r#""needle""#).unwrap(),
                 FileDelivery::Bytes,
                 |result| {
-                    values.push(obj_core::helpers::json_from_slice(result.payload.unwrap())?);
+                    values.push(serde_json::from_slice(result.payload.unwrap())?);
                     Ok::<_, serde_json::Error>(())
                 },
             )
