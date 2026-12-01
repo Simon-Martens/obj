@@ -267,6 +267,7 @@ struct LocalBatch {
 
 /// Parsing, giant-file transactions and lazy sealing scratch belonging to one worker.
 struct Worker<'a> {
+    seen_revision: usize,
     text_scratch: Option<crate::storage::TextWordScratch>,
     publisher: &'a Publisher,
     projector: Projector<'a>,
@@ -280,6 +281,7 @@ impl<'a> Worker<'a> {
         Self {
             publisher,
             text_scratch: None,
+            seen_revision: 0,
             projector: Projector::new(&publisher.settings),
             sealer: None,
             staging: Staging::new(publisher.options.field_backend, limits),
@@ -304,6 +306,14 @@ impl<'a> Worker<'a> {
                     .get_or_insert_with(crate::storage::TextWordScratch::new),
                 &mut self.local.rows,
             ));
+        }
+        if self.seen_revision != self.projector.seen.revision() {
+            self.publisher
+                .seen
+                .lock()
+                .unwrap()
+                .merge(&self.projector.seen);
+            self.seen_revision = self.projector.seen.revision();
         }
         let mut jobs = Vec::new();
         let mut closes = Vec::new();

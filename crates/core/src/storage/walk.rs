@@ -1,4 +1,5 @@
 //! Route one shallow visit per logical value to every interested index.
+use super::paths::SeenPathTrie;
 #[cfg(feature = "file-ingestion")]
 use super::projection::{FieldOp, Projection};
 use super::{bigram::BigramBuilder, build::SegmentIndexes, flat::FlatFieldBuilder};
@@ -194,7 +195,8 @@ impl<'a> Routes<'a> {
             text,
             measure,
         };
-        visit_record(self, &mut sink, record, range, 0)?;
+        let root = sink.needs_text().then_some(0);
+        visit_record(self, &mut sink, record, range, root, 0)?;
         assert_eq!(self.active.len(), 1);
         if let Some(text) = text {
             let stamp = measure.then(Instant::now);
@@ -214,13 +216,19 @@ impl<'a> Routes<'a> {
 }
 
 trait VisitSink {
+    fn paths(&mut self) -> &mut SeenPathTrie;
     fn needs_text(&self) -> bool;
 
     fn implicit(&mut self, field: usize);
 
     fn scalar_text(&mut self, scalar: Event<'_>);
 
-    fn index_child_text(&mut self, child: &dyn Record, depth: usize) -> Result<(), Error>;
+    fn index_child_text(
+        &mut self,
+        child: &dyn Record,
+        node: Option<usize>,
+        depth: usize,
+    ) -> Result<(), Error>;
 
     fn scalar(&mut self, field: usize, scalar: Event<'_>, element: bool) -> Result<(), Error>;
 
@@ -232,6 +240,7 @@ fn visit_record<S: VisitSink>(
     sink: &mut S,
     row: &dyn Record,
     active: Range<usize>,
+    node: Option<usize>,
     depth: usize,
 ) -> Result<(), Error> {
     assert!(active.start <= active.end);
@@ -266,14 +275,18 @@ fn visit_record<S: VisitSink>(
                 if !need_children {
                     return Ok(Break(()));
                 }
+                let next = match event {
+                    Event::Field(k, _) => node.and_then(|id| sink.paths().enter(id, k)),
+                    _ => node,
+                };
                 let start = routes.active.len();
                 routes.route_child(active.clone(), event, position);
                 position += 1;
                 let end = routes.active.len();
                 if end > start {
-                    visit_record(routes, sink, child, start..end, depth + 1)?;
+                    visit_record(routes, sink, child, start..end, next, depth + 1)?;
                 } else {
-                    sink.index_child_text(child, depth + 1)?;
+                    sink.index_child_text(child, next, depth + 1)?;
                 }
                 routes.active.truncate(start);
             }
@@ -306,6 +319,9 @@ struct IndexSink<'a> {
 }
 
 impl VisitSink for IndexSink<'_> {
+    fn paths(&mut self) -> &mut SeenPathTrie {
+        &mut self.batch.seen
+    }
     fn needs_text(&self) -> bool {
         self.text.is_some()
     }
@@ -361,7 +377,12 @@ impl VisitSink for IndexSink<'_> {
         }
     }
 
-    fn index_child_text(&mut self, child: &dyn Record, depth: usize) -> Result<(), Error> {
+    fn index_child_text(
+        &mut self,
+        child: &dyn Record,
+        node: Option<usize>,
+        depth: usize,
+    ) -> Result<(), Error> {
         assert!(depth > 0);
         assert!(depth <= crate::model::record::DEPTH_MAX + 1);
         let Some(text) = &mut self.text else {
@@ -369,9 +390,8 @@ impl VisitSink for IndexSink<'_> {
         };
         // No indexed path enters this subtree. Use the text-only walker.
         let start = self.measure.then(Instant::now);
-        crate::model::record::any_span(child, depth, &mut |span| {
+        walk_text_and_paths(child, node, depth, &mut self.batch.seen, &mut |span| {
             text.add_span(self.batch.count, span);
-            false
         })?;
         if let Some(start) = start {
             self.batch.fts_ns += start.elapsed().as_nanos();
@@ -383,6 +403,7 @@ impl VisitSink for IndexSink<'_> {
 /// Lightweight per-worker record projector with no segment index or bigram buffers.
 #[cfg(feature = "file-ingestion")]
 pub(crate) struct Projector<'a> {
+    pub(crate) seen: SeenPathTrie,
     routes: Routes<'a>,
     auto_fts: bool,
 }
@@ -391,6 +412,7 @@ pub(crate) struct Projector<'a> {
 impl<'a> Projector<'a> {
     pub(crate) fn new(settings: &'a Settings) -> Self {
         Self {
+            seen: Default::default(),
             routes: Routes::new(settings),
             auto_fts: settings.auto_fts,
         }
@@ -413,8 +435,16 @@ impl<'a> Projector<'a> {
         let mut sink = ProjectSink {
             auto_fts: self.auto_fts,
             out: &mut out,
+            seen: &mut self.seen,
         };
-        visit_record(&mut self.routes, &mut sink, row, range, 0)?;
+        visit_record(
+            &mut self.routes,
+            &mut sink,
+            row,
+            range,
+            self.auto_fts.then_some(0),
+            0,
+        )?;
         assert_eq!(self.routes.active.len(), 1);
         assert!(self.auto_fts || out.spans.is_empty());
         Ok(out)
@@ -424,12 +454,16 @@ impl<'a> Projector<'a> {
 /// Stage field and text contributions until this file has been validated.
 #[cfg(feature = "file-ingestion")]
 struct ProjectSink<'a> {
+    seen: &'a mut SeenPathTrie,
     auto_fts: bool,
     out: &'a mut Projection,
 }
 
 #[cfg(feature = "file-ingestion")]
 impl VisitSink for ProjectSink<'_> {
+    fn paths(&mut self) -> &mut SeenPathTrie {
+        self.seen
+    }
     fn needs_text(&self) -> bool {
         self.auto_fts
     }
@@ -462,15 +496,45 @@ impl VisitSink for ProjectSink<'_> {
         }
     }
 
-    fn index_child_text(&mut self, child: &dyn Record, depth: usize) -> Result<(), Error> {
+    fn index_child_text(
+        &mut self,
+        child: &dyn Record,
+        node: Option<usize>,
+        depth: usize,
+    ) -> Result<(), Error> {
         assert!(depth > 0);
         assert!(depth <= crate::model::record::DEPTH_MAX + 1);
         if self.auto_fts {
-            crate::model::record::any_span(child, depth, &mut |span| {
+            walk_text_and_paths(child, node, depth, self.seen, &mut |span| {
                 self.out.spans.push(span.to_owned());
-                false
             })?;
         }
         Ok(())
     }
+}
+
+/// Discover keys and feed the text index in the same visit to an unindexed subtree.
+fn walk_text_and_paths(
+    row: &dyn Record,
+    node: Option<usize>,
+    depth: usize,
+    paths: &mut SeenPathTrie,
+    span: &mut impl FnMut(&str),
+) -> Result<(), Error> {
+    if depth > crate::model::record::DEPTH_MAX {
+        return Err(Error::DepthLimit);
+    }
+    row.read(&mut |event| {
+        match event {
+            Event::Text(s) | Event::Number(s) => span(s),
+            Event::Field(k, child) => {
+                let next = node.and_then(|id| paths.enter(id, k));
+                walk_text_and_paths(child, next, depth + 1, paths, span)?;
+            }
+            Event::Element(child) => walk_text_and_paths(child, node, depth + 1, paths, span)?,
+            _ => {}
+        }
+        Ok(Continue(()))
+    })?;
+    Ok(())
 }

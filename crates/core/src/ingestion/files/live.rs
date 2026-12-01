@@ -91,6 +91,7 @@ pub(super) struct State {
 
 /// Shared state owned by the session and its supervised workers.
 pub(super) struct Publisher {
+    pub(super) seen: Mutex<crate::storage::paths::SeenPathTrie>,
     /// A consumed session without receivers and internal delta builds have no change-log readers.
     pub(super) unobserved: AtomicBool,
     /// Giant-file collisions that needed previously sealed postings rebased.
@@ -113,6 +114,7 @@ impl Publisher {
         Self {
             #[cfg(test)]
             repack_calls: Default::default(),
+            seen: Default::default(),
             unobserved: AtomicBool::new(false),
             #[cfg(test)]
             tail_growth_files: Mutex::default(),
@@ -401,6 +403,7 @@ impl Publisher {
             state,
             failures,
             catalog: Arc::new(FileCatalog {
+                seen_paths: self.seen.lock().unwrap().to_paths().into(),
                 sources,
                 routes: self.routes.clone(),
                 path_order: self.path_order,

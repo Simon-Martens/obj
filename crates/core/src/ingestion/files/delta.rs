@@ -83,6 +83,7 @@ impl NormalizedMutation {
 
 /// Sealed delta segments and metadata produced by ingesting a batch of paths.
 pub(super) struct IngestedDelta {
+    seen: crate::storage::paths::SeenPathTrie,
     pub files: FileTable,
     pub chunks: Vec<Arc<Segment>>,
     pub failures: Vec<FailedFile>,
@@ -90,6 +91,7 @@ pub(super) struct IngestedDelta {
 
 /// Sealed inline delta segments for one file-less in-memory payload.
 pub(super) struct InlineDelta {
+    seen: crate::storage::paths::SeenPathTrie,
     pub source: Source,
     pub segments: Vec<Arc<Segment>>,
     pub count: usize,
@@ -184,6 +186,7 @@ pub(super) async fn ingest_paths_into_delta<L: FileLoader>(
     run_paths(loader, publisher.clone(), paths).await?;
     let state = publisher.state.lock().unwrap();
     let delta = IngestedDelta {
+        seen: publisher.seen.lock().unwrap().clone(),
         files: state.files.clone(),
         chunks: state.chunks.clone(),
         failures: state.failures.clone(),
@@ -543,6 +546,9 @@ fn append_ingested_delta(
     failures: &mut Vec<FailedFile>,
     delta: IngestedDelta,
 ) -> Result<(u64, u32), Error> {
+    let mut seen = crate::storage::paths::SeenPathTrie::from_paths(&catalog.seen_paths);
+    seen.merge(&delta.seen);
+    catalog.seen_paths = seen.to_paths().into();
     let base_file_id = catalog.sources.files.len();
     let base_physical = catalog.physical_len();
     let stamp = catalog.source_revision;
@@ -686,6 +692,7 @@ pub(super) async fn build_inline_delta<L: FileLoader>(
     let source = Source::new_inline(path, bytes);
     assert!(source.version.set(version).is_ok());
     Ok(InlineDelta {
+        seen: projector.seen,
         source,
         segments,
         count,
@@ -923,6 +930,7 @@ impl<L: FileLoader> FileCollection<L> {
         let source = Source::new_inline(path, bytes);
         assert!(source.version.set(version).is_ok());
         let handles = self.commit_inline_delta(InlineDelta {
+            seen: segment.indexes.seen.clone(),
             source,
             segments: vec![segment],
             count: 1,
@@ -934,6 +942,9 @@ impl<L: FileLoader> FileCollection<L> {
 
     fn commit_inline_delta(&mut self, delta: InlineDelta) -> Result<Vec<RecordHandle>, Error> {
         let catalog = Arc::make_mut(&mut self.catalog);
+        let mut seen = crate::storage::paths::SeenPathTrie::from_paths(&catalog.seen_paths);
+        seen.merge(&delta.seen);
+        catalog.seen_paths = seen.to_paths().into();
         let base_physical = catalog.physical_len();
         let stamp = catalog.source_revision;
         assert!(delta.source.opened.set(stamp).is_ok());

@@ -402,6 +402,7 @@ impl Sources {
 /// Immutable record view at one published revision.
 #[derive(Clone)]
 pub struct FileCatalog {
+    pub(crate) seen_paths: Arc<[crate::Path]>,
     pub(crate) sources: Sources,
     pub(super) routes: Arc<RwLock<Routes>>,
     /// Logical snapshot revision, incremented on publication and in-memory deletions.

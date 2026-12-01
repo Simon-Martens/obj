@@ -18,6 +18,7 @@ use crate::{
 /// Sealed dictionaries in settings order, plus optional worker phase measurements.
 #[derive(Clone)]
 pub(crate) struct SegmentIndexes {
+    pub(crate) seen: super::paths::SeenPathTrie,
     pub(super) fields: Vec<FieldSegment>,
     text: Option<std::sync::Arc<BigramIndex>>,
     pub(crate) count: u32,
@@ -46,6 +47,7 @@ impl SegmentIndexes {
             fields,
             text,
             count,
+            seen: Default::default(),
             field_ns: 0,
             fts_ns: 0,
             finalization_ns: 0,
@@ -142,6 +144,7 @@ impl<'a> SegmentBuilder<'a> {
                 .collect(),
             count: 0,
             text: None,
+            seen: Default::default(),
             field_ns: 0,
             fts_ns: 0,
             finalization_ns: 0,

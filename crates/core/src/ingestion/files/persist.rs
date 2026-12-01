@@ -38,7 +38,7 @@ const MANIFEST_MAGIC: &[u8; 8] = b"OBJMNF01";
 const TOMB_FORMAT_VERSION: u32 = 1;
 const SEG_FORMAT_VERSION: u32 = 3;
 /// Manifest v4 requires segments with exact Unicode scalar postings.
-const MANIFEST_FORMAT_VERSION: u32 = 5;
+const MANIFEST_FORMAT_VERSION: u32 = 6;
 /// Header flag bit indicating paths are relative to the collection's `source_dir` (set by `FileIndex`).
 const MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR: u32 = 1 << 2;
 
@@ -57,7 +57,7 @@ const _: () = {
     assert!(MANIFEST_HEADER_BYTES == 48);
     assert!(TOMB_FORMAT_VERSION == 1);
     assert!(SEG_FORMAT_VERSION == 3);
-    assert!(MANIFEST_FORMAT_VERSION == 5);
+    assert!(MANIFEST_FORMAT_VERSION == 6);
     assert!(MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR == 4);
 };
 
@@ -106,6 +106,7 @@ impl Default for CacheOptions {
 
 /// Parsed `manifest.bin` contents before mapping segments and loading tombstones.
 struct ParsedManifest {
+    seen_paths: Arc<[crate::Path]>,
     saved_at: SystemTime,
     revision: u64,
     next_segment_id: u64,
@@ -757,6 +758,7 @@ fn serialize_manifest(
     }
     encode_manifest_files(catalog, base_norm, &mut body)?;
     encode_failed_files(failures, base_norm, &mut body)?;
+    super::persist_codec::encode_settings_fields(&catalog.seen_paths, &mut body)?;
 
     let mut flags = u32::from(catalog.path_order) | (u32::from(settings.auto_fts) << 1);
     if relative_to_source_dir {
@@ -1045,12 +1047,14 @@ fn parse_manifest_body(
     let files_start = cursor.position();
     let mut files = decode_manifest_files(cursor, base_norm, revision, &[])?;
     let failures = decode_failed_files(cursor, base_norm)?;
+    let seen_paths = super::persist_codec::decode_settings_fields(cursor)?.into();
     if cursor.remaining() != 0 {
         return Err(Error::Storage("trailing bytes in manifest.bin".into()));
     }
     attach_failed_entries(&mut files, &failures, revision);
     assert!(cursor.position() >= files_start);
     Ok(ParsedManifest {
+        seen_paths,
         saved_at,
         revision,
         next_segment_id,
@@ -1276,6 +1280,7 @@ fn assemble_opened_collection<L: FileLoader>(
         state: BuildState::Complete,
         failures: manifest.failures,
         catalog: Arc::new(FileCatalog {
+            seen_paths: manifest.seen_paths,
             sources: Sources {
                 files: manifest.files,
                 chunks: mapped.chunks,

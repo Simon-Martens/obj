@@ -197,8 +197,13 @@ impl<'a, R> Collection<'a, R> {
         if let Some(report) = report.as_deref_mut() {
             report.workers = workers;
         }
+        let mut seen = crate::storage::paths::SeenPathTrie::default();
+        for seg in &built {
+            seen.merge(&seg.seen);
+        }
         let indexes = SegmentIndexes::assemble(settings, built, report);
         Ok(Self {
+            seen_paths: seen.to_paths(),
             records,
             segments,
             indexes,
