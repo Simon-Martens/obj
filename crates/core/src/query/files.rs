@@ -156,6 +156,133 @@ impl<L: FileLoader> FileCollection<L> {
             })?;
         value.ok_or_else(|| Error::Reader("loader decode emitted no record".into()))
     }
+    /// Compute evidence for one live handle on this snapshot.
+    pub async fn collect_evidence(
+        &self,
+        query: &Query<'_>,
+        handle: RecordHandle,
+        options: &crate::EvidenceOptions,
+    ) -> Result<crate::MatchEvidence, Error> {
+        let prepared = super::evidence::PreparedEvidence::new(query, *options, true)?;
+        let hit = self.catalog.hit(self.catalog.live_ordinal(handle)?);
+        let meta = self.metadata_context();
+        if prepared.catalog_only() {
+            return prepared.file(&Value::Null, &meta, &hit);
+        }
+        let (_, bytes) = self.catalog.read_handle_bytes(handle).await?;
+        let mut evidence = None;
+        self.loader.decode(
+            hit.clone(),
+            &bytes,
+            &mut L::Scratch::default(),
+            &mut |row| {
+                if evidence.is_some() {
+                    return Err(Error::Reader(
+                        "loader decode emitted multiple records".into(),
+                    ));
+                }
+                evidence = Some(prepared.file(row, &meta, &hit)?);
+                Ok(())
+            },
+        )?;
+        evidence.ok_or_else(|| Error::Reader("loader decode emitted no record".into()))
+    }
+    /// Explain an already paginated set of snapshot handles, binding the query once.
+    /// Delivery I/O is reported separately for callers that merge multiple collections.
+    pub async fn collect_page_evidence<E>(
+        &self,
+        query: &Query<'_>,
+        handles: &[RecordHandle],
+        options: crate::EvidenceOptions,
+        cancel: &crate::CancelToken,
+        mut emit: impl FnMut(crate::MatchEvidence) -> Result<(), E>,
+    ) -> Result<FileQuerySummary, ExecuteError<E>> {
+        cancel.check()?;
+        let prepared = super::evidence::PreparedEvidence::new(query, options, true)?;
+        let page = handles
+            .iter()
+            .map(|h| self.catalog.live_ordinal(*h))
+            .collect::<Result<Vec<_>, _>>()?;
+        let meta = self.metadata_context();
+        let delivery = if prepared.catalog_only() {
+            FileDelivery::Locator
+        } else {
+            FileDelivery::Record
+        };
+        let started = Instant::now();
+        let mut first_hit_ns = None;
+        let scan = ScanOutput::default();
+        let mut summary = self.file_summary(0, 0, &scan);
+        summary.total = page.len() as u64;
+        summary.emitted = summary.total;
+        self.deliver_page(cancel, &page, scan, delivery, &mut summary, |res| {
+            first_hit_ns.get_or_insert_with(|| started.elapsed().as_nanos());
+            emit(prepared.file(res.record.unwrap_or(&Value::Null), &meta, &res.hit)?)
+                .map_err(ExecuteError::Callback)
+        })
+        .await
+        .map_err(|e| match e {
+            ExecuteError::Query(e) => ExecuteError::Query(e),
+            ExecuteError::Callback(e) => e,
+        })?;
+        summary.first_hit_ns = first_hit_ns;
+        summary.elapsed_ns = started.elapsed().as_nanos();
+        Ok(summary)
+    }
+
+    /// Deliver the regular page with optional source ranges for each matching field.
+    pub async fn execute_with_evidence<'a, E>(
+        &'a self,
+        query: impl Into<Arc<Query<'static>>>,
+        delivery: FileDelivery,
+        options: crate::EvidenceOptions,
+        emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
+    ) -> Result<FileQuerySummary, ExecuteError<E>> {
+        self.execute_with_evidence_cancellable(
+            query,
+            delivery,
+            options,
+            &crate::CancelToken::none(),
+            emit,
+        )
+        .await
+    }
+    /// Collect evidence during page delivery using the same cancellation token as selection.
+    pub async fn execute_with_evidence_cancellable<'a, E>(
+        &'a self,
+        query: impl Into<Arc<Query<'static>>>,
+        delivery: FileDelivery,
+        options: crate::EvidenceOptions,
+        cancel: &crate::CancelToken,
+        mut emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
+    ) -> Result<FileQuerySummary, ExecuteError<E>> {
+        cancel.check()?;
+        let started = Instant::now();
+        let query = query.into();
+        let prepared = super::evidence::PreparedEvidence::new(&query, options, true)?;
+        let meta = self.metadata_context();
+        let internal = if prepared.catalog_only() || delivery.needs_record() {
+            delivery
+        } else if delivery.exposes_bytes() {
+            FileDelivery::BytesAndRecord
+        } else {
+            FileDelivery::Record
+        };
+        let plan = self.plan_bound_query(&query, &prepared.bound, cancel)?;
+        self.execute_planned(plan, started, internal, cancel, |mut res| {
+            res.evidence =
+                Some(prepared.file(res.record.unwrap_or(&Value::Null), &meta, &res.hit)?);
+            if !delivery.needs_record() {
+                res.record = None;
+            }
+            emit(res).map_err(ExecuteError::Callback)
+        })
+        .await
+        .map_err(|e| match e {
+            ExecuteError::Query(e) => ExecuteError::Query(e),
+            ExecuteError::Callback(e) => e,
+        })
+    }
     /// Describe planned index and sort routes without performing lookups or disk I/O.
     pub fn explain(&self, query: &Query<'_>) -> Result<Explanation, Error> {
         let bindings = plan::bind_file(query)?;
@@ -184,11 +311,23 @@ impl<L: FileLoader> FileCollection<L> {
         query: impl Into<Arc<Query<'static>>>,
         delivery: FileDelivery,
         cancel: &crate::CancelToken,
-        mut emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
+        emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
     ) -> Result<FileQuerySummary, ExecuteError<E>> {
         cancel.check()?;
         let started = Instant::now();
-        let (route, filter) = self.plan_file_query(query.into(), cancel)?;
+        let plan = self.plan_file_query(query.into(), cancel)?;
+        self.execute_planned(plan, started, delivery, cancel, emit)
+            .await
+    }
+
+    async fn execute_planned<'a, E>(
+        &'a self,
+        (route, filter): (SortRoute, Arc<FileFilter>),
+        started: Instant,
+        delivery: FileDelivery,
+        cancel: &crate::CancelToken,
+        mut emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
+    ) -> Result<FileQuerySummary, ExecuteError<E>> {
         let (hits, mut pending) = self.collect_segment_bounds(&filter)?;
         let certain: u64 = hits.iter().map(|hit| hit.slots.len()).sum();
         let query = &filter.query;
@@ -262,6 +401,7 @@ impl<L: FileLoader> FileCollection<L> {
                 let hit = self.catalog.hit(ordinal);
 
                 emit(FileResult {
+                    evidence: None,
                     hit,
                     payload: None,
                     record: None,
@@ -276,6 +416,7 @@ impl<L: FileLoader> FileCollection<L> {
                     let hit = self.catalog.hit(ordinal);
 
                     emit(FileResult {
+                        evidence: None,
                         hit,
                         payload: Some(bytes),
                         record: None,
@@ -319,6 +460,7 @@ impl<L: FileLoader> FileCollection<L> {
                             emitted = true;
 
                             match emit(FileResult {
+                                evidence: None,
                                 hit: hit.clone(),
                                 payload: expose_bytes.then_some(bytes),
                                 record: Some(record),
@@ -349,9 +491,17 @@ impl<L: FileLoader> FileCollection<L> {
         cancel: &crate::CancelToken,
     ) -> Result<(SortRoute, Arc<FileFilter>), Error> {
         let bindings = plan::bind_file(&query)?;
+        self.plan_bound_query(&query, &bindings, cancel)
+    }
+    fn plan_bound_query(
+        &self,
+        query: &Arc<Query<'static>>,
+        bindings: &plan::Bindings,
+        cancel: &crate::CancelToken,
+    ) -> Result<(SortRoute, Arc<FileFilter>), Error> {
         cancel.check()?;
         let segments = self.segments.len();
-        let plan = plan::plan_indexes(&self.indexes, segments, &query, &bindings)?;
+        let plan = plan::plan_indexes(&self.indexes, segments, query, bindings)?;
         let filter = FileFilter::new(query.clone(), &plan, self, cancel)?;
 
         assert_eq!(query.sort.is_empty(), plan.sort == SortRoute::InputOrder);

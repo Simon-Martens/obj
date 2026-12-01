@@ -789,3 +789,82 @@ fn facets_follow_live_records_and_seen_paths_survive_cache_lifecycle() {
         }
     });
 }
+
+#[test]
+fn evidence_respects_delivery_page_handles_and_metadata_only_io() {
+    let ws = Workspace::new("evidence");
+    seed_three_collections(&ws);
+    runtime().block_on(async {
+        let idx = build_three_collection_index(&ws).await;
+        let entries = idx.collection("entries").unwrap();
+        let mut query = Query::parse("year >= 1796").unwrap();
+        query.offset = 1;
+        query.limit = Some(1);
+        for delivery in [
+            FileDelivery::Locator,
+            FileDelivery::Bytes,
+            FileDelivery::Record,
+            FileDelivery::BytesAndRecord,
+        ] {
+            let mut rows = Vec::new();
+            let summary = entries
+                .execute_with_evidence(query.clone(), delivery, Default::default(), |hit| {
+                    assert_eq!(
+                        hit.record.is_some(),
+                        matches!(
+                            delivery,
+                            FileDelivery::Record | FileDelivery::BytesAndRecord
+                        )
+                    );
+                    assert_eq!(
+                        hit.payload.is_some(),
+                        matches!(delivery, FileDelivery::Bytes | FileDelivery::BytesAndRecord)
+                    );
+                    rows.push((hit.hit.handle, hit.evidence.unwrap()));
+                    Ok::<_, Infallible>(())
+                })
+                .await
+                .unwrap();
+            assert_eq!(summary.emitted, 1);
+            assert_eq!(summary.total, 2);
+            assert_eq!(summary.delivery_files_opened, 1);
+            let (handle, evidence) = rows.pop().unwrap();
+            assert_eq!(
+                evidence,
+                entries
+                    .collect_evidence(&query, handle, &Default::default())
+                    .await
+                    .unwrap()
+            );
+            assert_eq!(evidence.matches[0].target.to_string(), "year");
+        }
+        let query = Query::parse(r#"@file.name ~ "e1""#).unwrap();
+        fs::remove_file(ws.path("data/entries/e1.json")).unwrap();
+        let mut winner = None;
+        let s = entries
+            .execute_with_evidence(
+                query.clone(),
+                FileDelivery::Locator,
+                Default::default(),
+                |hit| {
+                    winner = Some(hit.hit.handle);
+                    let m = hit.evidence.unwrap().matches.remove(0);
+                    assert_eq!(m.target.to_string(), "@file.name");
+                    assert_eq!(m.spans[0], obj_core::MatchSpan { start: 0, end: 2 });
+                    Ok::<_, Infallible>(())
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            (s.emitted, s.delivery_files_opened, s.scan_files_opened),
+            (1, 0, 0)
+        );
+        assert!(
+            entries
+                .collect_evidence(&query, winner.unwrap(), &Default::default())
+                .await
+                .is_ok()
+        );
+    });
+}

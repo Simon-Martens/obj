@@ -45,6 +45,7 @@ impl FileDelivery {
 /// [`FileDelivery::BytesAndRecord`] is requested.
 #[derive(Clone)]
 pub struct FileResult<'a, 'b> {
+    pub evidence: Option<crate::MatchEvidence>,
     pub hit: FileHit<'a>,
     pub payload: Option<&'b [u8]>,
     pub record: Option<&'b dyn Record>,
@@ -232,11 +233,8 @@ impl FileCatalog {
         Ok(())
     }
 
-    /// Resolve a live [`RecordHandle`] and read its exact byte slice, enforcing version stability.
-    pub(crate) async fn read_handle_bytes(
-        self: &std::sync::Arc<Self>,
-        handle: super::RecordHandle,
-    ) -> Result<(usize, Vec<u8>), Error> {
+    /// Resolve a live handle to its ordinal in this snapshot.
+    pub(crate) fn live_ordinal(&self, handle: super::RecordHandle) -> Result<usize, Error> {
         let range = self
             .sources
             .ranges
@@ -245,7 +243,15 @@ impl FileCatalog {
         if handle.slot >= range.count() || self.tombstones.is_deleted(handle) {
             return Err(Error::Storage("record handle is not live".into()));
         }
-        let ordinal = range.ordinal(handle.slot);
+        Ok(range.ordinal(handle.slot))
+    }
+
+    /// Read the exact byte slice for a live handle, enforcing version stability.
+    pub(crate) async fn read_handle_bytes(
+        self: &std::sync::Arc<Self>,
+        handle: super::RecordHandle,
+    ) -> Result<(usize, Vec<u8>), Error> {
+        let ordinal = self.live_ordinal(handle)?;
         let loc = self.sources.row(ordinal).loc;
         let mut reader = read::Reader::default();
         let jobs = workers::Jobs::single();

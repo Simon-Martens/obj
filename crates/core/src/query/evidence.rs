@@ -48,7 +48,7 @@ pub struct FieldMatch {
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, Eq, PartialEq)]
 pub struct MatchEvidence {
     pub matches: Vec<FieldMatch>,
-    /// True if `max_matches` or `max_spans_per_match` capped the output.
+    /// True when a match, span, or snippet was clipped by an evidence limit.
     pub truncated: bool,
 }
 
@@ -89,7 +89,7 @@ fn is_zero(v: &usize) -> bool {
 /// Bind query leaves once and retain their original Boolean tree for evidence attribution.
 pub(super) struct PreparedEvidence<'a> {
     tree: &'a [Term<'a>],
-    bound: plan::Bindings<'a>,
+    pub(super) bound: plan::Bindings<'a>,
     options: EvidenceOptions,
 }
 /// Sources available while a single page winner is borrowed.
@@ -222,7 +222,7 @@ impl Collector {
             &mut Path::default(),
             &mut |path, _, event| {
                 let (Event::Text(s) | Event::Number(s)) = event else {
-                    return Ok(());
+                    return Ok(false);
                 };
                 let limit = self.options.max_spans_per_match;
                 let (kind, (ranges, more)) = match leaf {
@@ -232,6 +232,11 @@ impl Collector {
                 };
                 if more || !ranges.is_empty() {
                     matched = true;
+                    if self.out.matches.len() == self.options.max_matches {
+                        self.out.truncated = true;
+                        return Ok(true);
+                    }
+
                     self.push(
                         Target::Data(path.clone()),
                         index,
@@ -241,7 +246,7 @@ impl Collector {
                         more,
                     );
                 }
-                Ok(())
+                Ok(false)
             },
         )?;
         Ok(matched)
@@ -287,6 +292,15 @@ impl Collector {
         let rhs = right.as_ref().map_or(row.data, |v| v as &dyn Record);
         #[cfg(not(feature = "file-ingestion"))]
         let rhs = row.data;
+        self.data_predicate(p, row, rhs, index)
+    }
+    fn data_predicate(
+        &mut self,
+        p: &Predicate,
+        row: &Row,
+        rhs: &dyn Record,
+        index: usize,
+    ) -> Result<bool, Error> {
         let flatten = match (p.modifier, p.literal()) {
             (Some(Modifier::Exists | Modifier::Length), _)
             | (_, Some(BoundValue::Container(_))) => 0,
@@ -300,9 +314,13 @@ impl Collector {
             &mut Path::default(),
             &mut |path, value, event| {
                 if p.occurrence(value, event, path, rhs, &mut self.scratch)? {
+                    if self.out.matches.len() == self.options.max_matches {
+                        self.out.truncated = true;
+                        return Ok(true);
+                    }
                     self.predicate_match(p, index, Target::Data(path.clone()), event);
                 }
-                Ok(())
+                Ok(false)
             },
         )?;
         if self.out.matches.len() == before
@@ -336,20 +354,22 @@ impl Collector {
                 Some(BoundValue::Pattern(p)),
                 Comparison::Contains | Comparison::ContainsInsensitive,
             ) => spans::pattern(s, p, limit),
-            (Event::Text(s), Some(BoundValue::Text(_) | BoundValue::Folded(_)), Comparison::Eq)
-                if limit > 0 =>
-            {
-                (
-                    vec![MatchSpan {
-                        start: 0,
-                        end: s.len(),
-                    }],
-                    false,
-                )
-            }
-            (Event::Text(_), Some(BoundValue::Text(_) | BoundValue::Folded(_)), Comparison::Eq) => {
-                (vec![], true)
-            }
+            (
+                Event::Text(s),
+                Some(BoundValue::Text(_) | BoundValue::Folded(_)) | None,
+                Comparison::Eq,
+            ) if limit > 0 => (
+                vec![MatchSpan {
+                    start: 0,
+                    end: s.len(),
+                }],
+                false,
+            ),
+            (
+                Event::Text(_),
+                Some(BoundValue::Text(_) | BoundValue::Folded(_)) | None,
+                Comparison::Eq,
+            ) => (vec![], true),
             _ => (vec![], false),
         };
         self.push(target, index, kind, text, ranges, more);
@@ -387,20 +407,34 @@ enum Selection<'a> {
     All,
     Field(&'a [PathStep], usize),
 }
-type Occurrence<'a> = dyn FnMut(&Path, &dyn Record, Event) -> Result<(), Error> + 'a;
+impl Selection<'_> {
+    fn element(self, step: &PathStep) -> Option<Self> {
+        match self {
+            Self::All | Self::Field([PathStep::Key(_), ..], _) => Some(self),
+            Self::Field([], 0) => None,
+            Self::Field([], n) => Some(Self::Field(&[], n - 1)),
+            Self::Field([PathStep::Each, rest @ ..], n) => Some(Self::Field(rest, n)),
+            Self::Field([wanted, rest @ ..], n) if wanted == step => Some(Self::Field(rest, n)),
+            _ => None,
+        }
+    }
+}
+
+type Occurrence<'a> = dyn FnMut(&Path, &dyn Record, Event) -> Result<bool, Error> + 'a;
 
 fn walk(
     row: &dyn Record,
     sel: Selection,
     path: &mut Path,
     visit: &mut Occurrence,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     use std::ops::ControlFlow::{Break, Continue};
     if path.0.len() > crate::model::record::DEPTH_MAX {
         return Err(Error::DepthLimit);
     }
     let mut index = 0u32;
     let mut container = None;
+    let mut stop = false;
     row.read(&mut |event| {
         let child = match (event, sel) {
             (Event::Field(k, v), Selection::All) => Some((v, PathStep::Key(k.into()), sel)),
@@ -412,21 +446,7 @@ fn walk(
             (Event::Element(v), _) => {
                 let step = PathStep::Index(index);
                 index = index.checked_add(1).ok_or(Error::InvalidRecordRange)?;
-                let sub = match sel {
-                    Selection::All => Some(sel),
-                    Selection::Field([], 0) => None,
-                    Selection::Field([], n) => Some(Selection::Field(&[], n - 1)),
-                    Selection::Field([PathStep::Each, rest @ ..], n) => {
-                        Some(Selection::Field(rest, n))
-                    }
-                    Selection::Field([wanted @ PathStep::Index(_), rest @ ..], n)
-                        if wanted == &step =>
-                    {
-                        Some(Selection::Field(rest, n))
-                    }
-                    Selection::Field([PathStep::Key(_), ..], _) => Some(sel),
-                    _ => None,
-                };
+                let sub = sel.element(&step);
                 sub.map(|sub| (v, step, sub))
             }
             (header @ (Event::Array | Event::Object), Selection::Field([], n))
@@ -443,22 +463,22 @@ fn walk(
                 Event::Null | Event::Bool(_) | Event::Text(_) | Event::Number(_),
                 Selection::All | Selection::Field([], _),
             ) => {
-                visit(path, row, event)?;
+                stop = visit(path, row, event)?;
                 None
             }
             _ => None,
         };
         if let Some((child, step, sub)) = child {
             path.0.push(step);
-            walk(child, sub, path, visit)?;
+            stop = walk(child, sub, path, visit)?;
             path.0.pop();
         }
-        Ok(Continue(()))
+        Ok(if stop { Break(()) } else { Continue(()) })
     })?;
     if let Some(header) = container {
-        visit(path, row, header)?
+        stop = visit(path, row, header)?;
     }
-    Ok(())
+    Ok(stop)
 }
 
 #[cfg(test)]

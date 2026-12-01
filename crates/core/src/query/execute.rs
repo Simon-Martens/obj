@@ -61,10 +61,29 @@ impl<'a, R> Collection<'a, R> {
         &self,
         query: &Query,
         options: crate::EvidenceOptions,
+        emit: impl FnMut(Hit<'a, R>) -> Result<(), E>,
+    ) -> Result<QuerySummary, ExecuteError<E>> {
+        self.execute_with_evidence_cancellable(query, options, &crate::CancelToken::none(), emit)
+    }
+
+    /// Attach evidence with request-scoped cooperative cancellation.
+    pub fn execute_with_evidence_cancellable<E>(
+        &self,
+        query: &Query,
+        options: crate::EvidenceOptions,
+        cancel: &crate::CancelToken,
         mut emit: impl FnMut(Hit<'a, R>) -> Result<(), E>,
     ) -> Result<QuerySummary, ExecuteError<E>> {
+        cancel.check()?;
         let prepared = super::evidence::PreparedEvidence::new(query, options, false)?;
-        self.execute(query, |mut hit| {
+        if query.sort.iter().any(|s| s.path.metadata().is_some()) {
+            return Err(Error::InvalidPredicate(
+                "metadata fields require a file-backed collection",
+            )
+            .into());
+        }
+        let plan = self.plan(query, &prepared.bound)?;
+        self.execute_plan(cancel, query, &plan, None, |mut hit| {
             hit.evidence = Some(prepared.resident(&self.records.view(hit.ordinal as usize))?);
             emit(hit).map_err(ExecuteError::Callback)
         })

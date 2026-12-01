@@ -64,3 +64,37 @@ fn preserves_boolean_provenance_and_concrete_paths() {
     let e = run("items:length > 1");
     assert_eq!(e.matches[0].target.to_string(), "items");
 }
+
+#[test]
+fn patterns_and_regex_report_exact_disjoint_ranges() {
+    let opts = EvidenceOptions::default();
+    let regex = check(
+        "/Goethe|Schiller/i",
+        json!("Briefe von goethe an SCHILLER"),
+        opts,
+    );
+    assert_eq!(
+        regex.matches[0].spans,
+        [
+            MatchSpan { start: 11, end: 17 },
+            MatchSpan { start: 21, end: 29 }
+        ]
+    );
+    let pattern = check(
+        r#"title ~ "Br%von""#,
+        json!({"title":"Briefe von Goethe"}),
+        opts,
+    );
+    assert_eq!(
+        pattern.matches[0].spans,
+        [
+            MatchSpan { start: 0, end: 2 },
+            MatchSpan { start: 7, end: 10 }
+        ]
+    );
+    for filter in ["field:null = true", "field:exists = true"] {
+        let structural = check(filter, json!({"field":null}), opts);
+        assert_eq!(structural.matches[0].target.to_string(), "field");
+        assert!(structural.matches[0].spans.is_empty());
+    }
+}
