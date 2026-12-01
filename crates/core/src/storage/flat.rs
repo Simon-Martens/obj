@@ -20,6 +20,11 @@ const TAG_EMPTY_ARRAY: u8 = 4;
 const TAG_NON_EMPTY_ARRAY: u8 = 5;
 const TAG_EMPTY_OBJECT: u8 = 6;
 const TAG_NON_EMPTY_OBJECT: u8 = 7;
+const TAG_DATE: u8 = 8;
+const TAG_TIME: u8 = 9;
+const TAG_DATETIME: u8 = 10;
+const TAG_IP_V4: u8 = 11;
+const TAG_IP_V6: u8 = 12;
 
 const NUMBER_HEADER_BYTES: usize = 1 + 1 + size_of::<i64>();
 
@@ -39,6 +44,12 @@ const _: () = {
     assert!(TAG_EMPTY_ARRAY < TAG_NON_EMPTY_ARRAY);
     assert!(TAG_NON_EMPTY_ARRAY < TAG_EMPTY_OBJECT);
     assert!(TAG_EMPTY_OBJECT < TAG_NON_EMPTY_OBJECT);
+    assert!(TAG_NON_EMPTY_OBJECT < TAG_DATE && TAG_DATE < TAG_TIME && TAG_TIME < TAG_DATETIME);
+    assert!(TAG_DATETIME < TAG_IP_V4 && TAG_IP_V4 < TAG_IP_V6);
+    assert!(1 + size_of::<i32>() == 5 && 1 + size_of::<u64>() == 9);
+    assert!(
+        1 + size_of::<i128>() == 17 && 1 + size_of::<u32>() == 5 && 1 + size_of::<u128>() == 17
+    );
     assert!(NUMBER_HEADER_BYTES == 10);
     assert!(POSTING_ONE_BYTES == 5);
     assert!(POSTING_DENSE_HEADER_BYTES == 5);
@@ -130,8 +141,13 @@ fn key_tag(key: &ScalarKey) -> u8 {
         ScalarKey::NonEmptyArray => TAG_NON_EMPTY_ARRAY,
         ScalarKey::EmptyObject => TAG_EMPTY_OBJECT,
         ScalarKey::NonEmptyObject => TAG_NON_EMPTY_OBJECT,
+        ScalarKey::Date(_) => TAG_DATE,
+        ScalarKey::Time(_) => TAG_TIME,
+        ScalarKey::Datetime(_) => TAG_DATETIME,
+        ScalarKey::Ip(crate::IpKey::V4(_)) => TAG_IP_V4,
+        ScalarKey::Ip(crate::IpKey::V6(_)) => TAG_IP_V6,
     };
-    assert!(tag <= TAG_NON_EMPTY_OBJECT);
+    assert!(tag <= TAG_IP_V6);
     assert_eq!(tag == TAG_NULL, matches!(key, ScalarKey::Null));
     tag
 }
@@ -159,6 +175,11 @@ pub(super) fn encoded_key_len(key: &ScalarKey) -> usize {
         ScalarKey::Bool(_) => 2,
         ScalarKey::Number(number) => NUMBER_HEADER_BYTES + number.parts().2.len(),
         ScalarKey::String(text) => 1 + text.len(),
+        ScalarKey::Date(_) => 1 + size_of::<i32>(),
+        ScalarKey::Time(_) => 1 + size_of::<u64>(),
+        ScalarKey::Datetime(_) => 1 + size_of::<i128>(),
+        ScalarKey::Ip(crate::IpKey::V4(_)) => 1 + size_of::<u32>(),
+        ScalarKey::Ip(crate::IpKey::V6(_)) => 1 + size_of::<u128>(),
     };
     assert!(len >= 1);
     len
@@ -277,6 +298,26 @@ pub(crate) fn encode_key(key: &ScalarKey, out: &mut Vec<u8>) {
         ScalarKey::NonEmptyArray => out.push(TAG_NON_EMPTY_ARRAY),
         ScalarKey::EmptyObject => out.push(TAG_EMPTY_OBJECT),
         ScalarKey::NonEmptyObject => out.push(TAG_NON_EMPTY_OBJECT),
+        ScalarKey::Date(v) => {
+            out.push(TAG_DATE);
+            out.extend_from_slice(&(v.0 ^ i32::MIN).to_be_bytes());
+        }
+        ScalarKey::Time(v) => {
+            out.push(TAG_TIME);
+            out.extend_from_slice(&(v.0).to_be_bytes());
+        }
+        ScalarKey::Datetime(v) => {
+            out.push(TAG_DATETIME);
+            out.extend_from_slice(&(v.0 ^ i128::MIN).to_be_bytes());
+        }
+        ScalarKey::Ip(crate::IpKey::V4(v)) => {
+            out.push(TAG_IP_V4);
+            out.extend_from_slice(&(*v).to_be_bytes());
+        }
+        ScalarKey::Ip(crate::IpKey::V6(v)) => {
+            out.push(TAG_IP_V6);
+            out.extend_from_slice(&(*v).to_be_bytes());
+        }
     }
     assert!(out.len() > start);
     assert_eq!(out[start], key_tag(key));
@@ -299,10 +340,11 @@ pub(crate) fn encode_event(event: Event<'_>, out: &mut Vec<u8>) -> Result<(), Er
             out.push(TAG_STRING);
             out.extend_from_slice(text.as_bytes());
         }
+        v if let Some(key) = v.domain_key() => encode_key(&key, out),
         _ => unreachable!("expected scalar event"),
     }
     assert!(out.len() > start);
-    assert!(out[start] <= TAG_STRING);
+    assert!(out[start] <= TAG_STRING || (TAG_DATE..=TAG_IP_V6).contains(&out[start]));
     Ok(())
 }
 
@@ -341,7 +383,7 @@ pub(crate) fn cmp_encoded(a: &[u8], b: &[u8]) -> Ordering {
             a[1].cmp(&b[1])
         }
         TAG_NUMBER => NumberKey::cmp_parts(decode_number_parts(a), decode_number_parts(b)),
-        TAG_STRING => a[1..].cmp(&b[1..]),
+        TAG_STRING | TAG_DATE..=TAG_IP_V6 => a[1..].cmp(&b[1..]),
         _ => unreachable!("invalid encoded ScalarKey tag"),
     }
 }
@@ -349,7 +391,7 @@ pub(crate) fn cmp_encoded(a: &[u8], b: &[u8]) -> Ordering {
 /// Compare an encoded `ScalarKey` slice against a decoded target key without allocating.
 pub(crate) fn cmp_encoded_to_key(encoded: &[u8], target: &ScalarKey) -> Ordering {
     assert!(!encoded.is_empty());
-    assert!(encoded[0] <= TAG_NON_EMPTY_OBJECT);
+    assert!(encoded[0] <= TAG_IP_V6);
     let tag_order = encoded[0].cmp(&key_tag(target));
     if tag_order.is_ne() {
         return tag_order;
@@ -372,13 +414,18 @@ pub(crate) fn cmp_encoded_to_key(encoded: &[u8], target: &ScalarKey) -> Ordering
             NumberKey::cmp_parts(decode_number_parts(encoded), number.parts())
         }
         ScalarKey::String(text) => encoded[1..].cmp(text.as_bytes()),
+        ScalarKey::Date(v) => encoded[1..].cmp(&(v.0 ^ i32::MIN).to_be_bytes()),
+        ScalarKey::Time(v) => encoded[1..].cmp(&(v.0).to_be_bytes()),
+        ScalarKey::Datetime(v) => encoded[1..].cmp(&(v.0 ^ i128::MIN).to_be_bytes()),
+        ScalarKey::Ip(crate::IpKey::V4(v)) => encoded[1..].cmp(&(*v).to_be_bytes()),
+        ScalarKey::Ip(crate::IpKey::V6(v)) => encoded[1..].cmp(&(*v).to_be_bytes()),
     }
 }
 
 /// Decode an encoded `ScalarKey` slice back into an owned `ScalarKey`.
 pub(crate) fn decode_key(encoded: &[u8]) -> ScalarKey {
     assert!(!encoded.is_empty());
-    assert!(encoded[0] <= TAG_NON_EMPTY_OBJECT);
+    assert!(encoded[0] <= TAG_IP_V6);
     match encoded[0] {
         TAG_NULL => {
             assert_eq!(encoded.len(), 1);
@@ -397,6 +444,22 @@ pub(crate) fn decode_key(encoded: &[u8]) -> ScalarKey {
                 coefficient,
             ))
         }
+        TAG_DATE => ScalarKey::Date(crate::DateKey(
+            i32::from_be_bytes(encoded[1..].try_into().expect("fixed domain key width")) ^ i32::MIN,
+        )),
+        TAG_TIME => ScalarKey::Time(crate::TimeKey(u64::from_be_bytes(
+            encoded[1..].try_into().expect("fixed domain key width"),
+        ))),
+        TAG_DATETIME => ScalarKey::Datetime(crate::DatetimeKey(
+            i128::from_be_bytes(encoded[1..].try_into().expect("fixed domain key width"))
+                ^ i128::MIN,
+        )),
+        TAG_IP_V4 => ScalarKey::Ip(crate::IpKey::V4(u32::from_be_bytes(
+            encoded[1..].try_into().expect("fixed domain key width"),
+        ))),
+        TAG_IP_V6 => ScalarKey::Ip(crate::IpKey::V6(u128::from_be_bytes(
+            encoded[1..].try_into().expect("fixed domain key width"),
+        ))),
         TAG_STRING => ScalarKey::String(
             std::str::from_utf8(&encoded[1..])
                 .expect("encoded string key is valid UTF-8")
@@ -1133,6 +1196,18 @@ impl FlatFieldBuilder {
         let end_u32 = u32::try_from(end).expect("segment field keys exceed u32");
         self.entries.push((start_u32, end_u32, slot));
         assert!(start_u32 < end_u32);
+    }
+
+    /// Stage a scalar under its declared type and report whether it remained text.
+    pub(crate) fn push_typed_event(
+        &mut self,
+        slot: u32,
+        event: Event<'_>,
+        ty: crate::FieldType,
+    ) -> Result<bool, Error> {
+        let scalar = ty.coerce(event);
+        self.push_event(slot, scalar)?;
+        Ok(matches!(scalar, Event::Text(_)))
     }
 
     /// Encode a scalar event directly into staging storage for `slot`.

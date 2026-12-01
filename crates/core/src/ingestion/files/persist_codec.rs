@@ -122,6 +122,7 @@ pub(super) fn schema_hash(settings: &Settings, path_order: bool) -> u64 {
             }
         }
     }
+    encode_field_types(&settings.field_types, &mut buf).expect("validated field paths");
     assert!(!buf.is_empty());
     fnv1a_64(&buf)
 }
@@ -352,27 +353,32 @@ pub(super) fn encode_settings_fields(
         .map_err(|_| Error::Storage("too many settings fields".into()))?;
     push_u32(out, count);
     for path in fields {
-        let steps = u32::try_from(path.0.len())
-            .map_err(|_| Error::Storage("too many path steps in field".into()))?;
-        push_u32(out, steps);
-        for step in &path.0 {
-            match step {
-                PathStep::Key(name) => {
-                    out.push(0);
-                    let len = u32::try_from(name.len())
-                        .map_err(|_| Error::Storage("field key exceeds u32".into()))?;
-                    push_u32(out, len);
-                    out.extend_from_slice(name.as_bytes());
-                }
-                PathStep::Index(index) => {
-                    out.push(1);
-                    push_u64(out, *index as u64);
-                }
-                PathStep::Each => out.push(2),
-            }
-        }
+        encode_path(path, out)?;
     }
     assert!(out.len() >= 4);
+    Ok(())
+}
+
+fn encode_path(path: &crate::Path, out: &mut Vec<u8>) -> Result<(), Error> {
+    let steps = u32::try_from(path.0.len())
+        .map_err(|_| Error::Storage("too many path steps in field".into()))?;
+    push_u32(out, steps);
+    for step in &path.0 {
+        match step {
+            PathStep::Key(name) => {
+                out.push(0);
+                let len = u32::try_from(name.len())
+                    .map_err(|_| Error::Storage("field key exceeds u32".into()))?;
+                push_u32(out, len);
+                out.extend_from_slice(name.as_bytes());
+            }
+            PathStep::Index(index) => {
+                out.push(1);
+                push_u64(out, *index as u64);
+            }
+            PathStep::Each => out.push(2),
+        }
+    }
     Ok(())
 }
 
@@ -380,25 +386,33 @@ pub(super) fn decode_settings_fields(cursor: &mut Cursor<'_>) -> Result<Vec<crat
     let count = cursor.read_u32()? as usize;
     let mut fields = Vec::with_capacity(count);
     for _ in 0..count {
-        let step_count = cursor.read_u32()? as usize;
-        let mut steps = Vec::with_capacity(step_count);
-        for _ in 0..step_count {
-            match cursor.read_u8()? {
-                0 => steps.push(PathStep::Key(cursor.read_str()?)),
-                1 => {
-                    let raw = cursor.read_u64()?;
-                    let idx = u32::try_from(raw)
-                        .map_err(|_| Error::Storage("field index exceeds u32".into()))?;
-                    steps.push(PathStep::Index(idx));
-                }
-                2 => steps.push(PathStep::Each),
-                _ => return Err(Error::Storage("invalid PathStep tag".into())),
-            }
-        }
-        fields.push(crate::Path(steps));
+        fields.push(decode_path(cursor)?);
     }
     assert_eq!(fields.len(), count);
     Ok(fields)
+}
+
+fn decode_path(cursor: &mut Cursor<'_>) -> Result<crate::Path, Error> {
+    let step_count = cursor.read_u32()? as usize;
+    if step_count > cursor.remaining() {
+        return Err(Error::Storage("truncated path".into()));
+    }
+    let mut steps = Vec::with_capacity(step_count);
+    for _ in 0..step_count {
+        match cursor.read_u8()? {
+            0 => steps.push(PathStep::Key(cursor.read_str()?)),
+            1 => {
+                let raw = cursor.read_u64()?;
+                let idx = u32::try_from(raw)
+                    .map_err(|_| Error::Storage("field index exceeds u32".into()))?;
+                steps.push(PathStep::Index(idx));
+            }
+            2 => steps.push(PathStep::Each),
+            _ => return Err(Error::Storage("invalid PathStep tag".into())),
+        }
+    }
+
+    Ok(crate::Path(steps))
 }
 
 pub(super) fn bytes_to_path(bytes: &[u8]) -> Result<&Path, Error> {
@@ -447,4 +461,41 @@ pub(super) fn sync_dir(dir: &Path) -> Result<(), Error> {
         let _ = dir;
     }
     Ok(())
+}
+
+pub(super) fn encode_field_types(
+    types: &std::collections::BTreeMap<crate::Path, crate::FieldType>,
+    out: &mut Vec<u8>,
+) -> Result<(), Error> {
+    push_u32(
+        out,
+        u32::try_from(types.len()).map_err(|_| Error::Storage("too many typed fields".into()))?,
+    );
+    for (path, ty) in types {
+        encode_path(path, out)?;
+        out.push(*ty as u8);
+    }
+    Ok(())
+}
+pub(super) fn decode_field_types(
+    cursor: &mut Cursor<'_>,
+) -> Result<std::collections::BTreeMap<crate::Path, crate::FieldType>, Error> {
+    use crate::FieldType::*;
+    let count = cursor.read_u32()?;
+    let mut types = std::collections::BTreeMap::new();
+    for _ in 0..count {
+        let p = decode_path(cursor)?;
+        let ty = match cursor.read_u8()? {
+            0 => Auto,
+            1 => Date,
+            2 => Time,
+            3 => Datetime,
+            4 => Ip,
+            _ => return Err(Error::Storage("invalid field type".into())),
+        };
+        if types.insert(p, ty).is_some() {
+            return Err(Error::Storage("duplicate field type".into()));
+        }
+    }
+    Ok(types)
 }

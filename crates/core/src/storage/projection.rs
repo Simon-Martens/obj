@@ -90,6 +90,7 @@ impl Projection {
             Event::Bool(value) => ScalarKey::Bool(value),
             Event::Number(number) => ScalarKey::Number(NumberKey::parse(number)?),
             Event::Text(text) => ScalarKey::String(text.into()),
+            v if let Some(key) = v.domain_key() => key,
             _ => unreachable!("expected scalar"),
         };
         self.fields.push(FieldOp::Scalar(field, key, element));

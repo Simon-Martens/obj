@@ -36,6 +36,7 @@ enum Mode {
 pub(super) struct Routes<'a> {
     nodes: Vec<Prefix<'a>>,
     active: Vec<(usize, Mode)>,
+    pub(super) field_types: Vec<crate::FieldType>,
     field_count: usize,
 }
 
@@ -82,6 +83,11 @@ impl<'a> Routes<'a> {
         Self {
             nodes,
             active: vec![(0, Mode::Direct)],
+            field_types: settings
+                .fields
+                .iter()
+                .map(|p| settings.field_type(p))
+                .collect(),
             field_count: settings.fields.len(),
         }
     }
@@ -230,7 +236,13 @@ trait VisitSink {
         depth: usize,
     ) -> Result<(), Error>;
 
-    fn scalar(&mut self, field: usize, scalar: Event<'_>, element: bool) -> Result<(), Error>;
+    fn scalar(
+        &mut self,
+        field: usize,
+        scalar: Event<'_>,
+        element: bool,
+        ty: crate::FieldType,
+    ) -> Result<(), Error>;
 
     fn shape(&mut self, field: usize, key: &ScalarKey) -> Result<(), Error>;
 }
@@ -291,9 +303,20 @@ fn visit_record<S: VisitSink>(
                 routes.active.truncate(start);
             }
             scalar => {
-                sink.scalar_text(scalar);
+                if sink.needs_text()
+                    && let Some(s) = scalar.domain_text()
+                {
+                    sink.scalar_text(Event::Text(&s));
+                } else {
+                    sink.scalar_text(scalar);
+                }
                 for (field, mode) in routes.targets(active.clone()) {
-                    sink.scalar(field, scalar, mode == Mode::Elements)?;
+                    sink.scalar(
+                        field,
+                        scalar,
+                        mode == Mode::Elements,
+                        routes.field_types[field],
+                    )?;
                 }
             }
         }
@@ -351,18 +374,28 @@ impl VisitSink for IndexSink<'_> {
         Ok(())
     }
 
-    fn scalar(&mut self, field: usize, scalar: Event<'_>, element: bool) -> Result<(), Error> {
+    fn scalar(
+        &mut self,
+        field: usize,
+        scalar: Event<'_>,
+        element: bool,
+        ty: crate::FieldType,
+    ) -> Result<(), Error> {
         assert!(field < self.batch.fields.len());
         if !element {
             self.batch.fields[field].mark_present(self.batch.count);
-            self.batch.fields[field].direct_strings |= matches!(scalar, Event::Text(_));
+            debug_assert_eq!(ty, self.batch.fields[field].field_type);
         }
         let slot = super::field::posting_slot(self.batch.count, element);
         if let Some(builder) = self.field_builders.get_mut(field) {
-            builder.push_event(slot, scalar)
+            let is_text = builder.push_typed_event(slot, scalar, ty)?;
+            self.batch.fields[field].direct_strings |= !element && is_text;
+            Ok(())
         } else {
             assert!(self.field_builders.is_empty());
             assert_eq!(self.buffers.len(), self.batch.fields.len());
+            let scalar = ty.coerce(scalar);
+            self.batch.fields[field].direct_strings |= !element && matches!(scalar, Event::Text(_));
             self.batch.fields[field].scalar(slot, scalar, &mut self.buffers[field])
         }
     }
@@ -484,8 +517,14 @@ impl VisitSink for ProjectSink<'_> {
         Ok(())
     }
 
-    fn scalar(&mut self, field: usize, scalar: Event<'_>, element: bool) -> Result<(), Error> {
-        self.out.scalar(field, scalar, element)
+    fn scalar(
+        &mut self,
+        field: usize,
+        scalar: Event<'_>,
+        element: bool,
+        ty: crate::FieldType,
+    ) -> Result<(), Error> {
+        self.out.scalar(field, ty.coerce(scalar), element)
     }
 
     fn scalar_text(&mut self, scalar: Event<'_>) {
@@ -527,6 +566,7 @@ fn walk_text_and_paths(
     row.read(&mut |event| {
         match event {
             Event::Text(s) | Event::Number(s) => span(s),
+            e if let Some(s) = e.domain_text() => span(&s),
             Event::Field(k, child) => {
                 let next = node.and_then(|id| paths.enter(id, k));
                 walk_text_and_paths(child, next, depth + 1, paths, span)?;

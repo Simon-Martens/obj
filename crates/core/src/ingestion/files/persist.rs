@@ -36,9 +36,9 @@ const SEG_MAGIC: &[u8; 8] = b"OBJSEG01";
 const TOMB_MAGIC: &[u8; 8] = b"OBJTMB01";
 const MANIFEST_MAGIC: &[u8; 8] = b"OBJMNF01";
 const TOMB_FORMAT_VERSION: u32 = 1;
-const SEG_FORMAT_VERSION: u32 = 3;
+const SEG_FORMAT_VERSION: u32 = 4;
 /// Manifest v6 persists bounded observed field paths alongside segments and files.
-const MANIFEST_FORMAT_VERSION: u32 = 6;
+const MANIFEST_FORMAT_VERSION: u32 = 7;
 /// Header flag bit indicating paths are relative to the collection's `source_dir` (set by `FileIndex`).
 const MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR: u32 = 1 << 2;
 
@@ -56,8 +56,8 @@ const _: () = {
     assert!(TOMB_HEADER_BYTES == 24);
     assert!(MANIFEST_HEADER_BYTES == 48);
     assert!(TOMB_FORMAT_VERSION == 1);
-    assert!(SEG_FORMAT_VERSION == 3);
-    assert!(MANIFEST_FORMAT_VERSION == 6);
+    assert!(SEG_FORMAT_VERSION == 4);
+    assert!(MANIFEST_FORMAT_VERSION == 7);
     assert!(MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR == 4);
 };
 
@@ -764,6 +764,7 @@ fn serialize_manifest(
     if relative_to_source_dir {
         flags |= MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR;
     }
+    super::persist_codec::encode_field_types(&settings.field_types, &mut body)?;
     let hash = schema_hash(settings, catalog.path_order);
     let (saved_secs, saved_nanos) = encode_system_time(saved_at);
     let checksum = fnv1a_64(&body);
@@ -1019,7 +1020,7 @@ fn parse_manifest(
     };
     let saved_at = validate_manifest_header(&bytes, settings, path_order, relative_to_source_dir)?;
     let mut cursor = Cursor::new(&bytes, MANIFEST_HEADER_BYTES);
-    parse_manifest_body(&mut cursor, saved_at, base_norm)
+    parse_manifest_body(&mut cursor, saved_at, base_norm, settings)
         .map_err(|e| OpenError::CorruptCache(e.to_string()))
 }
 
@@ -1027,6 +1028,7 @@ fn parse_manifest_body(
     cursor: &mut Cursor<'_>,
     saved_at: SystemTime,
     base_norm: &Path,
+    settings: &Settings,
 ) -> Result<ParsedManifest, Error> {
     let revision = cursor.read_u64()?;
     let next_segment_id = cursor.read_u64()?;
@@ -1048,6 +1050,9 @@ fn parse_manifest_body(
     let mut files = decode_manifest_files(cursor, base_norm, revision, &[])?;
     let failures = decode_failed_files(cursor, base_norm)?;
     let seen_paths = super::persist_codec::decode_settings_fields(cursor)?.into();
+    if super::persist_codec::decode_field_types(cursor)? != settings.field_types {
+        return Err(Error::Storage("field type schema mismatch".into()));
+    }
     if cursor.remaining() != 0 {
         return Err(Error::Storage("trailing bytes in manifest.bin".into()));
     }

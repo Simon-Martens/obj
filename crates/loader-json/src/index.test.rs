@@ -998,3 +998,104 @@ fn equal_collated_metadata_prefix_orders_the_whole_bucket_by_suffix() {
         );
     });
 }
+
+#[test]
+fn typed_schema_and_facets_survive_reopen_refresh_and_compaction() {
+    runtime().block_on(async {
+        let ws = Workspace::new("domain-cache");
+        let body = r#"{"day":"1900-01-02","ip":"2001:db8::1","seen":"yes"}"#;
+        ws.write("docs/a.json", body);
+        let settings = Settings {
+            fields: vec![field("day"), field("ip")],
+            ..Default::default()
+        }
+        .with_field_type(field("day"), obj_core::FieldType::Date)
+        .with_field_type(field("ip"), obj_core::FieldType::Ip);
+        let mut index = JsonIndex::new();
+        index
+            .build_collection(
+                "docs",
+                JsonLoader::new(ws.path("docs")).unwrap(),
+                settings.clone(),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        index.save(ws.path("cache")).unwrap();
+        for use_mmap in [false, true] {
+            let mut index = JsonIndex::open(
+                ws.path("cache"),
+                Default::default(),
+                CacheOptions {
+                    use_mmap,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let col = index.collection_mut("docs").unwrap();
+            assert_eq!(col.settings(), &settings);
+            assert!(col.known_fields().iter().any(|f| f.path == field("seen")));
+            ws.write("docs/b.json", body);
+            col.refresh().await.unwrap();
+            col.delete_by_id("a");
+            col.compact(CompactPolicy::default()).await.unwrap();
+            let facets = col
+                .facets(&obj_core::FacetRequest::new(field("day")))
+                .await
+                .unwrap();
+            assert_eq!(
+                facets.buckets[0].value,
+                obj_core::Value::Date(obj_core::DateKey::parse("1900-01-02").unwrap())
+            );
+            assert_eq!(facets.buckets[0].count, 1);
+            let result = run_locator_ids(col, Query::parse("ip = 2001:db8::/32").unwrap()).await;
+            assert_eq!(result, ["b"]);
+        }
+    });
+}
+
+#[test]
+fn metadata_temporal_filters_use_only_the_file_catalog() {
+    runtime().block_on(async {
+        let ws = Workspace::new("domain-metadata");
+        ws.write("docs/a.json", "{}");
+        let now = obj_core::DatetimeKey::parse("2026-03-15T12:00:00Z")
+            .unwrap()
+            .0;
+        set_mtime(
+            &ws.path("docs/a.json"),
+            SystemTime::UNIX_EPOCH + std::time::Duration::from_secs((now / 1_000_000_000) as u64),
+        );
+        let mut index = JsonIndex::new();
+        let col = index
+            .build_collection(
+                "docs",
+                JsonLoader::new(ws.path("docs")).unwrap(),
+                Settings::default(),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        fs::remove_file(ws.path("docs/a.json")).unwrap();
+        for filter in [
+            "@file.modified >= @todayStart",
+            "@file.modified >= @monthStart && @file.modified <= @monthEnd",
+            r#"@file.modified >= "2026-01-01 00:00:00""#,
+            "@file.modified = 2026-03",
+            "@file.modified >= @now - 7d",
+        ] {
+            let mut query = Query::parse(filter).unwrap();
+            query.now_utc_ns = Some(now);
+            let stats = col
+                .execute(query, FileDelivery::Locator, |_| Ok::<_, Infallible>(()))
+                .await
+                .unwrap();
+            assert_eq!(stats.total, 1, "{filter}");
+            assert_eq!(
+                stats.candidates_scanned + stats.scan_files_opened + stats.delivery_files_opened,
+                0,
+                "{filter}"
+            );
+        }
+    });
+}

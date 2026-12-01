@@ -23,6 +23,7 @@ use super::{
 use crate::{BuildOptions, Error, Settings};
 
 const INDEX_MAGIC: &[u8; 8] = b"OBJIDX01";
+const INDEX_FLAG_FIELD_TYPES: u8 = 4;
 const INDEX_FORMAT_VERSION: u32 = 1;
 const INDEX_HEADER_BYTES: usize = 32;
 const INDEX_FLAG_PATH_ORDER: u8 = 1 << 0;
@@ -135,8 +136,14 @@ fn encode_index_entry<L: IndexLoader>(
     if col.settings().auto_fts {
         flags |= INDEX_FLAG_AUTO_FTS;
     }
+    if !col.settings().field_types.is_empty() {
+        flags |= INDEX_FLAG_FIELD_TYPES;
+    }
     out.push(flags);
     encode_settings_fields(&col.settings().fields, out)?;
+    if flags & INDEX_FLAG_FIELD_TYPES != 0 {
+        super::persist_codec::encode_field_types(&col.settings().field_types, out)?;
+    }
     let mut loader_meta = Vec::new();
     col.loader().encode_config(&mut loader_meta)?;
     push_u32(
@@ -185,12 +192,17 @@ fn decode_index_entry(cursor: &mut Cursor<'_>) -> Result<IndexEntryMeta, Error> 
     let rel_len = cursor.read_u32()? as usize;
     let source_dir_rel = bytes_to_path(cursor.read_bytes(rel_len)?)?.to_path_buf();
     let flags = cursor.read_u8()?;
-    if flags & !(INDEX_FLAG_PATH_ORDER | INDEX_FLAG_AUTO_FTS) != 0 {
+    if flags & !(INDEX_FLAG_PATH_ORDER | INDEX_FLAG_AUTO_FTS | INDEX_FLAG_FIELD_TYPES) != 0 {
         return Err(Error::Storage("unknown flags in index.bin entry".into()));
     }
     let path_order = (flags & INDEX_FLAG_PATH_ORDER) != 0;
     let auto_fts = (flags & INDEX_FLAG_AUTO_FTS) != 0;
     let fields = decode_settings_fields(cursor)?;
+    let field_types = if flags & INDEX_FLAG_FIELD_TYPES != 0 {
+        super::persist_codec::decode_field_types(cursor)?
+    } else {
+        Default::default()
+    };
     let meta_len = cursor.read_u32()? as usize;
     let loader_meta = cursor.read_bytes(meta_len)?.to_vec();
     assert!(!name.is_empty() && !subdir.is_empty());
@@ -200,7 +212,7 @@ fn decode_index_entry(cursor: &mut Cursor<'_>) -> Result<IndexEntryMeta, Error> 
         source_dir_rel,
         path_order,
         settings: Settings {
-            field_types: Default::default(),
+            field_types,
             fields,
             auto_fts,
         },

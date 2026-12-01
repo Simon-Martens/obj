@@ -41,6 +41,14 @@ pub enum ScalarKey {
     Ip(crate::IpKey),
 }
 
+impl ScalarKey {
+    pub fn is_container(&self) -> bool {
+        matches!(
+            self,
+            Self::EmptyArray | Self::NonEmptyArray | Self::EmptyObject | Self::NonEmptyObject
+        )
+    }
+}
 #[cfg(any(feature = "file-ingestion", test))]
 impl ScalarKey {
     pub(crate) fn from_value(value: &dyn Record) -> Result<Self, Error> {

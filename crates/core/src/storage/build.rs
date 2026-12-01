@@ -140,7 +140,7 @@ impl<'a> SegmentBuilder<'a> {
     pub(crate) fn empty_indexes(&self) -> SegmentIndexes {
         SegmentIndexes {
             fields: (0..self.field_count)
-                .map(|_| FieldSegment::new(self.backend))
+                .map(|field| FieldSegment::new(self.backend, self.routes.field_types[field]))
                 .collect(),
             count: 0,
             text: None,
@@ -275,7 +275,10 @@ impl SegmentIndexes {
         let mut fields: Vec<_> = settings
             .fields
             .into_iter()
-            .map(|path| (path, FieldIndex::new(segments.len())))
+            .map(|path| {
+                let ty = settings.field_types.get(&path).copied().unwrap_or_default();
+                (path, FieldIndex::new(segments.len(), ty))
+            })
             .collect();
         let mut text = TextIndex(Vec::with_capacity(if settings.auto_fts {
             segments.len()

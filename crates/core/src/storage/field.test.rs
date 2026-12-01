@@ -13,8 +13,9 @@ fn a_covered_storage_read_error_is_propagated() {
         auto_fts: false,
     };
     let mut collection = Collection::build(&records, settings).unwrap();
-    let mut backend = super::FieldIndex::new(1);
+    let mut backend = super::FieldIndex::new(1, crate::FieldType::Auto);
     backend.push(super::FieldSegment {
+        field_type: crate::FieldType::Auto,
         store: std::sync::Arc::new(Store::Failing("failed point read")),
         scalar_order: true,
         count: 1,
@@ -50,7 +51,7 @@ fn a_short_new_key_does_not_keep_the_previous_long_probe_buffer() {
     use crate::storage::DictionaryBackend;
     use std::ops::Bound::Unbounded;
 
-    let mut field = super::FieldSegment::new(DictionaryBackend::Memory);
+    let mut field = super::FieldSegment::new(DictionaryBackend::Memory, crate::FieldType::Auto);
     let mut buffer = String::new();
     let long = "a".repeat(8192);
     for (slot, text) in [&long[..], &long, &long, "b"].into_iter().enumerate() {

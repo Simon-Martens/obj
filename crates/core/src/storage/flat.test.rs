@@ -53,6 +53,14 @@ fn all_sample_keys() -> Vec<ScalarKey> {
         ScalarKey::NonEmptyArray,
         ScalarKey::EmptyObject,
         ScalarKey::NonEmptyObject,
+        ScalarKey::Date(crate::DateKey(-100)),
+        ScalarKey::Date(crate::DateKey(0)),
+        ScalarKey::Time(crate::TimeKey(4444)),
+        ScalarKey::Datetime(crate::DatetimeKey(-1)),
+        ScalarKey::Datetime(crate::DatetimeKey(1)),
+        ScalarKey::Ip(crate::IpKey::V4(u32::MAX)),
+        ScalarKey::Ip(crate::IpKey::V6(0)),
+        ScalarKey::Ip(crate::IpKey::V6(u128::MAX)),
     ]
 }
 
