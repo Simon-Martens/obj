@@ -581,8 +581,16 @@ impl<W: Write> OutputWriter<W> {
                             |m| matches!(&m.target,obj_core::Target::Data(p) if p.0.is_empty()),
                         )
                     })
-                    .and_then(|m| m.value.as_deref())
-                    .map(Cow::Borrowed)
+                    .and_then(|m| {
+                        let value = m.value.as_deref()?;
+                        let at = m.spans.first().map_or(0, |span| span.start);
+                        let start = value[..at]
+                            .char_indices()
+                            .rev()
+                            .nth(15)
+                            .map_or(0, |(i, _)| i);
+                        Some(Cow::Borrowed(&value[start..]))
+                    })
                     .or_else(|| hit.payload.as_deref().map(String::from_utf8_lossy))
                     .unwrap_or_default();
                 writeln!(

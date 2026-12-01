@@ -643,7 +643,9 @@ impl App {
                 &refs,
                 &query,
                 delivery,
-                (!query.terms.is_empty()).then(obj_core::EvidenceOptions::default),
+                (!query.terms.is_empty())
+                    .then(obj_core::EvidenceOptions::default)
+                    .into(),
                 &obj_core::CancelToken::none(),
             )
             .await
@@ -1115,7 +1117,9 @@ impl App {
                 &refs,
                 &query,
                 delivery,
-                (!query.terms.is_empty()).then(obj_core::EvidenceOptions::default),
+                (!query.terms.is_empty())
+                    .then(obj_core::EvidenceOptions::default)
+                    .into(),
                 &token,
             )
             .await

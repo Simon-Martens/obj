@@ -332,6 +332,34 @@ pub struct OpenedWorkspace {
     pub compacted: Vec<(String, CompactSummary)>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum SectionEvidence {
+    All(Option<obj_core::EvidenceOptions>),
+    RawTable,
+}
+
+impl SectionEvidence {
+    fn structured(self) -> Option<obj_core::EvidenceOptions> {
+        match self {
+            Self::All(options) => options,
+            Self::RawTable => None,
+        }
+    }
+
+    fn raw(self) -> Option<obj_core::EvidenceOptions> {
+        match self {
+            Self::All(options) => options,
+            Self::RawTable => Some(obj_core::EvidenceOptions::default()),
+        }
+    }
+}
+
+impl From<Option<obj_core::EvidenceOptions>> for SectionEvidence {
+    fn from(options: Option<obj_core::EvidenceOptions>) -> Self {
+        Self::All(options)
+    }
+}
+
 impl OpenedWorkspace {
     /// Open from cache if valid and matching `config` (unless `do_rebuild`), otherwise build fresh
     /// and save if a cache directory is configured.
@@ -460,6 +488,18 @@ impl OpenedWorkspace {
         evidence: Option<obj_core::EvidenceOptions>,
         cancel: &obj_core::CancelToken,
     ) -> Result<ExecutedQuery, RunError> {
+        self.execute_sections(selected_names, query, delivery, evidence.into(), cancel)
+            .await
+    }
+
+    pub(crate) async fn execute_sections(
+        &self,
+        selected_names: &[String],
+        query: &Query<'static>,
+        delivery: FileDelivery,
+        evidence: SectionEvidence,
+        cancel: &obj_core::CancelToken,
+    ) -> Result<ExecutedQuery, RunError> {
         let mut targets = Vec::with_capacity(selected_names.len());
         for name in selected_names {
             let col = self
@@ -572,13 +612,13 @@ pub async fn execute_on_collections_cancellable(
     delivery: FileDelivery,
     cancel: &obj_core::CancelToken,
 ) -> Result<ExecutedQuery, RunError> {
-    execute_on_collections_with_options(collections, query, delivery, None, cancel).await
+    execute_on_collections_with_options(collections, query, delivery, None.into(), cancel).await
 }
 pub(crate) async fn execute_on_collections_with_options(
     collections: &[(&str, &FileCollection<JsonLoader>)],
     query: &Query<'static>,
     delivery: FileDelivery,
-    evidence: Option<obj_core::EvidenceOptions>,
+    evidence: SectionEvidence,
     cancel: &obj_core::CancelToken,
 ) -> Result<ExecutedQuery, RunError> {
     check_query(cancel)?;
@@ -629,7 +669,7 @@ async fn execute_single(
     col: &FileCollection<JsonLoader>,
     query: &Query<'static>,
     delivery: FileDelivery,
-    evidence: Option<obj_core::EvidenceOptions>,
+    evidence: SectionEvidence,
 ) -> Result<ExecutedQuery, RunError> {
     let explanation = col
         .explain(query)
@@ -640,13 +680,13 @@ async fn execute_single(
     let raw = obj_core::RawQueryOptions {
         offset: query.offset,
         limit: query.limit,
-        evidence,
+        evidence: evidence.raw(),
     };
     let summary = col
         .execute_with_raw_cancellable(
             shared,
             delivery,
-            evidence,
+            evidence.structured(),
             raw,
             cancel,
             |res| {
@@ -682,7 +722,7 @@ async fn execute_multi_unsorted(
     collections: &[(&str, &FileCollection<JsonLoader>)],
     query: &Query<'static>,
     delivery: FileDelivery,
-    evidence: Option<obj_core::EvidenceOptions>,
+    evidence: SectionEvidence,
     explanations: Vec<(String, Explanation)>,
     started: Instant,
 ) -> Result<ExecutedQuery, RunError> {
@@ -693,7 +733,7 @@ async fn execute_multi_unsorted(
     let mut raw = obj_core::RawQueryOptions {
         offset: query.offset,
         limit: query.limit,
-        evidence,
+        evidence: evidence.raw(),
     };
     let mut remaining_offset = query.offset;
     let mut remaining_limit = query.limit;
@@ -710,7 +750,7 @@ async fn execute_multi_unsorted(
             .execute_with_raw_cancellable(
                 Arc::new(sub_query),
                 delivery,
-                evidence,
+                evidence.structured(),
                 raw.clone(),
                 cancel,
                 |res| {
@@ -982,7 +1022,7 @@ async fn execute_multi_sorted(
     cancel: &obj_core::CancelToken,
     collections: &[(&str, &FileCollection<JsonLoader>)],
     query: &Query<'static>,
-    evidence: Option<obj_core::EvidenceOptions>,
+    evidence: SectionEvidence,
     delivery: FileDelivery,
     explanations: Vec<(String, Explanation)>,
     started: Instant,
@@ -1023,11 +1063,15 @@ async fn execute_multi_sorted(
     validate_tied_keys(&candidates.hits, query, collators[0].as_ref(), cancel)?;
     let mut hits = merged_page(candidates.hits, query);
     let mut raw_hits = merged_page(candidates.raw, query);
-    if let Some(options) = evidence {
+    if let Some(options) = evidence.raw() {
         merge_page_evidence(
             collections,
             query,
-            &mut hits,
+            if evidence.structured().is_some() {
+                &mut hits
+            } else {
+                &mut []
+            },
             &mut raw_hits,
             options,
             cancel,

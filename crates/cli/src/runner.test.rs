@@ -599,3 +599,36 @@ fn raw_and_structured_pages_merge_independently_across_collections() {
         assert_eq!(done["raw_emitted"], 1);
     }
 }
+
+#[test]
+fn raw_table_shows_late_unicode_match_without_evidence_flag() {
+    let dir = TempDir::new("table-snippet");
+    fs::write(
+        dir.0.join("bad.json"),
+        format!("{}Schiller", "é".repeat(900)),
+    )
+    .unwrap();
+    let args = Arguments::try_parse_from([
+        "obj",
+        "-p",
+        dir.0.to_str().unwrap(),
+        "--format",
+        "table",
+        "/Schiller/",
+    ])
+    .unwrap();
+    let mut output = Vec::new();
+    let rt = tokio::runtime::Builder::new_multi_thread().build().unwrap();
+    assert_eq!(
+        rt.block_on(crate::run_cli(&args, &dir.0, &mut output)),
+        crate::ExitCode::Success
+    );
+    let output = String::from_utf8(output).unwrap();
+    assert!(
+        output
+            .split_once("Raw fallback matches (1)")
+            .unwrap()
+            .1
+            .contains("éSchiller")
+    );
+}

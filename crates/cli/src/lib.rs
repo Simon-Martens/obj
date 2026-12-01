@@ -205,14 +205,16 @@ pub async fn run_cli_with_cancel<W: Write>(
             }
             continue;
         }
+        let evidence =
+            if args.format == OutputFormat::Table && !args.evidence && !query.terms.is_empty() {
+                runner::SectionEvidence::RawTable
+            } else {
+                args.evidence
+                    .then(obj_core::EvidenceOptions::default)
+                    .into()
+            };
         match ws
-            .execute_with_options(
-                &selected,
-                &query,
-                delivery,
-                args.evidence.then(obj_core::EvidenceOptions::default),
-                cancel,
-            )
+            .execute_sections(&selected, &query, delivery, evidence, cancel)
             .await
         {
             Ok(res) => {
