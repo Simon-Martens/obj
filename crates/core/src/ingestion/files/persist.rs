@@ -788,18 +788,27 @@ fn encode_failed_files(
     Ok(())
 }
 
-fn manifest_schema_flags(path_order: bool, auto_fts: bool, index_failed_as_raw_text: bool) -> u32 {
-    u32::from(path_order)
-        | (u32::from(auto_fts) << 1)
-        | (u32::from(index_failed_as_raw_text) * MANIFEST_FLAG_INDEX_FAILED_RAW)
+/// The manifest header identifies both core indexing policy and loader-defined event types.
+struct ManifestSchema {
+    flags: u32,
+    hash: u64,
 }
 
-#[allow(clippy::too_many_arguments)]
+impl ManifestSchema {
+    fn new<L: FileLoader>(loader: &L, settings: &Settings, ordered: bool, fallback: bool) -> Self {
+        let flags = u32::from(ordered)
+            | (u32::from(settings.auto_fts) << 1)
+            | (u32::from(fallback) * MANIFEST_FLAG_INDEX_FAILED_RAW);
+        Self {
+            flags,
+            hash: schema_hash(loader, settings, ordered, fallback),
+        }
+    }
+}
+
 fn serialize_manifest(
-    hash: u64,
+    schema: ManifestSchema,
     catalog: &FileCatalog,
-    index_failed_as_raw_text: bool,
-    settings: &Settings,
     failures: &[FailedFile],
     saved_at: SystemTime,
     base_norm: &Path,
@@ -820,11 +829,7 @@ fn serialize_manifest(
     encode_failed_files(failures, base_norm, &mut body)?;
     super::persist_codec::encode_settings_fields(&catalog.seen_paths, &mut body)?;
 
-    let mut flags = manifest_schema_flags(
-        catalog.path_order,
-        settings.auto_fts,
-        index_failed_as_raw_text,
-    );
+    let mut flags = schema.flags;
     if relative_to_source_dir {
         flags |= MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR;
     }
@@ -834,7 +839,7 @@ fn serialize_manifest(
     out.extend_from_slice(MANIFEST_MAGIC);
     push_u32(&mut out, MANIFEST_FORMAT_VERSION);
     push_u32(&mut out, flags);
-    push_u64(&mut out, hash);
+    push_u64(&mut out, schema.hash);
     push_i64(&mut out, saved_secs);
     push_u32(&mut out, saved_nanos);
     push_u32(&mut out, 0);
@@ -1003,11 +1008,8 @@ fn decode_failed_files(
 }
 
 fn validate_manifest_header(
-    hash: u64,
+    schema: ManifestSchema,
     bytes: &[u8],
-    index_failed_as_raw_text: bool,
-    settings: &Settings,
-    path_order: bool,
     relative_to_source_dir: bool,
 ) -> Result<SystemTime, OpenError> {
     if bytes.len() < MANIFEST_HEADER_BYTES {
@@ -1059,21 +1061,16 @@ fn validate_manifest_header(
             "manifest.bin path-base flag does not match opener mode".into(),
         ));
     }
-    let expected_schema_flags =
-        manifest_schema_flags(path_order, settings.auto_fts, index_failed_as_raw_text);
     let stored_schema_flags = flags & !MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR;
-    if stored_schema_flags != expected_schema_flags || stored_hash != hash {
+    if stored_schema_flags != schema.flags || stored_hash != schema.hash {
         return Err(OpenError::SchemaMismatch);
     }
     decode_system_time(saved_secs, saved_nanos).map_err(|e| OpenError::CorruptCache(e.to_string()))
 }
 
 fn parse_manifest(
-    hash: u64,
+    schema: ManifestSchema,
     path: &Path,
-    index_failed_as_raw_text: bool,
-    settings: &Settings,
-    path_order: bool,
     base_norm: &Path,
     relative_to_source_dir: bool,
 ) -> Result<ParsedManifest, OpenError> {
@@ -1082,14 +1079,7 @@ fn parse_manifest(
         Err(err) if err.kind() == ErrorKind::NotFound => return Err(OpenError::MissingCache),
         Err(err) => return Err(OpenError::Io(err.to_string())),
     };
-    let saved_at = validate_manifest_header(
-        hash,
-        &bytes,
-        index_failed_as_raw_text,
-        settings,
-        path_order,
-        relative_to_source_dir,
-    )?;
+    let saved_at = validate_manifest_header(schema, &bytes, relative_to_source_dir)?;
     let mut cursor = Cursor::new(&bytes, MANIFEST_HEADER_BYTES);
     parse_manifest_body(&mut cursor, saved_at, base_norm)
         .map_err(|e| OpenError::CorruptCache(e.to_string()))
@@ -1396,16 +1386,13 @@ pub(super) fn open_collection_with_base<L: FileLoader>(
     let base_norm = normalize_absolute(base_dir).map_err(|e| OpenError::Io(e.to_string()))?;
     let path_order = loader.path_order();
     let manifest = parse_manifest(
-        schema_hash(
+        ManifestSchema::new(
             loader.as_ref(),
             settings,
             path_order,
             options.index_failed_as_raw_text,
         ),
         &cache_dir.join("manifest.bin"),
-        options.index_failed_as_raw_text,
-        settings,
-        path_order,
         &base_norm,
         relative_to_source_dir,
     )?;
@@ -1459,15 +1446,13 @@ impl<L: FileLoader> FileCollection<L> {
         let tomb_bytes = serialize_tombstones(&self.catalog.tombstones)?;
         write_atomic(&cache_dir.join("tombstones.bin"), &tomb_bytes)?;
         let manifest_bytes = serialize_manifest(
-            schema_hash(
+            ManifestSchema::new(
                 self.loader(),
                 &self.settings,
                 self.catalog.path_order,
                 self.options.index_failed_as_raw_text,
             ),
             &self.catalog,
-            self.options.index_failed_as_raw_text,
-            &self.settings,
             &self.failures,
             saved_at,
             &base_norm,

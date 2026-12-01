@@ -295,11 +295,10 @@ fn visit_record<S: VisitSink>(
         Ok(Continue(()))
     })?;
     if let Some(key) = container {
+        // Object elements participate in scalar comparisons; nested arrays are flattened.
+        let object = matches!(key, ScalarKey::EmptyObject | ScalarKey::NonEmptyObject);
         for (field, mode) in routes.targets(active) {
-            // Flattened arrays omit array wrappers, but object elements fail scalar comparisons.
-            if mode == Mode::Direct
-                || matches!(key, ScalarKey::EmptyObject | ScalarKey::NonEmptyObject)
-            {
+            if object || mode == Mode::Direct {
                 sink.shape(field, &key, mode == Mode::Elements)?;
             }
         }
