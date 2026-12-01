@@ -278,7 +278,7 @@ fn roundtrip_settings() -> Settings {
 
 fn cmp_term(path: &str, comparison: Comparison, literal: Literal<'static>) -> Term<'static> {
     Term::Predicate {
-        path: field(path),
+        path: field(path).into(),
         comparison,
         quantifier: Quantifier::Any,
         operand: Operand::Literal(literal),
@@ -600,7 +600,7 @@ fn range_and_fts_queries() -> Vec<Query<'static>> {
 fn sort_and_order_queries() -> Vec<Query<'static>> {
     let sort_by = |name: &str, direction: SortDirection| {
         vec![Sort {
-            path: field(name),
+            path: field(name).into(),
             direction,
         }]
     };
@@ -1333,14 +1333,14 @@ fn btree_backend_save_converts_to_mapped_flat_and_packed() {
             Query::parse(r#""needle""#).unwrap(),
             Query {
                 sort: vec![Sort {
-                    path: field("score"),
+                    path: field("score").into(),
                     direction: SortDirection::Descending,
                 }],
                 ..Query::default()
             },
             Query {
                 sort: vec![Sort {
-                    path: field("rank"),
+                    path: field("rank").into(),
                     direction: SortDirection::Ascending,
                 }],
                 ..Query::default()
@@ -1528,7 +1528,7 @@ async fn assert_content_parity_vs_fresh(
         (
             Query {
                 sort: vec![Sort {
-                    path: field("score"),
+                    path: field("score").into(),
                     direction: SortDirection::Ascending,
                 }],
                 ..Query::default()
@@ -1538,7 +1538,7 @@ async fn assert_content_parity_vs_fresh(
         (
             Query {
                 sort: vec![Sort {
-                    path: field("rank"),
+                    path: field("rank").into(),
                     direction: SortDirection::Descending,
                 }],
                 ..Query::default()
@@ -1700,7 +1700,7 @@ fn open_without_mmap_loads_owned_buffers_with_full_parity() {
                     case: CaseSensitivity::Sensitive,
                 }],
                 sort: vec![Sort {
-                    path: field("score"),
+                    path: field("score").into(),
                     direction: SortDirection::Descending,
                 }],
                 limit: Some(25),

@@ -26,7 +26,7 @@ pub(super) fn path(key: &str) -> Path {
 
 pub(super) fn compare(path: Path, comparison: Comparison, literal: Value) -> Term<'static> {
     Term::Predicate {
-        path,
+        path: path.into(),
         comparison,
         quantifier: crate::Quantifier::Any,
         operand: crate::Operand::Literal(crate::Literal::from_record(&literal).unwrap()),
@@ -232,7 +232,7 @@ fn scan_oracle_matches_the_worked_fixture() {
 
     let mut query = Query {
         sort: vec![Sort {
-            path: path("year"),
+            path: path("year").into(),
             direction: SortDirection::Descending,
         }],
         ..Query::default()
@@ -271,7 +271,7 @@ fn computed_order_is_total_for_scalars_and_keeps_missing_values_last() {
     ] {
         let query = Query {
             sort: vec![Sort {
-                path: path("a"),
+                path: path("a").into(),
                 direction,
             }],
             ..Query::default()
@@ -286,7 +286,7 @@ fn validates_every_term_and_sort_before_delivering_a_page() {
     let collection = scan(&records);
     let mut query = Query {
         sort: vec![Sort {
-            path: path("a"),
+            path: path("a").into(),
             direction: SortDirection::Ascending,
         }],
         limit: Some(1),
@@ -314,7 +314,10 @@ fn validates_every_term_and_sort_before_delivering_a_page() {
         Err(ExecuteError::Query(Error::EmptyNeedle)),
     );
     query.terms.clear();
-    query.sort[0].path.0.push(PathStep::Each);
+    let crate::Target::Data(path) = &mut query.sort[0].path else {
+        unreachable!()
+    };
+    path.0.push(PathStep::Each);
     assert_eq!(
         collection.execute(&query, reject_emission),
         Err(ExecuteError::Query(Error::WildcardSort)),
@@ -425,7 +428,7 @@ fn computed_pages_cross_sort_windows_with_stable_ties_and_missing_keys() {
         ] {
             let query = Query {
                 sort: vec![Sort {
-                    path: path("v"),
+                    path: path("v").into(),
                     direction,
                 }],
                 offset,
@@ -452,7 +455,7 @@ fn limited_sort_validates_late_keys_before_delivering_any_hit() {
             offset,
             limit: Some(limit),
             sort: vec![Sort {
-                path: path("v"),
+                path: path("v").into(),
                 direction: SortDirection::Ascending,
             }],
             ..Query::default()
@@ -498,7 +501,7 @@ fn large_computed_pages_extract_each_numeric_key_once() {
     }
     let query = Query {
         sort: vec![Sort {
-            path: Path(vec![]),
+            path: Path(vec![]).into(),
             direction: SortDirection::Descending,
         }],
         ..Query::default()

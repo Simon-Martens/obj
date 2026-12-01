@@ -233,7 +233,7 @@ fn file_queries_match_direct_order_counts_and_pages() {
                     query.sort = sort
                         .into_iter()
                         .map(|name| Sort {
-                            path: field(name),
+                            path: field(name).into(),
                             direction: SortDirection::Descending,
                         })
                         .collect();
@@ -315,7 +315,7 @@ fn interleaved_segments_page_in_logical_path_order() {
                     sort: key
                         .into_iter()
                         .map(|name| Sort {
-                            path: field(name),
+                            path: field(name).into(),
                             direction,
                         })
                         .collect(),
@@ -357,7 +357,7 @@ fn exact_index_and_sort_need_no_source_and_stale_scans_fail() {
         fs::write(path, "changed").unwrap();
         let mut exact = Query::parse(r#"rank = "2""#).unwrap();
         exact.sort = vec![Sort {
-            path: field("rank"),
+            path: field("rank").into(),
             direction: SortDirection::Ascending,
         }];
         assert_eq!(
@@ -623,7 +623,7 @@ fn compound_filter_and_computed_order_share_one_decode_per_candidate() {
         let mut query =
             Query::parse(r#"rank = "2" && ("Faust" || "Else") && !("missing")"#).unwrap();
         query.sort = vec![Sort {
-            path: field("note"),
+            path: field("note").into(),
             direction: SortDirection::Ascending,
         }];
         let mut ids = Vec::new();
@@ -657,7 +657,7 @@ fn computed_sort_opens_proven_matches_only_when_page_needs_them() {
         .unwrap();
         let mut query = Query::parse(r#"rank = "2" || "FaXs""#).unwrap();
         query.sort = vec![Sort {
-            path: field("title"),
+            path: field("title").into(),
             direction: SortDirection::Ascending,
         }];
         for (offset, expected) in [(3, vec![1, 3]), (2, vec![0, 1, 2, 3])] {
@@ -759,7 +759,7 @@ fn file_and_resident_sort_validate_the_same_pages() {
                 offset,
                 limit: Some(limit),
                 sort: vec![Sort {
-                    path: field("v"),
+                    path: field("v").into(),
                     direction: SortDirection::Ascending,
                 }],
                 ..Query::default()
@@ -1196,3 +1196,6 @@ fn indexed_prefix_reads_only_ties_overlapping_the_page() {
         ));
     });
 }
+
+#[path = "metadata.test.rs"]
+mod metadata;

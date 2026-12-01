@@ -77,6 +77,8 @@ enum Right<'a> {
 
 /// One filter comparison, prepared once for all segments.
 pub(crate) struct Predicate<'a> {
+    pub(super) left_meta: Option<crate::MetadataField>,
+    pub(super) right_meta: Option<crate::MetadataField>,
     pub(crate) path: &'a Path,
     pub(crate) comparison: Comparison,
     pub(crate) quantifier: Quantifier,
@@ -85,11 +87,19 @@ pub(crate) struct Predicate<'a> {
 
 impl<'a> Predicate<'a> {
     pub(super) fn new(
-        path: &'a Path,
+        target: &'a crate::Target,
         comparison: Comparison,
         quantifier: Quantifier,
         operand: &'a Operand<'_>,
     ) -> Result<Self, Error> {
+        // Metadata values are scalar records selected at their root.
+        static ROOT: Path = Path(Vec::new());
+        let path = target.data().unwrap_or(&ROOT);
+        let left_meta = target.metadata();
+        let right_meta = match operand {
+            Operand::Field(t) => t.metadata(),
+            _ => None,
+        };
         let right = match operand {
             Operand::Literal(lit) => {
                 if comparison.is_range()
@@ -100,9 +110,23 @@ impl<'a> Predicate<'a> {
                 {
                     return Err(Error::InvalidRangeLiteral);
                 }
-                Right::Literal(BoundValue::new(lit, comparison)?)
+                #[cfg(feature = "file-ingestion")]
+                let bound = if left_meta.is_some_and(|field| field.is_timestamp())
+                    && !matches!(lit, Literal::Null)
+                {
+                    if comparison.is_contains() {
+                        return Err(Error::InvalidPredicate("contains requires a text field"));
+                    }
+                    BoundValue::Timestamp(super::timestamp::literal(lit)?)
+                } else {
+                    BoundValue::new(lit, comparison)?
+                };
+                #[cfg(not(feature = "file-ingestion"))]
+                let bound = BoundValue::new(lit, comparison)?;
+                Right::Literal(bound)
             }
             Operand::Field(right) => {
+                let right = right.data().unwrap_or(&ROOT);
                 let scope = |p: &Path| {
                     p.0.iter()
                         .rposition(|s| *s == PathStep::Each)
@@ -128,6 +152,8 @@ impl<'a> Predicate<'a> {
             }
         };
         Ok(Self {
+            left_meta,
+            right_meta,
             path,
             comparison,
             quantifier,
@@ -135,6 +161,12 @@ impl<'a> Predicate<'a> {
         })
     }
 
+    pub(super) fn has_metadata(&self) -> bool {
+        self.left_meta.is_some() || self.right_meta.is_some()
+    }
+    pub(super) fn catalog_only(&self) -> bool {
+        self.left_meta.is_some() && (self.literal().is_some() || self.right_meta.is_some())
+    }
     pub(crate) fn literal(&self) -> Option<&BoundValue<'a>> {
         match &self.right {
             Right::Literal(v) => Some(v),
@@ -150,6 +182,15 @@ impl<'a> Predicate<'a> {
     }
 
     pub(super) fn matches(&self, row: &dyn Record, folded: &mut String) -> Result<bool, Error> {
+        self.matches_rows(row, row, folded)
+    }
+
+    pub(super) fn matches_rows(
+        &self,
+        row: &dyn Record,
+        right_row: &dyn Record,
+        folded: &mut String,
+    ) -> Result<bool, Error> {
         let mut result = self.quantifier == Quantifier::All;
         let state = match &self.right {
             Right::Literal(value) => {
@@ -174,6 +215,15 @@ impl<'a> Predicate<'a> {
                 path,
                 shared,
                 wildcards,
+            } if *shared == 0 => {
+                return self
+                    .compare_paths(row, right_row, &self.path.0, &path.0, false, folded)
+                    .map(|r| r.unwrap_or(false));
+            }
+            Right::Field {
+                path,
+                shared,
+                wildcards,
             } => return self.fields(row, path, *shared, *wildcards, folded),
         };
         Ok(state.present && result && state.count != 0)
@@ -189,11 +239,6 @@ impl<'a> Predicate<'a> {
     ) -> Result<bool, Error> {
         // Visit the shared wildcard scope once; pair siblings inside an item,
         // even if an earlier item lacks one of the fields.
-        if shared == 0 {
-            return self
-                .compare_paths(row, &self.path.0, &right.0, false, folded)
-                .map(|r| r.unwrap_or(false));
-        }
         let mut result = self.quantifier == Quantifier::All;
         let mut pairs = 0;
         let state = select(row, &self.path.0[..shared], false, &mut |item, _, depth| {
@@ -201,6 +246,7 @@ impl<'a> Predicate<'a> {
                 return Err(ambiguous());
             }
             if let Some(matched) = self.compare_paths(
+                item,
                 item,
                 &self.path.0[shared..],
                 &right.0[shared..],
@@ -218,6 +264,7 @@ impl<'a> Predicate<'a> {
     fn compare_paths(
         &self,
         row: &dyn Record,
+        right_row: &dyn Record,
         left: &[PathStep],
         right: &[PathStep],
         paired: bool,
@@ -226,31 +273,36 @@ impl<'a> Predicate<'a> {
         let mut result = self.quantifier == Quantifier::All;
         let mut right_selection = None;
         let left_selection = select(row, left, true, &mut |left, left_header, left_scope| {
-            let state = select(row, right, true, &mut |right, right_header, right_scope| {
-                let left_header = left_header.expect("flattened left field");
-                let right_header = right_header.expect("flattened right field");
-                if left_scope > 0 && right_scope > 0
-                    || paired && (left_scope > 0 || right_scope > 0)
-                {
-                    return Err(ambiguous());
-                }
-                let matched = compare_fields(
-                    left,
-                    left_header,
-                    right,
-                    right_header,
-                    self.comparison,
-                    folded,
-                )?;
-                self.combine(&mut result, matched);
-                Ok(())
-            })?;
+            let state = select(
+                right_row,
+                right,
+                true,
+                &mut |right, right_header, right_scope| {
+                    let left_header = left_header.expect("flattened left field");
+                    let right_header = right_header.expect("flattened right field");
+                    if left_scope > 0 && right_scope > 0
+                        || paired && (left_scope > 0 || right_scope > 0)
+                    {
+                        return Err(ambiguous());
+                    }
+                    let matched = compare_fields(
+                        left,
+                        left_header,
+                        right,
+                        right_header,
+                        self.comparison,
+                        folded,
+                    )?;
+                    self.combine(&mut result, matched);
+                    Ok(())
+                },
+            )?;
             right_selection = Some(state);
             Ok(())
         })?;
         let right_selection = match right_selection {
             Some(state) => state,
-            None => select(row, right, true, &mut |_, _, _| Ok(()))?,
+            None => select(right_row, right, true, &mut |_, _, _| Ok(()))?,
         };
         if left_selection.multi && right_selection.multi
             || paired && (left_selection.multi || right_selection.multi)

@@ -102,6 +102,7 @@ impl<'a, R> Collection<'a, R> {
                 }
                 self.emit_page(0..count, total, ordinals.into_iter().map(Ok), emit)
             }
+            SortRoute::Metadata | SortRoute::MetadataPrefix => unreachable!("file-only sort"),
             SortRoute::Computed => {
                 let end = page.end as usize;
                 assert!(end > 0);
@@ -210,7 +211,9 @@ impl<'a, R> Collection<'a, R> {
                     work.candidates_checked = hits.slots.len();
                     work.candidates_rejected = work.candidates_checked - matched.len();
                 }
-                AccessRoute::Exact { .. } => unreachable!("exact lookups skip verification"),
+                AccessRoute::Metadata | AccessRoute::Exact { .. } => {
+                    unreachable!("exact lookups skip verification")
+                }
             }
         }
         hits.slots = matched;

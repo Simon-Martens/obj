@@ -38,7 +38,7 @@ fn segments_share_slots_and_cover_records_even_with_missing_fields() {
         assert!(collection.indexes().all(|index| !index.scalar_order));
 
         let term = crate::Term::Predicate {
-            path: tags(),
+            path: tags().into(),
             comparison: crate::Comparison::Eq,
             quantifier: crate::Quantifier::Any,
             operand: crate::Operand::Literal("ger".into()),
@@ -97,13 +97,13 @@ fn an_uncovered_segment_scans_and_prevents_index_order() {
 
     let query = Query {
         terms: vec![Term::Predicate {
-            path: path.clone(),
+            path: path.clone().into(),
             comparison: Comparison::Eq,
             quantifier: crate::Quantifier::Any,
             operand: crate::Operand::Literal(1.into()),
         }],
         sort: vec![Sort {
-            path,
+            path: path.into(),
             direction: SortDirection::Ascending,
         }],
         ..Query::default()
@@ -191,7 +191,7 @@ fn worker_caps_preserve_exact_dictionaries_and_coverage() {
             let mut hits = Vec::new();
             let query = crate::Query {
                 sort: vec![crate::Sort {
-                    path: bucket.clone(),
+                    path: bucket.clone().into(),
                     direction: crate::SortDirection::Ascending,
                 }],
                 offset: 1,

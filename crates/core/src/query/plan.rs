@@ -21,6 +21,11 @@ pub(super) struct PlannedTerm<'query> {
 
 impl PlannedTerm<'_> {
     pub(super) fn route(&self) -> AccessRoute {
+        if let BoundTerm::Predicate(p) = self.predicate
+            && p.catalog_only()
+        {
+            return AccessRoute::Metadata;
+        }
         match &self.access {
             Ok((index, query)) if query.needs_verify() => AccessRoute::Candidates { index: *index },
             Ok((index, _)) => AccessRoute::Exact { index: *index },
@@ -46,16 +51,24 @@ pub(super) struct Bindings<'a> {
 }
 
 pub(super) fn bind<'a>(query: &'a Query) -> Result<Bindings<'a>, Error> {
-    bind_with(query, |_| ())
+    bind_query(query, false)
 }
 
-pub(super) fn bind_with<'a, 'q>(
-    query: &'a Query<'q>,
-    mut leaf: impl FnMut(&'a super::Term<'q>),
-) -> Result<Bindings<'a>, Error> {
+#[cfg(feature = "file-ingestion")]
+pub(super) fn bind_file<'a>(query: &'a Query) -> Result<Bindings<'a>, Error> {
+    bind_query(query, true)
+}
+
+const FILE_REQUIRED: Error =
+    Error::InvalidPredicate("metadata fields require a file-backed collection");
+
+fn bind_query<'a>(query: &'a Query, file: bool) -> Result<Bindings<'a>, Error> {
+    if !file && query.sort.iter().any(|s| s.path.metadata().is_some()) {
+        return Err(FILE_REQUIRED);
+    }
     let mut bindings = Bindings::default();
     for term in &query.terms {
-        bindings.compile(term, 0, &mut leaf)?;
+        bindings.compile(term, 0, file)?;
     }
     Ok(bindings)
 }
@@ -64,7 +77,7 @@ impl<'a> Bindings<'a> {
         &mut self,
         term: &'a super::Term<'q>,
         depth: usize,
-        leaf: &mut impl FnMut(&'a super::Term<'q>),
+        file: bool,
     ) -> Result<(), Error> {
         if depth > super::FILTER_DEPTH_MAX {
             return Err(Error::InvalidPredicate("filter nested too deeply"));
@@ -74,12 +87,12 @@ impl<'a> Bindings<'a> {
         match term {
             Term::And(nodes) => {
                 for node in nodes {
-                    self.compile(node, depth + 1, leaf)?;
+                    self.compile(node, depth + 1, file)?;
                 }
             }
             Term::Not(node) => {
                 self.program.push(Save);
-                self.compile(node, depth + 1, leaf)?;
+                self.compile(node, depth + 1, file)?;
                 self.program.push(Complement);
             }
             Term::Or(nodes) => {
@@ -87,15 +100,21 @@ impl<'a> Bindings<'a> {
                 self.program.push(Save);
                 for node in nodes {
                     self.program.push(Save);
-                    self.compile(node, depth + 1, leaf)?;
+                    self.compile(node, depth + 1, file)?;
                     self.program.push(Complement);
                 }
                 self.program.push(Complement);
             }
             _ => {
+                if !file
+                    && let Term::Predicate { path, operand, .. } = term
+                    && (path.metadata().is_some()
+                        || matches!(operand,super::Operand::Field(t) if t.metadata().is_some()))
+                {
+                    return Err(FILE_REQUIRED);
+                }
                 self.program.push(Instruction::Leaf(self.terms.len()));
                 self.terms.push(BoundTerm::bind(term)?);
-                leaf(term);
             }
         }
         Ok(())
@@ -172,10 +191,17 @@ pub(super) fn plan_indexes<'a>(
     sort::validate(&query.sort)?;
     let sort = match query.sort.first() {
         None => SortRoute::InputOrder,
+        Some(sort) if sort.path.metadata().is_some() => {
+            if query.sort.iter().all(|s| s.path.metadata().is_some()) {
+                SortRoute::Metadata
+            } else {
+                SortRoute::MetadataPrefix
+            }
+        }
         Some(sort) => {
-            let index = indexes
-                .iter()
-                .position(|index| index.can_order(&sort.path, segment_count));
+            let index = indexes.iter().position(|index| {
+                index.can_order(sort.path.data().expect("data sort"), segment_count)
+            });
             match index {
                 None => SortRoute::Computed,
                 Some(index) if query.sort.len() == 1 => SortRoute::Indexed { index },
@@ -194,6 +220,9 @@ fn choose_access<'a>(
     indexes: &'a [crate::index::Index],
     term: &'a BoundTerm<'_>,
 ) -> Result<(usize, Prepared<'a>), ScanReason> {
+    if matches!(term, BoundTerm::Predicate(p) if p.has_metadata()) {
+        return Err(ScanReason::UnindexedPath);
+    }
     let mut fallback = match term {
         BoundTerm::Predicate(_) => ScanReason::UnindexedPath,
         BoundTerm::Fts(_) => ScanReason::TextIndexDisabled,

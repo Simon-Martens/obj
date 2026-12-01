@@ -27,6 +27,7 @@ pub fn format_ms(ns: u128) -> String {
 /// Format an `AccessRoute` as a short human-readable tag.
 pub fn format_access_route(route: AccessRoute) -> &'static str {
     match route {
+        AccessRoute::Metadata => "Metadata",
         AccessRoute::Exact { .. } => "Exact",
         AccessRoute::Candidates { .. } => "Candidates",
         AccessRoute::Scan(ScanReason::UnindexedPath) => "Scan(Unindexed)",
@@ -40,6 +41,8 @@ pub fn format_access_route(route: AccessRoute) -> &'static str {
 /// Format a `SortRoute` as a short human-readable tag.
 pub fn format_sort_route(route: SortRoute) -> &'static str {
     match route {
+        SortRoute::Metadata => "MetadataSort",
+        SortRoute::MetadataPrefix => "MetadataPrefixSort",
         SortRoute::InputOrder => "InputOrder",
         SortRoute::IndexedPrefix { .. } => "IndexedPrefixSort",
         SortRoute::Indexed { .. } => "IndexedSort",

@@ -20,7 +20,7 @@ fn path(key: &str) -> Path {
 fn query_label(label: &str) -> Query<'_> {
     Query {
         terms: vec![Term::Predicate {
-            path: path("label"),
+            path: path("label").into(),
             comparison: Comparison::Eq,
             quantifier: crate::Quantifier::Any,
             operand: crate::Operand::Literal(label.into()),
@@ -81,13 +81,13 @@ fn serde_struct_lends_its_original_text_and_returns_the_original_record() {
         let mut query = query_label(&name);
         query.terms.extend([
             Term::Predicate {
-                path: path("year"),
+                path: path("year").into(),
                 comparison: Comparison::Eq,
                 quantifier: crate::Quantifier::Any,
                 operand: crate::Operand::Literal(1808.into()),
             },
             Term::Predicate {
-                path: tags,
+                path: tags.into(),
                 comparison: Comparison::Eq,
                 quantifier: crate::Quantifier::Any,
                 operand: crate::Operand::Literal("ger".into()),
@@ -129,7 +129,7 @@ fn custom_loader_keeps_long_sort_keys_and_hits_in_the_source() {
     let rows = labels.each_ref().map(|s| Line(s));
     let query = Query {
         sort: vec![Sort {
-            path: path("label"),
+            path: path("label").into(),
             direction: SortDirection::Ascending,
         }],
         ..Query::default()
@@ -221,7 +221,7 @@ fn single_threaded_serde_records_can_be_built_and_queried() {
     .unwrap();
     let query = Query {
         terms: vec![Term::Predicate {
-            path: Path::default(),
+            path: Path::default().into(),
             comparison: Comparison::Eq,
             quantifier: crate::Quantifier::Any,
             operand: crate::Operand::Literal(1808.into()),

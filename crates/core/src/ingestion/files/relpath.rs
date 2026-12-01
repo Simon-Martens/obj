@@ -60,6 +60,18 @@ pub(crate) fn normalize_absolute(path: &Path) -> Result<PathBuf, Error> {
     Ok(norm)
 }
 
+/// Normalize a caller-supplied metadata root once, including a relative workspace directory.
+pub(super) fn metadata_root(path: &Path) -> Arc<Path> {
+    let path = if path.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        path
+    };
+    normalize_absolute(path)
+        .unwrap_or_else(|_| path.to_owned())
+        .into()
+}
+
 /// Compute the shortest relative path from already-normalized absolute `from_norm` to `target`.
 pub(crate) fn compute_relative_from_normalized(
     from_norm: &Path,

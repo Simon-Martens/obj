@@ -165,7 +165,7 @@ impl<'a> Parser<'_, 'a> {
 
     /// Parse `<path> [ASC|DESC]` after `SORT BY` has been consumed.
     fn sort_clause(&mut self) -> Result<Sort, Error> {
-        let path = self.path()?;
+        let path = self.target()?;
         self.space();
         let direction = if self.eat_keyword("ASC") {
             SortDirection::Ascending
@@ -243,8 +243,29 @@ impl<'a> Parser<'_, 'a> {
                 case: CaseSensitivity::Sensitive,
             });
         }
-        let path = self.path()?;
+        let path = self.target()?;
         self.space();
+        if matches!(path, crate::Target::Metadata(_)) && self.eat(":null") {
+            self.space();
+            let comparison = if self.eat("=") {
+                self.space();
+                if self.eat_keyword("true") {
+                    Comparison::Eq
+                } else if self.eat_keyword("false") {
+                    Comparison::Ne
+                } else {
+                    return Err(self.error("expected boolean after :null ="));
+                }
+            } else {
+                Comparison::Eq
+            };
+            return Ok(Term::Predicate {
+                path,
+                comparison,
+                quantifier: Quantifier::All,
+                operand: Operand::Literal(Literal::Null),
+            });
+        }
         let quantifier = if self.eat("?") {
             Quantifier::Any
         } else {
@@ -310,7 +331,7 @@ impl<'a> Parser<'_, 'a> {
         }
         let word = self.word();
         if self.rest()[word.len()..].starts_with('[') {
-            return self.path().map(Operand::Field);
+            return self.target().map(Operand::Field);
         }
         let literal = match word {
             "true" => Literal::Bool(true),
@@ -334,7 +355,7 @@ impl<'a> Parser<'_, 'a> {
                     Literal::Number(word.to_owned().into())
                 }
             }
-            _ => return self.path().map(Operand::Field),
+            _ => return self.target().map(Operand::Field),
         };
         self.pos += word.len();
         Ok(Operand::Literal(literal))
@@ -413,6 +434,29 @@ impl<'a> Parser<'_, 'a> {
         Err(self.error("unterminated quoted key"))
     }
 
+    fn target(&mut self) -> Result<crate::Target, Error> {
+        use crate::{MetadataField::*, Target};
+        let word = self.word();
+        if !word.starts_with('@') || word.starts_with("@root") {
+            return self.path().map(Target::Data);
+        }
+        let field = match word {
+            "@record.id" => RecordId,
+            "@record.collection" => RecordCollection,
+            "@record.ordinal" => RecordOrdinal,
+            "@record.byte_start" => RecordByteStart,
+            "@record.byte_end" => RecordByteEnd,
+            "@record.byte_length" => RecordByteLength,
+            "@file.path" => FilePath,
+            "@file.name" => FileName,
+            "@file.size" => FileSize,
+            "@file.modified" => FileModified,
+            "@file.created" => FileCreated,
+            _ => return Err(self.error("unknown metadata field")),
+        };
+        self.pos += word.len();
+        Ok(Target::Metadata(field))
+    }
     fn path(&mut self) -> Result<Path, Error> {
         let mut steps = Vec::new();
         if self.rest().starts_with('@') {
@@ -478,6 +522,26 @@ impl std::str::FromStr for Path {
         };
         parser.space();
         let path = parser.path()?;
+        parser.space();
+        if !parser.rest().is_empty() {
+            return Err(parser.error("unexpected text after path"));
+        }
+        Ok(path)
+    }
+}
+
+impl std::str::FromStr for crate::Target {
+    type Err = Error;
+
+    /// Parse a standalone query target using the filter language's property and array selectors.
+    fn from_str(input: &str) -> Result<Self, Error> {
+        let mut parser = Parser {
+            input,
+            pos: 0,
+            parameter: &|_| None,
+        };
+        parser.space();
+        let path = parser.target()?;
         parser.space();
         if !parser.rest().is_empty() {
             return Err(parser.error("unexpected text after path"));

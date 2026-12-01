@@ -274,6 +274,7 @@ impl OpenedWorkspace {
             (build_index(&config).await?, StartupMode::BuiltInMemory)
         };
 
+        config.set_metadata_roots(&mut index);
         let mut refreshed = Vec::new();
         let mut dirty_cache = false;
         if do_refresh && startup_mode == StartupMode::OpenedCache {
@@ -565,6 +566,8 @@ async fn execute_multi_sorted(
     // Request structured record delivery so sort keys are extracted directly without re-parsing.
     let fetch_delivery = if per_col_limit == Some(0) {
         FileDelivery::Locator
+    } else if sorts.iter().all(|s| s.path.metadata().is_some()) {
+        delivery
     } else if keep_bytes {
         FileDelivery::BytesAndRecord
     } else {
@@ -581,19 +584,25 @@ async fn execute_multi_sorted(
         sub_query.limit = per_col_limit;
         let summary = col
             .execute(Arc::new(sub_query), fetch_delivery, |res| {
-                let (key, value) = if let Some(record) = res.record {
-                    let keys = sorts
-                        .iter()
-                        .map(|sort| extract_field(record, &sort.path))
-                        .collect::<Result<Vec<_>, _>>()
-                        .map_err(|err| err.to_string())?;
-                    let value = keep_value
-                        .then(|| Value::from_record(record))
+                let key = sorts
+                    .iter()
+                    .map(|sort| match &sort.path {
+                        obj_core::Target::Data(path) => {
+                            extract_field(res.record.expect("requested structured sort key"), path)
+                        }
+                        obj_core::Target::Metadata(field) => col
+                            .metadata_value(*field, &res.hit)
+                            .map(|v| (v != Value::Null).then_some(v)),
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|e| e.to_string())?;
+                let value = if keep_value {
+                    res.record
+                        .map(Value::from_record)
                         .transpose()
-                        .map_err(|err| err.to_string())?;
-                    (keys, value)
+                        .map_err(|e| e.to_string())?
                 } else {
-                    (Vec::new(), None)
+                    None
                 };
                 let payload = keep_bytes
                     .then(|| res.payload.map(|b| b.to_vec()))

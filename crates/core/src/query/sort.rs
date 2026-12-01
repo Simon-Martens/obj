@@ -47,10 +47,11 @@ struct Rank {
 const WINDOW_MAX: usize = 4096;
 
 pub(super) fn validate(sorts: &[Sort]) -> Result<(), Error> {
-    if sorts
-        .iter()
-        .any(|sort| sort.path.0.contains(&PathStep::Each))
-    {
+    if sorts.iter().any(|sort| {
+        sort.path
+            .data()
+            .is_some_and(|path| path.0.contains(&PathStep::Each))
+    }) {
         return Err(Error::WildcardSort);
     }
     Ok(())
@@ -91,22 +92,25 @@ pub(super) fn computed_order<R>(
 
 fn rank_key(ordinal: usize, record: &dyn Record, sort: &Sort) -> Result<Option<Key>, Error> {
     let mut key = None;
-    sort.path.visit(record, |value| {
-        value.read(&mut |v| {
-            key = Some(match v {
-                Event::Null => Key::Null,
-                Event::Bool(b) => Key::Bool(b),
-                Event::Number(n) => Key::Number(NumberKey::parse(n)?),
-                Event::Text(s) => Key::Text(Prefix::new(s)),
-                _ => {
-                    return Err(Error::ContainerSortKey {
-                        ordinal: ordinal as u64,
-                    });
-                }
-            });
-            Ok(Continue(()))
-        })
-    })?;
+    sort.path
+        .data()
+        .expect("resident data path")
+        .visit(record, |value| {
+            value.read(&mut |v| {
+                key = Some(match v {
+                    Event::Null => Key::Null,
+                    Event::Bool(b) => Key::Bool(b),
+                    Event::Number(n) => Key::Number(NumberKey::parse(n)?),
+                    Event::Text(s) => Key::Text(Prefix::new(s)),
+                    _ => {
+                        return Err(Error::ContainerSortKey {
+                            ordinal: ordinal as u64,
+                        });
+                    }
+                });
+                Ok(Continue(()))
+            })
+        })?;
     Ok(key)
 }
 
@@ -115,15 +119,18 @@ fn text(
     sort: &Sort,
     mut emit: impl FnMut(&str) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    sort.path.visit(record, |v| {
-        v.read(&mut |e| match e {
-            Event::Text(text) => {
-                emit(text)?;
-                Ok(Continue(()))
-            }
-            _ => Err(Error::Reader("inconsistent sort key".into())),
+    sort.path
+        .data()
+        .expect("resident data path")
+        .visit(record, |v| {
+            v.read(&mut |e| match e {
+                Event::Text(text) => {
+                    emit(text)?;
+                    Ok(Continue(()))
+                }
+                _ => Err(Error::Reader("inconsistent sort key".into())),
+            })
         })
-    })
 }
 
 fn compare<R>(

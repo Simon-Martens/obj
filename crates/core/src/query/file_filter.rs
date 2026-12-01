@@ -1,8 +1,8 @@
 //! Establish certain and possible matches from indexes before requesting source bytes.
 use super::{plan::Plan, term::BoundTerm};
 use crate::{
-    Error, Query, Record, Term, helpers::TextFinder, index::Index, ingestion::FileHit,
-    model::ScalarKey, storage::Slots,
+    Error, Query, Record, Term, helpers::TextFinder, ingestion::FileHit, model::ScalarKey,
+    storage::Slots,
 };
 use std::{borrow::Cow, sync::Arc};
 
@@ -83,9 +83,14 @@ impl Expr {
                 (certain, possible)
             }
             Self::All(terms) => {
-                let mut low = Slots::all(count);
-                let mut high = low.clone();
-                for term in terms {
+                let Some((first, rest)) = terms.split_first() else {
+                    return (Slots::all(count), Slots::all(count));
+                };
+                let (mut low, mut high) = first.bounds(evidence, count);
+                for term in rest {
+                    if high.is_empty() {
+                        break;
+                    }
                     let (l, h) = term.bounds(evidence, count);
                     low.intersect(&l);
                     high.intersect(&h);
@@ -133,15 +138,16 @@ impl Expr {
 pub(crate) struct FileFilter {
     pub query: Arc<Query<'static>>,
     expr: Expr,
-    pub evidence: Vec<Vec<Evidence>>,
+    evidence: Vec<Vec<Evidence>>,
+    pub(super) collection_excluded: bool,
+    pub(super) metadata: super::metadata::Metadata,
     finders: Vec<Option<TextFinder>>,
 }
 impl FileFilter {
-    pub fn new(
+    pub fn new<L: crate::FileLoader>(
         query: Arc<Query<'static>>,
         plan: &Plan<'_>,
-        indexes: &[Index],
-        segments: usize,
+        collection: &crate::FileCollection<L>,
     ) -> Result<Self, Error> {
         let mut next = 0;
         let expr = Expr::All(
@@ -155,9 +161,67 @@ impl FileFilter {
             .program
             .iter()
             .all(|i| matches!(i, super::plan::Instruction::Leaf(_)));
-        let evidence = (0..segments)
-            .map(|segment| segment_evidence(plan, indexes, segment, positive_conjunction))
-            .collect::<Result<_, _>>()?;
+        let metadata = collection.metadata_context();
+        let constants = plan
+            .terms
+            .iter()
+            .map(|term| {
+                if let BoundTerm::Predicate(p) = term.predicate
+                    && p.left_meta == Some(crate::MetadataField::RecordCollection)
+                    && p.literal().is_some()
+                {
+                    p.matches(&metadata.collection(), &mut String::new())
+                        .map(Some)
+                } else {
+                    Ok(None)
+                }
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        let collection_excluded = positive_conjunction && constants.contains(&Some(false));
+        let evidence = if collection_excluded {
+            Vec::new()
+        } else {
+            let ids = plan
+                .terms
+                .iter()
+                .map(|term| {
+                    let BoundTerm::Predicate(p) = term.predicate else {
+                        return None;
+                    };
+                    if p.left_meta != Some(crate::MetadataField::RecordId)
+                        || p.comparison != crate::Comparison::Eq
+                    {
+                        return None;
+                    }
+                    let Some(super::term::BoundValue::Text(id)) = p.literal() else {
+                        return None;
+                    };
+                    let mut slots = std::collections::HashMap::<usize, Slots>::new();
+                    for hit in collection.catalog.metadata(id) {
+                        slots
+                            .entry(hit.handle.segment)
+                            .or_default()
+                            .insert(hit.handle.slot);
+                    }
+                    Some(slots)
+                })
+                .collect::<Vec<_>>();
+            collection
+                .segments
+                .iter()
+                .map(|range| {
+                    segment_evidence(
+                        plan,
+                        collection,
+                        *range,
+                        positive_conjunction,
+                        &metadata,
+                        &constants,
+                        &ids,
+                    )
+                })
+                .collect::<Result<_, Error>>()?
+        };
         let finders = plan
             .terms
             .iter()
@@ -169,12 +233,14 @@ impl FileFilter {
         Ok(Self {
             query,
             expr,
+            collection_excluded,
             evidence,
+            metadata,
             finders,
         })
     }
     pub fn bindings(&self) -> Result<Vec<BoundTerm<'_>>, Error> {
-        Ok(super::plan::bind(&self.query)?.terms)
+        Ok(super::plan::bind_file(&self.query)?.terms)
     }
     pub fn bounds(&self, s: usize, count: u32) -> (Slots, Slots) {
         self.expr.bounds(&self.evidence[s], count)
@@ -182,17 +248,24 @@ impl FileFilter {
 }
 
 /// Once a necessary term excludes a segment, every row in that conjunction is decided.
-fn segment_evidence(
+fn segment_evidence<L: crate::FileLoader>(
     plan: &Plan<'_>,
-    indexes: &[Index],
-    segment: usize,
+    collection: &crate::FileCollection<L>,
+    range: crate::segmentation::SegmentRange,
     positive_conjunction: bool,
+    metadata: &super::metadata::Metadata,
+    constants: &[Option<bool>],
+    ids: &[Option<std::collections::HashMap<usize, Slots>>],
 ) -> Result<Vec<Evidence>, Error> {
     let mut terms = Vec::with_capacity(plan.terms.len());
     let mut prefix = 0;
-    for term in &plan.terms {
+    let segment = range.index() as usize;
+    let mut scratch = String::new();
+    for (i, term) in plan.terms.iter().enumerate() {
         let proof = match &term.access {
-            Ok((index, prepared)) if segment < indexes[*index].info.covered_segments as usize => {
+            Ok((index, prepared))
+                if segment < collection.indexes[*index].info.covered_segments as usize =>
+            {
                 let input = if positive_conjunction && prepared.accepts_input() {
                     conjunction_input(&terms[prefix..])
                 } else {
@@ -218,8 +291,45 @@ fn segment_evidence(
                     Evidence::Exact(slots)
                 }
             }
+            _ if let Some(matched) = constants[i] => Evidence::Exact(if matched {
+                Slots::all(range.count())
+            } else {
+                Slots::default()
+            }),
+            _ if let Some(slots) = &ids[i] => {
+                Evidence::Exact(slots.get(&segment).cloned().unwrap_or_default())
+            }
+            _ if let BoundTerm::Predicate(p) = term.predicate
+                && p.catalog_only() =>
+            {
+                let input = positive_conjunction
+                    .then(|| conjunction_input(&terms[prefix..]))
+                    .flatten();
+                let mut slots = Slots::default();
+                let mut check = |slot| -> Result<(), Error> {
+                    let hit = collection.catalog.hit(range.ordinal(slot));
+                    if metadata.matches(p, &hit, &crate::Literal::Null, &mut scratch)? {
+                        slots.insert(slot);
+                    }
+                    Ok(())
+                };
+                if let Some(input) = input {
+                    for slot in input.iter() {
+                        check(slot)?;
+                    }
+                    prefix = terms.len();
+                } else {
+                    for slot in 0..range.count() {
+                        check(slot)?;
+                    }
+                }
+                Evidence::Exact(slots)
+            }
             _ => Evidence::Scan,
         };
+        if positive_conjunction && matches!(&proof,Evidence::Exact(s) if s.is_empty()) {
+            break;
+        }
         terms.push(proof);
     }
     terms.resize_with(plan.terms.len(), || Evidence::Exact(Slots::default()));
@@ -231,7 +341,7 @@ fn segment_evidence(
 pub(crate) enum ScanSort {
     None,
     All,
-    SuffixOnly,
+    SuffixOnly(usize),
 }
 
 /// All residual predicates and the optional sort for one borrowed candidate.
@@ -256,7 +366,7 @@ impl ScanQuery<'_> {
 
     /// Evaluate all remaining conditions on this decoded record and extract a key if it matches.
     pub fn evaluate(&self, row: &dyn Record, scratch: &mut String) -> Result<ScanResult, Error> {
-        self.evaluate_terms(row, |i| self.bindings[i].matches(row, scratch))
+        self.evaluate_terms(row, |i| self.matches(i, row, scratch))
     }
 
     /// Use a format-specific SIMD text scanner over the same decoded record.
@@ -268,15 +378,23 @@ impl ScanQuery<'_> {
     ) -> Result<ScanResult, Error> {
         self.evaluate_terms(row, |i| match &self.filter.finders[i] {
             Some(f) => text(f, scratch),
-            None => self.bindings[i].matches(row, scratch),
+            None => self.matches(i, row, scratch),
         })
+    }
+    fn matches(&self, i: usize, row: &dyn Record, scratch: &mut String) -> Result<bool, Error> {
+        match &self.bindings[i] {
+            BoundTerm::Predicate(p) if p.has_metadata() => {
+                self.filter.metadata.matches(p, &self.hit, row, scratch)
+            }
+            term => term.matches(row, scratch),
+        }
     }
     fn evaluate_terms(
         &self,
         row: &dyn Record,
         mut term: impl FnMut(usize) -> Result<bool, Error>,
     ) -> Result<ScanResult, Error> {
-        if self.sort != ScanSort::SuffixOnly
+        if !matches!(self.sort, ScanSort::SuffixOnly(_))
             && !self
                 .filter
                 .expr
@@ -292,14 +410,17 @@ impl ScanQuery<'_> {
         let sorts = match self.sort {
             ScanSort::None => &[][..],
             ScanSort::All => &self.filter.query.sort,
-            ScanSort::SuffixOnly => &self.filter.query.sort[1..],
+            ScanSort::SuffixOnly(n) => &self.filter.query.sort[n..],
         };
         // Keep errors until pagination establishes that ordering is required.
         let keys = sorts
             .iter()
             .map(|sort| {
                 let mut key = None;
-                sort.path.visit(row, |value| {
+                if let Some(field) = sort.path.metadata() {
+                    return self.filter.metadata.key(field, &self.hit);
+                }
+                sort.path.data().expect("data sort").visit(row, |value| {
                     let scalar = ScalarKey::from_value(value)?;
                     if scalar >= ScalarKey::EmptyArray {
                         return Err(Error::ContainerSortKey {

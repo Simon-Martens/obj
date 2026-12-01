@@ -136,6 +136,31 @@ fn multi_collection_open_cache_refresh_and_sorted_merge_work_end_to_end() {
             .unwrap();
         assert_eq!(ws1.startup_mode, StartupMode::BuiltAndSaved);
         assert!(cache.join("index.bin").is_file());
+        let meta = Query::parse("SORT BY @record.collection DESC, @file.path ASC").unwrap();
+        let locators = ws1
+            .execute(&["a".into(), "b".into()], &meta, FileDelivery::Locator)
+            .await
+            .unwrap();
+        assert_eq!(
+            locators
+                .hits
+                .iter()
+                .map(|h| h.collection.as_str())
+                .collect::<Vec<_>>(),
+            ["b", "a", "a"]
+        );
+        assert_eq!(
+            locators.io.scan_files_opened + locators.io.delivery_files_opened,
+            0
+        );
+        let path = Query::parse("@file.path = 'b/b1.json'").unwrap();
+        assert_eq!(
+            ws1.execute(&["a".into(), "b".into()], &path, FileDelivery::Locator)
+                .await
+                .unwrap()
+                .total,
+            1
+        );
 
         let q = build_query(
             Some("SORT BY year DESC"),

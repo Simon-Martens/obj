@@ -22,7 +22,7 @@ fn a_covered_storage_read_error_is_propagated() {
     collection.indexes[0] = backend.seal(root.clone(), 1);
     let query = Query {
         terms: vec![Term::Predicate {
-            path: root,
+            path: root.into(),
             comparison: Comparison::Eq,
             quantifier: crate::Quantifier::Any,
             operand: crate::Operand::Literal(1.into()),

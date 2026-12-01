@@ -8,9 +8,13 @@ mod plan;
 mod predicate;
 mod size_literal;
 pub use parser::{parse_filter, parse_filter_with};
+#[cfg(feature = "file-ingestion")]
+mod metadata;
 mod sort;
 pub(crate) mod term;
 pub(crate) mod text;
+#[cfg(any(feature = "file-ingestion", test))]
+mod timestamp;
 
 pub(super) const FILTER_DEPTH_MAX: usize = 64;
 const _: () = assert!(FILTER_DEPTH_MAX > 0);
@@ -51,11 +55,76 @@ pub enum Quantifier {
     Any,
 }
 
+/// Built-in file catalog and collection fields.
+#[derive(serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum MetadataField {
+    RecordId,
+    RecordCollection,
+    RecordOrdinal,
+    RecordByteStart,
+    RecordByteEnd,
+    RecordByteLength,
+    FilePath,
+    FileName,
+    FileSize,
+    FileModified,
+    FileCreated,
+}
+
+/// A JSON traversal or a reserved catalog field.
+#[derive(serde::Deserialize, Clone, Debug, Eq, PartialEq)]
+pub enum Target {
+    Data(Path),
+    Metadata(MetadataField),
+}
+
+impl From<Path> for Target {
+    fn from(path: Path) -> Self {
+        Self::Data(path)
+    }
+}
+
+impl MetadataField {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::RecordId => "@record.id",
+            Self::RecordCollection => "@record.collection",
+            Self::RecordOrdinal => "@record.ordinal",
+            Self::RecordByteStart => "@record.byte_start",
+            Self::RecordByteEnd => "@record.byte_end",
+            Self::RecordByteLength => "@record.byte_length",
+            Self::FilePath => "@file.path",
+            Self::FileName => "@file.name",
+            Self::FileSize => "@file.size",
+            Self::FileModified => "@file.modified",
+            Self::FileCreated => "@file.created",
+        }
+    }
+    #[cfg(feature = "file-ingestion")]
+    fn is_timestamp(self) -> bool {
+        matches!(self, Self::FileCreated | Self::FileModified)
+    }
+}
+impl Target {
+    pub fn metadata(&self) -> Option<MetadataField> {
+        match self {
+            Self::Metadata(field) => Some(*field),
+            _ => None,
+        }
+    }
+    pub(crate) fn data(&self) -> Option<&Path> {
+        match self {
+            Self::Data(path) => Some(path),
+            _ => None,
+        }
+    }
+}
+
 /// Right-hand side of a filter comparison.
 #[derive(serde::Deserialize, Clone, Debug, Eq, PartialEq)]
 pub enum Operand<'a> {
     Literal(Literal<'a>),
-    Field(Path),
+    Field(#[serde(deserialize_with = "deserialize_target")] Target),
 }
 
 /// Boolean expressions over quantified field predicates and full-text searches.
@@ -66,7 +135,8 @@ pub enum Term<'a> {
     Or(Vec<Self>),
     Not(Box<Self>),
     Predicate {
-        path: Path,
+        #[serde(deserialize_with = "deserialize_target")]
+        path: Target,
         comparison: Comparison,
         quantifier: Quantifier,
         operand: Operand<'a>,
@@ -89,21 +159,23 @@ pub enum SortDirection {
 #[derive(serde::Deserialize, Clone, Debug, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Sort {
-    #[serde(deserialize_with = "deserialize_sort_path")]
-    pub path: Path,
+    #[serde(deserialize_with = "deserialize_target")]
+    pub path: Target,
     pub direction: SortDirection,
 }
 
-fn deserialize_sort_path<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Path, D::Error> {
+fn deserialize_target<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Target, D::Error> {
     /// Sort specifications accept a query path string or the original sequence of path steps.
     #[derive(serde::Deserialize)]
     #[serde(untagged)]
     enum SortPath {
+        Tagged(Target),
         Steps(Path),
         Text(String),
     }
     match <SortPath as serde::Deserialize>::deserialize(d)? {
-        SortPath::Steps(path) => Ok(path),
+        SortPath::Tagged(target) => Ok(target),
+        SortPath::Steps(path) => Ok(path.into()),
         SortPath::Text(text) => text.parse().map_err(serde::de::Error::custom),
     }
 }
@@ -196,3 +268,7 @@ mod filter_tests;
 pub(crate) mod file_filter;
 #[cfg(feature = "file-ingestion")]
 mod files;
+
+#[cfg(test)]
+#[path = "metadata.test.rs"]
+mod metadata_tests;

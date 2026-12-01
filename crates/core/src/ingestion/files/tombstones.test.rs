@@ -957,7 +957,7 @@ fn query_parity_indexed_and_computed_sorts_with_tombstones() {
             });
             let idx_q = Query {
                 sort: vec![Sort {
-                    path: field("bucket"),
+                    path: field("bucket").into(),
                     direction,
                 }],
                 offset: 10,
@@ -972,7 +972,7 @@ fn query_parity_indexed_and_computed_sorts_with_tombstones() {
             let by_note = sort_by_note(&alpha, desc);
             let mut comp_q = Query::parse(r#"group = "alpha""#).unwrap();
             comp_q.sort = vec![Sort {
-                path: field("sort_note"),
+                path: field("sort_note").into(),
                 direction,
             }];
             comp_q.offset = 4;
@@ -1015,7 +1015,7 @@ fn computed_sort_deferred_path_respects_tombstones() {
             let expected = sort_by_note(&expected_base, direction == SortDirection::Descending);
             let mut query = Query::parse(r#"group = "certain" || tag = "maybe""#).unwrap();
             query.sort = vec![Sort {
-                path: field("sort_note"),
+                path: field("sort_note").into(),
                 direction,
             }];
             query.offset = certain_count as u64;
@@ -1031,7 +1031,7 @@ fn computed_sort_deferred_path_respects_tombstones() {
         // Case B: certain <= offset and final total <= offset < certain + pending -> deferred skipped.
         let mut skip_q = Query::parse(r#"group = "certain" || tag = "maybe""#).unwrap();
         skip_q.sort = vec![Sort {
-            path: field("sort_note"),
+            path: field("sort_note").into(),
             direction: SortDirection::Ascending,
         }];
         skip_q.offset = expected_base.len() as u64;
@@ -1176,24 +1176,24 @@ fn mutating_mid_build_snapshot_does_not_leak_later_published_files() {
 fn empty_queries() -> Vec<Query<'static>> {
     let indexed_asc = Query {
         sort: vec![Sort {
-            path: field("score"),
+            path: field("score").into(),
             direction: SortDirection::Ascending,
         }],
         ..Query::default()
     };
     let mut indexed_desc = Query::parse("score >= 10").unwrap();
     indexed_desc.sort = vec![Sort {
-        path: field("score"),
+        path: field("score").into(),
         direction: SortDirection::Descending,
     }];
     let mut computed_asc = Query::parse(r#"group = "alpha""#).unwrap();
     computed_asc.sort = vec![Sort {
-        path: field("sort_note"),
+        path: field("sort_note").into(),
         direction: SortDirection::Ascending,
     }];
     let mut computed_desc = Query::parse(r#"group = "certain" || tag = "maybe""#).unwrap();
     computed_desc.sort = vec![Sort {
-        path: field("sort_note"),
+        path: field("sort_note").into(),
         direction: SortDirection::Descending,
     }];
     vec![

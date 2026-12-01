@@ -34,6 +34,7 @@ pub struct IndexInventory {
 /// The access method for a term. Index identifiers are positions in the collection inventory.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AccessRoute {
+    Metadata,
     Exact { index: usize },
     Candidates { index: usize },
     Scan(ScanReason),
@@ -43,7 +44,7 @@ impl AccessRoute {
     pub(crate) fn index(self) -> Option<usize> {
         match self {
             Self::Exact { index } | Self::Candidates { index } => Some(index),
-            Self::Scan(_) => None,
+            Self::Metadata | Self::Scan(_) => None,
         }
     }
 }
@@ -61,6 +62,8 @@ pub enum ScanReason {
 /// How exact matches will be ordered before paging.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SortRoute {
+    Metadata,
+    MetadataPrefix,
     InputOrder,
     Indexed {
         index: usize,

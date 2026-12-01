@@ -12,6 +12,8 @@ pub(crate) enum BoundValue<'a> {
     Null,
     Bool(bool),
     Number(NumberKey),
+    #[cfg(feature = "file-ingestion")]
+    Timestamp(i128),
     Text(&'a str),
     Pattern(super::predicate::Pattern),
     Container(&'a Literal<'a>),

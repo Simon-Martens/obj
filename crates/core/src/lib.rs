@@ -41,6 +41,9 @@
 //! Missing paths and empty selections have no match. A typed empty-array literal
 //! compares the array itself and matches an empty array.
 //! Use [parse_filter_with] for value parameters such as `year >= $minimum`.
+//! File-backed collections also accept catalog fields such as `@record.id` and `@file.size`.
+//! For example, `@file.size >= 4KB SORT BY @file.modified DESC` uses only catalog metadata
+//! for filtering and ordering. Use bracket quotes to select a JSON key such as `["@file"]`.
 //! Supply ordering and pagination through [Query] fields.
 //!
 //! ```
@@ -68,8 +71,8 @@ pub use model::{
     extract_field,
 };
 pub use query::{
-    CaseSensitivity, Comparison, Error, ExecuteError, Hit, Operand, Quantifier, Query,
-    QuerySummary, Sort, SortDirection, Term, parse_filter, parse_filter_with,
+    CaseSensitivity, Comparison, Error, ExecuteError, Hit, MetadataField, Operand, Quantifier,
+    Query, QuerySummary, Sort, SortDirection, Target, Term, parse_filter, parse_filter_with,
 };
 
 pub use ingestion::Records;

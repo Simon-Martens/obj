@@ -720,7 +720,7 @@ fn query_parse_supports_sort_by_asc_desc_and_preserves_filter_edge_cases() {
     assert_eq!(
         q1.sort,
         vec![Sort {
-            path: path("n"),
+            path: path("n").into(),
             direction: SortDirection::Descending,
         }]
     );
@@ -734,7 +734,8 @@ fn query_parse_supports_sort_by_asc_desc_and_preserves_filter_edge_cases() {
                 PathStep::Key("items".into()),
                 PathStep::Index(0),
                 PathStep::Key("v".into()),
-            ]),
+            ])
+            .into(),
             direction: SortDirection::Ascending,
         }]
     );
@@ -744,7 +745,7 @@ fn query_parse_supports_sort_by_asc_desc_and_preserves_filter_edge_cases() {
     assert_eq!(
         q3.sort,
         vec![Sort {
-            path: path("n"),
+            path: path("n").into(),
             direction: SortDirection::Ascending,
         }]
     );
@@ -757,7 +758,7 @@ fn query_parse_supports_sort_by_asc_desc_and_preserves_filter_edge_cases() {
     assert_eq!(
         field_named_sort.sort,
         vec![Sort {
-            path: path("sort"),
+            path: path("sort").into(),
             direction: SortDirection::Descending,
         }]
     );
@@ -770,7 +771,7 @@ fn query_parse_supports_sort_by_asc_desc_and_preserves_filter_edge_cases() {
     assert_eq!(
         commented.sort,
         vec![Sort {
-            path: path("n"),
+            path: path("n").into(),
             direction: SortDirection::Descending,
         }]
     );
@@ -880,7 +881,7 @@ fn insensitive_patterns_fold_fragments_and_verify_the_requested_field() {
 fn compound_sort_parses_and_deserializes_legacy_and_list_forms() {
     let q = Query::parse("SORT BY year, title DESC, [\"a,b\"] ASC").unwrap();
     assert_eq!(q.sort.len(), 3);
-    assert_eq!(q.sort[2].path, path("a,b"));
+    assert_eq!(q.sort[2].path, path("a,b").into());
     let first = json!({"path":"year","direction":"Ascending"});
     let second = json!({"path":[{"Key":"title"}],"direction":"Descending"});
     for (wire, n) in [

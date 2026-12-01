@@ -196,6 +196,9 @@ pub struct JsonScratch {
 }
 
 impl FileLoader for JsonLoader {
+    fn metadata_root(&self) -> Option<&std::path::Path> {
+        Some(&self.directory)
+    }
     type Scratch = JsonScratch;
 
     fn path_order(&self) -> bool {

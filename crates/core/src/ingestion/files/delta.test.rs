@@ -307,7 +307,7 @@ fn group_and_fts_query(group: &str, needle: &str) -> Query<'static> {
 fn fts_and_group_sorted_query(needle: &str, group: &str) -> Query<'static> {
     let mut query = group_and_fts_query(group, needle);
     query.sort = vec![Sort {
-        path: field("rank"),
+        path: field("rank").into(),
         direction: SortDirection::Ascending,
     }];
     query
@@ -1066,7 +1066,7 @@ async fn assert_inline_queries_and_refresh(
         Query {
             terms: vec![crate::parse_filter(r#"group = "mem""#).unwrap()],
             sort: vec![Sort {
-                path: field("rank"),
+                path: field("rank").into(),
                 direction: SortDirection::Ascending,
             }],
             ..Query::default()

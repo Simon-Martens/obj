@@ -1,0 +1,99 @@
+use super::*;
+
+#[test]
+fn metadata_time_literals_validate_dates_offsets_and_subseconds() {
+    for (s, ns) in [
+        ("1970-01-01T00:00:00Z", 0),
+        ("1970-01-01T01:30:00+01:30", 0),
+        ("1969-12-31T23:59:59.999999999Z", -1),
+        ("2000-02-29T00:00:00Z", 951782400000000000),
+        ("2025-12-31T23:00:00-01:00", 1767225600000000000),
+    ] {
+        assert_eq!(timestamp::literal(&s.into()).unwrap(), ns);
+    }
+    for s in [
+        "1900-02-29T00:00:00Z",
+        "2024-02-30T00:00:00Z",
+        "2000-01-01T24:00:00Z",
+        "1970-01-01T00:00:00.Z",
+        "1970-01-01T00:00:00+00:60",
+        "1970-01-01T00:00:00",
+    ] {
+        assert!(timestamp::literal(&s.into()).is_err(), "{s}");
+    }
+}
+
+#[test]
+fn reserved_targets_are_disjoint_from_data_and_require_files() {
+    let resident = crate::Collection::build(&[1], crate::Settings::default()).unwrap();
+    for q in [
+        "x = @file.name",
+        "@record.id = '1'",
+        "SORT BY @file.size",
+        "@file.created:null = false",
+    ] {
+        assert_eq!(
+            resident.explain(&Query::parse(q).unwrap()).unwrap_err(),
+            Error::InvalidPredicate("metadata fields require a file-backed collection")
+        );
+    }
+    for q in [
+        "@file.size.x = 2",
+        "@file.name[0] = 2",
+        "@collection.name = 1",
+        "SORT BY @record.unknown",
+    ] {
+        assert!(matches!(Query::parse(q), Err(Error::FilterSyntax { .. })));
+    }
+    for q in [r#"["@file"].size = 1"#, "@root['@record'].id = 2"] {
+        assert!(resident.explain(&Query::parse(q).unwrap()).is_ok());
+    }
+}
+
+#[cfg(feature = "file-ingestion")]
+#[test]
+fn unavailable_creation_time_and_pre_epoch_modification_use_catalog_semantics() {
+    use crate::ingestion::{FileHit, FileVersion, RecordHandle};
+    use std::time::{Duration, SystemTime};
+    let metadata = metadata::Metadata {
+        name: None,
+        root: None,
+    };
+    let hit = FileHit {
+        ordinal: 0,
+        handle: RecordHandle {
+            segment: 0,
+            slot: 0,
+        },
+        id: "id",
+        path: "example".as_ref(),
+        range: 0..1,
+        version: FileVersion {
+            len: 1,
+            created: None,
+            modified: SystemTime::UNIX_EPOCH - Duration::from_nanos(1),
+        },
+    };
+    for (q, expected) in [
+        ("@file.created = null", true),
+        ("@file.created:null = false", false),
+        ("@file.created < 0", false),
+        ("@file.modified < 0", true),
+        ("@file.modified = '1969-12-31T23:59:59.999999999Z'", true),
+    ] {
+        let term = parse_filter(q).unwrap();
+        let term::BoundTerm::Predicate(p) = term::BoundTerm::bind(&term).unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(
+            metadata
+                .matches(&p, &hit, &Literal::Null, &mut String::new())
+                .unwrap(),
+            expected
+        );
+    }
+    assert_eq!(
+        metadata.key(MetadataField::FileCreated, &hit).unwrap(),
+        None
+    );
+}

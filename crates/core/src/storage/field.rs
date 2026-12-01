@@ -290,6 +290,8 @@ fn posting_key(value: &BoundValue<'_>) -> ScalarKey {
                 ScalarKey::NonEmptyObject
             }
         }
+        #[cfg(feature = "file-ingestion")]
+        BoundValue::Timestamp(_) => unreachable!("metadata bypasses field indexes"),
         BoundValue::Pattern(_) | BoundValue::Container(_) => {
             unreachable!("bound container must be an array or object")
         }

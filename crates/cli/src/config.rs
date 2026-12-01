@@ -121,6 +121,18 @@ pub struct WorkspaceConfig {
 }
 
 impl WorkspaceConfig {
+    pub(crate) fn set_metadata_roots(&self, index: &mut obj_loader_json::JsonIndex) {
+        if let Some(root) = self.config_file.as_deref().and_then(Path::parent) {
+            index.set_path_root(root);
+        } else {
+            for spec in &self.collections {
+                if let Some(col) = index.collection_mut(&spec.name) {
+                    col.set_path_root(&spec.path);
+                }
+            }
+        }
+    }
+
     /// Resolve CLI arguments and optional `obj.json` (explicit or auto-discovered) into a workspace.
     pub fn resolve(args: &Arguments, cwd: &Path) -> Result<Self, String> {
         args.validate()?;

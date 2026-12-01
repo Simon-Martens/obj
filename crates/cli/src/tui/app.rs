@@ -228,7 +228,7 @@ impl QueryTelemetry {
         for (_, exp) in &self.explanations {
             for term in &exp.terms {
                 let sev = match term.route {
-                    AccessRoute::Exact { .. } => RouteSeverity::Exact,
+                    AccessRoute::Metadata | AccessRoute::Exact { .. } => RouteSeverity::Exact,
                     AccessRoute::Candidates { .. } => RouteSeverity::Candidates,
                     AccessRoute::Scan(_) => RouteSeverity::Scan,
                 };
@@ -248,7 +248,10 @@ impl QueryTelemetry {
             }
         }
         for (_, exp) in &self.explanations {
-            if let SortRoute::IndexedPrefix { .. } = exp.sort {
+            if matches!(
+                exp.sort,
+                SortRoute::IndexedPrefix { .. } | SortRoute::MetadataPrefix | SortRoute::Metadata
+            ) {
                 return exp.sort;
             }
         }
@@ -271,6 +274,8 @@ impl QueryTelemetry {
             RouteSeverity::Scan => "Scan",
         };
         match self.sort_route() {
+            SortRoute::Metadata => format!("{access} · MetadataSort"),
+            SortRoute::MetadataPrefix => format!("{access} · MetadataPrefixSort"),
             SortRoute::InputOrder => access.to_owned(),
             SortRoute::IndexedPrefix { .. } => format!("{access} · IdxPrefixSort"),
             SortRoute::Indexed { .. } => format!("{access} · IdxSort"),
@@ -627,7 +632,8 @@ impl App {
             };
             let started = Instant::now();
             match JsonIndex::open(cache_dir, cfg.build_options, cfg.cache_options) {
-                Ok(opened) if cache_matches_config(&opened, &cfg) => {
+                Ok(mut opened) if cache_matches_config(&opened, &cfg) => {
+                    cfg.set_metadata_roots(&mut opened);
                     let _ = tx.send(AppEvent::CacheOpened {
                         index: opened,
                         elapsed_ns: started.elapsed().as_nanos(),
@@ -655,6 +661,13 @@ impl App {
         let epoch = self.build_epoch;
         for (col_idx, slot) in self.slots.iter().enumerate() {
             let spec = slot.spec.clone();
+            let root = self
+                .config
+                .config_file
+                .as_deref()
+                .and_then(std::path::Path::parent)
+                .unwrap_or(&spec.path)
+                .to_owned();
             let build_options = self.config.build_options;
             let tx = self.tx.clone();
             self.rt.spawn(async move {
@@ -691,7 +704,11 @@ impl App {
                         break;
                     }
                     if last_sent.elapsed() >= BUILD_POLL_INTERVAL {
-                        let snapshot = (progress.records > 0).then(|| live.snapshot());
+                        let snapshot = (progress.records > 0).then(|| {
+                            live.snapshot()
+                                .with_name(spec.name.as_str())
+                                .with_path_root(&root)
+                        });
                         let _ = tx.send(AppEvent::BuildProgress {
                             epoch,
                             col_idx,
@@ -705,7 +722,11 @@ impl App {
                         break;
                     }
                 }
-                let result = live.finish().await.map_err(|err| err.to_string());
+                let result = live
+                    .finish()
+                    .await
+                    .map(|c| c.with_name(spec.name.as_str()).with_path_root(&root))
+                    .map_err(|err| err.to_string());
                 let _ = tx.send(AppEvent::BuildFinished {
                     epoch,
                     col_idx,
@@ -1060,7 +1081,13 @@ impl App {
             SortDirection::Ascending => "↑",
             SortDirection::Descending => "↓",
         };
-        Some(format!("{} {arrow}", format_field_path(&sort.path)))
+        Some(format!(
+            "{} {arrow}",
+            match &sort.path {
+                obj_core::Target::Data(p) => format_field_path(p),
+                obj_core::Target::Metadata(f) => f.as_str().to_owned(),
+            }
+        ))
     }
 
     fn active_snapshots(&self) -> Vec<(String, FileCollection<JsonLoader>)> {

@@ -1223,6 +1223,8 @@ fn assemble_opened_collection<L: FileLoader>(
     assert_eq!(segments.len(), tombstones.segment_count());
     assert_ne!(manifest.collection_uid, 0);
     FileCollection {
+        name: None,
+        path_root: None,
         loader,
         settings: settings.clone(),
         options,

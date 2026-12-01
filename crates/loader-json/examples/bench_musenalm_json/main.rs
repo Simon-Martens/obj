@@ -8,7 +8,7 @@
 //! Pass `--m5-bench <dir>` to measure `JsonIndex` open, no-op refresh, touch-50 hash refresh, and 10-file edit+save.
 //! Pass `--relocate-check` to copy 3 collections to a temp workspace, save, rename, reopen, refresh, and verify queries.
 //! Compare five scanned pages with `--scan-bytes` (native) and `--scan-client` (client reads).
-mod adapter;
+
 #[path = "../musenalm/fixture.rs"]
 mod fixture;
 use obj_core::{
@@ -143,11 +143,11 @@ struct BuiltCollections {
     builds: Vec<Value>,
 }
 
-/// Translate the fixed manifest's native filter, leaving adapter predicates to the callback.
-fn manifest_filter(c: &Case, post: bool) -> Option<&str> {
+/// Translate prototype filter spellings into native query expressions.
+fn manifest_filter(c: &Case) -> Option<&str> {
     match c.id.as_str() {
-        // Q125 is already scoped to the pages collection by the manifest.
-        "Q034" | "Q047" | "Q113" | "Q117" | "Q125" => None,
+        // Empty arrays are supplied as typed literals below.
+        "Q113" | "Q117" => None,
         // This half-open string range selects exactly the names starting with "Leip".
         "Q067" | "Q070" => Some(r#"name ~i "GOETHE""#),
         "Q063" => Some(r#"name ~i "LEIPZIG""#),
@@ -165,7 +165,7 @@ fn manifest_filter(c: &Case, post: bool) -> Option<&str> {
         "Q115" => Some("items[1] != null || items[1] = null"),
         "Q116" => Some("contributors[0] != null || contributors[0] = null"),
         "Q118" => Some("contributors[2] != null || contributors[2] = null"),
-        "Q121" | "Q140" | "Q149" => Some("entries[2] != null || entries[2] = null"),
+        "Q121" | "Q140" => Some("entries[2] != null || entries[2] = null"),
         "Q122" => Some("related_entries[0] != null || related_entries[0] = null"),
         "Q123" => Some("media[0] != null || media[0] = null"),
         // Loading the fixture schemas establishes the repository root for Q150.
@@ -173,16 +173,27 @@ fn manifest_filter(c: &Case, post: bool) -> Option<&str> {
             r#"(edit_state = "Edited" || edit_state = "Review") && year >= 1800 && "#,
             "(places[0] != null || places[0] = null)",
         )),
-        _ if post => None,
+        "Q149" => {
+            Some(r#"@file.path ~ "data/series/" && (entries[2] != null || entries[2] = null)"#)
+        }
+        "Q125" => Some(r#"@record.collection = "pages""#),
+
         _ => c.filter.as_deref(),
     }
 }
 
-fn prepare(c: &Case, post: Option<&adapter::Filter>) -> Result<Query<'static>, Error> {
-    let filter = manifest_filter(c, post.is_some());
+fn prepare(c: &Case) -> Result<Query<'static>, Error> {
+    let filter = manifest_filter(c);
     let mut query = filter.map(Query::parse).transpose()?.unwrap_or_default();
     if let Some(predicate) = empty_array_predicate(c)? {
-        query.terms.push(predicate);
+        if c.id == "Q085" {
+            // The manifest's universal :each also accepts present empty arrays.
+            let mut alternatives = std::mem::take(&mut query.terms);
+            alternatives.push(predicate);
+            query.terms.push(Term::Or(alternatives));
+        } else {
+            query.terms.push(predicate);
+        }
     }
     if let Some(text) = &c.fts {
         if let Some(path) = c.fts_fields.first() {
@@ -197,23 +208,22 @@ fn prepare(c: &Case, post: Option<&adapter::Filter>) -> Result<Query<'static>, E
             });
         }
     }
-    if !c.sort.iter().any(|order| order.field.starts_with('@')) {
-        for order in &c.sort {
-            query.sort.push(Sort {
-                path: order.field.parse()?,
-                direction: if order.descending {
-                    SortDirection::Descending
-                } else {
-                    SortDirection::Ascending
-                },
-            });
-        }
+    for order in &c.sort {
+        query.sort.push(Sort {
+            path: order.field.parse()?,
+            direction: if order.descending {
+                SortDirection::Descending
+            } else {
+                SortDirection::Ascending
+            },
+        });
     }
     Ok(query)
 }
 
 fn empty_array_predicate(case: &Case) -> Result<Option<Term<'static>>, Error> {
     let field = match case.id.as_str() {
+        "Q085" => "language",
         "Q113" => "places",
         "Q117" => "contributors",
         _ => return Ok(None),
@@ -240,7 +250,12 @@ fn deliver(
             black_box(payload.ok_or_else(|| Error::Reader("expected record bytes".into()))?);
         }
         "logical" => {
-            black_box(adapter::document(payload)?);
+            black_box(
+                obj_core::helpers::json_from_slice::<Value>(
+                    payload.ok_or_else(|| Error::Reader("expected record bytes".into()))?,
+                )
+                .map_err(|e| Error::Reader(e.to_string()))?,
+            );
         }
         "locator" => {
             black_box((hit.id, hit.path, hit.range.clone()));
@@ -265,63 +280,6 @@ struct Page<'a> {
 }
 
 impl Page<'_> {
-    fn emit(&mut self, hit: &FileHit<'_>, payload: Option<&[u8]>) -> Result<(), Error> {
-        deliver(self.case, hit, payload, self.client_read)?;
-        self.first.get_or_insert_with(|| ms(self.started.elapsed()));
-        self.emitted += 1;
-        Ok(())
-    }
-
-    fn matched(&mut self, hit: &FileHit<'_>, payload: Option<&[u8]>) -> Result<(), Error> {
-        if self.total >= self.case.offset && self.total - self.case.offset < self.case.limit {
-            self.emit(hit, payload)?;
-        }
-        self.total += 1;
-        Ok(())
-    }
-
-    async fn filtered<L: FileLoader>(
-        &mut self,
-        col: &FileCollection<L>,
-        query: Arc<Query<'static>>,
-        filter: &mut adapter::Filter,
-    ) -> Result<FileQuerySummary, obj_core::ExecuteError<Error>> {
-        col.execute(query, FileDelivery::Locator, |r| {
-            if filter.accepts(&r.hit) {
-                self.matched(&r.hit, r.payload)?;
-            }
-            Ok(())
-        })
-        .await
-    }
-
-    async fn compound<L: FileLoader>(
-        &mut self,
-        col: &FileCollection<L>,
-        query: Arc<Query<'static>>,
-    ) -> Result<FileQuerySummary, obj_core::ExecuteError<Error>> {
-        // All compound orders in the manifest return locators and have native predicates.
-        let mut ranked = Vec::new();
-        let summary = col
-            .execute(query, FileDelivery::Bytes, |r| {
-                let row = adapter::document(r.payload)?;
-                ranked.push(adapter::RankedHit::new(r.hit, &row, &self.case.sort));
-                Ok(())
-            })
-            .await?;
-        adapter::compound(&mut ranked, self.case.sort[0].descending);
-        for r in ranked
-            .iter()
-            .skip(self.case.offset as usize)
-            .take(self.case.limit as usize)
-        {
-            self.emit(&r.hit, None)
-                .map_err(obj_core::ExecuteError::Callback)?;
-        }
-        self.total += summary.total;
-        Ok(summary)
-    }
-
     async fn native<L: FileLoader>(
         &mut self,
         col: &FileCollection<L>,
@@ -394,15 +352,10 @@ async fn run<L: FileLoader>(
 ) -> Result<Value, Box<dyn std::error::Error>> {
     assert!(!collections.is_empty());
     let start = Instant::now();
-    let mut post = adapter::Filter::for_case(&c.id);
-    let mut query = prepare(c, post.as_ref())?;
+    let mut query = prepare(c)?;
     let planning = ms(start.elapsed());
-    let lookup = matches!(c.id.as_str(), "Q034" | "Q047");
-    let compound = c.sort.len() > 1 && c.sort.iter().any(|order| order.field.starts_with('@'));
-    if !compound && post.is_none() {
-        query.offset = c.offset;
-        query.limit = Some(c.limit);
-    }
+    query.offset = c.offset;
+    query.limit = Some(c.limit);
     let query = Arc::new(query);
     let mut page = Page {
         case: c,
@@ -417,28 +370,12 @@ async fn run<L: FileLoader>(
         if c.collection != "*" && c.collection != name {
             continue;
         }
-        if lookup {
-            let id = c.filter.as_ref().unwrap().split('"').nth(1).unwrap();
-            for hit in col.catalog().metadata(id) {
-                page.matched(&hit, None)?;
-            }
-            continue;
-        }
-        let summary = if compound {
-            page.compound(col, query.clone()).await?
-        } else if let Some(filter) = &mut post {
-            page.filtered(col, query.clone(), filter).await?
-        } else {
-            page.native(col, query.clone()).await?
-        };
+        let summary = page.native(col, query.clone()).await?;
         metrics.accumulate(&summary);
     }
     let elapsed = ms(start.elapsed());
     assert!(page.emitted <= c.limit);
     let route = match c.return_mode.as_str() {
-        _ if lookup => "catalog",
-        _ if compound => "client compound sort",
-        _ if post.is_some() => "client filter",
         _ if client_read => "client read",
         "logical" => "client decode",
         _ => "native",
@@ -482,6 +419,9 @@ fn build_collections(
             "total_ms": ms(elapsed),
         }));
         times_map.insert(name.clone(), times);
+        let col = col
+            .with_name(name.as_str())
+            .with_path_root(fixture::root().canonicalize()?);
         collections.insert(name, col);
     }
     Ok(BuiltCollections {
@@ -535,6 +475,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         validate_sample(c, &mut sample, &counts);
         results.push(sample);
     }
+    let invalid: Vec<_> = results
+        .iter()
+        .filter(|s| s["count_ok"] != true || s["page_size_ok"] != true)
+        .map(|s| s["id"].as_str().unwrap().to_owned())
+        .collect();
     let query_pass_ms = ms(query_start.elapsed());
     let total_ms = ms(started.elapsed());
     println!(
@@ -544,6 +489,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "builds":built.builds, "queries":results
         }))?
     );
+    if !invalid.is_empty() {
+        return Err(format!("Musenalm verification failed for {}", invalid.join(", ")).into());
+    }
     Ok(())
 }
 
@@ -575,7 +523,13 @@ fn page_size_ok(case: &Case, sample: &Value) -> bool {
 }
 
 fn validate_sample(case: &Case, sample: &mut Value, counts: &Value) {
-    sample["expected"] = counts["counts"][&case.id].clone();
+    // The prototype FTS oracle counts strings. Native FTS also visits numeric tokens.
+    let prototype = &counts["counts"][&case.id];
+    let expected = expected_count(counts, case);
+    if expected != prototype {
+        sample["prototype_expected"] = prototype.clone();
+    }
+    sample["expected"] = expected.clone();
     sample["page_size_ok"] = json!(page_size_ok(case, sample));
     sample["count_ok"] = json!(sample["total"] == sample["expected"]);
 }
@@ -1126,11 +1080,17 @@ fn measure_dir_tree(root: &Path) -> Result<CacheDirStats, std::io::Error> {
     })
 }
 
+fn expected_count<'a>(counts: &'a Value, case: &Case) -> &'a Value {
+    counts["native_fts_counts"]
+        .get(&case.id)
+        .unwrap_or(&counts["counts"][&case.id])
+}
+
 fn count_matched_totals(cases: &[Case], totals: &[u64], counts: &Value) -> u64 {
     assert_eq!(cases.len(), totals.len());
     let mut matched = 0u64;
     for (case, &total) in cases.iter().zip(totals) {
-        if counts["counts"][&case.id].as_u64() == Some(total) {
+        if expected_count(counts, case).as_u64() == Some(total) {
             matched += 1;
         }
     }
@@ -1236,7 +1196,8 @@ fn run_open_cache(
 ) -> Result<(), Box<dyn std::error::Error>> {
     assert!(!index_dir.as_os_str().is_empty());
     let open_started = Instant::now();
-    let index = JsonIndex::open(index_dir, build, CacheOptions::default())?;
+    let mut index = JsonIndex::open(index_dir, build, CacheOptions::default())?;
+    index.set_path_root(fixture::root().canonicalize()?);
     let open_total_ms = ms(open_started.elapsed());
     assert_eq!(index.len(), EXPECTED_COLLECTIONS);
     assert!(index.collections().all(|(_, col)| col.saved_at().is_some()));
@@ -1748,6 +1709,7 @@ fn run_relocate_check(
 
     let open_started = Instant::now();
     let mut relocated = JsonIndex::open(ws_b.join("musenalm.idx"), build, CacheOptions::default())?;
+    relocated.set_path_root(&ws_b);
     let open_ms = ms(open_started.elapsed());
     assert_eq!(relocated.len(), RELOCATE_COLLECTIONS.len());
     let ws_b_abs = std::path::absolute(&ws_b)?;

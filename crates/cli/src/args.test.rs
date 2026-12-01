@@ -8,21 +8,21 @@ fn parse_sort_flag_handles_directions_and_quoted_colons() {
     assert_eq!(
         parse_sort_flag("year").unwrap(),
         Sort {
-            path: FieldPath(vec![PathStep::Key("year".into())]),
+            path: FieldPath(vec![PathStep::Key("year".into())]).into(),
             direction: SortDirection::Ascending,
         }
     );
     assert_eq!(
         parse_sort_flag("helpful_vote:desc").unwrap(),
         Sort {
-            path: FieldPath(vec![PathStep::Key("helpful_vote".into())]),
+            path: FieldPath(vec![PathStep::Key("helpful_vote".into())]).into(),
             direction: SortDirection::Descending,
         }
     );
     assert_eq!(
         parse_sort_flag(r#"["a:b"]:ASC"#).unwrap(),
         Sort {
-            path: FieldPath(vec![PathStep::Key("a:b".into())]),
+            path: FieldPath(vec![PathStep::Key("a:b".into())]).into(),
             direction: SortDirection::Ascending,
         }
     );

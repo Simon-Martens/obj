@@ -61,6 +61,7 @@ pub trait IndexLoader: FileLoader + Sized {
 /// - Way 2: Open an existing index via [`FileIndex::open`] — reconstructs every collection's loader
 ///   and schema from stored relative paths and maps all segments via `mmap` without auto-refreshing.
 pub struct FileIndex<L: IndexLoader> {
+    root: Option<Arc<Path>>,
     collections: BTreeMap<String, FileCollection<L>>,
     revision: u64,
 }
@@ -68,6 +69,7 @@ pub struct FileIndex<L: IndexLoader> {
 impl<L: IndexLoader> Clone for FileIndex<L> {
     fn clone(&self) -> Self {
         Self {
+            root: self.root.clone(),
             collections: self.collections.clone(),
             revision: self.revision,
         }
@@ -297,6 +299,7 @@ impl<L: IndexLoader> FileIndex<L> {
     /// Create an empty multi-collection index in memory.
     pub fn new() -> Self {
         Self {
+            root: None,
             collections: BTreeMap::new(),
             revision: 0,
         }
@@ -334,9 +337,13 @@ impl<L: IndexLoader> FileIndex<L> {
                 true,
                 cache_options,
             )?;
+            let col = col
+                .with_name(entry.name.as_str())
+                .with_path_root(&index_norm);
             assert!(collections.insert(entry.name, col).is_none());
         }
         Ok(Self {
+            root: Some(index_norm.into()),
             collections,
             revision: manifest.revision,
         })
@@ -388,8 +395,13 @@ impl<L: IndexLoader> FileIndex<L> {
         if name.is_empty() {
             return Err(Error::Reader("collection name must not be empty".into()));
         }
-        let col = FileCollection::build(loader, settings, options).await?;
-        self.collections.insert(name.clone(), col);
+        let mut col = FileCollection::build(loader, settings, options).await?;
+        col.path_root = self
+            .root
+            .clone()
+            .or_else(|| Some(col.loader().source_dir().into()));
+        self.collections
+            .insert(name.clone(), col.with_name(name.as_str()));
         self.revision += 1;
         assert!(self.collections.contains_key(&name));
         Ok(self.collections.get_mut(&name).expect("just inserted"))
@@ -404,6 +416,12 @@ impl<L: IndexLoader> FileIndex<L> {
         let name = name.into();
         assert!(!name.is_empty(), "collection name must not be empty");
         self.revision += 1;
+        let mut collection = collection.with_name(name.as_str());
+        collection.path_root = self
+            .root
+            .clone()
+            .or(collection.path_root.take())
+            .or_else(|| Some(collection.loader().source_dir().into()));
         let prev = self.collections.insert(name, collection);
         assert!(!self.collections.is_empty());
         prev
@@ -428,6 +446,14 @@ impl<L: IndexLoader> FileIndex<L> {
 
     pub fn collections(&self) -> impl Iterator<Item = (&str, &FileCollection<L>)> {
         self.collections.iter().map(|(k, v)| (k.as_str(), v))
+    }
+
+    /// Set the workspace base for existing and subsequently inserted collections.
+    pub fn set_path_root(&mut self, root: impl AsRef<Path>) {
+        self.root = Some(super::relpath::metadata_root(root.as_ref()));
+        for col in self.collections.values_mut() {
+            col.path_root = self.root.clone();
+        }
     }
 
     pub fn revision(&self) -> u64 {

@@ -311,7 +311,7 @@ fn flat_and_btree_backends_agree_on_queries_sorts_and_inventory() {
         );
         for direction in [SortDirection::Ascending, SortDirection::Descending] {
             query.sort = vec![Sort {
-                path: rank_path.clone(),
+                path: rank_path.clone().into(),
                 direction,
             }];
             assert_eq!(
@@ -331,7 +331,7 @@ fn custom_segment_records_and_invalid_options_are_enforced() {
     };
     let query = Query {
         terms: vec![Term::Predicate {
-            path: Path(vec![PathStep::Key("v".into())]),
+            path: Path(vec![PathStep::Key("v".into())]).into(),
             comparison: Comparison::Ge,
             quantifier: crate::Quantifier::Any,
             operand: crate::Operand::Literal(100.into()),

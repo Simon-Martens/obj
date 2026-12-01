@@ -390,6 +390,8 @@ impl Publisher {
         let segments = sources.ranges.clone();
         let tombstones = tombstones::Tombstones::new(segments.len());
         FileCollection {
+            name: None,
+            path_root: None,
             workers: self.options.workers(usize::MAX).max(1),
             loader,
             settings: self.settings.clone(),

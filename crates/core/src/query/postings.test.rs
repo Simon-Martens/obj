@@ -42,7 +42,7 @@ fn field_indexes_and_ordering_agree_with_scans_on_both_backends() {
         ] {
             let mut query = Query {
                 sort: vec![Sort {
-                    path: path("year"),
+                    path: path("year").into(),
                     direction,
                 }],
                 ..Query::default()
@@ -195,7 +195,7 @@ fn ordered_merge_preserves_ties_and_missing_across_segments() {
         ] {
             let query = Query {
                 sort: vec![Sort {
-                    path: path("v"),
+                    path: path("v").into(),
                     direction,
                 }],
                 ..Query::default()
@@ -227,13 +227,13 @@ fn a_container_in_an_excluded_record_allows_computed_order() {
     assert!(!indexed.indexes().next().unwrap().scalar_order);
     let query = Query {
         terms: vec![Term::Predicate {
-            path: path("v"),
+            path: path("v").into(),
             comparison: Comparison::Ge,
             quantifier: crate::Quantifier::Any,
             operand: crate::Operand::Literal(1.into()),
         }],
         sort: vec![Sort {
-            path: path("v"),
+            path: path("v").into(),
             direction: SortDirection::Ascending,
         }],
         ..Query::default()

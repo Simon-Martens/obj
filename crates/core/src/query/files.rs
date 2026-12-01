@@ -16,6 +16,23 @@ use crate::{
 use std::{sync::Arc, time::Instant};
 
 impl<L: FileLoader> FileCollection<L> {
+    pub(super) fn metadata_context(&self) -> super::metadata::Metadata {
+        super::metadata::Metadata {
+            name: self.name.clone(),
+            root: self
+                .path_root
+                .clone()
+                .or_else(|| self.loader.metadata_root().map(Into::into)),
+        }
+    }
+    /// Read a scalar metadata field from a hit in this collection.
+    pub fn metadata_value(
+        &self,
+        field: crate::MetadataField,
+        hit: &crate::ingestion::FileHit<'_>,
+    ) -> Result<Value, Error> {
+        Value::from_record(&self.metadata_context().value(field, hit))
+    }
     /// Read and decode one live record by [`RecordHandle`] into an owned format-independent [`Value`].
     ///
     /// Enforces `FileVersion` stability for on-disk files and works transparently for inline records.
@@ -38,7 +55,7 @@ impl<L: FileLoader> FileCollection<L> {
     }
     /// Describe planned index and sort routes without performing lookups or disk I/O.
     pub fn explain(&self, query: &Query<'_>) -> Result<Explanation, Error> {
-        let bindings = plan::bind(query)?;
+        let bindings = plan::bind_file(query)?;
         let planned = plan::plan_indexes(&self.indexes, self.segments.len(), query, &bindings)?;
         let explanation = plan::describe_plan(&self.indexes, &planned);
         assert_eq!(
@@ -208,16 +225,19 @@ impl<L: FileLoader> FileCollection<L> {
         &self,
         query: Arc<Query<'static>>,
     ) -> Result<(SortRoute, Arc<FileFilter>), Error> {
-        let bindings = plan::bind(&query)?;
+        let bindings = plan::bind_file(&query)?;
         let segments = self.segments.len();
         let plan = plan::plan_indexes(&self.indexes, segments, &query, &bindings)?;
-        let filter = FileFilter::new(query.clone(), &plan, &self.indexes, segments)?;
-        assert_eq!(filter.evidence.len(), segments);
+        let filter = FileFilter::new(query.clone(), &plan, self)?;
+
         assert_eq!(query.sort.is_empty(), plan.sort == SortRoute::InputOrder);
         Ok((plan.sort, Arc::new(filter)))
     }
 
     fn collect_segment_bounds(&self, filter: &FileFilter) -> (Vec<SegmentHits>, Vec<usize>) {
+        if filter.collection_excluded {
+            return (Vec::new(), Vec::new());
+        }
         let mut hits = Vec::with_capacity(self.segments.len());
         let mut pending = Vec::new();
         for (index, &segment) in self.segments.iter().enumerate() {
@@ -309,7 +329,46 @@ impl<L: FileLoader> FileCollection<L> {
                     start,
                     count,
                 )?;
-                self.prefix_page(filter, buckets, strategy, scan).await?
+                self.prefix_page(filter, buckets, 1, strategy, scan).await?
+            }
+            SortRoute::Metadata | SortRoute::MetadataPrefix => {
+                let n = query
+                    .sort
+                    .iter()
+                    .take_while(|s| s.path.metadata().is_some())
+                    .count();
+                let directions: Vec<_> = query.sort[..n].iter().map(|s| s.direction).collect();
+                let mut rows = Vec::with_capacity(total as usize);
+                for physical in super::execute::input_order(&hits) {
+                    let hit = self.catalog.hit(physical);
+                    let keys = filter.metadata.sort_keys(&query.sort[..n], &hit)?;
+                    rows.push((keys, hit.ordinal, physical));
+                }
+                rows.sort_unstable_by(|a, b| {
+                    scan::compare_key_slices(&a.0, &b.0, &directions).then(a.1.cmp(&b.1))
+                });
+                if route == SortRoute::Metadata {
+                    rows[start..start + count].iter().map(|r| r.2).collect()
+                } else {
+                    let mut buckets = Vec::new();
+                    let mut base = 0;
+                    for group in rows.chunk_by(|a, b| a.0 == b.0) {
+                        let end = base + group.len();
+                        if end > start {
+                            let skip = start.saturating_sub(base);
+                            buckets.push(merge::PrefixBucket {
+                                ordinals: group.iter().map(|r| r.2).collect(),
+                                skip,
+                                take: end.min(start + count) - base - skip,
+                            });
+                        }
+                        if end >= start + count {
+                            break;
+                        }
+                        base = end;
+                    }
+                    self.prefix_page(filter, buckets, n, strategy, scan).await?
+                }
             }
             SortRoute::Computed => {
                 let directions: Vec<_> = query.sort.iter().map(|s| s.direction).collect();
@@ -344,32 +403,52 @@ impl<L: FileLoader> FileCollection<L> {
         &self,
         filter: Arc<FileFilter>,
         buckets: Vec<merge::PrefixBucket>,
+        prefix: usize,
         strategy: RetainStrategy,
         scan: &mut ScanOutput,
     ) -> Result<Vec<usize>, Error> {
-        let tied = buckets
+        let tied: Vec<_> = buckets
             .iter()
             .filter(|b| b.ordinals.len() > 1)
             .flat_map(|b| b.ordinals.iter().copied())
             .collect();
-        let directions: Vec<_> = filter.query.sort[1..].iter().map(|s| s.direction).collect();
-        let suffix = self
-            .scan_files(
-                filter,
-                tied,
-                ScanSort::SuffixOnly,
-                strategy,
-                scan.budget_remaining(),
-            )
-            .await?;
-        scan.candidates_scanned += suffix.candidates_scanned;
-        scan.files_opened += suffix.files_opened;
-        scan.retained.extend(suffix.retained);
-        let keys = suffix
-            .verified
-            .into_iter()
-            .map(|(i, k)| Ok((i, k?)))
-            .collect::<Result<std::collections::HashMap<_, _>, Error>>()?;
+        let directions: Vec<_> = filter.query.sort[prefix..]
+            .iter()
+            .map(|s| s.direction)
+            .collect();
+        let keys = if filter.query.sort[prefix..]
+            .iter()
+            .all(|s| s.path.metadata().is_some())
+        {
+            tied.into_iter()
+                .map(|i| {
+                    Ok((
+                        i,
+                        filter
+                            .metadata
+                            .sort_keys(&filter.query.sort[prefix..], &self.catalog.hit(i))?,
+                    ))
+                })
+                .collect::<Result<std::collections::HashMap<_, _>, Error>>()?
+        } else {
+            let suffix = self
+                .scan_files(
+                    filter,
+                    tied,
+                    ScanSort::SuffixOnly(prefix),
+                    strategy,
+                    scan.budget_remaining(),
+                )
+                .await?;
+            scan.candidates_scanned += suffix.candidates_scanned;
+            scan.files_opened += suffix.files_opened;
+            scan.retained.extend(suffix.retained);
+            suffix
+                .verified
+                .into_iter()
+                .map(|(i, k)| Ok((i, k?)))
+                .collect::<Result<std::collections::HashMap<_, _>, Error>>()?
+        };
         let mut page = Vec::with_capacity(buckets.iter().map(|b| b.take).sum());
         for mut bucket in buckets {
             // Singleton groups require no suffix read, including for locator delivery.

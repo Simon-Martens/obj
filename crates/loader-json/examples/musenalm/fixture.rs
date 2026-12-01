@@ -48,9 +48,13 @@ impl Schema {
 
 type CollectionSpec = (String, PathBuf, Settings);
 
+pub fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/musenalm")
+}
+
 /// Read the seven schema files in collection order.
 pub fn schemas() -> Result<Vec<CollectionSpec>, Box<dyn Error>> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/musenalm");
+    let root = root();
     let mut schemas = Vec::new();
     for entry in fs::read_dir(root.join(".objekte/collections"))? {
         let path = entry?.path();

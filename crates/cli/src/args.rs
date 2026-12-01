@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use clap::{Parser, ValueEnum};
-use obj_core::{Path as FieldPath, Sort, SortDirection};
+use obj_core::{Sort, SortDirection};
 
 /// Output encoding for non-interactive CLI queries.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
@@ -232,7 +232,7 @@ pub fn parse_sort_flag(spec: &str) -> Result<Sort, String> {
     } else {
         (trimmed, SortDirection::Ascending)
     };
-    let path = FieldPath::from_str(raw_path)
+    let path = obj_core::Target::from_str(raw_path)
         .map_err(|err| format!("invalid sort path `{raw_path}`: {err}"))?;
     assert!(!raw_path.is_empty());
     Ok(Sort { path, direction })

@@ -19,6 +19,7 @@ pub use failure::{FailedFile, FailureKind};
 pub use index_store::{FileIndex, IndexLoader};
 pub use live::{BuildProgress, BuildState, FileChanges, FileEntry, FileStatus, LiveBuild};
 pub use persist::{CacheOptions, OpenError};
+pub(crate) use relpath::canonical_key;
 mod read;
 mod tombstones;
 mod workers;
@@ -51,6 +52,10 @@ pub use crate::query::file_filter::{ScanQuery, ScanResult};
 
 /// Callbacks can run concurrently. Each worker owns its reusable scratch.
 pub trait FileLoader: Send + Sync + 'static {
+    /// Default base for metadata paths in standalone collections.
+    fn metadata_root(&self) -> Option<&std::path::Path> {
+        None
+    }
     type Scratch: Default + Send;
 
     /// Discover sources in bounded batches. Generic loaders define input order by send order.
@@ -162,6 +167,8 @@ impl Discovery {
 
 /// Immutable search indexes, loader and file catalog for one collection.
 pub struct FileCollection<L> {
+    pub(crate) name: Option<Arc<str>>,
+    pub(crate) path_root: Option<Arc<std::path::Path>>,
     pub(crate) loader: Arc<L>,
     pub(crate) catalog: Arc<FileCatalog>,
     pub(super) settings: Settings,
@@ -176,6 +183,8 @@ pub struct FileCollection<L> {
 impl<L> Clone for FileCollection<L> {
     fn clone(&self) -> Self {
         Self {
+            name: self.name.clone(),
+            path_root: self.path_root.clone(),
             loader: self.loader.clone(),
             catalog: self.catalog.clone(),
             settings: self.settings.clone(),
@@ -190,6 +199,22 @@ impl<L> Clone for FileCollection<L> {
 }
 
 impl<L: FileLoader> FileCollection<L> {
+    /// Set the name exposed by `@record.collection` in this snapshot.
+    pub fn with_name(mut self, name: impl Into<Arc<str>>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+    pub fn with_path_root(mut self, root: impl AsRef<std::path::Path>) -> Self {
+        self.set_path_root(root);
+        self
+    }
+    /// Override the loader's default base for relative metadata paths.
+    pub fn set_path_root(&mut self, root: impl AsRef<Path>) {
+        self.path_root = Some(relpath::metadata_root(root.as_ref()));
+    }
     pub fn start(
         loader: L,
         settings: Settings,
