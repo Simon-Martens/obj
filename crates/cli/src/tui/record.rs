@@ -3,7 +3,9 @@
 use std::collections::BTreeSet;
 use std::str::FromStr;
 
-use obj_core::{Path as FieldPath, Value};
+use obj_core::ingestion::FileHit;
+use obj_core::{FileLoader, Path as FieldPath, Value};
+use obj_loader_json::JsonLoader;
 use unicode_casefold::{Locale, UnicodeCaseFold, Variant};
 
 use crate::output::{compact_scalar, summarize_value};
@@ -272,17 +274,33 @@ pub fn find_match_span(
     Some((start, end))
 }
 
-/// Decode a hit's structured `Value` (returning `hit.value` directly in `Record` mode,
-/// or falling back to decoding raw JSON `hit.payload` in `Bytes` / `Files` mode).
-pub fn parse_hit_json(hit: &OwnedHit) -> Option<Value> {
+/// Return the hit's structured `Value` (directly in `Record` mode, or decoded via
+/// `FileLoader::decode` when raw `Bytes` were delivered or a file was opened from `View::Files`).
+pub fn decode_hit_value(hit: &OwnedHit) -> Option<Value> {
     if let Some(val) = &hit.value {
         return Some(val.clone());
     }
-    hit.payload.as_deref().and_then(|bytes| {
-        serde_json::from_slice::<serde_json::Value>(bytes)
-            .ok()
-            .and_then(|v| Value::from_record(&v).ok())
-    })
+    let bytes = hit.payload.as_deref()?;
+    let loader = JsonLoader::new(hit.path.parent().unwrap_or(hit.path.as_path()))
+        .or_else(|_| JsonLoader::new("."))
+        .ok()?;
+    let file_hit = FileHit {
+        id: &hit.id,
+        handle: hit.handle,
+        ordinal: hit.ordinal,
+        path: &hit.path,
+        range: hit.range.clone(),
+        version: hit.version,
+    };
+    let mut scratch = String::new();
+    let mut out = None;
+    loader
+        .decode(file_hit, bytes, &mut scratch, &mut |record| {
+            out = Some(Value::from_record(record)?);
+            Ok(())
+        })
+        .ok()?;
+    out
 }
 
 /// Extract a compact display cell for `field_label` from a structured value.

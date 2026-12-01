@@ -25,7 +25,7 @@ use crate::runner::{
     execute_on_collections,
 };
 use crate::tui::input::Input;
-use crate::tui::record::{RecordDetailState, format_bytes, parse_hit_json};
+use crate::tui::record::{RecordDetailState, decode_hit_value, format_bytes};
 
 /// Hits fetched per virtual page when scrolling results.
 pub const PAGE_SIZE: usize = 100;
@@ -1111,7 +1111,7 @@ impl App {
         if let Some(cached) = self.parsed_cache.get(&key) {
             return Some(cached.clone());
         }
-        let parsed = parse_hit_json(hit)?;
+        let parsed = decode_hit_value(hit)?;
         if self.parsed_cache.len() > 2_000 {
             self.parsed_cache.clear();
         }
