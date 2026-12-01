@@ -971,3 +971,54 @@ fn byte_budget_sealing_and_custom_segment_records_preserve_catalog_and_queries()
         assert_eq!(hits, [0, 15, 30, 45, 60, 75, 90]);
     });
 }
+
+#[test]
+fn file_collection_explain_and_indexes_report_exact_candidate_scan_and_sort_routes() {
+    use crate::{
+        IndexTarget,
+        diagnostics::{AccessRoute, ScanReason, SortRoute},
+    };
+
+    let folder = Folder::new();
+    let path_a = folder.0.join("a.json");
+    let raw = r#"{"id":"a","tag":"alpha","other":"beta","body":"headphones"}"#;
+    fs::write(&path_a, raw).unwrap();
+    let mut loader = JsonLoader::default();
+    loader.locations.push((path_a, 0..raw.len() as u64));
+
+    let settings = Settings {
+        fields: vec![field("tag")],
+        auto_fts: true,
+    };
+    runtime().block_on(async {
+        let files = FileCollection::build(loader, settings, workers(1))
+            .await
+            .unwrap();
+        let infos: Vec<_> = files.indexes().collect();
+        assert_eq!(infos.len(), 2);
+        assert_eq!(infos[0].target, IndexTarget::Field(field("tag")));
+        assert_eq!(infos[1].target, IndexTarget::WholeRecord);
+
+        let exact = files
+            .explain(&Query::parse(r#"tag = "alpha" SORT BY tag DESC"#).unwrap())
+            .unwrap();
+        assert_eq!(exact.terms.len(), 1);
+        assert_eq!(exact.terms[0].route, AccessRoute::Exact { index: 0 });
+        assert_eq!(exact.sort, SortRoute::Indexed { index: 0 });
+
+        let mixed = files
+            .explain(&Query::parse(r#"other = "beta" && "headphones" SORT BY other ASC"#).unwrap())
+            .unwrap();
+        assert_eq!(mixed.terms.len(), 2);
+        assert_eq!(
+            mixed.terms[0].route,
+            AccessRoute::Scan(ScanReason::UnindexedPath)
+        );
+        assert_eq!(mixed.terms[1].route, AccessRoute::Candidates { index: 1 });
+        assert_eq!(mixed.sort, SortRoute::Computed);
+
+        let input_order = files.explain(&Query::default()).unwrap();
+        assert!(input_order.terms.is_empty());
+        assert_eq!(input_order.sort, SortRoute::InputOrder);
+    });
+}

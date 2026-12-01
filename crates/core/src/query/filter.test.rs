@@ -710,3 +710,92 @@ fn matching_an_early_array_element_preserves_later_predicate_errors() {
         .matches(&row, &mut String::new());
     assert!(matches!(result, Err(Error::InvalidPredicate(_))));
 }
+
+#[test]
+fn query_parse_supports_sort_by_asc_desc_and_preserves_filter_edge_cases() {
+    use crate::{Sort, SortDirection};
+
+    let q1 = Query::parse("n >= 2 SORT BY n DESC").unwrap();
+    assert_eq!(q1.terms.len(), 1);
+    assert_eq!(
+        q1.sort,
+        Some(Sort {
+            path: path("n"),
+            direction: SortDirection::Descending,
+        })
+    );
+
+    let q2 = Query::parse("sort by items[0].v asc").unwrap();
+    assert!(q2.terms.is_empty());
+    assert_eq!(
+        q2.sort,
+        Some(Sort {
+            path: Path(vec![
+                PathStep::Key("items".into()),
+                PathStep::Index(0),
+                PathStep::Key("v".into()),
+            ]),
+            direction: SortDirection::Ascending,
+        })
+    );
+
+    let q3 = Query::parse("SORT BY n").unwrap();
+    assert!(q3.terms.is_empty());
+    assert_eq!(
+        q3.sort,
+        Some(Sort {
+            path: path("n"),
+            direction: SortDirection::Ascending,
+        })
+    );
+
+    let field_named_sort = Query::parse("sort = 1 SORT BY sort DESC").unwrap();
+    assert_eq!(
+        field_named_sort.terms,
+        vec![parse_filter("sort = 1").unwrap()]
+    );
+    assert_eq!(
+        field_named_sort.sort,
+        Some(Sort {
+            path: path("sort"),
+            direction: SortDirection::Descending,
+        })
+    );
+
+    let dotted_sort = Query::parse("sort.by = 'SORT BY n DESC'").unwrap();
+    assert_eq!(dotted_sort.sort, None);
+
+    let commented = Query::parse("// SORT BY n DESC\nn = 1 // trailing\nSORT by n desc").unwrap();
+    assert_eq!(commented.terms, vec![parse_filter("n = 1").unwrap()]);
+    assert_eq!(
+        commented.sort,
+        Some(Sort {
+            path: path("n"),
+            direction: SortDirection::Descending,
+        })
+    );
+
+    let parameterized = Query::parse_with("n >= $min SORT BY n DESC", |name| {
+        (name == "min").then_some(Literal::from(2i64))
+    })
+    .unwrap();
+    assert_eq!(parameterized, q1);
+
+    // End-to-end execution check on sorted output.
+    let rows = [json!({"n": 1}), json!({"n": 3}), json!({"n": 2})];
+    let catalog = scan(&rows);
+    assert_eq!(run(&catalog, &q1).1, vec![1, 2]);
+    assert_eq!(run(&catalog, &q3).1, vec![0, 2, 1]);
+
+    for bad in [
+        "SORT BY",
+        "SORT BY n UP",
+        "SORT BY n DESC extra",
+        "SORT BY n, tags",
+        "(n = 1 SORT BY n)",
+        "n = 1 SORT BY",
+        "",
+    ] {
+        assert!(Query::parse(bad).is_err(), "expected error for {bad:?}");
+    }
+}

@@ -1,0 +1,259 @@
+//! Command-line argument definitions, validation, and sort-flag parsing.
+
+use std::path::PathBuf;
+use std::str::FromStr;
+
+use clap::{Parser, ValueEnum};
+use obj_core::{Path as FieldPath, Sort, SortDirection};
+
+/// Output encoding for non-interactive CLI queries.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
+pub enum OutputFormat {
+    /// Versioned newline-delimited JSON events (`run_start`, `hit`, `query_done`, `run_done`).
+    #[default]
+    Ndjson,
+    /// Human-readable aligned columns with a summary footer.
+    Table,
+    /// One compact JSON record payload per line.
+    Compact,
+    /// Tab-separated `<collection>\t<id>\t<path>` per hit.
+    Ids,
+}
+
+/// Command-line interface for querying and exploring JSON collections with `obj`.
+#[derive(Clone, Debug, Default, Parser)]
+#[command(
+    name = "obj",
+    version,
+    about = "Index, query, and interactively explore JSON document collections"
+)]
+pub struct Arguments {
+    /// Filter expression and/or `SORT BY <path> [ASC|DESC]` (or quoted FTS literal).
+    pub query: Option<String>,
+
+    /// Load collections and index settings from a JSON settings file (`obj.json`).
+    #[arg(short = 'c', long = "config", value_name = "FILE")]
+    pub config: Option<PathBuf>,
+
+    /// Ignore an auto-discovered `obj.json` inside the target directory.
+    #[arg(long)]
+    pub no_config: bool,
+
+    /// Open a directory as a JSON collection; repeat to open multiple collections.
+    #[arg(short = 'p', long = "path", value_name = "DIR")]
+    pub path: Vec<PathBuf>,
+
+    /// Restrict query execution to named collection(s); repeat to select several.
+    #[arg(long = "collection", value_name = "NAME")]
+    pub collection: Vec<String>,
+
+    /// Traverse subdirectories for ad-hoc `--path` collections.
+    #[arg(long, conflicts_with = "no_recurse")]
+    pub recursive: bool,
+
+    /// Scan only immediate children for ad-hoc `--path` collections (default).
+    #[arg(long, conflicts_with = "recursive")]
+    pub no_recurse: bool,
+
+    /// Accepted file extension(s) for ad-hoc `--path` collections (default: `json`).
+    #[arg(long = "ext", value_name = "EXT")]
+    pub ext: Vec<String>,
+
+    /// Field path to index for ad-hoc `--path` collections; repeatable.
+    #[arg(short = 'f', long = "index-field", value_name = "PATH")]
+    pub index_field: Vec<String>,
+
+    /// Disable the whole-record bigram FTS index for ad-hoc `--path` collections.
+    #[arg(long)]
+    pub no_fts: bool,
+
+    /// Whole-record literal FTS text without shell JSON quoting; combinable with `[QUERY]`.
+    #[arg(long, value_name = "TEXT")]
+    pub fts: Option<String>,
+
+    /// Make FTS matching case-sensitive (default is case-insensitive).
+    #[arg(short = 's', long = "case-sensitive", conflicts_with = "ignore_case")]
+    pub case_sensitive: bool,
+
+    /// Make FTS matching case-insensitive (default; explicit flag for scripts).
+    #[arg(short = 'i', long = "ignore-case", conflicts_with = "case_sensitive")]
+    pub ignore_case: bool,
+
+    /// Sort results by `<path>[:asc|:desc]` (alternative to inline `SORT BY`).
+    #[arg(long, value_name = "SPEC")]
+    pub sort: Option<String>,
+
+    /// Read one query per non-empty physical line; `-` reads stdin.
+    #[arg(long = "query-file", value_name = "FILE")]
+    pub query_file: Option<String>,
+
+    /// Maximum number of matches to emit per query.
+    #[arg(long, value_name = "N")]
+    pub limit: Option<u64>,
+
+    /// Skip this many matches in final order.
+    #[arg(long, default_value_t = 0, value_name = "N")]
+    pub offset: u64,
+
+    /// Directory for persistent `JsonIndex` caching (opens if valid, else builds and saves).
+    #[arg(long, value_name = "DIR", conflicts_with = "no_cache")]
+    pub cache: Option<PathBuf>,
+
+    /// Build in memory and ignore any `cache` configured in `obj.json`.
+    #[arg(long, conflicts_with = "cache")]
+    pub no_cache: bool,
+
+    /// Run `refresh()` after opening from cache (and save delta if cache is active).
+    #[arg(long, conflicts_with = "rebuild")]
+    pub refresh: bool,
+
+    /// Force a full fresh index rebuild from scratch (ignoring any saved index) and save it.
+    #[arg(long, conflicts_with = "refresh")]
+    pub rebuild: bool,
+
+    /// Run `compact()` on all collections (and save if cache is active).
+    #[arg(long)]
+    pub compact: bool,
+
+    /// Load cached segments into owned RAM buffers instead of memory-mapping them.
+    #[arg(long)]
+    pub no_mmap: bool,
+
+    /// Override `BuildOptions::max_workers`.
+    #[arg(long, value_name = "N")]
+    pub workers: Option<usize>,
+
+    /// Override `BuildOptions::segment_records` (nonzero multiple of 64, up to 65,536).
+    #[arg(long, value_name = "N")]
+    pub segment_records: Option<u32>,
+
+    /// Deliver `FileDelivery::Locator` without reading source record payloads.
+    #[arg(long)]
+    pub locator_only: bool,
+
+    /// Output format for CLI queries.
+    #[arg(long, value_enum, default_value_t = OutputFormat::Ndjson)]
+    pub format: OutputFormat,
+
+    /// Report query plans (`Explanation`) and I/O counters in output and stderr.
+    #[arg(long = "diagnostic", visible_alias = "diagnostics")]
+    pub diagnostic: bool,
+
+    /// Launch the interactive terminal UI.
+    #[arg(long)]
+    pub tui: bool,
+}
+
+impl Arguments {
+    /// Returns true if the caller passed flags that only make sense for ad-hoc `--path` loading.
+    pub fn has_adhoc_collection_flags(&self) -> bool {
+        self.recursive
+            || self.no_recurse
+            || !self.ext.is_empty()
+            || !self.index_field.is_empty()
+            || self.no_fts
+    }
+
+    /// Validate mutually exclusive modes and required inputs before opening collections.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.config.is_some() && !self.path.is_empty() {
+            return Err("--config cannot be combined with --path".into());
+        }
+        if self.config.is_some() && self.has_adhoc_collection_flags() {
+            return Err(
+                "--config cannot be combined with --recursive, --no-recurse, --ext, --index-field, or --no-fts"
+                    .into(),
+            );
+        }
+        if self.tui && self.query_file.is_some() {
+            return Err("--tui cannot be combined with --query-file".into());
+        }
+        if self.query_file.is_some() && (self.query.is_some() || self.fts.is_some()) {
+            return Err("--query-file cannot be combined with [QUERY] or --fts".into());
+        }
+        if self.workers == Some(0) {
+            return Err("--workers must be at least 1".into());
+        }
+        if let Some(spec) = &self.sort {
+            parse_sort_flag(spec)?;
+        }
+        if !self.tui
+            && self.query.is_none()
+            && self.fts.is_none()
+            && self.query_file.is_none()
+            && !self.refresh
+            && !self.rebuild
+            && !self.compact
+        {
+            return Err(
+                "missing query (pass [QUERY], --fts, --query-file, --tui, --refresh, --rebuild, or --compact)"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    /// Parse the optional `--sort` flag into a typed `obj_core::Sort`.
+    pub fn parsed_sort(&self) -> Result<Option<Sort>, String> {
+        self.sort.as_deref().map(parse_sort_flag).transpose()
+    }
+}
+
+/// Parse `--sort <path>[:asc|:desc]` into an `obj_core::Sort`.
+pub fn parse_sort_flag(spec: &str) -> Result<Sort, String> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        return Err("--sort value cannot be empty".into());
+    }
+    let (raw_path, direction) = if let Some((left, right)) = split_sort_suffix(trimmed) {
+        let dir = if right.eq_ignore_ascii_case("asc") {
+            SortDirection::Ascending
+        } else if right.eq_ignore_ascii_case("desc") {
+            SortDirection::Descending
+        } else {
+            return Err(format!(
+                "invalid sort direction `{right}` in `--sort {spec}` (expected `asc` or `desc`)"
+            ));
+        };
+        (left, dir)
+    } else {
+        (trimmed, SortDirection::Ascending)
+    };
+    let path = FieldPath::from_str(raw_path)
+        .map_err(|err| format!("invalid sort path `{raw_path}`: {err}"))?;
+    assert!(!raw_path.is_empty());
+    Ok(Sort { path, direction })
+}
+
+/// Split a trailing `:asc` / `:desc` (or `:word`) outside bracket-quoted keys.
+fn split_sort_suffix(spec: &str) -> Option<(&str, &str)> {
+    let mut in_quote: Option<u8> = None;
+    let mut escaped = false;
+    let mut bracket_depth = 0usize;
+    let mut last_colon = None;
+    for (idx, byte) in spec.bytes().enumerate() {
+        if let Some(q) = in_quote {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == q {
+                in_quote = None;
+            }
+            continue;
+        }
+        match byte {
+            b'"' | b'\'' => in_quote = Some(byte),
+            b'[' => bracket_depth += 1,
+            b']' => bracket_depth = bracket_depth.saturating_sub(1),
+            b':' if bracket_depth == 0 => last_colon = Some(idx),
+            _ => {}
+        }
+    }
+    let colon = last_colon?;
+    Some((spec[..colon].trim_end(), spec[colon + 1..].trim()))
+}
+
+#[cfg(test)]
+#[path = "args.test.rs"]
+mod tests;

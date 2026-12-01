@@ -1,0 +1,107 @@
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use clap::Parser;
+use obj_core::{FieldBackend, FtsBackend};
+
+use super::*;
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        let id = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("obj_cli_cfg_{tag}_{}_{id}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn auto_discovers_obj_json_and_respects_no_config_and_overrides() {
+    let tmp = TempDir::new("autodiscover");
+    fs::create_dir_all(tmp.0.join("data/docs")).unwrap();
+    fs::write(
+        tmp.0.join("obj.json"),
+        r#"{
+            "cache": ".obj-cache",
+            "build": { "workers": 2, "segment_records": 128, "use_mmap": true, "field_backend": "flat", "fts_backend": "packed" },
+            "collections": {
+                "docs": {
+                    "path": "data/docs",
+                    "fields": ["year"],
+                    "columns": ["year", "title"]
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+
+    let args = Arguments::try_parse_from([
+        "obj",
+        "-p",
+        tmp.0.to_str().unwrap(),
+        "--no-mmap",
+        "year >= 1800",
+    ])
+    .unwrap();
+    let ws = WorkspaceConfig::resolve(&args, &tmp.0).unwrap();
+    assert_eq!(ws.config_file, Some(tmp.0.join("obj.json")));
+    assert_eq!(ws.cache_dir, Some(tmp.0.join(".obj-cache")));
+    assert!(!ws.cache_options.use_mmap);
+    assert_eq!(ws.build_options.segment_records, Some(128));
+    assert_eq!(ws.build_options.field_backend, FieldBackend::Flat);
+    assert_eq!(ws.build_options.fts_backend, FtsBackend::Packed);
+    assert_eq!(ws.collections.len(), 1);
+    assert_eq!(ws.collections[0].name, "docs");
+
+    let bypassed = Arguments::try_parse_from([
+        "obj",
+        "-p",
+        tmp.0.to_str().unwrap(),
+        "--no-config",
+        "--no-cache",
+        "year >= 1800",
+    ])
+    .unwrap();
+    let ws_raw = WorkspaceConfig::resolve(&bypassed, &tmp.0).unwrap();
+    assert!(ws_raw.config_file.is_none());
+    assert!(ws_raw.cache_dir.is_none());
+}
+
+#[test]
+fn example_obj_json_files_all_parse_and_validate() {
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    for rel in [
+        "examples/project/obj.json",
+        "examples/musenalm/obj.json",
+        "examples/leipzig-multilingual/obj.json",
+    ] {
+        let cfg_path = repo_root.join(rel);
+        assert!(cfg_path.is_file(), "missing {}", cfg_path.display());
+        let args =
+            Arguments::try_parse_from(["obj", "-c", cfg_path.to_str().unwrap(), "--tui"]).unwrap();
+        let ws =
+            WorkspaceConfig::resolve(&args, &repo_root).unwrap_or_else(|e| panic!("{rel}: {e}"));
+        assert!(!ws.collections.is_empty(), "{rel}");
+        for col in &ws.collections {
+            assert!(col.make_loader().is_ok(), "{rel} / {}", col.name);
+        }
+    }
+}

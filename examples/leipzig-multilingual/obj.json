@@ -1,0 +1,15 @@
+{
+  "cache": ".obj-cache",
+  "collections": {
+    "texts": {
+      "path": "data/texts",
+      "recursive": false,
+      "extensions": ["json"],
+      "auto_fts": true,
+      "fields": [],
+      "columns": [
+        "text"
+      ]
+    }
+  }
+}

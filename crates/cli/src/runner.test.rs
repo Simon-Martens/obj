@@ -1,0 +1,189 @@
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use clap::Parser;
+use obj_core::{CaseSensitivity, FileDelivery, SortDirection, Term};
+
+use super::*;
+use crate::args::Arguments;
+use crate::config::WorkspaceConfig;
+
+static RUNNER_SEQ: AtomicU64 = AtomicU64::new(1);
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        let id = RUNNER_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("obj_cli_runner_{tag}_{}_{id}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn build_query_defaults_fts_insensitive_and_combines_filter_with_sort() {
+    let q = build_query(
+        Some("rating = 5 SORT BY helpful_vote DESC"),
+        Some("Headphones"),
+        false,
+        None,
+        10,
+        Some(25),
+    )
+    .unwrap();
+    assert_eq!(q.terms.len(), 2);
+    assert_eq!(
+        q.terms[1],
+        Term::Fts {
+            needle: "Headphones".into(),
+            case: CaseSensitivity::Insensitive,
+        }
+    );
+    assert_eq!(
+        q.sort.as_ref().unwrap().direction,
+        SortDirection::Descending
+    );
+    assert_eq!(q.offset, 10);
+    assert_eq!(q.limit, Some(25));
+
+    let sensitive = build_query(None, Some("Headphones"), true, None, 0, None).unwrap();
+    assert_eq!(
+        sensitive.terms,
+        vec![Term::Fts {
+            needle: "Headphones".into(),
+            case: CaseSensitivity::Sensitive,
+        }]
+    );
+
+    let quoted_pos = build_query(Some(r#""Goethe""#), None, false, None, 0, None).unwrap();
+    assert_eq!(
+        quoted_pos.terms,
+        vec![Term::Fts {
+            needle: "Goethe".into(),
+            case: CaseSensitivity::Insensitive,
+        }]
+    );
+
+    let conflict = build_query(
+        Some("SORT BY year ASC"),
+        None,
+        false,
+        Some(crate::args::parse_sort_flag("year:desc").unwrap()),
+        0,
+        None,
+    );
+    assert!(conflict.is_err());
+}
+
+#[test]
+fn multi_collection_open_cache_refresh_and_sorted_merge_work_end_to_end() {
+    let tmp = TempDir::new("multi");
+    let a_dir = tmp.0.join("a");
+    let b_dir = tmp.0.join("b");
+    let cache = tmp.0.join("cache");
+    fs::create_dir_all(&a_dir).unwrap();
+    fs::create_dir_all(&b_dir).unwrap();
+    fs::write(
+        a_dir.join("a1.json"),
+        r#"{"title":"Goethe Faust","year":1808}"#,
+    )
+    .unwrap();
+    fs::write(
+        a_dir.join("a2.json"),
+        r#"{"title":"Schiller Tell","year":1804}"#,
+    )
+    .unwrap();
+    fs::write(
+        b_dir.join("b1.json"),
+        r#"{"title":"Goethe Werther","year":1774}"#,
+    )
+    .unwrap();
+    fs::write(
+        tmp.0.join("obj.json"),
+        r#"{
+            "cache": "cache",
+            "collections": {
+                "a": { "path": "a", "fields": ["year"] },
+                "b": { "path": "b", "fields": ["year"] }
+            }
+        }"#,
+    )
+    .unwrap();
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let args = Arguments::try_parse_from([
+            "obj",
+            "-c",
+            tmp.0.join("obj.json").to_str().unwrap(),
+            "--fts",
+            "goethe",
+        ])
+        .unwrap();
+        let cfg = WorkspaceConfig::resolve(&args, &tmp.0).unwrap();
+        let ws1 = OpenedWorkspace::open_or_build(cfg.clone(), false, false, false)
+            .await
+            .unwrap();
+        assert_eq!(ws1.startup_mode, StartupMode::BuiltAndSaved);
+        assert!(cache.join("index.bin").is_file());
+
+        let q = build_query(
+            Some("SORT BY year DESC"),
+            Some("goethe"),
+            false,
+            None,
+            0,
+            Some(10),
+        )
+        .unwrap();
+        let res = ws1
+            .execute(&["a".into(), "b".into()], &q, FileDelivery::Bytes)
+            .await
+            .unwrap();
+        assert_eq!(res.total, 2);
+        let ids: Vec<&str> = res.hits.iter().map(|h| h.id.as_str()).collect();
+        assert_eq!(ids, vec!["a1", "b1"]);
+
+        // Reopen from cache with refresh.
+        fs::write(
+            b_dir.join("b2.json"),
+            r#"{"title":"GOETHE Wahlverwandtschaften","year":1809}"#,
+        )
+        .unwrap();
+        let ws2 = OpenedWorkspace::open_or_build(cfg.clone(), true, false, false)
+            .await
+            .unwrap();
+        assert_eq!(ws2.startup_mode, StartupMode::OpenedCache);
+        let res2 = ws2
+            .execute(&["a".into(), "b".into()], &q, FileDelivery::Bytes)
+            .await
+            .unwrap();
+        assert_eq!(res2.total, 3);
+        let ids2: Vec<&str> = res2.hits.iter().map(|h| h.id.as_str()).collect();
+        assert_eq!(ids2, vec!["b2", "a1", "b1"]);
+
+        // Force full rebuild from scratch overwrites saved index cleanly.
+        let ws3 = OpenedWorkspace::open_or_build(cfg, false, true, false)
+            .await
+            .unwrap();
+        assert_eq!(ws3.startup_mode, StartupMode::RebuiltCache);
+        let res3 = ws3
+            .execute(&["a".into(), "b".into()], &q, FileDelivery::Bytes)
+            .await
+            .unwrap();
+        assert_eq!(res3.total, 3);
+    });
+}

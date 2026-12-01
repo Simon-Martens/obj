@@ -1,0 +1,117 @@
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use clap::Parser;
+use obj_core::FileDelivery;
+
+use super::*;
+use crate::args::Arguments;
+use crate::config::WorkspaceConfig;
+use crate::runner::OpenedWorkspace;
+
+static TUI_APP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        let id = TUI_APP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("obj_cli_tui_app_{tag}_{}_{id}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn strip_trailing_sort_preserves_quoted_strings_and_rewrites_sort() {
+    assert_eq!(
+        strip_trailing_sort("rating = 5 SORT BY helpful_vote DESC"),
+        "rating = 5"
+    );
+    assert_eq!(
+        strip_trailing_sort("title = 'SORT BY year'"),
+        "title = 'SORT BY year'"
+    );
+    assert_eq!(strip_trailing_sort("SORT BY year ASC"), "");
+}
+
+#[test]
+fn app_executes_fts_filter_sort_case_toggle_and_files_view() {
+    let tmp = TempDir::new("basic");
+    let data = tmp.0.join("docs");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(
+        data.join("a.json"),
+        r#"{"title":"Faust","author":"Goethe","year":1808}"#,
+    )
+    .unwrap();
+    fs::write(
+        data.join("b.json"),
+        r#"{"title":"Werther","author":"GOETHE","year":1774}"#,
+    )
+    .unwrap();
+    fs::write(data.join("broken.json"), b"{not valid json").unwrap();
+
+    let args =
+        Arguments::try_parse_from(["obj", "-p", data.to_str().unwrap(), "-f", "year", "--tui"])
+            .unwrap();
+    let cfg = WorkspaceConfig::resolve(&args, &tmp.0).unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let ws = rt
+        .block_on(OpenedWorkspace::open_or_build(cfg, false, false, false))
+        .unwrap();
+
+    let mut app = App::from_opened(ws, rt.handle().clone(), false);
+    assert!(!app.case_sensitive);
+    app.search.set_text("goethe");
+    app.filter.set_text("year >= 1700 SORT BY year DESC");
+    app.execute_query_blocking();
+    assert_eq!(app.total, 2);
+    assert_eq!(app.hits[0].id, "a");
+    assert_eq!(app.hits[1].id, "b");
+    let tel = app.telemetry.as_ref().unwrap();
+    assert_eq!(tel.sort_route(), SortRoute::Indexed { index: 0 });
+
+    // Flip to case-sensitive: only "GOETHE" matches "GOETHE".
+    app.case_sensitive = true;
+    app.search.set_text("GOETHE");
+    app.execute_query_blocking();
+    assert_eq!(app.total, 1);
+    assert_eq!(app.hits[0].id, "b");
+
+    // Locator delivery produces zero payload bytes.
+    app.delivery = FileDelivery::Locator;
+    app.execute_query_blocking();
+    assert!(app.hits[0].payload.is_none());
+
+    // Files view exposes both indexed and failed files.
+    let all_files = app.refresh_file_rows().len();
+    assert_eq!(all_files, 3);
+    app.files_failed_only = true;
+    let failed_files = app.refresh_file_rows().len();
+    assert_eq!(failed_files, 1);
+
+    // Command Palette rebuild resets slots and completes a fresh live build.
+    assert!(PaletteAction::ALL.contains(&PaletteAction::RebuildIndex));
+    app.execute_palette_action(PaletteAction::RebuildIndex);
+    assert!(app.is_indexing());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while app.is_indexing() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        app.tick(std::time::Instant::now());
+    }
+    assert!(!app.is_indexing());
+    assert_eq!(app.slots[0].records(), 2);
+}

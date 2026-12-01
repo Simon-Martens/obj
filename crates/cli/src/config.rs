@@ -1,0 +1,376 @@
+//! Lightweight JSON settings (`obj.json`) parsing, auto-discovery, and workspace resolution.
+
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+
+use obj_core::{BuildOptions, CacheOptions, FieldBackend, FtsBackend, Path as FieldPath, Settings};
+use obj_loader_json::JsonLoader;
+use serde::Deserialize;
+
+use crate::args::Arguments;
+
+/// Default filename checked during directory auto-discovery.
+pub const DEFAULT_CONFIG_FILE: &str = "obj.json";
+
+/// Deserialized root of an `obj.json` settings file.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConfigFile {
+    #[serde(default)]
+    cache: Option<PathBuf>,
+    #[serde(default)]
+    build: BuildConfigFile,
+    collections: BTreeMap<String, CollectionConfigFile>,
+}
+
+/// Optional build and storage backend overrides inside `obj.json`.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BuildConfigFile {
+    #[serde(default)]
+    workers: Option<usize>,
+    #[serde(default)]
+    segment_records: Option<u32>,
+    #[serde(default)]
+    segment_bytes: Option<usize>,
+    #[serde(default)]
+    use_mmap: Option<bool>,
+    #[serde(default)]
+    field_backend: Option<FieldBackendName>,
+    #[serde(default)]
+    fts_backend: Option<FtsBackendName>,
+}
+
+/// JSON-friendly spelling for [`FieldBackend`].
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum FieldBackendName {
+    Flat,
+    Btree,
+}
+
+/// JSON-friendly spelling for [`FtsBackend`].
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum FtsBackendName {
+    Packed,
+    Btree,
+}
+
+/// One collection entry inside `obj.json`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CollectionConfigFile {
+    path: PathBuf,
+    #[serde(default)]
+    recursive: bool,
+    #[serde(default = "default_extensions")]
+    extensions: Vec<String>,
+    #[serde(default = "default_true")]
+    auto_fts: bool,
+    #[serde(default)]
+    fields: Vec<String>,
+    #[serde(default)]
+    columns: Vec<String>,
+}
+
+fn default_extensions() -> Vec<String> {
+    vec!["json".into()]
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Fully validated runtime specification for one JSON collection.
+#[derive(Clone, Debug)]
+pub struct CollectionSpec {
+    pub name: String,
+    pub path: PathBuf,
+    pub recursive: bool,
+    pub extensions: Vec<String>,
+    pub settings: Settings,
+    pub field_labels: Vec<String>,
+    pub columns: Vec<String>,
+}
+
+impl CollectionSpec {
+    /// Construct a configured [`JsonLoader`] for this collection.
+    pub fn make_loader(&self) -> Result<JsonLoader, String> {
+        let loader = JsonLoader::new(&self.path)
+            .map_err(|err| format!("collection `{}`: {err}", self.name))?
+            .recursive(self.recursive)
+            .extensions(&self.extensions)
+            .map_err(|err| format!("collection `{}`: {err}", self.name))?;
+        Ok(loader)
+    }
+}
+
+/// Fully resolved workspace configuration ready to open, build, or launch the TUI.
+#[derive(Clone, Debug)]
+pub struct WorkspaceConfig {
+    pub label: String,
+    pub config_file: Option<PathBuf>,
+    pub cache_dir: Option<PathBuf>,
+    pub build_options: BuildOptions,
+    pub cache_options: CacheOptions,
+    pub collections: Vec<CollectionSpec>,
+}
+
+impl WorkspaceConfig {
+    /// Resolve CLI arguments and optional `obj.json` (explicit or auto-discovered) into a workspace.
+    pub fn resolve(args: &Arguments, cwd: &Path) -> Result<Self, String> {
+        args.validate()?;
+        if let Some(config_path) = &args.config {
+            let full = resolve_against(cwd, config_path);
+            return Self::from_file(&full, args, cwd);
+        }
+        // Single directory (explicit `-p <dir>` or implicit cwd): auto-discover `<dir>/obj.json`.
+        if args.path.len() <= 1 && !args.no_config && !args.has_adhoc_collection_flags() {
+            let candidate_dir = args
+                .path
+                .first()
+                .map_or_else(|| cwd.to_path_buf(), |p| resolve_against(cwd, p));
+            let candidate_file = candidate_dir.join(DEFAULT_CONFIG_FILE);
+            if candidate_file.is_file() {
+                return Self::from_file(&candidate_file, args, cwd);
+            }
+        }
+        Self::from_adhoc(args, cwd)
+    }
+
+    /// Load and validate a JSON settings file, applying CLI overrides.
+    pub fn from_file(path: &Path, args: &Arguments, cwd: &Path) -> Result<Self, String> {
+        let raw = fs::read_to_string(path)
+            .map_err(|err| format!("failed to read config {}: {err}", path.display()))?;
+        let parsed: ConfigFile = serde_json::from_str(&raw)
+            .map_err(|err| format!("invalid config {}: {err}", path.display()))?;
+        if parsed.collections.is_empty() {
+            return Err(format!(
+                "config {} must define at least one collection",
+                path.display()
+            ));
+        }
+        let base_dir = path.parent().unwrap_or(cwd);
+        let mut collections = Vec::with_capacity(parsed.collections.len());
+        for (name, entry) in parsed.collections {
+            if name.trim().is_empty() {
+                return Err("collection names in config cannot be empty".into());
+            }
+            let dir = resolve_against(base_dir, &entry.path);
+            if !dir.is_dir() {
+                return Err(format!(
+                    "collection `{name}` path is not a directory: {}",
+                    dir.display()
+                ));
+            }
+            let fields = parse_field_paths(&name, &entry.fields)?;
+            let extensions = if entry.extensions.is_empty() {
+                default_extensions()
+            } else {
+                entry.extensions
+            };
+            collections.push(CollectionSpec {
+                name,
+                path: dir,
+                recursive: entry.recursive,
+                extensions,
+                settings: Settings {
+                    fields,
+                    auto_fts: entry.auto_fts,
+                },
+                field_labels: entry.fields,
+                columns: entry.columns,
+            });
+        }
+        let cache_dir = if args.no_cache {
+            None
+        } else if let Some(override_dir) = &args.cache {
+            Some(resolve_against(cwd, override_dir))
+        } else {
+            parsed.cache.map(|rel| resolve_against(base_dir, &rel))
+        };
+        let build_options = resolve_build_options(&parsed.build, args)?;
+        let cache_options = CacheOptions {
+            use_mmap: if args.no_mmap {
+                false
+            } else {
+                parsed.build.use_mmap.unwrap_or(true)
+            },
+            ..CacheOptions::default()
+        };
+        let label = base_dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("workspace")
+            .to_owned();
+        assert!(!collections.is_empty());
+        Ok(Self {
+            label,
+            config_file: Some(path.to_path_buf()),
+            cache_dir,
+            build_options,
+            cache_options,
+            collections,
+        })
+    }
+
+    /// Build a workspace directly from `--path` (or cwd) and ad-hoc flags.
+    fn from_adhoc(args: &Arguments, cwd: &Path) -> Result<Self, String> {
+        let raw_dirs: Vec<PathBuf> = if args.path.is_empty() {
+            vec![cwd.to_path_buf()]
+        } else {
+            args.path.iter().map(|p| resolve_against(cwd, p)).collect()
+        };
+        let extensions = if args.ext.is_empty() {
+            default_extensions()
+        } else {
+            args.ext.clone()
+        };
+        let mut used_names = HashSet::new();
+        let mut collections = Vec::with_capacity(raw_dirs.len());
+        for (idx, dir) in raw_dirs.into_iter().enumerate() {
+            if !dir.is_dir() {
+                return Err(format!("not a directory: {}", dir.display()));
+            }
+            let base_name = dir
+                .file_name()
+                .and_then(|s| s.to_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("files")
+                .to_owned();
+            let mut name = base_name.clone();
+            let mut suffix = 2usize;
+            while !used_names.insert(name.clone()) {
+                name = format!("{base_name}-{suffix}");
+                suffix += 1;
+            }
+            let fields = parse_field_paths(&name, &args.index_field)?;
+            let columns = args.index_field.clone();
+            let _ = idx;
+            collections.push(CollectionSpec {
+                name,
+                path: dir,
+                recursive: args.recursive,
+                extensions: extensions.clone(),
+                settings: Settings {
+                    fields,
+                    auto_fts: !args.no_fts,
+                },
+                field_labels: args.index_field.clone(),
+                columns,
+            });
+        }
+        let cache_dir = if args.no_cache {
+            None
+        } else {
+            args.cache.as_ref().map(|p| resolve_against(cwd, p))
+        };
+        let build_options = resolve_build_options(&BuildConfigFile::default(), args)?;
+        let cache_options = CacheOptions {
+            use_mmap: !args.no_mmap,
+            ..CacheOptions::default()
+        };
+        let label = if collections.len() == 1 {
+            collections[0].name.clone()
+        } else {
+            format!("{} collections", collections.len())
+        };
+        assert!(!collections.is_empty());
+        Ok(Self {
+            label,
+            config_file: None,
+            cache_dir,
+            build_options,
+            cache_options,
+            collections,
+        })
+    }
+
+    /// Filter configured collections by `--collection`, validating every requested name exists.
+    pub fn selected_names(&self, requested: &[String]) -> Result<Vec<String>, String> {
+        if requested.is_empty() {
+            return Ok(self.collections.iter().map(|c| c.name.clone()).collect());
+        }
+        let mut out = Vec::with_capacity(requested.len());
+        for name in requested {
+            if !self.collections.iter().any(|c| c.name == *name) {
+                let available = self
+                    .collections
+                    .iter()
+                    .map(|c| c.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(format!(
+                    "unknown collection `{name}` (available: {available})"
+                ));
+            }
+            if !out.contains(name) {
+                out.push(name.clone());
+            }
+        }
+        assert!(!out.is_empty());
+        Ok(out)
+    }
+}
+
+fn resolve_against(base: &Path, path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        base.join(path)
+    }
+}
+
+fn parse_field_paths(collection: &str, raw: &[String]) -> Result<Vec<FieldPath>, String> {
+    let mut fields = Vec::with_capacity(raw.len());
+    for entry in raw {
+        let parsed = FieldPath::from_str(entry)
+            .map_err(|err| format!("collection `{collection}` invalid field `{entry}`: {err}"))?;
+        fields.push(parsed);
+    }
+    Ok(fields)
+}
+
+fn resolve_build_options(file: &BuildConfigFile, args: &Arguments) -> Result<BuildOptions, String> {
+    let workers = args.workers.or(file.workers);
+    let max_workers = match workers {
+        None => None,
+        Some(0) => return Err("build.workers must be at least 1".into()),
+        Some(n) => NonZeroUsize::new(n),
+    };
+    let segment_records = args.segment_records.or(file.segment_records);
+    if let Some(sr) = segment_records
+        && (sr == 0 || !sr.is_multiple_of(64) || sr > 65_536)
+    {
+        return Err(format!(
+            "segment_records ({sr}) must be a nonzero multiple of 64 up to 65536"
+        ));
+    }
+    if file.segment_bytes == Some(0) {
+        return Err("build.segment_bytes must be nonzero".into());
+    }
+    let field_backend = match file.field_backend {
+        None | Some(FieldBackendName::Flat) => FieldBackend::Flat,
+        Some(FieldBackendName::Btree) => FieldBackend::BTree,
+    };
+    let fts_backend = match file.fts_backend {
+        None | Some(FtsBackendName::Packed) => FtsBackend::Packed,
+        Some(FtsBackendName::Btree) => FtsBackend::BTree,
+    };
+    Ok(BuildOptions {
+        max_workers,
+        segment_records,
+        segment_bytes: file.segment_bytes,
+        field_backend,
+        fts_backend,
+    })
+}
+
+#[cfg(test)]
+#[path = "config.test.rs"]
+mod tests;

@@ -104,12 +104,20 @@ pub struct Query<'a> {
 }
 
 impl Query<'static> {
-    /// Parse the membership filter. Sort, offset and limit can be set separately.
+    /// Parse a membership filter and/or trailing `SORT BY <path> [ASC|DESC]` clause.
+    /// Offset and limit can be set separately.
     pub fn parse(input: &str) -> Result<Self, Error> {
-        Ok(Self {
-            terms: vec![parse_filter(input)?],
-            ..Self::default()
-        })
+        parser::parse_query_with(input, |_| None)
+    }
+}
+
+impl<'a> Query<'a> {
+    /// Parse a filter and/or trailing `SORT BY <path> [ASC|DESC]` clause with `$name` parameters.
+    pub fn parse_with(
+        input: &str,
+        parameter: impl Fn(&str) -> Option<Literal<'a>>,
+    ) -> Result<Self, Error> {
+        parser::parse_query_with(input, parameter)
     }
 }
 

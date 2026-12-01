@@ -12,6 +12,7 @@ __pycache__/
 *.pyc
 **/.objekte/.cache/
 **/.objekte/search-core-*.snapshot
+**/.obj-cache/
 
 # Generated files left by the active frontend checkout.
 /crates/server/assets/node_modules/
