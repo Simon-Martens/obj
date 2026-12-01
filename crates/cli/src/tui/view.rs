@@ -20,7 +20,7 @@ use crate::tui::app::{
     format_index_target,
 };
 use crate::tui::input::Input;
-use crate::tui::record::{ValueKind, column_cell, find_match_span, format_bytes, hit_snippet};
+use crate::tui::record::{ValueKind, column_cell, format_bytes, hit_snippet};
 use crate::tui::theme::Theme;
 
 /// Render the entire active TUI frame.
@@ -627,13 +627,7 @@ fn result_row(app: &App, theme: &Theme, columns: &ResultColumns, idx: usize) -> 
     } else {
         theme.bg
     };
-    let snippet = hit_snippet(
-        hit,
-        parsed,
-        &app.search.text,
-        app.case_sensitive,
-        columns.summary_w,
-    );
+    let (snippet, ranges) = hit_snippet(hit, parsed, columns.summary_w);
     let mut spans = vec![
         Span::styled(
             if selected { "▌ " } else { "  " },
@@ -662,8 +656,7 @@ fn result_row(app: &App, theme: &Theme, columns: &ResultColumns, idx: usize) -> 
     spans.push(Span::styled("  ", Style::new().bg(row_bg)));
     spans.extend(highlighted_cell_spans(
         &snippet,
-        &app.search.text,
-        app.case_sensitive,
+        &ranges,
         columns.summary_w,
         theme,
         row_bg,
@@ -783,13 +776,17 @@ fn draw_preview_rows(
     content_area: Rect,
     parsed: &obj_core::Value,
 ) {
-    let needle = &app.search.text;
-    let all_rows = app.detail.build_rows(parsed, needle, app.case_sensitive);
+    let all_rows = app.detail.build_rows(
+        parsed,
+        app.hits.get(app.selected).and_then(|h| h.evidence.as_ref()),
+        "",
+        app.case_sensitive,
+    );
     let mut empty_hidden = 0usize;
     let populated: Vec<_> = all_rows
         .into_iter()
         .filter(|r| {
-            let is_empty = r.kind == ValueKind::String && r.value.is_empty();
+            let is_empty = !r.matched && r.kind == ValueKind::String && r.value.is_empty();
             if is_empty {
                 empty_hidden += 1;
             }
@@ -808,12 +805,16 @@ fn draw_preview_rows(
         let indent = "  ".repeat(r.depth.min(4));
         let prefix = format!(" {indent}{}: ", r.label);
         let remaining = val_w.saturating_sub(prefix.width());
-        let mut spans = vec![Span::styled(prefix, Style::new().fg(theme.key_fg))];
-        if r.matched && !needle.is_empty() {
+        let key_color = if r.matched {
+            theme.accent
+        } else {
+            theme.key_fg
+        };
+        let mut spans = vec![Span::styled(prefix, Style::new().fg(key_color))];
+        if r.matched {
             spans.extend(highlighted_cell_spans(
                 &r.value,
-                needle,
-                app.case_sensitive,
+                &r.highlight_spans,
                 remaining,
                 theme,
                 theme.bg,
@@ -1043,12 +1044,12 @@ fn draw_detail_view(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: R
         return;
     };
 
-    let needle = if app.detail.find_text.is_empty() {
-        &app.search.text
-    } else {
-        &app.detail.find_text
-    };
-    let rows = app.detail.build_rows(val, needle, app.case_sensitive);
+    let rows = app.detail.build_rows(
+        val,
+        hit.evidence.as_ref(),
+        &app.detail.find_text,
+        app.case_sensitive,
+    );
     app.viewport_rows = body.height.max(1) as usize;
     if app.detail.cursor >= rows.len() {
         app.detail.cursor = rows.len().saturating_sub(1);
@@ -1059,7 +1060,7 @@ fn draw_detail_view(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: R
         app.detail.scroll = app.detail.cursor + 1 - app.viewport_rows;
     }
 
-    draw_detail_rows(frame, app, theme, body, &rows, needle);
+    draw_detail_rows(frame, app, theme, body, &rows);
 }
 
 fn draw_raw_detail(
@@ -1141,7 +1142,6 @@ fn draw_detail_rows(
     theme: &Theme,
     body: Rect,
     rows: &[super::record::RecordRow],
-    needle: &str,
 ) {
     let visible = rows.iter().skip(app.detail.scroll).take(app.viewport_rows);
     for (vis, row) in visible.enumerate() {
@@ -1167,7 +1167,11 @@ fn draw_detail_rows(
             Span::styled(
                 key_prefix,
                 Style::new()
-                    .fg(theme.key_fg)
+                    .fg(if row.matched {
+                        theme.accent
+                    } else {
+                        theme.key_fg
+                    })
                     .bg(bg)
                     .add_modifier(if selected {
                         Modifier::BOLD
@@ -1176,11 +1180,10 @@ fn draw_detail_rows(
                     }),
             ),
         ];
-        if row.matched && !needle.is_empty() {
+        if row.matched {
             spans.extend(highlighted_cell_spans(
                 &row.value,
-                needle,
-                app.case_sensitive,
+                &row.highlight_spans,
                 avail,
                 theme,
                 bg,
@@ -1706,46 +1709,45 @@ fn value_color(kind: ValueKind, theme: &Theme) -> Color {
 
 fn highlighted_cell_spans(
     text: &str,
-    needle: &str,
-    case_sensitive: bool,
+    ranges: &[obj_core::MatchSpan],
     width: usize,
     theme: &Theme,
     bg: Color,
 ) -> Vec<Span<'static>> {
     let clipped = clip_width(text, width);
-    let pad = width.saturating_sub(clipped.width());
-    if !needle.is_empty()
-        && let Some((start, end)) = find_match_span(&clipped, needle, case_sensitive)
-    {
-        let mut out = Vec::with_capacity(4);
-        if start > 0 {
-            out.push(Span::styled(
-                clipped[..start].to_owned(),
-                Style::new().fg(theme.text).bg(bg),
-            ));
+    let end = if clipped != text {
+        clipped.strip_suffix('…').unwrap_or(&clipped).len()
+    } else {
+        clipped.len()
+    };
+    let normal = Style::new().fg(theme.text).bg(bg);
+    let highlight = Style::new()
+        .fg(theme.match_fg)
+        .bg(theme.match_bg)
+        .add_modifier(Modifier::BOLD);
+    let mut spans = Vec::new();
+    let mut pos = 0;
+    for range in ranges {
+        let start = range.start.max(pos);
+        let stop = range.end.min(end);
+        if start >= stop {
+            continue;
         }
-        out.push(Span::styled(
-            clipped[start..end].to_owned(),
-            Style::new()
-                .fg(theme.match_fg)
-                .bg(theme.match_bg)
-                .add_modifier(Modifier::BOLD),
-        ));
-        if end < clipped.len() {
-            out.push(Span::styled(
-                clipped[end..].to_owned(),
-                Style::new().fg(theme.text).bg(bg),
-            ));
+        if start > pos {
+            spans.push(Span::styled(text[pos..start].to_owned(), normal));
         }
-        if pad > 0 {
-            out.push(Span::styled(" ".repeat(pad), Style::new().bg(bg)));
-        }
-        return out;
+        spans.push(Span::styled(text[start..stop].to_owned(), highlight));
+        pos = stop;
     }
-    vec![Span::styled(
-        format!("{clipped}{}", " ".repeat(pad)),
-        Style::new().fg(theme.text).bg(bg),
-    )]
+    spans.push(Span::styled(
+        format!(
+            "{}{}",
+            &clipped[pos..],
+            " ".repeat(width.saturating_sub(clipped.width()))
+        ),
+        normal,
+    ));
+    spans
 }
 
 fn horizontal_slice_input(input: &Input, avail: usize) -> (String, usize) {

@@ -1,6 +1,7 @@
 //! Structured JSON tree rows, column extraction, and FTS snippet highlighting.
 
-use std::collections::BTreeSet;
+use obj_core::{MatchEvidence, MatchSpan, PathStep, Target};
+use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
 use obj_core::ingestion::FileHit;
@@ -32,6 +33,7 @@ pub struct RecordRow {
     pub kind: ValueKind,
     pub depth: usize,
     pub matched: bool,
+    pub highlight_spans: Vec<MatchSpan>,
     /// `Some((path_key, is_array, folded))` when this row is a collapsible object or array.
     pub branch: Option<(String, bool, bool)>,
 }
@@ -79,140 +81,157 @@ impl RecordDetailState {
         }
     }
 
-    /// Build flattened visible rows for `value`, highlighting matches against `needle`.
-    pub fn build_rows(&self, value: &Value, needle: &str, case_sensitive: bool) -> Vec<RecordRow> {
-        let mut rows = Vec::new();
-        let needle_folded = (!needle.is_empty() && !case_sensitive).then(|| fold_text(needle));
-        match value {
-            Value::Object(map) => {
-                for (k, v) in map {
-                    walk_value(
-                        self,
-                        &mut rows,
-                        k,
-                        k,
-                        v,
-                        0,
-                        needle,
-                        needle_folded.as_deref(),
-                    );
-                }
+    /// Build visible rows with query evidence or an explicit inspector find override.
+    pub fn build_rows(
+        &self,
+        value: &Value,
+        evidence: Option<&MatchEvidence>,
+        find: &str,
+        case: bool,
+    ) -> Vec<RecordRow> {
+        let mut fields = BTreeMap::<&FieldPath, Vec<MatchSpan>>::new();
+        for m in evidence.into_iter().flat_map(|e| &e.matches) {
+            if let Target::Data(path) = &m.target {
+                fields
+                    .entry(path)
+                    .or_default()
+                    .extend(m.spans.iter().map(|s| MatchSpan {
+                        start: s.start + m.value_start,
+                        end: s.end + m.value_start,
+                    }));
             }
-            _ => walk_value(
-                self,
-                &mut rows,
-                "$value",
-                "$value",
-                value,
-                0,
-                needle,
-                needle_folded.as_deref(),
-            ),
         }
-        rows
+        let mut tree = Tree {
+            state: self,
+            fields,
+            find,
+            case,
+            rows: Vec::new(),
+        };
+        let mut path = FieldPath::default();
+        if let Value::Object(map) = value
+            && !tree.fields.contains_key(&path)
+        {
+            for (key, v) in map {
+                tree.child(&mut path, PathStep::Key(key.clone()), key, v, 0);
+            }
+        } else {
+            tree.walk(&mut path, "$value", value, 0);
+        }
+        tree.rows
     }
 }
-
-#[allow(clippy::too_many_arguments)]
-fn walk_value(
-    state: &RecordDetailState,
-    rows: &mut Vec<RecordRow>,
-    label: &str,
-    path_key: &str,
-    value: &Value,
-    depth: usize,
-    needle: &str,
-    needle_folded: Option<&str>,
-) {
-    if rows.len() >= MAX_TREE_ROWS || depth > MAX_TREE_DEPTH {
-        return;
+/// Concrete paths distinguish identically named leaves and keys containing punctuation.
+struct Tree<'a> {
+    state: &'a RecordDetailState,
+    fields: BTreeMap<&'a FieldPath, Vec<MatchSpan>>,
+    find: &'a str,
+    case: bool,
+    rows: Vec<RecordRow>,
+}
+impl Tree<'_> {
+    fn child(
+        &mut self,
+        path: &mut FieldPath,
+        step: PathStep,
+        label: &str,
+        value: &Value,
+        depth: usize,
+    ) {
+        path.0.push(step);
+        self.walk(path, label, value, depth);
+        path.0.pop();
     }
-    match value {
-        Value::Object(map) => {
-            let folded = !map.is_empty() && state.is_folded(path_key, false);
-            rows.push(RecordRow {
-                label: label.to_owned(),
-                value: format!("{{{} keys}}", map.len()),
-                kind: ValueKind::Container,
-                depth,
-                matched: false,
-                branch: (!map.is_empty()).then(|| (path_key.to_owned(), false, folded)),
-            });
-            if !folded {
-                for (k, v) in map {
-                    let child_key = format!("{path_key}.{k}");
-                    walk_value(
-                        state,
-                        rows,
-                        k,
-                        &child_key,
+    fn cell(value: &Value, folded: bool) -> (ValueKind, String) {
+        match value {
+            Value::Object(m) => (ValueKind::Container, format!("{{{} keys}}", m.len())),
+            Value::Array(a) => {
+                let generic = format!("[{} items]", a.len());
+                let preview = compact_scalar(value);
+                (
+                    ValueKind::Container,
+                    if a.is_empty() {
+                        "[]".into()
+                    } else if folded && preview != generic {
+                        format!("[{}]  {preview}", a.len())
+                    } else {
+                        generic
+                    },
+                )
+            }
+            Value::String(_) => (ValueKind::String, compact_scalar(value)),
+            Value::Number(_) => (ValueKind::Number, compact_scalar(value)),
+            Value::Null => (ValueKind::Null, "null".into()),
+            Value::Bool(b) => (ValueKind::Bool, b.to_string()),
+        }
+    }
+    fn walk(&mut self, path: &mut FieldPath, label: &str, value: &Value, depth: usize) {
+        if self.rows.len() >= MAX_TREE_ROWS || depth > MAX_TREE_DEPTH {
+            return;
+        }
+        let branch = match value {
+            Value::Object(m) if !m.is_empty() => Some(false),
+            Value::Array(a) if !a.is_empty() => Some(true),
+            _ => None,
+        }
+        .map(|array| {
+            let key = path.to_string();
+            let folded = self.state.is_folded(&key, array);
+            (key, array, folded)
+        });
+        let folded = branch.as_ref().is_some_and(|b| b.2);
+        let (kind, text) = Self::cell(value, folded);
+        let (matched, mut ranges) = if self.find.is_empty() {
+            (
+                self.fields.contains_key(path),
+                self.fields.get(path).cloned().unwrap_or_default(),
+            )
+        } else {
+            let m = find_match_span(&text, self.find, self.case);
+            (
+                m.is_some(),
+                m.into_iter()
+                    .map(|(start, end)| MatchSpan { start, end })
+                    .collect(),
+            )
+        };
+        ranges.sort_by_key(|s| (s.start, s.end));
+        self.rows.push(RecordRow {
+            label: label.into(),
+            value: text,
+            kind,
+            depth,
+            matched,
+            highlight_spans: ranges,
+            branch,
+        });
+        if folded {
+            return;
+        }
+        match value {
+            Value::Object(m) => {
+                for (k, v) in m {
+                    self.child(path, PathStep::Key(k.clone()), k, v, depth + 1);
+                    if self.rows.len() == MAX_TREE_ROWS {
+                        break;
+                    }
+                }
+            }
+            Value::Array(a) => {
+                for (i, v) in a.iter().enumerate() {
+                    self.child(
+                        path,
+                        PathStep::Index(i as u32),
+                        &format!("[{i}]"),
                         v,
                         depth + 1,
-                        needle,
-                        needle_folded,
                     );
+                    if self.rows.len() == MAX_TREE_ROWS {
+                        break;
+                    }
                 }
             }
-        }
-        Value::Array(items) => {
-            let folded = !items.is_empty() && state.is_folded(path_key, true);
-            let preview = if items.is_empty() {
-                "[]".to_owned()
-            } else if folded {
-                let scalar_preview = compact_scalar(value);
-                let generic = format!("[{} items]", items.len());
-                if scalar_preview == generic {
-                    generic
-                } else {
-                    format!("[{}]  {scalar_preview}", items.len())
-                }
-            } else {
-                format!("[{} items]", items.len())
-            };
-            rows.push(RecordRow {
-                label: label.to_owned(),
-                value: preview,
-                kind: ValueKind::Container,
-                depth,
-                matched: !needle.is_empty()
-                    && text_matches(&compact_scalar(value), needle, needle_folded),
-                branch: (!items.is_empty()).then(|| (path_key.to_owned(), true, folded)),
-            });
-            if !folded {
-                for (idx, item) in items.iter().enumerate() {
-                    let child_label = format!("[{idx}]");
-                    let child_key = format!("{path_key}[{idx}]");
-                    walk_value(
-                        state,
-                        rows,
-                        &child_label,
-                        &child_key,
-                        item,
-                        depth + 1,
-                        needle,
-                        needle_folded,
-                    );
-                }
-            }
-        }
-        scalar => {
-            let text = compact_scalar(scalar);
-            let kind = match scalar {
-                Value::String(_) => ValueKind::String,
-                Value::Number(_) => ValueKind::Number,
-                Value::Bool(_) => ValueKind::Bool,
-                Value::Null => ValueKind::Null,
-                _ => ValueKind::Container,
-            };
-            let matched = !needle.is_empty() && text_matches(&text, needle, needle_folded);
-            rows.push(RecordRow {
-                label: label.to_owned(),
-                value: text,
-                kind,
-                depth,
-                matched,
-                branch: None,
-            });
+            _ => {}
         }
     }
 }
@@ -221,17 +240,6 @@ fn walk_value(
 pub fn fold_text(text: &str) -> String {
     text.case_fold_with(Variant::Full, Locale::NonTurkic)
         .collect()
-}
-
-/// Check whether `haystack` contains `needle` (using pre-folded `needle_folded` when insensitive).
-pub fn text_matches(haystack: &str, needle: &str, needle_folded: Option<&str>) -> bool {
-    if needle.is_empty() {
-        return false;
-    }
-    match needle_folded {
-        Some(folded) => fold_text(haystack).contains(folded),
-        None => haystack.contains(needle),
-    }
 }
 
 /// Find the byte range `(start, end)` of the first match of `needle` inside `haystack`.
@@ -311,110 +319,69 @@ pub fn column_cell(parsed: Option<&Value>, field_label: &str) -> String {
     val.get(&path).map(compact_scalar).unwrap_or_default()
 }
 
-/// Build a single-line summary snippet for `hit`, centering on the matched FTS text
-/// so the match stays visible within `target_width` terminal columns.
+/// A visible single-line snippet with ranges relative to its prefixed display text.
 pub fn hit_snippet(
     hit: &OwnedHit,
     parsed: Option<&Value>,
-    fts_needle: &str,
-    case_sensitive: bool,
-    target_width: usize,
-) -> String {
-    let Some(val) = parsed else {
-        return hit.path.display().to_string();
+    width: usize,
+) -> (String, Vec<MatchSpan>) {
+    let matched = hit
+        .evidence
+        .as_ref()
+        .and_then(|e| e.matches.iter().find_map(|m| Some((m, m.value.as_ref()?))));
+    let Some((m, value)) = matched else {
+        return (
+            parsed
+                .map(summarize_value)
+                .unwrap_or_else(|| hit.path.display().to_string()),
+            Vec::new(),
+        );
     };
-    if !fts_needle.is_empty()
-        && let Some((field, text, span)) =
-            find_matching_string_field(val, fts_needle, case_sensitive)
-    {
-        let cleaned = text.replace(['\n', '\r', '\t'], " ");
-        let short_field = if field.chars().count() > 14 {
-            let mut s: String = field.chars().take(13).collect();
-            s.push('…');
-            s
-        } else {
-            field
-        };
-        let prefix_len = if short_field.is_empty() {
-            0
-        } else {
-            short_field.chars().count() + 2
-        };
-        let avail = target_width.saturating_sub(prefix_len).max(16);
-        let match_chars = cleaned[span.0..span.1].chars().count();
-        let before = avail.saturating_sub(match_chars) / 3;
-        let window = center_window(&cleaned, span.0, before, avail);
-        return if short_field.is_empty() {
-            window
-        } else {
-            format!("{short_field}: {window}")
-        };
-    }
-    summarize_value(val)
-}
-
-fn find_matching_string_field(
-    value: &Value,
-    needle: &str,
-    case_sensitive: bool,
-) -> Option<(String, String, (usize, usize))> {
-    match value {
-        Value::Object(map) => {
-            for (k, v) in map {
-                if let Value::String(s) = v
-                    && let Some(span) = find_match_span(s, needle, case_sensitive)
-                {
-                    return Some((k.clone(), s.as_ref().to_owned(), span));
-                }
-            }
-            for (k, v) in map {
-                if let Some((sub, text, span)) =
-                    find_matching_string_field(v, needle, case_sensitive)
-                {
-                    let label = if sub.is_empty() {
-                        k.clone()
-                    } else {
-                        format!("{k}.{sub}")
-                    };
-                    return Some((label, text, span));
-                }
-            }
-            None
-        }
-        Value::Array(items) => {
-            for item in items {
-                if let Some(found) = find_matching_string_field(item, needle, case_sensitive) {
-                    return Some(found);
-                }
-            }
-            None
-        }
-        Value::String(s) => find_match_span(s, needle, case_sensitive)
-            .map(|span| (String::new(), s.as_ref().to_owned(), span)),
-        Value::Number(n) => find_match_span(n, needle, case_sensitive)
-            .map(|span| (String::new(), n.as_ref().to_owned(), span)),
-        _ => None,
-    }
-}
-
-fn center_window(text: &str, match_byte: usize, before_chars: usize, max_chars: usize) -> String {
-    let char_pos = text[..match_byte.min(text.len())].chars().count();
-    let total_chars = text.chars().count();
-    if total_chars <= max_chars {
-        return text.to_owned();
-    }
-    let start_char = char_pos.saturating_sub(before_chars);
-    let mut out = String::new();
-    if start_char > 0 {
+    let label = m.target.to_string();
+    let mut out = format!(
+        "{}: ",
+        label
+            .chars()
+            .take(width.saturating_sub(6).min(18))
+            .collect::<String>()
+    );
+    let available = width.saturating_sub(out.chars().count()).max(1);
+    let at = m.spans.first().map_or(0, |s| s.start);
+    let start = if value.chars().count() <= available {
+        0
+    } else {
+        value[..at]
+            .char_indices()
+            .rev()
+            .nth(available / 4)
+            .map_or(0, |(i, _)| i)
+    };
+    if start != 0 {
         out.push('…');
     }
-    for ch in text.chars().skip(start_char).take(max_chars) {
-        out.push(ch);
-    }
-    if start_char + max_chars < total_chars {
+    let offset = out.len();
+    let end = start
+        + value[start..]
+            .char_indices()
+            .nth(available)
+            .map_or(value.len() - start, |(i, _)| i);
+    out.push_str(&value[start..end].replace(['\n', '\r', '\t'], " "));
+    if end < value.len() {
         out.push('…');
     }
-    out
+    let ranges = m
+        .spans
+        .iter()
+        .filter_map(|s| {
+            let a = s.start.max(start);
+            let b = s.end.min(end);
+            (a <= b).then(|| MatchSpan {
+                start: offset + (a - start),
+                end: offset + (b - start),
+            })
+        })
+        .collect();
+    (out, ranges)
 }
 
 /// Format a byte count into a clean human-readable string (`412 B`, `14.2 KiB`, `382.3 MiB`).

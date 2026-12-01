@@ -199,7 +199,13 @@ pub async fn run_cli_with_cancel<W: Write>(
             continue;
         }
         match ws
-            .execute_cancellable(&selected, &query, delivery, cancel)
+            .execute_with_options(
+                &selected,
+                &query,
+                delivery,
+                args.evidence.then(obj_core::EvidenceOptions::default),
+                cancel,
+            )
             .await
         {
             Ok(res) => {

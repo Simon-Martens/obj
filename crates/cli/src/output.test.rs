@@ -56,6 +56,7 @@ fn sample_result() -> ExecutedQuery {
     let doc = Value::from_record(&json!({"name":"Goethe","y":1})).unwrap();
     ExecutedQuery {
         hits: vec![OwnedHit {
+            evidence: None,
             collection: "people".into(),
             id: "goethe".into(),
             handle: RecordHandle {
@@ -127,4 +128,31 @@ fn ndjson_hit_streams_sequence_data_raw_and_locator_variants() {
     assert!(events[2].get("data").is_none());
     assert!(events[2].get("raw").is_none());
     assert_eq!(events[3]["type"], "query_done");
+}
+
+#[test]
+fn compact_and_table_include_the_matched_field_and_snippet() {
+    let mut result = sample_result();
+    result.hits[0].evidence = Some(
+        serde_json::from_value(json!({
+            "truncated": false,
+            "matches":[{"target":"name","kind":"fts","term_index":0,"value":"Goethe",
+                        "spans":[{"start":0,"end":6}]}]
+        }))
+        .unwrap(),
+    );
+    for format in [OutputFormat::Table, OutputFormat::Compact] {
+        let mut buf = Vec::new();
+        OutputWriter::new(&mut buf, format, false)
+            .write_query_result(1, "", &result, &[])
+            .unwrap();
+        let text = String::from_utf8(buf).unwrap();
+        if format == OutputFormat::Compact {
+            let item: JsonValue = serde_json::from_str(text.trim()).unwrap();
+            assert_eq!(item["data"]["name"], "Goethe");
+            assert_eq!(item["matches"][0]["target"], "name");
+        } else {
+            assert!(text.contains("name  Goethe"));
+        }
+    }
 }

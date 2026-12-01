@@ -41,6 +41,7 @@ impl StartupMode {
 /// Owned search hit collected from one `FileCollection::execute` call.
 #[derive(Clone, Debug)]
 pub struct OwnedHit {
+    pub evidence: Option<obj_core::MatchEvidence>,
     pub collection: String,
     pub id: String,
     pub handle: RecordHandle,
@@ -374,6 +375,17 @@ impl OpenedWorkspace {
         delivery: FileDelivery,
         cancel: &obj_core::CancelToken,
     ) -> Result<ExecutedQuery, RunError> {
+        self.execute_with_options(selected_names, query, delivery, None, cancel)
+            .await
+    }
+    pub async fn execute_with_options(
+        &self,
+        selected_names: &[String],
+        query: &Query<'static>,
+        delivery: FileDelivery,
+        evidence: Option<obj_core::EvidenceOptions>,
+        cancel: &obj_core::CancelToken,
+    ) -> Result<ExecutedQuery, RunError> {
         let mut targets = Vec::with_capacity(selected_names.len());
         for name in selected_names {
             let col = self
@@ -382,7 +394,7 @@ impl OpenedWorkspace {
                 .ok_or_else(|| format!("unknown collection `{name}`"))?;
             targets.push((name.as_str(), col));
         }
-        execute_on_collections_cancellable(&targets, query, delivery, cancel).await
+        execute_on_collections_with_options(&targets, query, delivery, evidence, cancel).await
     }
 }
 
@@ -486,11 +498,20 @@ pub async fn execute_on_collections_cancellable(
     delivery: FileDelivery,
     cancel: &obj_core::CancelToken,
 ) -> Result<ExecutedQuery, RunError> {
+    execute_on_collections_with_options(collections, query, delivery, None, cancel).await
+}
+pub(crate) async fn execute_on_collections_with_options(
+    collections: &[(&str, &FileCollection<JsonLoader>)],
+    query: &Query<'static>,
+    delivery: FileDelivery,
+    evidence: Option<obj_core::EvidenceOptions>,
+    cancel: &obj_core::CancelToken,
+) -> Result<ExecutedQuery, RunError> {
     check_query(cancel)?;
     assert!(!collections.is_empty());
     if collections.len() == 1 {
         let (name, col) = collections[0];
-        return execute_single(cancel, name, col, query, delivery).await;
+        return execute_single(cancel, name, col, query, delivery, evidence).await;
     }
     let started = Instant::now();
     let mut explanations = Vec::with_capacity(collections.len());
@@ -506,51 +527,76 @@ pub async fn execute_on_collections_cancellable(
             cancel,
             collections,
             query,
-            &query.sort,
+            evidence,
             delivery,
             explanations,
             started,
         )
         .await
     } else {
-        execute_multi_unsorted(cancel, collections, query, delivery, explanations, started).await
+        execute_multi_unsorted(
+            cancel,
+            collections,
+            query,
+            delivery,
+            evidence,
+            explanations,
+            started,
+        )
+        .await
     }
 }
 
+async fn execute_local<'a>(
+    col: &'a FileCollection<JsonLoader>,
+    query: Arc<Query<'static>>,
+    delivery: FileDelivery,
+    evidence: Option<obj_core::EvidenceOptions>,
+    cancel: &obj_core::CancelToken,
+    emit: impl for<'b> FnMut(obj_core::FileResult<'a, 'b>) -> Result<(), String>,
+) -> Result<FileQuerySummary, obj_core::ExecuteError<String>> {
+    if let Some(options) = evidence {
+        col.execute_with_evidence_cancellable(query, delivery, options, cancel, emit)
+            .await
+    } else {
+        col.execute_cancellable(query, delivery, cancel, emit).await
+    }
+}
 async fn execute_single(
     cancel: &obj_core::CancelToken,
     name: &str,
     col: &FileCollection<JsonLoader>,
     query: &Query<'static>,
     delivery: FileDelivery,
+    evidence: Option<obj_core::EvidenceOptions>,
 ) -> Result<ExecutedQuery, RunError> {
     let explanation = col
         .explain(query)
         .map_err(|err| format!("collection `{name}`: {err}"))?;
     let mut hits = Vec::new();
     let shared = Arc::new(query.clone());
-    let summary = col
-        .execute_cancellable(shared, delivery, cancel, |res| {
-            let value = res
-                .record
-                .map(Value::from_record)
-                .transpose()
-                .map_err(|err| err.to_string())?;
-            hits.push(OwnedHit {
-                collection: name.to_owned(),
-                id: res.hit.id.to_owned(),
-                handle: res.hit.handle,
-                ordinal: res.hit.ordinal,
-                path: res.hit.path.to_path_buf(),
-                range: res.hit.range,
-                version: res.hit.version,
-                payload: res.payload.map(|b| b.to_vec()),
-                value,
-            });
-            Ok::<_, String>(())
-        })
-        .await
-        .map_err(|err| collection_error(name, err))?;
+    let summary = execute_local(col, shared, delivery, evidence, cancel, |res| {
+        let value = res
+            .record
+            .map(Value::from_record)
+            .transpose()
+            .map_err(|err| err.to_string())?;
+        hits.push(OwnedHit {
+            evidence: res.evidence,
+            collection: name.to_owned(),
+            id: res.hit.id.to_owned(),
+            handle: res.hit.handle,
+            ordinal: res.hit.ordinal,
+            path: res.hit.path.to_path_buf(),
+            range: res.hit.range,
+            version: res.hit.version,
+            payload: res.payload.map(|b| b.to_vec()),
+            value,
+        });
+        Ok::<_, String>(())
+    })
+    .await
+    .map_err(|err| collection_error(name, err))?;
     let mut io = AggregatedIo::default();
     io.add_summary(&summary);
     Ok(ExecutedQuery {
@@ -570,6 +616,7 @@ async fn execute_multi_unsorted(
     collections: &[(&str, &FileCollection<JsonLoader>)],
     query: &Query<'static>,
     delivery: FileDelivery,
+    evidence: Option<obj_core::EvidenceOptions>,
     explanations: Vec<(String, Explanation)>,
     started: Instant,
 ) -> Result<ExecutedQuery, RunError> {
@@ -591,8 +638,13 @@ async fn execute_multi_unsorted(
         } else {
             delivery
         };
-        let summary = col
-            .execute_cancellable(Arc::new(sub_query), sub_delivery, cancel, |res| {
+        let summary = execute_local(
+            col,
+            Arc::new(sub_query),
+            sub_delivery,
+            evidence,
+            cancel,
+            |res| {
                 first_hit_ns.get_or_insert_with(|| started.elapsed().as_nanos());
                 let value = res
                     .record
@@ -600,6 +652,7 @@ async fn execute_multi_unsorted(
                     .transpose()
                     .map_err(|err| err.to_string())?;
                 hits.push(OwnedHit {
+                    evidence: res.evidence,
                     collection: name.to_owned(),
                     id: res.hit.id.to_owned(),
                     handle: res.hit.handle,
@@ -611,9 +664,10 @@ async fn execute_multi_unsorted(
                     value,
                 });
                 Ok::<_, String>(())
-            })
-            .await
-            .map_err(|err| collection_error(name, err))?;
+            },
+        )
+        .await
+        .map_err(|err| collection_error(name, err))?;
         total += summary.total;
         complete &= summary.complete;
         io.add_summary(&summary);
@@ -640,11 +694,12 @@ async fn execute_multi_sorted(
     cancel: &obj_core::CancelToken,
     collections: &[(&str, &FileCollection<JsonLoader>)],
     query: &Query<'static>,
-    sorts: &[Sort],
+    evidence: Option<obj_core::EvidenceOptions>,
     delivery: FileDelivery,
     explanations: Vec<(String, Explanation)>,
     started: Instant,
 ) -> Result<ExecutedQuery, RunError> {
+    let sorts = &query.sort;
     let per_col_limit = query.limit.map(|lim| query.offset.saturating_add(lim));
     let keep_bytes = matches!(delivery, FileDelivery::Bytes | FileDelivery::BytesAndRecord);
     let keep_value = matches!(
@@ -700,6 +755,7 @@ async fn execute_multi_sorted(
                     key,
                     col_idx,
                     OwnedHit {
+                        evidence: None,
                         collection: name.to_owned(),
                         id: res.hit.id.to_owned(),
                         handle: res.hit.handle,
@@ -766,7 +822,7 @@ async fn execute_multi_sorted(
             group_start = group_end;
         }
     }
-    let hits: Vec<OwnedHit> = match query.limit {
+    let mut hits: Vec<OwnedHit> = match query.limit {
         Some(limit) => ranked
             .into_iter()
             .skip(start)
@@ -779,6 +835,27 @@ async fn execute_multi_sorted(
             .map(|(_, _, hit)| hit)
             .collect(),
     };
+    if let Some(options) = evidence {
+        for &(name, col) in collections {
+            let mut winners = hits
+                .iter_mut()
+                .filter(|h| h.collection == name)
+                .collect::<Vec<_>>();
+            if winners.is_empty() {
+                continue;
+            }
+            let handles = winners.iter().map(|h| h.handle).collect::<Vec<_>>();
+            let mut iter = winners.iter_mut();
+            let summary = col
+                .collect_page_evidence(query, &handles, options, cancel, |e| {
+                    iter.next().expect("one result per handle").evidence = Some(e);
+                    Ok::<_, String>(())
+                })
+                .await
+                .map_err(|e| collection_error(name, e))?;
+            io.add_summary(&summary);
+        }
+    }
     let emitted = hits.len() as u64;
     let elapsed_ns = started.elapsed().as_nanos();
     let first_hit_ns = (emitted > 0).then_some(elapsed_ns);
@@ -869,38 +946,7 @@ fn compare_sort_values(
 
 /// Format a data path using the filter parser's round-trippable syntax.
 pub fn format_field_path(path: &obj_core::Path) -> String {
-    use obj_core::PathStep;
-    let mut out = String::new();
-    for step in &path.0 {
-        match step {
-            PathStep::Key(k)
-                if !k.is_empty()
-                    && k.chars()
-                        .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-')) =>
-            {
-                if !out.is_empty() {
-                    out.push('.');
-                }
-                out.push_str(k);
-            }
-            PathStep::Key(k) => {
-                out.push('[');
-                out.push_str(&serde_json::to_string(k).unwrap());
-                out.push(']');
-            }
-            other => {
-                if out.is_empty() {
-                    out.push_str("@root");
-                }
-                match other {
-                    PathStep::Each => out.push_str("[*]"),
-                    PathStep::Index(i) => out.push_str(&format!("[{i}]")),
-                    _ => unreachable!(),
-                }
-            }
-        }
-    }
-    if out.is_empty() { "@root".into() } else { out }
+    path.to_string()
 }
 
 /// Merge complete local dictionaries before applying the global page.

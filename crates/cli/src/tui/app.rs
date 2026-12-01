@@ -22,7 +22,7 @@ use crate::config::{CollectionSpec, WorkspaceConfig};
 use crate::output::format_ms;
 use crate::runner::{
     AggregatedIo, ExecutedQuery, OpenedWorkspace, OwnedHit, StartupMode, build_query,
-    execute_on_collections,
+    execute_on_collections_with_options,
 };
 use crate::tui::input::Input;
 use crate::tui::record::{RecordDetailState, decode_hit_value, format_bytes};
@@ -633,7 +633,15 @@ impl App {
         let res = self.rt.block_on(async {
             let refs: Vec<(&str, &FileCollection<JsonLoader>)> =
                 snapshots.iter().map(|(n, c)| (n.as_str(), c)).collect();
-            execute_on_collections(&refs, &query, delivery).await
+            execute_on_collections_with_options(
+                &refs,
+                &query,
+                delivery,
+                (!query.terms.is_empty()).then(obj_core::EvidenceOptions::default),
+                &obj_core::CancelToken::none(),
+            )
+            .await
+            .map_err(|e| e.to_string())
         });
         self.apply_query_result(false, delivery, res);
     }
@@ -1086,8 +1094,12 @@ impl App {
         self.query_task = Some(self.rt.spawn(async move {
             let refs: Vec<(&str, &FileCollection<JsonLoader>)> =
                 snapshots.iter().map(|(n, c)| (n.as_str(), c)).collect();
-            let result = match crate::runner::execute_on_collections_cancellable(
-                &refs, &query, delivery, &token,
+            let result = match crate::runner::execute_on_collections_with_options(
+                &refs,
+                &query,
+                delivery,
+                (!query.terms.is_empty()).then(obj_core::EvidenceOptions::default),
+                &token,
             )
             .await
             {
@@ -1391,6 +1403,7 @@ impl App {
         });
         let end = version.len;
         let mut hit = OwnedHit {
+            evidence: None,
             collection: row.collection,
             id: row.relative_path,
             handle: RecordHandle {

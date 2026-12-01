@@ -384,6 +384,61 @@ fn build_collections(
     })
 }
 
+/// Verify final-page evidence, including metadata-only locator delivery.
+async fn evidence_bench(
+    collections: &Collections,
+) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
+    let mut samples = Vec::new();
+    for (i, filter) in [
+        "/Goethe|Schiller/i",
+        r#"preferred_title ~i "taschenkalender" && year >= 1780"#,
+        "@file.size > 0",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut query = Query::parse(filter)?;
+        query.limit = Some(25);
+        let started = Instant::now();
+        let summary = collections["entries"]
+            .execute_with_evidence(query, FileDelivery::Locator, Default::default(), |r| {
+                assert!(r.record.is_none() && r.payload.is_none());
+                let matches = r.evidence.unwrap().matches;
+                assert!(!matches.is_empty());
+                match i {
+                    0 => {
+                        for m in matches {
+                            let text = m.value.unwrap();
+                            assert!(!m.spans.is_empty());
+                            for span in m.spans {
+                                let fragment = &text[span.start..span.end];
+                                assert!(
+                                    fragment.eq_ignore_ascii_case("goethe")
+                                        || fragment.eq_ignore_ascii_case("schiller")
+                                );
+                            }
+                        }
+                    }
+                    1 => {
+                        for path in ["preferred_title", "year"] {
+                            assert!(matches.iter().any(|m| m.target.to_string() == path));
+                        }
+                    }
+                    _ => assert_eq!(matches[0].target.to_string(), "@file.size"),
+                }
+                Ok::<_, Error>(())
+            })
+            .await?;
+        assert_eq!(summary.emitted, 25);
+        if i == 2 {
+            assert_eq!(summary.delivery_files_opened, 0);
+        }
+        samples.push(json!({"filter":filter,"hits":summary.emitted,
+            "delivery_files_opened":summary.delivery_files_opened,"ms":ms(started.elapsed())}));
+    }
+    Ok(samples)
+}
+
 /// Expected counts come from walking each fixture JSON document and counting each
 /// distinct scalar once per record (including each contributor's type).
 async fn facet_bench(collections: &Collections) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
@@ -696,13 +751,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         runtime.block_on(facet_bench(&built.collections))?
     };
+    let evidence = if options.scan_comparison {
+        Vec::new()
+    } else {
+        runtime.block_on(evidence_bench(&built.collections))?
+    };
     let total_ms = ms(started.elapsed());
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
             "setup_ms":setup_ms, "query_pass_ms":query_pass_ms, "total_ms":total_ms,
             "builds":built.builds, "queries":results, "regex_queries":regex_samples,
-            "modifier_queries":modifiers,"facets":facets
+            "modifier_queries":modifiers,"facets":facets,"evidence":evidence
         }))?
     );
     if !invalid.is_empty() {

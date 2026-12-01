@@ -131,6 +131,9 @@ pub struct Arguments {
     #[arg(long, value_name = "N")]
     pub segment_records: Option<u32>,
 
+    /// Include matched field paths, snippets and UTF-8 highlight spans.
+    #[arg(long)]
+    pub evidence: bool,
     /// List indexed and observed field paths.
     #[arg(long, conflicts_with_all=["facets","tui","locator_only"])]
     pub fields: bool,

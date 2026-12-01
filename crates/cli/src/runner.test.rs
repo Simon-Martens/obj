@@ -377,3 +377,54 @@ fn cli_merges_dictionaries_before_limiting_and_reports_fields() {
         );
     }
 }
+
+#[test]
+fn cli_emits_optional_evidence_for_final_sorted_winners() {
+    let temp = TempDir::new("evidence");
+    let dirs = [temp.0.join("a"), temp.0.join("b")];
+    for (i, d) in dirs.iter().enumerate() {
+        fs::create_dir(d).unwrap();
+        fs::write(
+            d.join("row.json"),
+            serde_json::json!({"year":1800+i,"title":"Goethe und Schiller"}).to_string(),
+        )
+        .unwrap();
+    }
+    let rt = tokio::runtime::Builder::new_multi_thread().build().unwrap();
+    for enabled in [false, true] {
+        let mut args = Arguments::try_parse_from([
+            "obj",
+            "-p",
+            dirs[0].to_str().unwrap(),
+            "-p",
+            dirs[1].to_str().unwrap(),
+            "-f",
+            "year",
+            "--limit",
+            "1",
+            "--offset",
+            "1",
+            "/Goethe|Schiller/i SORT BY year",
+        ])
+        .unwrap();
+        args.evidence = enabled;
+        let mut output = Vec::new();
+        assert_eq!(
+            rt.block_on(crate::run_cli(&args, &temp.0, &mut output)),
+            crate::ExitCode::Success
+        );
+        let events = String::from_utf8(output)
+            .unwrap()
+            .lines()
+            .map(|s| serde_json::from_str::<serde_json::Value>(s).unwrap())
+            .collect::<Vec<_>>();
+        let hits: Vec<_> = events.iter().filter(|e| e["type"] == "hit").collect();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0]["collection"], "b");
+        assert_eq!(hits[0].get("matches").is_some(), enabled);
+        if enabled {
+            assert_eq!(hits[0]["matches"][0]["target"], "title");
+            assert_eq!(hits[0]["matches"][0]["spans"].as_array().unwrap().len(), 2);
+        }
+    }
+}

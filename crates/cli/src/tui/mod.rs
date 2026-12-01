@@ -406,16 +406,17 @@ fn handle_detail_key(app: &mut App, key: KeyEvent) {
 
 fn toggle_detail_cursor_branch(app: &mut App) {
     app.ensure_current_hit_parsed();
-    let branch = app
-        .current_hit()
-        .and_then(|hit| app.hit_value(hit))
-        .and_then(|val| {
-            let rows = app
-                .detail
-                .build_rows(val, &app.detail.find_text, app.case_sensitive);
-            rows.get(app.detail.cursor)
-                .and_then(|row| row.branch.clone())
-        });
+    let branch = app.current_hit().and_then(|hit| {
+        let val = app.hit_value(hit)?;
+        let rows = app.detail.build_rows(
+            val,
+            hit.evidence.as_ref(),
+            &app.detail.find_text,
+            app.case_sensitive,
+        );
+        rows.get(app.detail.cursor)
+            .and_then(|row| row.branch.clone())
+    });
     if let Some((key, is_array, _)) = branch {
         app.detail.toggle_branch(&key, is_array);
     }

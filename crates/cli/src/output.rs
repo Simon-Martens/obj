@@ -90,6 +90,10 @@ struct NdjsonHit<'a> {
     data: Option<SerializableValue<'a, 'static>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     raw: Option<Cow<'a, str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    matches: Option<&'a [obj_core::FieldMatch]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    matches_truncated: Option<bool>,
 }
 
 /// Stateful output sink formatting CLI run and query results.
@@ -355,6 +359,8 @@ impl<W: Write> OutputWriter<W> {
             byte_end: hit.range.end,
             size: hit.version.len,
             modified_ms,
+            matches: hit.evidence.as_ref().map(|e| e.matches.as_slice()),
+            matches_truncated: hit.evidence.as_ref().map(|e| e.truncated),
             data,
             raw,
         };
@@ -364,7 +370,23 @@ impl<W: Write> OutputWriter<W> {
 
     fn write_compact_query(&mut self, result: &ExecutedQuery) -> io::Result<()> {
         for hit in &result.hits {
-            if let Some(bytes) = &hit.payload {
+            if let Some(e) = &hit.evidence {
+                write!(self.writer, "{{\"collection\":")?;
+                serde_json::to_writer(&mut self.writer, &hit.collection)?;
+                write!(self.writer, ",\"id\":")?;
+                serde_json::to_writer(&mut self.writer, &hit.id)?;
+                write!(self.writer, ",\"data\":")?;
+                if let Some(v) = &hit.value {
+                    serde_json::to_writer(&mut self.writer, &v.as_serializable())?;
+                } else if let Some(bytes) = &hit.payload {
+                    compact_json(bytes, &mut self.writer)?;
+                } else {
+                    self.writer.write_all(b"null")?;
+                }
+                write!(self.writer, ",\"matches\":")?;
+                serde_json::to_writer(&mut self.writer, &e.matches)?;
+                writeln!(self.writer, ",\"matches_truncated\":{}}}", e.truncated)?;
+            } else if let Some(bytes) = &hit.payload {
                 compact_json(bytes, &mut self.writer)?;
                 self.writer.write_all(b"\n")?;
             } else if let Some(val) = &hit.value {
@@ -435,7 +457,22 @@ impl<W: Write> OutputWriter<W> {
                 .as_ref()
                 .map(summarize_value)
                 .unwrap_or_else(|| hit.path.display().to_string());
-            writeln!(self.writer, "  {}", truncate(&summary, 60))?;
+            if let Some(m) = hit.evidence.as_ref().and_then(|e| e.matches.first()) {
+                writeln!(
+                    self.writer,
+                    "  {}  {}",
+                    m.target,
+                    truncate(
+                        &m.value
+                            .as_deref()
+                            .unwrap_or("")
+                            .replace(['\n', '\r', '\t'], " "),
+                        60
+                    )
+                )?;
+            } else {
+                writeln!(self.writer, "  {}", truncate(&summary, 60))?;
+            }
         }
         writeln!(
             self.writer,
