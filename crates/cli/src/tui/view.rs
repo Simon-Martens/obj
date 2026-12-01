@@ -244,9 +244,13 @@ fn draw_search_bar(frame: &mut Frame<'_>, app: &App, theme: &Theme, area: Rect) 
 
     render_input_line(
         frame,
-        "Search",
+        if app.regex_search { "Regex" } else { "Search" },
         &app.search,
-        "whole-record FTS…",
+        if app.regex_search {
+            "whole-record regex…"
+        } else {
+            "whole-record FTS…"
+        },
         focused,
         theme,
         Rect {

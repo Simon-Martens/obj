@@ -431,6 +431,38 @@ fn build_collections(
     })
 }
 
+/// Measure regex candidate verification across the same seven indexed collections.
+async fn regex_bench(collections: &Collections) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
+    let mut samples = Vec::new();
+    // Counts come from an independent traversal of decoded strings and numeric tokens.
+    for (pattern, expected) in [("/Goethe|Schiller/", 1684), ("/180[0-9]/", 27975)] {
+        let start = Instant::now();
+        let mut query = Query::parse(pattern)?;
+        query.limit = Some(0);
+        let query = Arc::new(query);
+        let (mut records, mut scanned, mut matched) = (0u64, 0, 0);
+        for col in collections.values() {
+            records += col.catalog().len() as u64;
+            let summary = col
+                .execute(query.clone(), FileDelivery::Locator, |_| Ok::<_, Error>(()))
+                .await?;
+            scanned += summary.candidates_scanned;
+            matched += summary.total;
+        }
+        if matched != expected || (pattern == "/Goethe|Schiller/" && scanned * 20 >= records) {
+            return Err(format!(
+                "{pattern}: {matched} matches, expected {expected}; scanned {scanned} of {records}"
+            )
+            .into());
+        }
+        samples.push(json!({
+            "pattern":pattern, "records":records, "candidates":scanned, "matched":matched,
+            "pruned_percent":100.0*(records-scanned) as f64/records as f64, "ms":ms(start.elapsed()),
+        }));
+    }
+    Ok(samples)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = benchmark_options()?;
     let started = Instant::now();
@@ -481,12 +513,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(|s| s["id"].as_str().unwrap().to_owned())
         .collect();
     let query_pass_ms = ms(query_start.elapsed());
+    let regex_samples = if options.scan_comparison {
+        Vec::new()
+    } else {
+        runtime.block_on(regex_bench(&built.collections))?
+    };
     let total_ms = ms(started.elapsed());
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
             "setup_ms":setup_ms, "query_pass_ms":query_pass_ms, "total_ms":total_ms,
-            "builds":built.builds, "queries":results
+            "builds":built.builds, "queries":results, "regex_queries":regex_samples
         }))?
     );
     if !invalid.is_empty() {

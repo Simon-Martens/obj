@@ -119,10 +119,15 @@ impl QueryLineSource {
                 first_line: true,
             });
         }
-        let direct = if args.query.is_some() || args.fts.is_some() {
-            let display = match (&args.fts, &args.query) {
-                (Some(fts), Some(q)) => format!("--fts {fts:?} && {q}"),
-                (Some(fts), None) => format!("--fts {fts:?}"),
+        let direct = if args.query.is_some() || args.fts.is_some() || args.regex.is_some() {
+            let option = if args.regex.is_some() {
+                "--regex"
+            } else {
+                "--fts"
+            };
+            let display = match (args.fts.as_ref().or(args.regex.as_ref()), &args.query) {
+                (Some(fts), Some(q)) => format!("{option} {fts:?} && {q}"),
+                (Some(fts), None) => format!("{option} {fts:?}"),
                 (None, Some(q)) => q.clone(),
                 (None, None) => unreachable!(),
             };
@@ -177,6 +182,16 @@ impl QueryLineSource {
                 line: Some(self.line),
             }));
         }
+    }
+}
+
+pub(crate) fn regex_term(pattern: &str, case_sensitive: bool) -> Term<'static> {
+    Term::FtsRegex {
+        pattern: pattern.to_owned(),
+        flags: obj_core::RegexFlags {
+            case_insensitive: !case_sensitive,
+            ..Default::default()
+        },
     }
 }
 

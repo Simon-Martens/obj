@@ -359,6 +359,7 @@ pub struct App {
     pub search: Input,
     pub filter: Input,
     pub case_sensitive: bool,
+    pub regex_search: bool,
     pub delivery: FileDelivery,
 
     pub hits: Vec<OwnedHit>,
@@ -420,6 +421,7 @@ impl App {
         config: WorkspaceConfig,
         rt: Handle,
         initial_search: String,
+        regex_search: bool,
         initial_filter: String,
         case_sensitive: bool,
         delivery: FileDelivery,
@@ -459,6 +461,7 @@ impl App {
             search: Input::with_text(initial_search),
             filter: Input::with_text(initial_filter),
             case_sensitive,
+            regex_search,
             delivery,
             hits: Vec::new(),
             parsed_cache: HashMap::new(),
@@ -556,6 +559,7 @@ impl App {
             search: Input::default(),
             filter: Input::default(),
             case_sensitive: false,
+            regex_search: false,
             delivery: FileDelivery::Record,
             hits: Vec::new(),
             parsed_cache: HashMap::new(),
@@ -1070,7 +1074,16 @@ impl App {
     pub fn current_query(&self, offset: u64, limit: Option<u64>) -> Result<Query<'static>, String> {
         let filter = (!self.filter.text.trim().is_empty()).then_some(self.filter.text.as_str());
         let fts = (!self.search.text.is_empty()).then_some(self.search.text.as_str());
-        build_query(filter, fts, self.case_sensitive, vec![], offset, limit)
+        let literal = fts.filter(|_| !self.regex_search);
+        let mut query = build_query(filter, literal, self.case_sensitive, vec![], offset, limit)?;
+        if self.regex_search
+            && let Some(pattern) = fts
+        {
+            query
+                .terms
+                .push(crate::runner::regex_term(pattern, self.case_sensitive));
+        }
+        Ok(query)
     }
 
     /// Extract active `Sort` label if `Filter` contains a valid `SORT BY` clause.

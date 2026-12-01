@@ -129,7 +129,7 @@ pub async fn run_cli<W: Write>(args: &Arguments, cwd: &Path, writer: W) -> ExitC
             }
         };
         query_id += 1;
-        let query = match build_query(
+        let mut query = match build_query(
             req.filter.as_deref(),
             req.fts.as_deref(),
             args.case_sensitive,
@@ -145,6 +145,11 @@ pub async fn run_cli<W: Write>(args: &Arguments, cwd: &Path, writer: W) -> ExitC
                 continue;
             }
         };
+        if let Some(pattern) = &args.regex {
+            query
+                .terms
+                .push(runner::regex_term(pattern, args.case_sensitive));
+        }
         match ws.execute(&selected, &query, delivery).await {
             Ok(res) => {
                 if args.diagnostic {

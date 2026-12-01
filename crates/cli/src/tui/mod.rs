@@ -39,7 +39,11 @@ pub fn run_tui(
     } else {
         FileDelivery::Record
     };
-    let initial_search = args.fts.clone().unwrap_or_default();
+    let initial_search = args
+        .fts
+        .clone()
+        .or_else(|| args.regex.clone())
+        .unwrap_or_default();
     let initial_filter = args.query.clone().unwrap_or_default();
     let light = theme::detect_light_terminal();
 
@@ -51,6 +55,7 @@ pub fn run_tui(
             config,
             rt.handle().clone(),
             initial_search,
+            args.regex.is_some(),
             initial_filter,
             args.case_sensitive,
             delivery,

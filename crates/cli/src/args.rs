@@ -71,6 +71,10 @@ pub struct Arguments {
     #[arg(long, value_name = "TEXT")]
     pub fts: Option<String>,
 
+    /// Whole-record regular expression, combined with the positional filter.
+    #[arg(long, value_name = "PATTERN", conflicts_with = "fts")]
+    pub regex: Option<String>,
+
     /// Make FTS matching case-sensitive (default is case-insensitive).
     #[arg(short = 's', long = "case-sensitive", conflicts_with = "ignore_case")]
     pub case_sensitive: bool,
@@ -168,8 +172,10 @@ impl Arguments {
         if self.tui && self.query_file.is_some() {
             return Err("--tui cannot be combined with --query-file".into());
         }
-        if self.query_file.is_some() && (self.query.is_some() || self.fts.is_some()) {
-            return Err("--query-file cannot be combined with [QUERY] or --fts".into());
+        if self.query_file.is_some()
+            && (self.query.is_some() || self.fts.is_some() || self.regex.is_some())
+        {
+            return Err("--query-file cannot be combined with [QUERY], --regex or --fts".into());
         }
         if self.workers == Some(0) {
             return Err("--workers must be at least 1".into());
@@ -180,13 +186,14 @@ impl Arguments {
         if !self.tui
             && self.query.is_none()
             && self.fts.is_none()
+            && self.regex.is_none()
             && self.query_file.is_none()
             && !self.refresh
             && !self.rebuild
             && !self.compact
         {
             return Err(
-                "missing query (pass [QUERY], --fts, --query-file, --tui, --refresh, --rebuild, or --compact)"
+                "missing query (pass [QUERY], --fts, --regex, --query-file, --tui, --refresh, --rebuild, or --compact)"
                     .into(),
             );
         }

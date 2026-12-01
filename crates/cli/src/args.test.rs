@@ -56,6 +56,11 @@ fn arguments_validate_conflicts_and_modes() {
     let zero_workers = Arguments::try_parse_from(["obj", "--workers", "0", "--tui"]).unwrap();
     assert!(zero_workers.validate().is_err());
 
+    let regex =
+        Arguments::try_parse_from(["obj", "--regex", "Goethe|Schiller", "-s", "year > 1800"])
+            .unwrap();
+    assert!(regex.validate().is_ok());
+    assert!(Arguments::try_parse_from(["obj", "--regex", "foo", "--fts", "bar"]).is_err());
     let combined_fts = Arguments::try_parse_from([
         "obj",
         "--fts",
