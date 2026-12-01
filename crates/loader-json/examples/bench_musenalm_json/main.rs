@@ -385,6 +385,47 @@ fn build_collections(
     })
 }
 
+/// Check malformed JSON joins the same full-text query and appears in its own result page.
+async fn fallback_bench() -> Result<Value, Box<dyn std::error::Error>> {
+    let dir = TempDirGuard::create("obj_raw_fallback")?;
+    fs::write(dir.path.join("valid.json"), br#"{"text":"needle"}"#)?;
+    let malformed = b"{broken: needle";
+    fs::write(dir.path.join("malformed.json"), malformed)?;
+    let col = JsonLoader::new(&dir.path)?
+        .load(Settings::default(), BuildOptions::default())
+        .await?;
+    let query = Query::parse(r#""needle" && /need.e/"#)?;
+    let summary = col
+        .execute_with_raw(
+            query,
+            FileDelivery::Bytes,
+            None,
+            Default::default(),
+            |r| {
+                assert!(!r.hit.is_raw_fallback);
+                Ok::<_, Error>(())
+            },
+            |r| {
+                assert_eq!(r.payload, Some(malformed.as_slice()));
+                assert!(r.error.is_some());
+                Ok(())
+            },
+        )
+        .await?;
+    assert_eq!(
+        (
+            summary.total,
+            summary.emitted,
+            summary.raw_total,
+            summary.raw_emitted
+        ),
+        (1, 1, 1, 1)
+    );
+    Ok(
+        json!({"hits":summary.total,"raw_hits":summary.raw_total,"scans":summary.candidates_scanned}),
+    )
+}
+
 /// Verify zero-scan metadata temporal queries and synthetic typed datetime/IP indexes.
 async fn domain_bench(collections: &Collections) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
     let mut samples = Vec::new();
@@ -907,6 +948,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         runtime.block_on(facet_bench(&built.collections))?
     };
+    let raw = if options.scan_comparison {
+        Value::Null
+    } else {
+        runtime.block_on(fallback_bench())?
+    };
     let domain = if options.scan_comparison {
         Vec::new()
     } else {
@@ -929,7 +975,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "setup_ms":setup_ms, "query_pass_ms":query_pass_ms, "total_ms":total_ms,
             "builds":built.builds, "queries":results, "regex_queries":regex_samples,
             "modifier_queries": modifiers, "facets": facets,
-            "evidence": evidence, "collation": collation, "domain": domain
+            "evidence": evidence, "collation": collation, "domain": domain, "raw_fallback": raw
         }))?
     );
     if !invalid.is_empty() {

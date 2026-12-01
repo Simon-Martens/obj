@@ -48,3 +48,9 @@ pub fn is_likely_binary(bytes: &[u8]) -> bool {
         probe.contains(&0)
     }
 }
+
+#[cfg(feature = "file-ingestion")]
+#[path = "raw_text_loader.rs"]
+mod loader;
+#[cfg(feature = "file-ingestion")]
+pub use loader::{RawTextLoader, RawTextMode};
