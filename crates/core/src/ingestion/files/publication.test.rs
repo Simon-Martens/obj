@@ -128,28 +128,34 @@ fn metadata_then_search_while_an_earlier_file_and_discovery_are_blocked() {
     let mut corrupt = vec![b'x'; 8193];
     corrupt.extend_from_slice(b"\xffStra\xc3\x9fe abZbcZaXc");
     let broken = d.file("broken", &corrupt);
+    let mut paths = vec![slow.clone(), fast.clone()];
+    paths.extend((1..64).map(|i| d.file(&format!("filler{i}"), b"ok")));
+    paths.push(broken.clone());
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let session = FileCollection::start(
             Loader {
-                paths: vec![slow.clone(), fast.clone(), broken.clone()],
+                paths,
                 gates: Some(gates.clone()),
             },
             Settings::default(),
-            opts(2),
+            BuildOptions {
+                segment_records: Some(64),
+                ..opts(2)
+            },
         )
         .unwrap();
         let mut events = session.subscribe();
         gates.parsing.notified().await;
         loop {
             let p = session.progress();
-            if p.records == 1 && p.failed_files == 1 {
+            if p.records == 64 && p.failed_files == 1 {
                 break;
             }
             assert_eq!(p.state, BuildState::Building);
             events.changed().await.unwrap();
         }
         let changes = session.changes_since(0);
-        assert_eq!(changes.files.len(), 3);
+        assert_eq!(changes.files.len(), 66);
         let row = changes.files.iter().find(|f| *f.path == slow).unwrap();
         assert!(matches!(row.status, FileStatus::Parsing));
         assert_eq!(row.version.unwrap().len, 3);
@@ -162,12 +168,14 @@ fn metadata_then_search_while_an_earlier_file_and_discovery_are_blocked() {
         assert_eq!(hit.version.created, created(&fast));
         let summary = partial
             .execute(Query::default(), FileDelivery::Locator, |result| {
-                assert_eq!(result.hit.handle, hit.handle);
+                if result.hit.id == "fast" {
+                    assert_eq!(result.hit.handle, hit.handle);
+                }
                 Ok::<_, ()>(())
             })
             .await
             .unwrap();
-        assert_eq!(summary.total, 1);
+        assert_eq!(summary.total, 64);
         assert_eq!(summary.revision, partial.revision());
         assert!(!summary.complete);
         assert_eq!(partial.failed_files()[0].kind, FailureKind::Schema);
@@ -205,7 +213,7 @@ fn metadata_then_search_while_an_earlier_file_and_discovery_are_blocked() {
         assert!(matches!(indexed.status, FileStatus::Indexed(1)));
         assert_eq!(indexed.version, row.version);
         assert_eq!(finished.catalog().resolve(hit.handle).unwrap().ordinal, 1);
-        assert_eq!(partial.catalog().len(), 1);
+        assert_eq!(partial.catalog().len(), 64);
         let [earlier, later]: [_; 2] = finished.catalog().metadata("fast").try_into().unwrap();
         assert_eq!((earlier.path, later.path), (slow.as_path(), fast.as_path()));
         assert_eq!((earlier.ordinal, later.ordinal), (0, 1));
@@ -251,7 +259,7 @@ fn accepted_multi_segment_file_zero_rows_duplicate_race_and_unreadable_file() {
         assert_eq!(col.catalog().len(), 8197);
         assert_eq!(col.failed_files().len(), 1);
         let [left, right, a, b]: [_; 4] = col.catalog().metadata("shared").try_into().unwrap();
-        assert_ne!(left.handle.segment, right.handle.segment);
+        assert_ne!(left.handle, right.handle);
         assert_eq!((left.ordinal, right.ordinal), (4095, 4096));
         for hit in [left, right] {
             assert_eq!(col.catalog().record_id(&paths[0], hit.range), Some("shared"));
@@ -332,14 +340,17 @@ fn fatal_duplicate_source_preserves_already_published_segment() {
     let d = Directory::new();
     let path = d.file("good", b"ok");
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-        // One worker publishes its first batch before claiming the duplicate source.
+        // The worker publishes a full segment before claiming the duplicate source.
+        let mut paths = vec![path.clone()];
+        paths.extend((1..64).map(|i| d.file(&format!("filler{i}"), b"ok")));
+        paths.push(path.clone());
         let session = FileCollection::start(
-            Loader {
-                paths: vec![path.clone(), path.clone()],
-                gates: None,
-            },
+            Loader { paths, gates: None },
             Settings::default(),
-            opts(1),
+            BuildOptions {
+                segment_records: Some(64),
+                ..opts(1)
+            },
         )
         .unwrap();
         let mut revisions = session.subscribe();
@@ -360,7 +371,7 @@ fn fatal_duplicate_source_preserves_already_published_segment() {
                 .await
                 .unwrap()
                 .total,
-            1
+            64
         );
         assert!(snapshot.failed_files().is_empty());
         assert_eq!(session.finish().await.err().as_ref(), Some(error));

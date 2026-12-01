@@ -76,6 +76,80 @@ struct CompactedState {
     next_segment_id: u64,
 }
 
+/// Reconcile the boundaries between reused, disk-rebuilt and inline-rebuilt segments.
+/// Physical row order is unchanged, so file extents and ID routes retain their coordinates.
+fn pack_compacted(
+    state: &mut CompactedState,
+    options: BuildOptions,
+    reused: u32,
+) -> Result<u32, Error> {
+    let records = options.resolve_segment_records()?;
+    let Some(start) = state
+        .chunks
+        .iter()
+        .take(state.chunks.len().saturating_sub(1))
+        .position(|s| s.indexes.count < records)
+    else {
+        return Ok(reused);
+    };
+    let old_ranges = state.ranges.split_off(start);
+    let mut pieces = Vec::with_capacity(old_ranges.len());
+    let mut original_ids = Vec::with_capacity(old_ranges.len());
+    for chunk in state.chunks.drain(start..) {
+        let segment = Arc::try_unwrap(chunk)
+            .ok()
+            .expect("unpublished compacted segment has one owner");
+        original_ids.push(segment.disk_id);
+        pieces.push(super::pack::Piece {
+            field_bytes: crate::storage::repack::field_costs(
+                &segment.indexes,
+                options.field_backend,
+            )?,
+            index: segment.indexes,
+            rows: segment.rows,
+        });
+    }
+    let old_tombstones = std::mem::take(&mut state.tombstones);
+    let mut deleted = old_ranges
+        .iter()
+        .enumerate()
+        .flat_map(|(i, r)| {
+            old_tombstones
+                .segment(start + i)
+                .iter()
+                .map(move |slot| r.ordinal(slot))
+        })
+        .peekable();
+    let mut masks = old_tombstones.per_segment()[..start].to_vec();
+    let mut still_reused = start.min(reused as usize);
+    let mut original = 0;
+    for mut segment in super::pack::segments(pieces, options, options.workers(old_ranges.len()))? {
+        segmentation::append(&mut state.ranges, segment.indexes.count)?;
+        let range = state.ranges.last().unwrap().ordinals();
+        while old_ranges[original].ordinals().end <= range.start {
+            original += 1;
+        }
+        let same = range == old_ranges[original].ordinals();
+        let seg = Arc::get_mut(&mut segment).unwrap();
+        if same {
+            seg.disk_id = original_ids[original];
+            still_reused += usize::from(start + original < reused as usize);
+        } else {
+            seg.disk_id = state.next_segment_id;
+            state.next_segment_id += 1;
+        }
+        let mut mask = crate::storage::Slots::default();
+        while let Some(pos) = deleted.next_if(|&pos| pos < range.end) {
+            mask.insert((pos - range.start) as u32);
+        }
+        masks.push(mask);
+        state.chunks.push(segment);
+    }
+    assert!(deleted.next().is_none());
+    state.tombstones = Tombstones::from_persisted(masks, old_tombstones.removed_files().clone());
+    Ok(still_reused as u32)
+}
+
 fn classify_segments(
     catalog: &FileCatalog,
     segment_records: u32,
@@ -678,6 +752,12 @@ impl<L: FileLoader> FileCollection<L> {
         if let Some(delta) = inline_delta {
             segments_rebuilt += append_rebuilt_inline_batch(delta, &mut state)?;
         }
+        assert_eq!(
+            segments_reused + segments_rebuilt,
+            state.chunks.len() as u32
+        );
+        let segments_reused = pack_compacted(&mut state, self.options, segments_reused)?;
+        let segments_rebuilt = state.chunks.len() as u32 - segments_reused;
         preserve_empty_and_failed_files(&self.catalog, &self.failures, &copied_clean, &mut state);
         let tombstones_reclaimed = old_deleted.saturating_sub(state.tombstones.deleted_count());
         let segments_after =

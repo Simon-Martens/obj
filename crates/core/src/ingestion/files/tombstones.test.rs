@@ -1110,7 +1110,8 @@ fn mutating_mid_build_snapshot_does_not_leak_later_published_files() {
         return;
     }
     let dir = TestDir::new();
-    let fast_ids = ["f0", "f1", "f2", "f3", "f4", "f5"];
+    let ids: Vec<_> = (0..64).map(|i| format!("f{i}")).collect();
+    let fast_ids: Vec<_> = ids.iter().map(String::as_str).collect();
     let (fast, _) = write_simple_file(&dir, "fast.jsonl", &fast_ids);
     let (slow, slow_ranges) = write_simple_file(&dir, "slow.jsonl", &["s0", "s1"]);
     let slow_broken = dir.write("slow_broken.jsonl", b"{corrupt");
@@ -1120,7 +1121,8 @@ fn mutating_mid_build_snapshot_does_not_leak_later_published_files() {
             paths: vec![slow.clone(), slow_broken.clone(), fast.clone()],
             gates: gates.clone(),
         };
-        let session = FileCollection::start(loader, Settings::default(), opts(3, None)).unwrap();
+        let session =
+            FileCollection::start(loader, Settings::default(), opts(3, Some(64))).unwrap();
         let mut events = session.subscribe();
         gates.slow_started.notified().await;
         gates.failed_started.notified().await;
@@ -1132,10 +1134,10 @@ fn mutating_mid_build_snapshot_does_not_leak_later_published_files() {
         gates.slow_release.notify_one();
         gates.failed_release.notify_one();
         let finished = session.finish().await.unwrap();
-        assert_eq!(finished.catalog().len(), 8);
+        assert_eq!(finished.catalog().len(), 66);
         assert_eq!(finished.failed_files().len(), 1);
         // Advance partial.revision() strictly past finished.revision() via deletions.
-        for id in &fast_ids[..5] {
+        for id in &fast_ids[..63] {
             let handle = partial.catalog().metadata(id)[0].handle;
             assert!(partial.delete_handle(handle));
         }
@@ -1167,7 +1169,7 @@ fn mutating_mid_build_snapshot_does_not_leak_later_published_files() {
             .await
             .unwrap();
         assert_eq!(summary.total, 1);
-        assert_eq!(seen, ["f5"]);
+        assert_eq!(seen, ["f63"]);
     });
 }
 

@@ -276,7 +276,10 @@ fn interleaved_segments_page_in_logical_path_order() {
             path_order: true,
             ..Default::default()
         };
-        for id in ["c", "a", "d", "b"] {
+        let mut ids = vec!["c".to_owned(), "a".to_owned(), "d".to_owned()];
+        ids.extend((0..61).map(|i| format!("z{i}")));
+        ids.push("b".into());
+        for id in &ids {
             let path = folder.0.join(id);
             let bytes = serde_json::to_vec(&serde_json::json!({
                 "id": id, "indexed": "same", "computed": "same"
@@ -289,9 +292,16 @@ fn interleaved_segments_page_in_logical_path_order() {
             fields: vec![field("indexed")],
             auto_fts: false,
         };
-        let files = FileCollection::build(loader, settings, workers(1))
-            .await
-            .unwrap();
+        let files = FileCollection::build(
+            loader,
+            settings,
+            BuildOptions {
+                segment_records: Some(64),
+                ..workers(1)
+            },
+        )
+        .await
+        .unwrap();
         let [b]: [_; 1] = files.catalog().metadata("b").try_into().unwrap();
         let [c]: [_; 1] = files.catalog().metadata("c").try_into().unwrap();
         assert_ne!(b.handle.segment, c.handle.segment);
@@ -321,7 +331,7 @@ fn interleaved_segments_page_in_logical_path_order() {
                     })
                     .await
                     .unwrap();
-                assert_eq!(summary.total, 4);
+                assert_eq!(summary.total, 65);
                 assert_eq!(page, [("b", 1, b.handle), ("c", 2, c.handle)]);
             }
         }

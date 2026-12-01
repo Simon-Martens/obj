@@ -8,6 +8,7 @@ mod failure;
 mod index_store;
 mod input;
 mod live;
+mod pack;
 mod persist;
 mod persist_codec;
 mod relpath;

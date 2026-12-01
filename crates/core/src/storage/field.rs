@@ -36,9 +36,14 @@ impl FieldSegment {
 
     #[cfg(feature = "file-ingestion")]
     pub(crate) fn from_persisted(store: super::flat::FlatFieldStore, flags: u8) -> Self {
+        Self::from_store(Store::Flat(store), flags)
+    }
+
+    #[cfg(feature = "file-ingestion")]
+    pub(super) fn from_store(store: Store<ScalarKey>, flags: u8) -> Self {
         assert!(flags <= 0b111);
         let segment = Self {
-            store: Arc::new(Store::Flat(store)),
+            store: Arc::new(store),
             scalar_order: (flags & 1) != 0,
             has_implicit_array: (flags & 2) != 0,
             has_terminal_array: (flags & 4) != 0,

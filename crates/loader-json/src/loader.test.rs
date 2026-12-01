@@ -50,6 +50,37 @@ async fn ids<'a>(
 }
 
 #[test]
+fn json_discovery_batches_fill_segments_across_worker_boundaries() {
+    let dir = Directory::new();
+    for i in 0..145 {
+        dir.write(&format!("{i}.json"), r#"{"title":"Faust"}"#);
+    }
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let collection = dir
+            .loader()
+            .load(
+                Settings::default(),
+                BuildOptions {
+                    segment_records: Some(64),
+                    max_workers: std::num::NonZeroUsize::new(8),
+                    ..BuildOptions::default()
+                },
+            )
+            .await
+            .unwrap();
+        let mut counts = std::collections::BTreeMap::new();
+        collection
+            .execute(Query::default(), FileDelivery::Locator, |r| {
+                *counts.entry(r.hit.handle.segment).or_insert(0) += 1;
+                Ok::<_, Infallible>(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(counts.into_values().collect::<Vec<_>>(), [64, 64, 17]);
+    });
+}
+
+#[test]
 fn directory_options_control_records_order_and_identity() {
     let dir = Directory::new();
     dir.write("group/entry.json", "[true,1.2]");

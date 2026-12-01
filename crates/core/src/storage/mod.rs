@@ -8,6 +8,8 @@ pub(crate) mod flat;
 pub(crate) mod packed;
 #[cfg(feature = "file-ingestion")]
 mod projection;
+#[cfg(feature = "file-ingestion")]
+pub(crate) mod repack;
 mod slots;
 mod text;
 mod walk;

@@ -204,13 +204,11 @@ impl FileLoader for JsonLoader {
             .name("json-discovery".into())
             .spawn(move || {
                 let mut batch = Vec::with_capacity(64);
-                let mut first = true;
                 let result = discovery::walk(directory, &extensions, recursive, |path| {
                     batch.push(path);
-                    if first || batch.len() == 64 {
+                    if batch.len() == 64 {
                         sender
                             .blocking_send(std::mem::replace(&mut batch, Vec::with_capacity(64)))?;
-                        first = false;
                     }
                     Ok(())
                 })

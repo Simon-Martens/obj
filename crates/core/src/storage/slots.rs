@@ -24,7 +24,60 @@ fn prefers_words(members: u64, nwords: usize) -> bool {
     members > 1 && members >= 2 * nwords as u64
 }
 
+/// Clip source membership words and shift them to an arbitrary destination slot alignment.
+#[cfg(feature = "file-ingestion")]
+pub(super) fn window_words(
+    range: &std::ops::Range<u32>,
+    base: u32,
+    len: usize,
+    word: impl Fn(usize) -> u64,
+    mut emit: impl FnMut(u32, u64),
+) {
+    assert!(range.start < range.end);
+    let mut slot = range.start;
+    while slot < range.end && ((slot / 64) as usize) < len {
+        let dest = base + (slot - range.start);
+        let n = (range.end - slot).min(64 - slot % 64).min(64 - dest % 64);
+        let bits = word((slot / 64) as usize) >> (slot % 64) & (u64::MAX >> (64 - n));
+        if bits != 0 {
+            emit(dest & !63, bits << (dest % 64));
+        }
+        slot += n;
+    }
+}
+
 impl Slots {
+    /// Clip to the source interval and translate its first slot to the destination base.
+    #[cfg(feature = "file-ingestion")]
+    pub(super) fn window(&self, range: std::ops::Range<u32>, base: u32) -> Self {
+        assert!(range.start < range.end);
+        match self {
+            Self::One(slot) => {
+                if range.contains(slot) {
+                    Self::One(base + (*slot - range.start))
+                } else {
+                    Self::default()
+                }
+            }
+            Self::Sparse(ids) => {
+                let lo = ids.partition_point(|&s| s < range.start);
+                let hi = ids.partition_point(|&s| s < range.end);
+                Self::from_sorted(ids[lo..hi].iter().map(|&s| base + (s - range.start)))
+            }
+            Self::Dense { words, .. } => {
+                let mut out = vec![0; word_count(base + (range.end - range.start) - 1)];
+                window_words(
+                    &range,
+                    base,
+                    words.len(),
+                    |i| words[i],
+                    |first, bits| out[(first / 64) as usize] |= bits,
+                );
+                Self::from_words(out)
+            }
+        }
+    }
+
     pub(crate) fn from_sorted(slots: impl Iterator<Item = u32>) -> Self {
         Self::from_ids(slots.collect())
     }

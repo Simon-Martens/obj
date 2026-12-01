@@ -835,9 +835,9 @@ fn compact_drops_fully_dead_segment_with_zero_opens() {
 #[test]
 fn compact_rebuilds_multi_segment_spanning_file_when_tail_is_dirty() {
     let dir = TestDir::new();
-    // a_span.jsonl has 80 records -> spans [seg0 (64), seg1 (16)]; b_clean.jsonl -> seg2 (64).
-    let (span_path, span_rows) = write_jsonl_records(&dir, "a_span.jsonl", "span", 80);
-    let (clean_path, clean_rows) = write_jsonl_records(&dir, "b_clean.jsonl", "clean", 64);
+    // b_span.jsonl has 80 records -> spans [seg1 (64), seg2 (16)]; a_clean.jsonl occupies seg0 (64).
+    let (span_path, span_rows) = write_jsonl_records(&dir, "b_span.jsonl", "span", 80);
+    let (clean_path, clean_rows) = write_jsonl_records(&dir, "a_clean.jsonl", "clean", 64);
     runtime().block_on(async {
         let (loader, tracker) = CountingJsonLoader::new(&dir, true);
         let mut col = FileCollection::build(loader, delta_settings(), opts(1, Some(64)))
@@ -845,18 +845,18 @@ fn compact_rebuilds_multi_segment_spanning_file_when_tail_is_dirty() {
             .unwrap();
         assert_eq!(col.segments.len(), 3);
         assert_eq!(col.segments[0].count(), 64);
-        assert_eq!(col.segments[1].count(), 16);
-        assert_eq!(col.segments[2].count(), 64);
-        // Delete 4 records in seg1 (25% >= 20%); seg0 and seg2 have 0 tombstones.
+        assert_eq!(col.segments[1].count(), 64);
+        assert_eq!(col.segments[2].count(), 16);
+        // Delete 4 records in seg2 (25% >= 20%); seg0 and seg1 have 0 tombstones.
         for slot in 0..4 {
-            assert!(col.delete_handle(RecordHandle { segment: 1, slot }));
+            assert!(col.delete_handle(RecordHandle { segment: 2, slot }));
         }
         tracker.reset();
         let summary = col.compact(CompactPolicy::default()).await.unwrap();
         assert_eq!(summary.segments_reused, 1);
         assert_eq!(summary.segments_rebuilt, 2);
         assert_eq!(summary.segments_after, 3);
-        // Only a_span.jsonl is reopened; clean segment b_clean.jsonl is never reopened.
+        // Only b_span.jsonl is reopened; clean segment a_clean.jsonl is never reopened.
         assert_eq!(tracker.opened_paths(), vec![span_path.clone()]);
         assert_eq!(col.catalog().len(), 140);
         assert!(matches!(
@@ -868,13 +868,13 @@ fn compact_rebuilds_multi_segment_spanning_file_when_tail_is_dirty() {
             FileStatus::Indexed(64)
         ));
         let mut expected = Vec::with_capacity(140);
+        for (id, _, json) in &clean_rows {
+            expected.push((id.clone(), json.clone()));
+        }
         for (i, (id, _, json)) in span_rows.iter().enumerate() {
             if !(64..68).contains(&i) {
                 expected.push((id.clone(), json.clone()));
             }
-        }
-        for (id, _, json) in &clean_rows {
-            expected.push((id.clone(), json.clone()));
         }
         assert_full_parity(&col, &expected).await;
     });
@@ -1420,5 +1420,204 @@ fn touch_without_byte_change_updates_metadata_only() {
         let s2 = col.refresh().await.unwrap();
         assert_eq!((s2.files_unchanged, s2.files_metadata_only), (5, 0));
         assert_eq!(tracker.disk_opens(), 0);
+    });
+}
+
+#[test]
+fn uniform_builds_pack_worker_tails_and_preserve_backend_query_results() {
+    runtime().block_on(async {
+        for (workers, n) in [(1, 23), (4, 64), (8, 65), (32, 209)] {
+            let dir = TestDir::new();
+            let docs = write_numbered_docs(&dir, n);
+            let expected: Vec<_> = docs
+                .iter()
+                .enumerate()
+                .map(|(i, (_, json))| (format!("doc-{i:03}"), json.clone()))
+                .collect();
+            for fields in [crate::FieldBackend::Flat, crate::FieldBackend::BTree] {
+                for fts in [crate::FtsBackend::Packed, crate::FtsBackend::BTree] {
+                    let options = BuildOptions {
+                        field_backend: fields,
+                        fts_backend: fts,
+                        ..opts(workers, Some(64))
+                    };
+                    let (loader, tracker) = CountingJsonLoader::new(&dir, true);
+                    let col = FileCollection::build(loader, delta_settings(), options)
+                        .await
+                        .unwrap();
+                    assert_eq!(tracker.disk_opens(), n);
+                    let sizes: Vec<_> = col.segments.iter().map(|s| s.count()).collect();
+                    assert_eq!(
+                        sizes,
+                        (0..n)
+                            .step_by(64)
+                            .map(|start| 64.min(n - start) as u32)
+                            .collect::<Vec<_>>()
+                    );
+                    assert_full_parity(&col, &expected).await;
+                    let sorted = Query::parse("score >= 3 SORT BY score DESC").unwrap();
+                    let (hits, _) = collect_query(&col, sorted, FileDelivery::Locator).await;
+                    assert_eq!(
+                        hits.into_iter().map(|(id, _)| id).collect::<Vec<_>>(),
+                        (3..n)
+                            .rev()
+                            .map(|i| format!("doc-{i:03}"))
+                            .collect::<Vec<_>>()
+                    );
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn mixed_file_sizes_share_segments_through_refresh_compact_and_reopen() {
+    let dir = TestDir::new();
+    let cache = TestDir::new();
+    let options = opts(8, Some(64));
+    let (a, rows_a) = write_jsonl_records(&dir, "a.jsonl", "first", 15);
+    let (b, rows_b) = write_jsonl_records(&dir, "b.jsonl", "span", 131);
+    dir.write("empty.jsonl", b"");
+    dir.write("bad.jsonl", b"{");
+    runtime().block_on(async {
+        let (loader, tracker) = CountingJsonLoader::new(&dir, true);
+        let mut col = FileCollection::build(loader, delta_settings(), options)
+            .await
+            .unwrap();
+        assert_eq!(tracker.disk_opens(), 4);
+        assert_eq!(
+            col.segments.iter().map(|s| s.count()).collect::<Vec<_>>(),
+            [64, 64, 18]
+        );
+        assert_eq!(col.failed_files().len(), 1);
+        for (path, rows) in [(&a, &rows_a), (&b, &rows_b)] {
+            for (id, range, _) in rows {
+                let hit = &col.catalog().metadata(id)[0];
+                assert_eq!(col.catalog().resolve(hit.handle).unwrap().path, path);
+                assert_eq!(
+                    col.catalog().record_id(path, range.clone()),
+                    Some(id.as_str())
+                );
+            }
+        }
+        let (_c, _) = write_jsonl_records(&dir, "c.jsonl", "delta", 139);
+        col.refresh().await.unwrap();
+        assert_eq!(
+            col.segments[3..]
+                .iter()
+                .map(|s| s.count())
+                .collect::<Vec<_>>(),
+            [64, 64, 11]
+        );
+        col.compact(CompactPolicy {
+            min_deleted_ratio: 0.0,
+            max_small_segments: 0,
+        })
+        .await
+        .unwrap();
+        col.save(&cache.0).unwrap();
+        let (loader, _) = CountingJsonLoader::new(&dir, true);
+        let opened = FileCollection::open(
+            loader,
+            delta_settings(),
+            options,
+            &cache.0,
+            Default::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            opened
+                .segments
+                .iter()
+                .map(|s| s.count())
+                .collect::<Vec<_>>(),
+            [64, 64, 64, 64, 29]
+        );
+        assert_eq!(opened.catalog().len(), 285);
+        assert_eq!(opened.catalog().metadata("delta-138")[0].ordinal, 284);
+    });
+}
+
+#[test]
+fn compaction_repacks_disk_and_inline_tails_with_duplicate_field_memberships() {
+    let dir = TestDir::new();
+    let cache = TestDir::new();
+    let settings = Settings {
+        fields: vec!["tags[*]".parse().unwrap()],
+        auto_fts: true,
+    };
+    let options = BuildOptions {
+        segment_bytes: Some(70),
+        ..opts(4, Some(64))
+    };
+    let json = |id: usize| format!(r#"{{"id":"id-{id}","tags":["x","x","x"]}}"#);
+    for id in 0..11 {
+        dir.write(&format!("{id:02}.json"), json(id).as_bytes());
+    }
+    runtime().block_on(async {
+        let (loader, _) = CountingJsonLoader::new(&dir, true);
+        let mut col = FileCollection::build(loader, settings.clone(), options)
+            .await
+            .unwrap();
+        // Every input record has three flat entries of 14 bytes and fills the budget in pairs.
+        assert_eq!(
+            col.segments.iter().map(|s| s.count()).collect::<Vec<_>>(),
+            [2, 2, 2, 2, 2, 1]
+        );
+        col.add(json(11).as_bytes(), "inline").await.unwrap();
+        col.compact(CompactPolicy {
+            min_deleted_ratio: 0.0,
+            max_small_segments: 0,
+        })
+        .await
+        .unwrap();
+        col.save(&cache.0).unwrap();
+        let (loader, _) = CountingJsonLoader::new(&dir, true);
+        let col =
+            FileCollection::open(loader, settings, options, &cache.0, Default::default()).unwrap();
+        let q = Query::parse("tags[*] ?= 'x'").unwrap();
+        let (hits, _) = collect_query(&col, q, FileDelivery::Locator).await;
+        assert_eq!(hits.len(), 12);
+        // Repacking sealed dictionaries stages one canonical key per slot (14 bytes).
+        assert_eq!(
+            col.segments.iter().map(|s| s.count()).collect::<Vec<_>>(),
+            [5, 5, 2]
+        );
+    });
+}
+
+#[test]
+fn coalesced_field_flags_keep_array_traversal_and_container_sort_semantics() {
+    let dir = TestDir::new();
+    let settings = Settings {
+        fields: vec![field("tag"), "nested.name".parse().unwrap()],
+        auto_fts: false,
+    };
+    for i in 0..31 {
+        let doc = if i == 7 {
+            serde_json::json!({"id":"special", "tag":["match"], "nested":[{"name":"match"}]})
+        } else {
+            serde_json::json!({"id":format!("row{i}"),"tag":"other","nested":{"name":"other"}})
+        };
+        dir.write(&format!("{i}.json"), doc.to_string().as_bytes());
+    }
+    runtime().block_on(async {
+        let (loader, _) = CountingJsonLoader::new(&dir, true);
+        let collection = FileCollection::build(loader, settings, opts(8, Some(64)))
+            .await
+            .unwrap();
+        assert_eq!(collection.segments.len(), 1);
+        assert_eq!(
+            collection
+                .explain(&Query::parse("SORT BY tag").unwrap())
+                .unwrap()
+                .sort,
+            crate::diagnostics::SortRoute::Computed
+        );
+        for source in ["tag = 'match'", "nested.name = 'match'"] {
+            let query = Query::parse(source).unwrap();
+            let (hits, _) = collect_query(&collection, query, FileDelivery::Locator).await;
+            assert_eq!(hits, [("special".to_string(), None)]);
+        }
     });
 }

@@ -625,33 +625,28 @@ impl BigramIndex {
         }
     }
 
-    pub(super) fn visit(&self, mut emit: impl FnMut(Gram, GramColumn<'_>)) {
+    pub(super) fn visit_pairs(&self, skip: bool, mut emit: impl FnMut(u16, GramColumn<'_>)) {
         match self {
             Self::Packed {
                 adjacent, skip_one, ..
             } => {
-                adjacent.visit(|pair, column| {
-                    assert!(column.length() > 0);
-                    emit(Gram::Adjacent(pair), GramColumn::Packed(column));
-                });
-                skip_one.visit(|pair, column| {
-                    assert!(column.length() > 0);
-                    emit(Gram::SkipOne(pair), GramColumn::Packed(column));
-                });
+                let pairs = if skip { skip_one } else { adjacent };
+                pairs.visit(|key, column| emit(key, GramColumn::Packed(column)));
             }
             Self::BTree {
                 adjacent, skip_one, ..
             } => {
-                for (&pair, slots) in adjacent {
-                    assert!(!slots.is_empty());
-                    emit(Gram::Adjacent(pair), GramColumn::BTree(slots));
-                }
-                for (&pair, slots) in skip_one {
-                    assert!(!slots.is_empty());
-                    emit(Gram::SkipOne(pair), GramColumn::BTree(slots));
+                let pairs = if skip { skip_one } else { adjacent };
+                for (&key, slots) in pairs {
+                    emit(key, GramColumn::BTree(slots));
                 }
             }
         }
+    }
+
+    pub(super) fn visit(&self, mut emit: impl FnMut(Gram, GramColumn<'_>)) {
+        self.visit_pairs(false, |key, column| emit(Gram::Adjacent(key), column));
+        self.visit_pairs(true, |key, column| emit(Gram::SkipOne(key), column));
     }
 }
 

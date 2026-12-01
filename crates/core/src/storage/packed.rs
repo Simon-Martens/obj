@@ -331,7 +331,7 @@ pub(super) enum Column<'a> {
     Sparse(&'a [u8]),
 }
 
-fn positions(mut bytes: &[u8]) -> impl Iterator<Item = u32> {
+pub(super) fn positions(mut bytes: &[u8]) -> impl Iterator<Item = u32> {
     let mut slot = 0;
     std::iter::from_fn(move || {
         let mut gap = 0;

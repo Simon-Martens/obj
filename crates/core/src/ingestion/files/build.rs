@@ -1,8 +1,9 @@
 //! Stream bounded file batches to workers. Only complete file transactions enter the publisher.
 use super::{
-    catalog::{FileExtent, Location, Row, Segment},
+    catalog::{FileExtent, Location, Row},
     input::Input,
     live::Publisher,
+    pack::{Fill, Output, Piece},
     *,
 };
 use tokio::sync::{Mutex, RwLock, mpsc};
@@ -10,36 +11,10 @@ use tokio::task::JoinSet;
 
 pub(super) async fn run<L: FileLoader>(loader: Arc<L>, p: Arc<Publisher>) -> Result<(), Error> {
     let workers = p.options.workers(usize::MAX).max(1);
-    let (tx, rx) = mpsc::channel(workers * 2);
-    let rx = Arc::new(Mutex::new(rx));
-    let budget = Arc::new(RwLock::new(()));
-    let mut tasks = JoinSet::new();
-    for _ in 0..workers {
-        tasks.spawn(worker(
-            loader.clone(),
-            p.clone(),
-            rx.clone(),
-            budget.clone(),
-            true,
-        ));
-    }
-    tasks.spawn(async move { loader.discover(Discovery { tx, workers }).await });
-    while let Some(result) = tasks.join_next().await {
-        let outcome = result
-            .map_err(|error| Error::Storage(error.to_string()))
-            .and_then(|inner| inner);
-        if let Err(error) = outcome {
-            tasks.abort_all();
-            while tasks.join_next().await.is_some() {}
-            return Err(error);
-        }
-    }
-    Ok(())
+    run_workers(loader, p, workers, None).await
 }
 
-/// Ingest a finite list of paths into a fresh `Publisher` using the standard worker pipeline.
-/// Sizes workers by expected segment count and skips first-batch splitting so small deltas
-/// and compaction batches pack into minimal dense segments.
+/// Ingest a finite list using the same packing and publication rules as discovery.
 pub(super) async fn run_paths<L: FileLoader>(
     loader: Arc<L>,
     p: Arc<Publisher>,
@@ -51,6 +26,15 @@ pub(super) async fn run_paths<L: FileLoader>(
         .options
         .workers(paths.len().div_ceil(segment_records))
         .max(1);
+    run_workers(loader, p, workers, Some(paths)).await
+}
+
+async fn run_workers<L: FileLoader>(
+    loader: Arc<L>,
+    p: Arc<Publisher>,
+    workers: usize,
+    paths: Option<Vec<PathBuf>>,
+) -> Result<(), Error> {
     let (tx, rx) = mpsc::channel(workers * 2);
     let rx = Arc::new(Mutex::new(rx));
     let budget = Arc::new(RwLock::new(()));
@@ -61,25 +45,35 @@ pub(super) async fn run_paths<L: FileLoader>(
             p.clone(),
             rx.clone(),
             budget.clone(),
-            false,
         ));
     }
     tasks.spawn(async move {
         let discovery = Discovery { tx, workers };
-        discovery.ordered(paths.into_iter()).await
+        if let Some(paths) = paths {
+            discovery.ordered(paths.into_iter()).await?;
+        } else {
+            loader.discover(discovery).await?;
+        }
+        Ok(Output::default())
     });
+    let mut tails = Output::default();
     while let Some(result) = tasks.join_next().await {
-        let outcome = result
+        match result
             .map_err(|error| Error::Storage(error.to_string()))
-            .and_then(|inner| inner);
-        if let Err(error) = outcome {
-            tasks.abort_all();
-            while tasks.join_next().await.is_some() {}
-            return Err(error);
+            .and_then(|inner| inner)
+        {
+            Ok(mut tail) => {
+                tails.files.append(&mut tail.files);
+                tails.pieces.append(&mut tail.pieces);
+            }
+            Err(error) => {
+                tasks.abort_all();
+                while tasks.join_next().await.is_some() {}
+                return Err(error);
+            }
         }
     }
-    assert!(tasks.is_empty());
-    Ok(())
+    tails.publish(&p, workers)
 }
 
 /// A segment builder plus unpublished file placements in physical row order.
@@ -87,7 +81,10 @@ struct Batch<'a> {
     builder: SegmentBuilder<'a>,
     index: SegmentIndexes,
     rows: Vec<Row>,
-    segments: Vec<Arc<Segment>>,
+    segments: Vec<Piece>,
+    costs: Vec<usize>,
+    staging_bytes: usize,
+    fill: Fill,
     files: Vec<FileExtent>,
     segment_records: u32,
     segment_bytes: usize,
@@ -111,6 +108,9 @@ impl<'a> Batch<'a> {
             index,
             rows: vec![],
             segments: vec![],
+            costs: vec![],
+            staging_bytes: 0,
+            fill: Fill::default(),
             files: vec![],
             segment_records,
             segment_bytes,
@@ -120,6 +120,9 @@ impl<'a> Batch<'a> {
         self.rows.clear();
         self.segments.clear();
         self.files.clear();
+        self.costs.clear();
+        self.staging_bytes = 0;
+        self.fill = Fill::default();
         self.index = self.builder.start();
         assert!(self.rows.is_empty());
         assert_eq!(self.index.count, 0);
@@ -131,31 +134,34 @@ impl<'a> Batch<'a> {
         assert_eq!(self.rows.len(), self.index.count as usize);
         // Finishing consumes the current postings before the builder starts another batch.
         let index = std::mem::replace(&mut self.index, self.builder.empty_indexes());
-        self.segments.push(Arc::new(Segment {
-            disk_id: 0,
+        self.staging_bytes = 0;
+        self.segments.push(Piece {
+            field_bytes: std::mem::take(&mut self.costs),
             rows: std::mem::take(&mut self.rows),
-            indexes: self.builder.finish(index, false),
-        }));
+            index: self.builder.finish(index, false),
+        });
         assert!(self.rows.is_empty());
     }
-    fn publish(&mut self, p: &Publisher) -> Result<(), Error> {
-        if self.files.is_empty() {
-            return Ok(());
-        }
+    fn take(&mut self) -> Output {
         self.seal();
-        p.publish(
-            std::mem::take(&mut self.segments),
-            std::mem::take(&mut self.files),
-        )
+        self.fill = Fill::default();
+        Output {
+            pieces: std::mem::take(&mut self.segments),
+            files: std::mem::take(&mut self.files),
+        }
     }
     fn add(&mut self, row: Row, value: crate::storage::Projection) -> Result<(), Error> {
         self.builder.apply(&mut self.index, value)?;
+        let bytes = self.builder.staging_bytes();
+        let cost = bytes - self.staging_bytes;
+        self.staging_bytes = bytes;
+        self.costs.push(cost);
+        self.fill
+            .push(cost, self.segment_records, self.segment_bytes);
         self.rows.push(row);
         assert_eq!(self.rows.len(), self.index.count as usize);
         assert!(self.index.count <= self.segment_records);
-        if self.index.count == self.segment_records
-            || self.builder.staging_bytes() >= self.segment_bytes
-        {
+        if self.index.count == self.segment_records || bytes >= self.segment_bytes {
             self.seal();
         }
         Ok(())
@@ -165,7 +171,7 @@ impl<'a> Batch<'a> {
 struct Staging<'a> {
     private: Batch<'a>,
     tail: Vec<(Row, crate::storage::Projection)>,
-    parts: Vec<Arc<Segment>>,
+    parts: Vec<Piece>,
     segment_records: u32,
 }
 impl<'a> Staging<'a> {
@@ -246,11 +252,19 @@ impl<'a> Staging<'a> {
         assert!(self.private.rows.is_empty());
         // Sum actual sealed part lengths because byte-budget sealing can seal parts early.
         let count = self.parts.iter().map(|s| s.rows.len()).sum::<usize>() + self.tail.len();
-        if !self.parts.is_empty() || batch.rows.len() + count > self.segment_records as usize {
-            batch.publish(p)?;
+        if !self.parts.is_empty() {
+            // Preserve row order across the independently staged private segments.
+            // Any internal partial pieces are repacked before publication.
+            batch.seal();
+            for part in &self.parts {
+                for &cost in &part.field_bytes {
+                    batch
+                        .fill
+                        .push(cost, batch.segment_records, batch.segment_bytes);
+                }
+            }
+            batch.segments.append(&mut self.parts);
         }
-        let spanning = !self.parts.is_empty();
-        batch.segments.append(&mut self.parts);
         for (row, value) in self.tail.drain(..) {
             batch.add(row, value)?;
         }
@@ -261,8 +275,10 @@ impl<'a> Staging<'a> {
             range_order: order,
             content_hash: Some(content_hash),
         });
-        if spanning || !batch.segments.is_empty() {
-            batch.publish(p)?;
+        // Publish only at a complete file and segment boundary. A spanning file
+        // retains all its sealed parts until its final segment can be published.
+        if batch.fill.empty() {
+            batch.take().publish(p, 1)?;
         }
         Ok(())
     }
@@ -341,15 +357,13 @@ async fn worker<L: FileLoader>(
     p: Arc<Publisher>,
     rx: Arc<Mutex<mpsc::Receiver<Vec<PathBuf>>>>,
     budget: Arc<RwLock<()>>,
-    publish_first: bool,
-) -> Result<(), Error> {
+) -> Result<Output, Error> {
     let mut input = Input::default();
     let mut scratch = L::Scratch::default();
     let mut batch = Batch::new(&p.settings, p.options);
     let mut staged = Staging::new(&p.settings, p.options);
     assert!(batch.segment_records > 0);
     assert!(batch.segment_bytes > 0);
-    let mut first = publish_first;
     loop {
         let mut paths: input::SourcesBatch = {
             let mut rx = rx.lock().await;
@@ -389,13 +403,7 @@ async fn worker<L: FileLoader>(
             }
             input.clear(large);
         }
-        if first && !batch.files.is_empty() {
-            batch.publish(&p)?;
-            first = false;
-        }
     }
-    // Yield once after the channel closes so the next worker waiting on `rx` is not trapped
-    // in this thread's LIFO slot while we run synchronous final segment sealing.
     tokio::task::yield_now().await;
-    batch.publish(&p)
+    Ok(batch.take())
 }
