@@ -1,3 +1,4 @@
+//! Reusable raw-text record adapter and binary-content heuristic.
 use crate::{Error, Event, Record, Visitor};
 
 /// Borrowed bytes exposed as a single text scalar. Invalid UTF-8 is replaced on read.
@@ -13,12 +14,14 @@ impl<'a> RawTextRecord<'a> {
             fallback: false,
         }
     }
+
     pub const fn fallback(bytes: &'a [u8]) -> Self {
         Self {
             bytes,
             fallback: true,
         }
     }
+
     pub const fn as_bytes(&self) -> &'a [u8] {
         self.bytes
     }

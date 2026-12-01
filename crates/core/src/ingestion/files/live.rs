@@ -245,7 +245,7 @@ impl Publisher {
         )
         .map_err(|_| Error::TooManySegments)?;
         let revision = state.revision + 1;
-        let mut first = state.ranges.last().map_or(0, |range| range.ordinals().end);
+        let first = state.ranges.last().map_or(0, |range| range.ordinals().end);
         let mut next_row = first;
         let mut routes = self.routes.write().unwrap();
         for mut segment in segments {
@@ -265,41 +265,8 @@ impl Publisher {
         }
         drop(routes);
         let observed = !self.unobserved.load(Ordering::Relaxed);
-        let mut changed = Vec::with_capacity(if observed { files.len() } else { 0 });
-        for FileExtent {
-            failure,
-            file: id,
-            count,
-            range_order,
-            content_hash,
-        } in files
-        {
-            if let Some(failure) = failure {
-                let failure = *failure;
-                state.files[id]
-                    .failure
-                    .set(Box::new((revision, failure.clone())))
-                    .unwrap();
-                state.failures.push(failure);
-            }
-            assert!(state.files[id].content_hash.set(content_hash).is_ok());
-            assert!(
-                state.files[id]
-                    .placed
-                    .set(Placement {
-                        first,
-                        count,
-                        revision,
-                        range_order
-                    })
-                    .is_ok()
-            );
-            if observed {
-                changed.push(id);
-            }
-            first += count;
-        }
-        assert_eq!(first, next_row);
+        let changed =
+            record_file_placements(&mut state, files, first, next_row, revision, observed);
         self.advance(&mut state, changed);
         Ok(())
     }
@@ -553,4 +520,50 @@ impl<L: FileLoader> Drop for LiveBuild<L> {
     fn drop(&mut self) {
         self.cancel();
     }
+}
+
+fn record_file_placements(
+    state: &mut State,
+    files: Vec<FileExtent>,
+    mut first: usize,
+    expected_end: usize,
+    revision: u64,
+    observed: bool,
+) -> Vec<usize> {
+    let mut changed = Vec::with_capacity(if observed { files.len() } else { 0 });
+    for FileExtent {
+        failure,
+        file: id,
+        count,
+        range_order,
+        content_hash,
+    } in files
+    {
+        if let Some(failure) = failure {
+            let failure = *failure;
+            state.files[id]
+                .failure
+                .set(Box::new((revision, failure.clone())))
+                .unwrap();
+            state.failures.push(failure);
+        }
+        assert!(state.files[id].content_hash.set(content_hash).is_ok());
+        assert!(
+            state.files[id]
+                .placed
+                .set(Placement {
+                    first,
+                    count,
+                    revision,
+                    range_order,
+                })
+                .is_ok()
+        );
+        if observed {
+            changed.push(id);
+        }
+        first += count;
+    }
+    assert_eq!(first, expected_end);
+    changed
 }

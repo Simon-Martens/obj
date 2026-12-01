@@ -421,9 +421,11 @@ async fn fallback_bench() -> Result<Value, Box<dyn std::error::Error>> {
         ),
         (1, 1, 1, 1)
     );
-    Ok(
-        json!({"hits":summary.total,"raw_hits":summary.raw_total,"scans":summary.candidates_scanned}),
-    )
+    Ok(json!({
+        "hits": summary.total,
+        "raw_hits": summary.raw_total,
+        "scans": summary.candidates_scanned,
+    }))
 }
 
 /// Verify zero-scan metadata temporal queries and synthetic typed datetime/IP indexes.

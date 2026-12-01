@@ -345,13 +345,6 @@ fn classify_active_file(
         return false;
     };
     let prev = source.version.get().copied();
-    if is_indexed && source.failure.get().is_some() {
-        if prev.is_some_and(|p| p.len == version.len && p.modified == version.modified) {
-            return true;
-        }
-        mutation.updated.push(source.path.to_path_buf());
-        return false;
-    }
     if is_indexed && prev.is_some_and(|p| p.len == version.len) {
         let prev = prev.unwrap();
         let mtime_changed = prev.modified != version.modified;

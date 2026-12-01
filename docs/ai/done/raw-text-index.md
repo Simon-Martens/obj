@@ -5,7 +5,7 @@
 - **Target Integration Worktree:** `../obj-integration-raw-text-index`
 - **Base Revision:** `main` (bump `SEG_FORMAT_VERSION` and `MANIFEST_FORMAT_VERSION` by `+1` from whatever `main` has at task start)
 - **Recommended Order:** 6 of 6 (zero new dependencies; bumps `SEG_FORMAT_VERSION` and `MANIFEST_FORMAT_VERSION` by `+1`)
-- **Status:** Design locked — pending user authorization to start
+- **Status:** Done (merged to `main`)
 
 ---
 

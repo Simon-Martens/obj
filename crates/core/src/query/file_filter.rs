@@ -372,7 +372,7 @@ fn segment_evidence<L: crate::FileLoader>(
             // Fallback rows have a text root, but deliberately contribute no field postings.
             Ok(_)
                 if collection.catalog.raw_slots(segment).is_some()
-                    && matches!(term.predicate, BoundTerm::Predicate(p) if p.left_meta.is_none() && p.path.0.is_empty()) =>
+                    && is_root_data_predicate(term.predicate) =>
             {
                 Evidence::Scan
             }
@@ -425,6 +425,13 @@ fn segment_evidence<L: crate::FileLoader>(
     }
     terms.resize_with(plan.terms.len(), || Evidence::Exact(Slots::default()));
     Ok(terms)
+}
+
+fn is_root_data_predicate(term: &BoundTerm<'_>) -> bool {
+    matches!(
+        term,
+        BoundTerm::Predicate(p) if p.left_meta.is_none() && p.path.0.is_empty()
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

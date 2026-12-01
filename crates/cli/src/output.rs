@@ -469,7 +469,10 @@ impl<W: Write> OutputWriter<W> {
         }
         if result.raw_total > 0 {
             eprintln!(
-                "note: {} raw fallback match(es) omitted from compact JSON; use --format ndjson or --format table to view",
+                concat!(
+                    "note: {} raw fallback match(es) omitted from compact JSON; ",
+                    "use --format ndjson or --format table to view"
+                ),
                 result.raw_total
             );
         }
