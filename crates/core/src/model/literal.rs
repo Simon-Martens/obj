@@ -26,8 +26,10 @@ pub enum Literal<'a> {
     Object(BTreeMap<String, Literal<'a>>),
 }
 
-/// Borrowed `serde::Serialize` adapter for [`Literal`] / [`Value`], preserving exact decimals.
+/// Borrowed `serde::Serialize` adapter for [`Literal`] / [`Value`].
 ///
+/// Numbers serialize via `serde_json::Number` (exact 64-bit signed/unsigned integers and
+/// IEEE-754 `f64` floats), falling back to a string token for numbers outside `f64` range.
 /// Kept as a wrapper so `Literal` retains its direct zero-overhead `impl Record` without
 /// conflicting with the blanket `impl<T: Serialize> Record for T`.
 pub struct SerializableValue<'a, 'b>(&'a Literal<'b>);
@@ -289,6 +291,9 @@ impl Literal<'_> {
 }
 
 /// Extract one field from a streaming [`Record`] along `path` without materializing sibling fields.
+///
+/// For objects with duplicate keys, this returns the first matching field encountered (unlike
+/// [`Value::from_record`], which inserts into a `BTreeMap` and retains the last value).
 pub fn extract_field(record: &dyn Record, path: &Path) -> Result<Option<Value>, Error> {
     extract_steps(record, &path.0, 0)
 }
