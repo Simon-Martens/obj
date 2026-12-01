@@ -101,55 +101,8 @@ impl<'a> Predicate<'a> {
             _ => None,
         };
         let right = match operand {
-            Operand::Literal(lit) => {
-                if comparison.is_range()
-                    && !matches!(
-                        lit,
-                        Literal::Bool(_) | Literal::String(_) | Literal::Number(_)
-                    )
-                {
-                    return Err(Error::InvalidRangeLiteral);
-                }
-                #[cfg(feature = "file-ingestion")]
-                let bound = if left_meta.is_some_and(|field| field.is_timestamp())
-                    && !matches!(lit, Literal::Null)
-                {
-                    if comparison.is_contains() {
-                        return Err(Error::InvalidPredicate("contains requires a text field"));
-                    }
-                    BoundValue::Timestamp(super::timestamp::literal(lit)?)
-                } else {
-                    BoundValue::new(lit, comparison)?
-                };
-                #[cfg(not(feature = "file-ingestion"))]
-                let bound = BoundValue::new(lit, comparison)?;
-                Right::Literal(bound)
-            }
-            Operand::Field(right) => {
-                let right = right.data().unwrap_or(&ROOT);
-                let scope = |p: &Path| {
-                    p.0.iter()
-                        .rposition(|s| *s == PathStep::Each)
-                        .map_or(0, |i| i + 1)
-                };
-                let (left, end) = (scope(path), scope(right));
-                let shared = if left == 0 || end == 0 {
-                    0
-                } else if path.0[..left] == right.0[..end] {
-                    left
-                } else {
-                    return Err(ambiguous());
-                };
-                let wildcards = path.0[..shared]
-                    .iter()
-                    .filter(|s| **s == PathStep::Each)
-                    .count();
-                Right::Field {
-                    path: right,
-                    shared,
-                    wildcards,
-                }
-            }
+            Operand::Literal(lit) => Right::Literal(bind_literal(lit, left_meta, comparison)?),
+            Operand::Field(right) => bind_field_operand(path, right.data().unwrap_or(&ROOT))?,
         };
         Ok(Self {
             left_meta,
@@ -164,6 +117,7 @@ impl<'a> Predicate<'a> {
     pub(super) fn has_metadata(&self) -> bool {
         self.left_meta.is_some() || self.right_meta.is_some()
     }
+
     pub(super) fn catalog_only(&self) -> bool {
         self.left_meta.is_some() && (self.literal().is_some() || self.right_meta.is_some())
     }
@@ -326,6 +280,56 @@ fn ambiguous() -> Error {
     Error::InvalidPredicate(
         "multivalued field operands require a shared explicit [*] scope or fixed indexes",
     )
+}
+
+fn bind_literal<'a>(
+    lit: &'a Literal<'_>,
+    left_meta: Option<crate::MetadataField>,
+    comparison: Comparison,
+) -> Result<BoundValue<'a>, Error> {
+    if comparison.is_range()
+        && !matches!(
+            lit,
+            Literal::Bool(_) | Literal::String(_) | Literal::Number(_)
+        )
+    {
+        return Err(Error::InvalidRangeLiteral);
+    }
+    #[cfg(feature = "file-ingestion")]
+    if left_meta.is_some_and(|field| field.is_timestamp()) && !matches!(lit, Literal::Null) {
+        if comparison.is_contains() {
+            return Err(Error::InvalidPredicate("contains requires a text field"));
+        }
+        return Ok(BoundValue::Timestamp(super::timestamp::literal(lit)?));
+    }
+    #[cfg(not(feature = "file-ingestion"))]
+    let _ = left_meta;
+    BoundValue::new(lit, comparison)
+}
+
+fn bind_field_operand<'a>(left_path: &Path, right_path: &'a Path) -> Result<Right<'a>, Error> {
+    let scope = |p: &Path| {
+        p.0.iter()
+            .rposition(|s| *s == PathStep::Each)
+            .map_or(0, |i| i + 1)
+    };
+    let (left, end) = (scope(left_path), scope(right_path));
+    let shared = if left == 0 || end == 0 {
+        0
+    } else if left_path.0[..left] == right_path.0[..end] {
+        left
+    } else {
+        return Err(ambiguous());
+    };
+    let wildcards = left_path.0[..shared]
+        .iter()
+        .filter(|s| **s == PathStep::Each)
+        .count();
+    Ok(Right::Field {
+        path: right_path,
+        shared,
+        wildcards,
+    })
 }
 
 /// Evaluate a scalar predicate directly while its reader-provided span is borrowed.

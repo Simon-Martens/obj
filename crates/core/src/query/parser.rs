@@ -246,51 +246,14 @@ impl<'a> Parser<'_, 'a> {
         let path = self.target()?;
         self.space();
         if matches!(path, crate::Target::Metadata(_)) && self.eat(":null") {
-            self.space();
-            let comparison = if self.eat("=") {
-                self.space();
-                if self.eat_keyword("true") {
-                    Comparison::Eq
-                } else if self.eat_keyword("false") {
-                    Comparison::Ne
-                } else {
-                    return Err(self.error("expected boolean after :null ="));
-                }
-            } else {
-                Comparison::Eq
-            };
-            return Ok(Term::Predicate {
-                path,
-                comparison,
-                quantifier: Quantifier::All,
-                operand: Operand::Literal(Literal::Null),
-            });
+            return self.metadata_null_predicate(path);
         }
         let quantifier = if self.eat("?") {
             Quantifier::Any
         } else {
             Quantifier::All
         };
-        use Comparison::*;
-        let comparison = if self.eat_word_op("!~i") {
-            NotContainsInsensitive
-        } else if self.eat_word_op("~i") {
-            ContainsInsensitive
-        } else {
-            [
-                ("!=", Ne),
-                ("!~", NotContains),
-                ("<=", Le),
-                (">=", Ge),
-                ("=", Eq),
-                ("<", Lt),
-                (">", Gt),
-                ("~", Contains),
-            ]
-            .into_iter()
-            .find_map(|(token, op)| self.eat(token).then_some(op))
-            .ok_or_else(|| self.error("expected comparison operator"))?
-        };
+        let comparison = self.comparison_operator()?;
         self.space();
         Ok(Term::Predicate {
             path,
@@ -298,6 +261,52 @@ impl<'a> Parser<'_, 'a> {
             quantifier,
             operand: self.operand(comparison.is_contains())?,
         })
+    }
+
+    fn metadata_null_predicate(&mut self, path: crate::Target) -> Result<Term<'a>, Error> {
+        assert!(path.metadata().is_some());
+        self.space();
+        let comparison = if self.eat("=") {
+            self.space();
+            if self.eat_keyword("true") {
+                Comparison::Eq
+            } else if self.eat_keyword("false") {
+                Comparison::Ne
+            } else {
+                return Err(self.error("expected boolean after :null ="));
+            }
+        } else {
+            Comparison::Eq
+        };
+        Ok(Term::Predicate {
+            path,
+            comparison,
+            quantifier: Quantifier::All,
+            operand: Operand::Literal(Literal::Null),
+        })
+    }
+
+    fn comparison_operator(&mut self) -> Result<Comparison, Error> {
+        use Comparison::*;
+        if self.eat_word_op("!~i") {
+            return Ok(NotContainsInsensitive);
+        }
+        if self.eat_word_op("~i") {
+            return Ok(ContainsInsensitive);
+        }
+        [
+            ("!=", Ne),
+            ("!~", NotContains),
+            ("<=", Le),
+            (">=", Ge),
+            ("=", Eq),
+            ("<", Lt),
+            (">", Gt),
+            ("~", Contains),
+        ]
+        .into_iter()
+        .find_map(|(token, op)| self.eat(token).then_some(op))
+        .ok_or_else(|| self.error("expected comparison operator"))
     }
 
     fn eat_word_op(&mut self, token: &str) -> bool {
@@ -457,6 +466,7 @@ impl<'a> Parser<'_, 'a> {
         self.pos += word.len();
         Ok(Target::Metadata(field))
     }
+
     fn path(&mut self) -> Result<Path, Error> {
         let mut steps = Vec::new();
         if self.rest().starts_with('@') {

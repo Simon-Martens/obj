@@ -162,50 +162,12 @@ impl FileFilter {
             .iter()
             .all(|i| matches!(i, super::plan::Instruction::Leaf(_)));
         let metadata = collection.metadata_context();
-        let constants = plan
-            .terms
-            .iter()
-            .map(|term| {
-                if let BoundTerm::Predicate(p) = term.predicate
-                    && p.left_meta == Some(crate::MetadataField::RecordCollection)
-                    && p.literal().is_some()
-                {
-                    p.matches(&metadata.collection(), &mut String::new())
-                        .map(Some)
-                } else {
-                    Ok(None)
-                }
-            })
-            .collect::<Result<Vec<_>, Error>>()?;
+        let constants = eval_collection_constants(plan, &metadata)?;
         let collection_excluded = positive_conjunction && constants.contains(&Some(false));
         let evidence = if collection_excluded {
             Vec::new()
         } else {
-            let ids = plan
-                .terms
-                .iter()
-                .map(|term| {
-                    let BoundTerm::Predicate(p) = term.predicate else {
-                        return None;
-                    };
-                    if p.left_meta != Some(crate::MetadataField::RecordId)
-                        || p.comparison != crate::Comparison::Eq
-                    {
-                        return None;
-                    }
-                    let Some(super::term::BoundValue::Text(id)) = p.literal() else {
-                        return None;
-                    };
-                    let mut slots = std::collections::HashMap::<usize, Slots>::new();
-                    for hit in collection.catalog.metadata(id) {
-                        slots
-                            .entry(hit.handle.segment)
-                            .or_default()
-                            .insert(hit.handle.slot);
-                    }
-                    Some(slots)
-                })
-                .collect::<Vec<_>>();
+            let ids = eval_record_ids(plan, collection);
             collection
                 .segments
                 .iter()
@@ -230,6 +192,7 @@ impl FileFilter {
                 _ => Ok(None),
             })
             .collect::<Result<_, Error>>()?;
+        assert!(collection_excluded || evidence.len() == collection.segments.len());
         Ok(Self {
             query,
             expr,
@@ -239,15 +202,70 @@ impl FileFilter {
             finders,
         })
     }
+
     pub fn bindings(&self) -> Result<Vec<BoundTerm<'_>>, Error> {
         Ok(super::plan::bind_file(&self.query)?.terms)
     }
+
     pub fn bounds(&self, s: usize, count: u32) -> (Slots, Slots) {
         self.expr.bounds(&self.evidence[s], count)
     }
 }
 
+/// Evaluate `@record.collection` literal predicates once for the entire collection.
+fn eval_collection_constants(
+    plan: &Plan<'_>,
+    metadata: &super::metadata::Metadata,
+) -> Result<Vec<Option<bool>>, Error> {
+    let mut scratch = String::new();
+    plan.terms
+        .iter()
+        .map(|term| {
+            if let BoundTerm::Predicate(p) = term.predicate
+                && p.left_meta == Some(crate::MetadataField::RecordCollection)
+                && p.literal().is_some()
+            {
+                p.matches(&metadata.collection(), &mut scratch).map(Some)
+            } else {
+                Ok(None)
+            }
+        })
+        .collect()
+}
+
+/// Resolve exact `@record.id = "..."` predicates via the catalog's ID hash index.
+fn eval_record_ids<L: crate::FileLoader>(
+    plan: &Plan<'_>,
+    collection: &crate::FileCollection<L>,
+) -> Vec<Option<std::collections::HashMap<usize, Slots>>> {
+    plan.terms
+        .iter()
+        .map(|term| {
+            let BoundTerm::Predicate(p) = term.predicate else {
+                return None;
+            };
+            if p.left_meta != Some(crate::MetadataField::RecordId)
+                || p.comparison != crate::Comparison::Eq
+            {
+                return None;
+            }
+            let Some(super::term::BoundValue::Text(id)) = p.literal() else {
+                return None;
+            };
+            let mut slots = std::collections::HashMap::<usize, Slots>::new();
+            for hit in collection.catalog.metadata(id) {
+                slots
+                    .entry(hit.handle.segment)
+                    .or_default()
+                    .insert(hit.handle.slot);
+            }
+            Some(slots)
+        })
+        .collect()
+}
+
 /// Once a necessary term excludes a segment, every row in that conjunction is decided.
+#[allow(clippy::too_many_arguments)]
 fn segment_evidence<L: crate::FileLoader>(
     plan: &Plan<'_>,
     collection: &crate::FileCollection<L>,
@@ -257,6 +275,8 @@ fn segment_evidence<L: crate::FileLoader>(
     constants: &[Option<bool>],
     ids: &[Option<std::collections::HashMap<usize, Slots>>],
 ) -> Result<Vec<Evidence>, Error> {
+    assert_eq!(constants.len(), plan.terms.len());
+    assert_eq!(ids.len(), plan.terms.len());
     let mut terms = Vec::with_capacity(plan.terms.len());
     let mut prefix = 0;
     let segment = range.index() as usize;
@@ -266,30 +286,18 @@ fn segment_evidence<L: crate::FileLoader>(
             Ok((index, prepared))
                 if segment < collection.indexes[*index].info.covered_segments as usize =>
             {
-                let input = if positive_conjunction && prepared.accepts_input() {
-                    conjunction_input(&terms[prefix..])
-                } else {
-                    None
+                let Some(ev) = indexed_term_evidence(
+                    prepared,
+                    segment,
+                    positive_conjunction,
+                    &terms[prefix..],
+                    &mut prefix,
+                    terms.len(),
+                )?
+                else {
+                    break;
                 };
-                if input.as_deref().is_some_and(Slots::is_empty) {
-                    break;
-                }
-                let slots = prepared
-                    .lookup(segment, input.as_deref())?
-                    .ok_or_else(|| Error::Storage("missing covered segment".into()))?
-                    .into_owned();
-                if positive_conjunction && slots.is_empty() {
-                    break;
-                }
-                if input.is_some() {
-                    // This result includes the prefix used as input to the index.
-                    prefix = terms.len();
-                }
-                if prepared.needs_verify() {
-                    Evidence::Candidates(slots)
-                } else {
-                    Evidence::Exact(slots)
-                }
+                ev
             }
             _ if let Some(matched) = constants[i] => Evidence::Exact(if matched {
                 Slots::all(range.count())
@@ -305,35 +313,94 @@ fn segment_evidence<L: crate::FileLoader>(
                 let input = positive_conjunction
                     .then(|| conjunction_input(&terms[prefix..]))
                     .flatten();
-                let mut slots = Slots::default();
-                let mut check = |slot| -> Result<(), Error> {
-                    let hit = collection.catalog.hit(range.ordinal(slot));
-                    if metadata.matches(p, &hit, &crate::Literal::Null, &mut scratch)? {
-                        slots.insert(slot);
-                    }
-                    Ok(())
-                };
-                if let Some(input) = input {
-                    for slot in input.iter() {
-                        check(slot)?;
-                    }
+                let slots = catalog_predicate_slots(
+                    p,
+                    collection,
+                    range,
+                    metadata,
+                    input.as_deref(),
+                    &mut scratch,
+                )?;
+                if input.is_some() {
                     prefix = terms.len();
-                } else {
-                    for slot in 0..range.count() {
-                        check(slot)?;
-                    }
                 }
                 Evidence::Exact(slots)
             }
             _ => Evidence::Scan,
         };
-        if positive_conjunction && matches!(&proof,Evidence::Exact(s) if s.is_empty()) {
+        if positive_conjunction && matches!(&proof, Evidence::Exact(s) if s.is_empty()) {
             break;
         }
         terms.push(proof);
     }
     terms.resize_with(plan.terms.len(), || Evidence::Exact(Slots::default()));
     Ok(terms)
+}
+
+/// Probe one covered index term; returns `None` when a positive conjunction empties early.
+fn indexed_term_evidence(
+    prepared: &crate::storage::Prepared<'_>,
+    segment: usize,
+    positive_conjunction: bool,
+    prior: &[Evidence],
+    prefix: &mut usize,
+    term_pos: usize,
+) -> Result<Option<Evidence>, Error> {
+    let input = if positive_conjunction && prepared.accepts_input() {
+        conjunction_input(prior)
+    } else {
+        None
+    };
+    if input.as_deref().is_some_and(Slots::is_empty) {
+        return Ok(None);
+    }
+    let slots = prepared
+        .lookup(segment, input.as_deref())?
+        .ok_or_else(|| Error::Storage("missing covered segment".into()))?
+        .into_owned();
+    if positive_conjunction && slots.is_empty() {
+        return Ok(None);
+    }
+    if input.is_some() {
+        // This result includes the prefix used as input to the index.
+        *prefix = term_pos;
+    }
+    Ok(Some(if prepared.needs_verify() {
+        Evidence::Candidates(slots)
+    } else {
+        Evidence::Exact(slots)
+    }))
+}
+
+/// Evaluate a catalog-only metadata predicate over either surviving `input` slots or the segment.
+fn catalog_predicate_slots<L: crate::FileLoader>(
+    predicate: &super::predicate::Predicate<'_>,
+    collection: &crate::FileCollection<L>,
+    range: crate::segmentation::SegmentRange,
+    metadata: &super::metadata::Metadata,
+    input: Option<&Slots>,
+    scratch: &mut String,
+) -> Result<Slots, Error> {
+    assert!(predicate.catalog_only());
+    let mut slots = Slots::default();
+    let mut check = |slot: u32| -> Result<(), Error> {
+        let hit = collection.catalog.hit(range.ordinal(slot));
+        if metadata.matches(predicate, &hit, &crate::Literal::Null, scratch)? {
+            slots.insert(slot);
+        }
+        Ok(())
+    };
+    if let Some(input) = input {
+        for slot in input.iter() {
+            check(slot)?;
+        }
+    } else {
+        for slot in 0..range.count() {
+            check(slot)?;
+        }
+    }
+    assert!(slots.len() <= u64::from(range.count()));
+    Ok(slots)
 }
 
 /// Keys required in this scan pass. Suffix scans receive already verified ordinals.

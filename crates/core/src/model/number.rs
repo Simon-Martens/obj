@@ -63,6 +63,28 @@ impl NumberKey {
         }
     }
 
+    /// Construct a normalized `NumberKey` directly from a signed 128-bit integer without parsing.
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn from_i128(value: i128) -> Self {
+        let mut buf = [0u8; 40];
+        let (negative, exponent, coefficient) = integer_parts(value, &mut buf);
+        Self::from_normalized_parts(negative, exponent, coefficient)
+    }
+
+    /// Construct a normalized `NumberKey` directly from an unsigned 64-bit integer without parsing.
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn from_u64(value: u64) -> Self {
+        Self::from_i128(i128::from(value))
+    }
+
+    /// Compare an unsigned 64-bit integer against a `NumberKey` without heap allocation.
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn cmp_u64_with(value: u64, other: &Self) -> Ordering {
+        let mut buf = [0u8; 40];
+        let parts = integer_parts(i128::from(value), &mut buf);
+        Self::cmp_parts(parts, other.parts())
+    }
+
     /// Compare two normalized `(negative, exponent, coefficient)` triples without allocation.
     pub(crate) fn cmp_parts(
         (a_neg, a_exp, a_coeff): (bool, i64, &str),
@@ -180,4 +202,30 @@ fn validate_coefficient(integer: &str, fraction: &str) -> Result<(), NumberError
     } else {
         Err(NumberError::InvalidToken)
     }
+}
+
+/// Normalize a signed 128-bit integer into `(negative, exponent, coefficient)` in `buf`.
+#[cfg(feature = "file-ingestion")]
+fn integer_parts(value: i128, buf: &mut [u8; 40]) -> (bool, i64, &str) {
+    if value == 0 {
+        return (false, 0, "");
+    }
+    let negative = value < 0;
+    let mut mag = value.unsigned_abs();
+    let mut exponent = 0i64;
+    while mag.is_multiple_of(10) {
+        mag /= 10;
+        exponent += 1;
+    }
+    assert!(mag > 0);
+    let mut cursor = buf.len();
+    while mag > 0 {
+        cursor -= 1;
+        buf[cursor] = b'0' + (mag % 10) as u8;
+        mag /= 10;
+    }
+    let coeff = std::str::from_utf8(&buf[cursor..]).expect("ASCII decimal digits");
+    assert!(!coeff.is_empty());
+    assert!(!coeff.starts_with('0') && !coeff.ends_with('0'));
+    (negative, exponent, coeff)
 }

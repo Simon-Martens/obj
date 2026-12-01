@@ -109,7 +109,7 @@ impl<'a> Bindings<'a> {
                 if !file
                     && let Term::Predicate { path, operand, .. } = term
                     && (path.metadata().is_some()
-                        || matches!(operand,super::Operand::Field(t) if t.metadata().is_some()))
+                        || matches!(operand, super::Operand::Field(t) if t.metadata().is_some()))
                 {
                     return Err(FILE_REQUIRED);
                 }

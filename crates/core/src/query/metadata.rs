@@ -1,6 +1,11 @@
 //! Resolve scalar query values from the immutable file snapshot.
 use super::predicate::Predicate;
-use crate::{Error, Literal, MetadataField, Record, ingestion::FileHit, model::ScalarKey};
+use super::term::BoundValue;
+use crate::{
+    Comparison, Error, Literal, MetadataField, Record,
+    ingestion::FileHit,
+    model::{NumberKey, ScalarKey},
+};
 use std::{borrow::Cow, path::Path, sync::Arc, time::SystemTime};
 
 /// Collection context shared by catalog selection and residual scan workers.
@@ -17,6 +22,7 @@ impl Metadata {
     }
 
     pub(super) fn value<'a>(&'a self, field: MetadataField, hit: &FileHit<'a>) -> Literal<'a> {
+        assert!(hit.range.end >= hit.range.start);
         use MetadataField::*;
         match field {
             RecordCollection => self.collection(),
@@ -27,20 +33,22 @@ impl Metadata {
             RecordByteLength => (hit.range.end - hit.range.start).into(),
             FileSize => hit.version.len.into(),
             FileName => Literal::String(hit.path.file_name().unwrap_or_default().to_string_lossy()),
-            FilePath => {
-                let text = match crate::ingestion::canonical_key(hit.path) {
-                    Cow::Borrowed(p) => self.relative(p).to_string_lossy(),
-                    Cow::Owned(p) => Cow::Owned(self.relative(&p).to_string_lossy().into_owned()),
-                };
-                Literal::String(if cfg!(windows) {
-                    Cow::Owned(text.replace('\\', "/"))
-                } else {
-                    text
-                })
-            }
+            FilePath => self.path_literal(hit.path),
             FileModified => time(hit.version.modified),
             FileCreated => hit.version.created.map_or(Literal::Null, time),
         }
+    }
+
+    fn path_literal<'a>(&self, path: &'a Path) -> Literal<'a> {
+        let text = match crate::ingestion::canonical_key(path) {
+            Cow::Borrowed(p) => self.relative(p).to_string_lossy(),
+            Cow::Owned(p) => Cow::Owned(self.relative(&p).to_string_lossy().into_owned()),
+        };
+        Literal::String(if cfg!(windows) {
+            Cow::Owned(text.replace('\\', "/"))
+        } else {
+            text
+        })
     }
 
     fn relative<'a>(&self, path: &'a Path) -> &'a Path {
@@ -57,13 +65,10 @@ impl Metadata {
         row: &dyn Record,
         scratch: &mut String,
     ) -> Result<bool, Error> {
-        if let Some(super::term::BoundValue::Timestamp(ns)) = p.literal() {
-            let time = match p.left_meta {
-                Some(MetadataField::FileModified) => Some(hit.version.modified),
-                Some(MetadataField::FileCreated) => hit.version.created,
-                _ => unreachable!("bound file timestamp"),
-            };
-            return Ok(time.is_some_and(|t| p.comparison.matches_order(nanos(t).cmp(ns))));
+        assert!(p.left_meta.is_some() || p.right_meta.is_some());
+        assert!(hit.range.end >= hit.range.start);
+        if let Some(matched) = self.match_fast_literal(p, hit) {
+            return Ok(matched);
         }
         let left = p.left_meta.map(|f| self.value(f, hit));
         let right = p.right_meta.map(|f| self.value(f, hit));
@@ -74,23 +79,76 @@ impl Metadata {
         )
     }
 
+    /// Zero-allocation comparison path for numeric and timestamp catalog literals.
+    fn match_fast_literal(&self, p: &Predicate<'_>, hit: &FileHit<'_>) -> Option<bool> {
+        let left_meta = p.left_meta?;
+        let lit = p.literal()?;
+        if let BoundValue::Timestamp(ns) = lit {
+            let time = match left_meta {
+                MetadataField::FileModified => Some(hit.version.modified),
+                MetadataField::FileCreated => hit.version.created,
+                _ => unreachable!("bound file timestamp"),
+            };
+            return Some(time.is_some_and(|t| p.comparison.matches_order(nanos(t).cmp(ns))));
+        }
+        let value = integer_value(left_meta, hit)?;
+        Some(match lit {
+            BoundValue::Number(right) if !p.comparison.is_contains() => p
+                .comparison
+                .matches_order(NumberKey::cmp_u64_with(value, right)),
+            BoundValue::Null => p.comparison == Comparison::Ne,
+            _ => false,
+        })
+    }
+
     pub(super) fn sort_keys(
         &self,
         sorts: &[crate::Sort],
         hit: &FileHit<'_>,
     ) -> Result<Box<[Option<ScalarKey>]>, Error> {
+        assert!(!sorts.is_empty());
+        assert!(hit.range.end >= hit.range.start);
         sorts
             .iter()
             .map(|sort| self.key(sort.path.metadata().expect("metadata sort key"), hit))
             .collect()
     }
+
     pub fn key(&self, field: MetadataField, hit: &FileHit<'_>) -> Result<Option<ScalarKey>, Error> {
-        let value = self.value(field, hit);
-        if value == Literal::Null {
-            Ok(None)
-        } else {
-            ScalarKey::from_value(&value).map(Some)
+        assert!(hit.range.end >= hit.range.start);
+        if let Some(value) = integer_value(field, hit) {
+            return Ok(Some(ScalarKey::Number(NumberKey::from_u64(value))));
         }
+        match field {
+            MetadataField::FileModified => Ok(Some(ScalarKey::Number(NumberKey::from_i128(
+                nanos(hit.version.modified),
+            )))),
+            MetadataField::FileCreated => Ok(hit
+                .version
+                .created
+                .map(|t| ScalarKey::Number(NumberKey::from_i128(nanos(t))))),
+            _ => {
+                let value = self.value(field, hit);
+                if value == Literal::Null {
+                    Ok(None)
+                } else {
+                    ScalarKey::from_value(&value).map(Some)
+                }
+            }
+        }
+    }
+}
+
+/// Extract integer catalog fields directly without intermediate string formatting.
+fn integer_value(field: MetadataField, hit: &FileHit<'_>) -> Option<u64> {
+    assert!(hit.range.end >= hit.range.start);
+    match field {
+        MetadataField::RecordOrdinal => Some(hit.ordinal),
+        MetadataField::RecordByteStart => Some(hit.range.start),
+        MetadataField::RecordByteEnd => Some(hit.range.end),
+        MetadataField::RecordByteLength => Some(hit.range.end - hit.range.start),
+        MetadataField::FileSize => Some(hit.version.len),
+        _ => None,
     }
 }
 
@@ -100,7 +158,11 @@ fn time(t: SystemTime) -> Literal<'static> {
 
 fn nanos(t: SystemTime) -> i128 {
     match t.duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(d) => d.as_nanos() as i128,
-        Err(e) => -(e.duration().as_nanos() as i128),
+        Ok(d) => i128::try_from(d.as_nanos()).expect("timestamp fits in i128"),
+        Err(e) => {
+            let mag = i128::try_from(e.duration().as_nanos()).expect("timestamp fits in i128");
+            assert!(mag >= 0);
+            -mag
+        }
     }
 }

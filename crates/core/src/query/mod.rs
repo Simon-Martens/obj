@@ -101,10 +101,11 @@ impl MetadataField {
         }
     }
     #[cfg(feature = "file-ingestion")]
-    fn is_timestamp(self) -> bool {
+    pub(super) fn is_timestamp(self) -> bool {
         matches!(self, Self::FileCreated | Self::FileModified)
     }
 }
+
 impl Target {
     pub fn metadata(&self) -> Option<MetadataField> {
         match self {
@@ -112,6 +113,7 @@ impl Target {
             _ => None,
         }
     }
+
     pub(crate) fn data(&self) -> Option<&Path> {
         match self {
             Self::Data(path) => Some(path),

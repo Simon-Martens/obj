@@ -299,20 +299,7 @@ impl<L: FileLoader> FileCollection<L> {
         }
         assert!(start < total as usize);
         let page = match route {
-            SortRoute::InputOrder if total as usize >= self.catalog.physical_len().div_ceil(8) => {
-                self.catalog
-                    .input_record_handles()
-                    .filter(|&(_, handle)| hits[handle.segment].slots.contains(handle.slot))
-                    .map(|(physical, _)| physical)
-                    .skip(start)
-                    .take(count)
-                    .collect()
-            }
-            SortRoute::InputOrder => {
-                let mut rows = super::execute::input_order(&hits).collect::<Vec<_>>();
-                rows.sort_by_cached_key(|&ordinal| self.catalog.ordinal(ordinal));
-                rows.into_iter().skip(start).take(count).collect()
-            }
+            SortRoute::InputOrder => self.input_order_page(&hits, total as usize, start, count),
             SortRoute::Indexed { index } => merge::file_page(
                 &self.indexes[index],
                 hits,
@@ -332,71 +319,137 @@ impl<L: FileLoader> FileCollection<L> {
                 self.prefix_page(filter, buckets, 1, strategy, scan).await?
             }
             SortRoute::Metadata | SortRoute::MetadataPrefix => {
-                let n = query
-                    .sort
-                    .iter()
-                    .take_while(|s| s.path.metadata().is_some())
-                    .count();
-                let directions: Vec<_> = query.sort[..n].iter().map(|s| s.direction).collect();
-                let mut rows = Vec::with_capacity(total as usize);
-                for physical in super::execute::input_order(&hits) {
-                    let hit = self.catalog.hit(physical);
-                    let keys = filter.metadata.sort_keys(&query.sort[..n], &hit)?;
-                    rows.push((keys, hit.ordinal, physical));
-                }
-                rows.sort_unstable_by(|a, b| {
-                    scan::compare_key_slices(&a.0, &b.0, &directions).then(a.1.cmp(&b.1))
-                });
-                if route == SortRoute::Metadata {
-                    rows[start..start + count].iter().map(|r| r.2).collect()
-                } else {
-                    let mut buckets = Vec::new();
-                    let mut base = 0;
-                    for group in rows.chunk_by(|a, b| a.0 == b.0) {
-                        let end = base + group.len();
-                        if end > start {
-                            let skip = start.saturating_sub(base);
-                            buckets.push(merge::PrefixBucket {
-                                ordinals: group.iter().map(|r| r.2).collect(),
-                                skip,
-                                take: end.min(start + count) - base - skip,
-                            });
-                        }
-                        if end >= start + count {
-                            break;
-                        }
-                        base = end;
-                    }
-                    self.prefix_page(filter, buckets, n, strategy, scan).await?
-                }
-            }
-            SortRoute::Computed => {
-                let directions: Vec<_> = query.sort.iter().map(|s| s.direction).collect();
-                if !deferred.is_empty() {
-                    let second = self
-                        .scan_files(
-                            filter,
-                            deferred,
-                            ScanSort::All,
-                            strategy,
-                            scan.budget_remaining(),
-                        )
-                        .await?;
-                    scan.verified.extend(second.verified);
-                    scan.retained.extend(second.retained);
-                    scan.candidates_scanned += second.candidates_scanned;
-                    scan.files_opened += second.files_opened;
-                }
-                self.computed_page(
-                    std::mem::take(&mut scan.verified),
-                    &directions,
+                self.metadata_page(
+                    filter,
+                    route,
+                    &hits,
+                    total as usize,
                     start,
                     count,
-                )?
+                    strategy,
+                    scan,
+                )
+                .await?
+            }
+            SortRoute::Computed => {
+                self.computed_sort_page(filter, deferred, strategy, scan, start, count)
+                    .await?
             }
         };
         assert_eq!(page.len(), count);
         Ok((total, page))
+    }
+
+    async fn computed_sort_page(
+        &self,
+        filter: Arc<FileFilter>,
+        deferred: Vec<usize>,
+        strategy: RetainStrategy,
+        scan: &mut ScanOutput,
+        start: usize,
+        count: usize,
+    ) -> Result<Vec<usize>, Error> {
+        let directions: Vec<_> = filter.query.sort.iter().map(|s| s.direction).collect();
+        if !deferred.is_empty() {
+            let second = self
+                .scan_files(
+                    filter,
+                    deferred,
+                    ScanSort::All,
+                    strategy,
+                    scan.budget_remaining(),
+                )
+                .await?;
+            scan.verified.extend(second.verified);
+            scan.retained.extend(second.retained);
+            scan.candidates_scanned += second.candidates_scanned;
+            scan.files_opened += second.files_opened;
+        }
+        self.computed_page(
+            std::mem::take(&mut scan.verified),
+            &directions,
+            start,
+            count,
+        )
+    }
+
+    fn input_order_page(
+        &self,
+        hits: &[SegmentHits],
+        total: usize,
+        start: usize,
+        count: usize,
+    ) -> Vec<usize> {
+        if total >= self.catalog.physical_len().div_ceil(8) {
+            self.catalog
+                .input_record_handles()
+                .filter(|&(_, handle)| hits[handle.segment].slots.contains(handle.slot))
+                .map(|(physical, _)| physical)
+                .skip(start)
+                .take(count)
+                .collect()
+        } else {
+            let mut rows = super::execute::input_order(hits).collect::<Vec<_>>();
+            rows.sort_by_cached_key(|&ordinal| self.catalog.ordinal(ordinal));
+            rows.into_iter().skip(start).take(count).collect()
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn metadata_page(
+        &self,
+        filter: Arc<FileFilter>,
+        route: SortRoute,
+        hits: &[SegmentHits],
+        total: usize,
+        start: usize,
+        count: usize,
+        strategy: RetainStrategy,
+        scan: &mut ScanOutput,
+    ) -> Result<Vec<usize>, Error> {
+        assert!(matches!(
+            route,
+            SortRoute::Metadata | SortRoute::MetadataPrefix
+        ));
+        let query = &filter.query;
+        let prefix = query
+            .sort
+            .iter()
+            .take_while(|s| s.path.metadata().is_some())
+            .count();
+        assert!(prefix > 0);
+        let directions: Vec<_> = query.sort[..prefix].iter().map(|s| s.direction).collect();
+        let mut rows = Vec::with_capacity(total);
+        for physical in super::execute::input_order(hits) {
+            let hit = self.catalog.hit(physical);
+            let keys = filter.metadata.sort_keys(&query.sort[..prefix], &hit)?;
+            rows.push((keys, hit.ordinal, physical));
+        }
+        rows.sort_unstable_by(|a, b| {
+            scan::compare_key_slices(&a.0, &b.0, &directions).then(a.1.cmp(&b.1))
+        });
+        if route == SortRoute::Metadata {
+            return Ok(rows[start..start + count].iter().map(|r| r.2).collect());
+        }
+        let mut buckets = Vec::new();
+        let mut base = 0;
+        for group in rows.chunk_by(|a, b| a.0 == b.0) {
+            let end = base + group.len();
+            if end > start {
+                let skip = start.saturating_sub(base);
+                buckets.push(merge::PrefixBucket {
+                    ordinals: group.iter().map(|r| r.2).collect(),
+                    skip,
+                    take: end.min(start + count) - base - skip,
+                });
+            }
+            if end >= start + count {
+                break;
+            }
+            base = end;
+        }
+        self.prefix_page(filter, buckets, prefix, strategy, scan)
+            .await
     }
 
     async fn prefix_page(

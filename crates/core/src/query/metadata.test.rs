@@ -97,3 +97,79 @@ fn unavailable_creation_time_and_pre_epoch_modification_use_catalog_semantics() 
         None
     );
 }
+
+#[cfg(feature = "file-ingestion")]
+#[test]
+fn integer_metadata_fast_path_matches_exact_decimal_semantics() {
+    use crate::ingestion::{FileHit, FileVersion, RecordHandle};
+    use crate::model::{NumberKey, ScalarKey};
+    use std::time::SystemTime;
+
+    for v in [
+        0i128,
+        1,
+        -1,
+        10,
+        409_600,
+        i128::from(u64::MAX),
+        i128::MIN,
+        i128::MAX,
+    ] {
+        assert_eq!(
+            NumberKey::from_i128(v),
+            NumberKey::parse(&v.to_string()).unwrap(),
+            "value {v}"
+        );
+    }
+
+    let metadata = metadata::Metadata {
+        name: None,
+        root: None,
+    };
+    let hit = FileHit {
+        ordinal: 7,
+        handle: RecordHandle {
+            segment: 0,
+            slot: 0,
+        },
+        id: "id",
+        path: "example".as_ref(),
+        range: 10..4106,
+        version: FileVersion {
+            len: 4096,
+            created: None,
+            modified: SystemTime::UNIX_EPOCH,
+        },
+    };
+    for (q, expected) in [
+        ("@file.size = 4096", true),
+        ("@file.size = 4.096e3", true),
+        ("@file.size > 4095.5", true),
+        ("@file.size < 4096.1", true),
+        ("@file.size != null", true),
+        ("@file.size = null", false),
+        ("@file.size = '4096'", false),
+        ("@record.byte_length = 4096", true),
+        ("@record.ordinal = 7", true),
+    ] {
+        let term = parse_filter(q).unwrap();
+        let term::BoundTerm::Predicate(p) = term::BoundTerm::bind(&term).unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(
+            metadata
+                .matches(&p, &hit, &Literal::Null, &mut String::new())
+                .unwrap(),
+            expected,
+            "{q}"
+        );
+    }
+    assert_eq!(
+        metadata.key(MetadataField::FileSize, &hit).unwrap(),
+        Some(ScalarKey::Number(NumberKey::parse("4096").unwrap()))
+    );
+    assert_eq!(
+        metadata.key(MetadataField::FileModified, &hit).unwrap(),
+        Some(ScalarKey::Number(NumberKey::parse("0").unwrap()))
+    );
+}
