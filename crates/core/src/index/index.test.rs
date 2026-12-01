@@ -304,15 +304,15 @@ fn whole_record_backends_choose_their_own_queries_and_verification() {
             .unwrap();
         (ordinals, report)
     };
-    // The first backend declines a one-character term. The second proves it.
-    let (hits, report) = run(&collection, "x");
-    assert_eq!(hits, [0]);
+    // Put the selective stub first. It declines "z", so the text index proves it.
+    collection.indexes.reverse();
+    let (hits, report) = run(&collection, "z");
+    assert_eq!(hits, [0, 1]);
     assert_eq!(
         report.explanation.terms[0].route,
         AccessRoute::Exact { index: 1 }
     );
     assert_eq!(report.work_by_term[0].candidates_checked, 0);
-    collection.indexes.reverse();
     let (hits, report) = run(&collection, "ze");
     assert_eq!(hits, [1]);
     assert_eq!(

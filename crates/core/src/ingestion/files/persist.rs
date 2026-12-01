@@ -35,9 +35,10 @@ use crate::{
 const SEG_MAGIC: &[u8; 8] = b"OBJSEG01";
 const TOMB_MAGIC: &[u8; 8] = b"OBJTMB01";
 const MANIFEST_MAGIC: &[u8; 8] = b"OBJMNF01";
-const FORMAT_VERSION: u32 = 1;
-/// Manifest format v3 stores relative file/failure paths, per-file `content_hash`, and `collection_uid`.
-const MANIFEST_FORMAT_VERSION: u32 = 3;
+const TOMB_FORMAT_VERSION: u32 = 1;
+const SEG_FORMAT_VERSION: u32 = 2;
+/// Manifest v4 requires segments with exact Unicode scalar postings.
+const MANIFEST_FORMAT_VERSION: u32 = 4;
 /// Header flag bit indicating paths are relative to the collection's `source_dir` (set by `FileIndex`).
 const MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR: u32 = 1 << 2;
 
@@ -54,8 +55,9 @@ const _: () = {
     assert!(SEG_HEADER_BYTES == 32);
     assert!(TOMB_HEADER_BYTES == 24);
     assert!(MANIFEST_HEADER_BYTES == 48);
-    assert!(FORMAT_VERSION == 1);
-    assert!(MANIFEST_FORMAT_VERSION == 3);
+    assert!(TOMB_FORMAT_VERSION == 1);
+    assert!(SEG_FORMAT_VERSION == 2);
+    assert!(MANIFEST_FORMAT_VERSION == 4);
     assert!(MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR == 4);
 };
 
@@ -158,7 +160,7 @@ fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
         .map(|text| text.as_packed_channels(record_count));
 
     let field_dir_bytes = fields.len() * (1 + 4 * 4 + 8 * 2);
-    let fts_dir_bytes = if has_fts { 2 * (4 * 2 + 8 * 2) } else { 0 };
+    let fts_dir_bytes = if has_fts { 3 * (4 * 2 + 8 * 2) } else { 0 };
     let mut blob_offset = (SEG_HEADER_BYTES + body.len() + field_dir_bytes + fts_dir_bytes) as u64;
 
     for (field, store) in fields.iter().zip(&flat_fields) {
@@ -173,11 +175,27 @@ fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
         push_u64(&mut body, blob_len);
         blob_offset += blob_len;
     }
-    if let Some((adjacent, skip_one)) = &fts_channels {
-        for packed in [adjacent.as_ref(), skip_one.as_ref()] {
-            let blob_len = packed.as_raw_bytes().len() as u64;
-            push_u32(&mut body, packed.len());
-            push_u32(&mut body, packed.dense_bytes() as u32);
+    if let Some(channels) = &fts_channels {
+        for (keys, width, bytes) in [
+            (
+                channels.adjacent.len(),
+                channels.adjacent.dense_bytes(),
+                channels.adjacent.as_raw_bytes(),
+            ),
+            (
+                channels.skip_one.len(),
+                channels.skip_one.dense_bytes(),
+                channels.skip_one.as_raw_bytes(),
+            ),
+            (
+                channels.codepoints.len(),
+                channels.codepoints.dense_bytes(),
+                channels.codepoints.as_raw_bytes(),
+            ),
+        ] {
+            let blob_len = bytes.len() as u64;
+            push_u32(&mut body, keys);
+            push_u32(&mut body, width as u32);
             push_u64(&mut body, blob_offset);
             push_u64(&mut body, blob_len);
             blob_offset += blob_len;
@@ -186,16 +204,17 @@ fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
     for store in &flat_fields {
         body.extend_from_slice(store.as_raw_bytes());
     }
-    if let Some((adjacent, skip_one)) = &fts_channels {
-        body.extend_from_slice(adjacent.as_raw_bytes());
-        body.extend_from_slice(skip_one.as_raw_bytes());
+    if let Some(channels) = &fts_channels {
+        body.extend_from_slice(channels.adjacent.as_raw_bytes());
+        body.extend_from_slice(channels.skip_one.as_raw_bytes());
+        body.extend_from_slice(channels.codepoints.as_raw_bytes());
     }
     assert_eq!(SEG_HEADER_BYTES as u64 + body.len() as u64, blob_offset);
 
     let checksum = fnv1a_64(&body);
     let mut out = Vec::with_capacity(SEG_HEADER_BYTES + body.len());
     out.extend_from_slice(SEG_MAGIC);
-    push_u32(&mut out, FORMAT_VERSION);
+    push_u32(&mut out, SEG_FORMAT_VERSION);
     push_u32(&mut out, record_count);
     push_u32(&mut out, field_count);
     push_u32(&mut out, u32::from(has_fts));
@@ -309,7 +328,7 @@ fn read_segment_directories(
     cursor: &mut Cursor<'_>,
     field_count: usize,
     has_fts: bool,
-) -> Result<(Vec<FieldDirEntry>, Option<[FtsDirEntry; 2]>), Error> {
+) -> Result<(Vec<FieldDirEntry>, Option<[FtsDirEntry; 3]>), Error> {
     let mut field_dirs = Vec::with_capacity(field_count);
     for _ in 0..field_count {
         field_dirs.push(FieldDirEntry {
@@ -323,8 +342,8 @@ fn read_segment_directories(
         });
     }
     let fts_dirs = if has_fts {
-        let mut channels = Vec::with_capacity(2);
-        for _ in 0..2 {
+        let mut channels = Vec::with_capacity(3);
+        for _ in 0..3 {
             channels.push(FtsDirEntry {
                 key_count: cursor.read_u32()?,
                 dense_bytes: cursor.read_u32()?,
@@ -344,7 +363,7 @@ fn build_mapped_indexes(
     backing: &SegmentBacking,
     record_count: u32,
     field_dirs: Vec<FieldDirEntry>,
-    fts_dirs: Option<[FtsDirEntry; 2]>,
+    fts_dirs: Option<[FtsDirEntry; 3]>,
 ) -> Result<SegmentIndexes, Error> {
     let mut fields = Vec::with_capacity(field_dirs.len());
     for entry in field_dirs {
@@ -362,10 +381,11 @@ fn build_mapped_indexes(
         fields.push(FieldSegment::from_persisted(store, entry.flags));
     }
     let text = match fts_dirs {
-        Some([adj, skip]) => {
+        Some([adj, skip, cp]) => {
             let expected_dense = record_count.div_ceil(64) as usize * 8;
             if adj.dense_bytes as usize != expected_dense
                 || skip.dense_bytes as usize != expected_dense
+                || cp.dense_bytes as usize != expected_dense
             {
                 return Err(Error::Storage("persisted FTS dense_bytes mismatch".into()));
             }
@@ -379,7 +399,14 @@ fn build_mapped_indexes(
                 skip.key_count,
                 skip.dense_bytes as usize,
             )?;
-            Some(Arc::new(BigramIndex::from_packed(adjacent, skip_one)))
+            let codepoints = Packed::from_bytes(
+                backing.slice_range(cp.blob_offset, cp.blob_len)?,
+                cp.key_count,
+                expected_dense,
+            )?;
+            Some(Arc::new(BigramIndex::from_packed(
+                adjacent, skip_one, codepoints,
+            )))
         }
         None => None,
     };
@@ -420,7 +447,7 @@ fn open_mapped_segment(
     let backing = load_segment_backing(path, cache_options.use_mmap)?;
     let raw = backing.as_slice();
     let mut cursor = Cursor::new(raw, 0);
-    if cursor.read_bytes(8)? != SEG_MAGIC || cursor.read_u32()? != FORMAT_VERSION {
+    if cursor.read_bytes(8)? != SEG_MAGIC || cursor.read_u32()? != SEG_FORMAT_VERSION {
         return Err(Error::Storage("invalid segment magic or version".into()));
     }
     let record_count = cursor.read_u32()?;
@@ -483,7 +510,7 @@ fn serialize_tombstones(tombstones: &Tombstones) -> Result<Vec<u8>, Error> {
     let checksum = fnv1a_64(&body);
     let mut out = Vec::with_capacity(TOMB_HEADER_BYTES + body.len());
     out.extend_from_slice(TOMB_MAGIC);
-    push_u32(&mut out, FORMAT_VERSION);
+    push_u32(&mut out, TOMB_FORMAT_VERSION);
     push_u32(&mut out, segment_count);
     push_u64(&mut out, checksum);
     assert_eq!(out.len(), TOMB_HEADER_BYTES);
@@ -501,7 +528,7 @@ fn load_tombstones(
         return Err(Error::Storage("tombstones.bin shorter than header".into()));
     }
     let mut cursor = Cursor::new(&bytes, 0);
-    if cursor.read_bytes(8)? != TOMB_MAGIC || cursor.read_u32()? != FORMAT_VERSION {
+    if cursor.read_bytes(8)? != TOMB_MAGIC || cursor.read_u32()? != TOMB_FORMAT_VERSION {
         return Err(Error::Storage("invalid tombstones magic or version".into()));
     }
     let seg_count = cursor.read_u32()? as usize;

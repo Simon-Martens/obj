@@ -42,7 +42,7 @@ fn skip_one_postings_restrict_candidates_before_literal_verification() {
 }
 
 #[test]
-fn multibyte_single_scalar_uses_postings_then_checks_the_decoded_span() {
+fn exact_scalar_excludes_records_containing_only_its_byte_pairs() {
     // 中 is E4 B8 AD. The first row contains E4 B8, B8 AD and E4 .. AD
     // in separate values, so all its byte-pair postings match.
     let records = [
@@ -62,8 +62,8 @@ fn multibyte_single_scalar_uses_postings_then_checks_the_decoded_span() {
             Ok::<_, std::convert::Infallible>(())
         })
         .unwrap();
-    assert_eq!(trace.work_by_term[0].candidates_checked, 2);
-    assert_eq!(trace.work_by_term[0].candidates_rejected, 1);
+    assert_eq!(trace.work_by_term[0].candidates_checked, 0);
+    assert_eq!(trace.work_by_term[0].candidates_rejected, 0);
     assert_eq!(ordinals, [1]);
 }
 
@@ -223,4 +223,64 @@ fn generated_records() -> Vec<Value> {
             }
         })
         .collect()
+}
+
+#[test]
+fn exact_scalar_and_case_sensitive_intersections_match_scans() {
+    let rows = [
+        json!({"v":"a","year":1}),
+        json!("A"),
+        json!("bar"),
+        json!("BAR"),
+        json!(""),
+        json!(123),
+        json!("ü"),
+        json!("Ü"),
+        json!("Frühling"),
+        json!("Übung"),
+        json!("Der Tag"),
+        json!("der Tag"),
+        json!("Die der"),
+        json!("🎉"),
+    ];
+    let collection = Collection::build(
+        &rows,
+        Settings {
+            fields: vec![path("year")],
+            auto_fts: true,
+        },
+    )
+    .unwrap();
+    let oracle = scan(&rows);
+    for (terms, checked) in [
+        (vec![fts("a", CaseSensitivity::Sensitive)], 0),
+        (vec![fts("ü", CaseSensitivity::Sensitive)], 0),
+        (vec![fts("🎉", CaseSensitivity::Sensitive)], 0),
+        (
+            vec![crate::Term::Not(Box::new(fts(
+                "a",
+                CaseSensitivity::Sensitive,
+            )))],
+            0,
+        ),
+        (
+            vec![
+                fts("a", CaseSensitivity::Sensitive),
+                compare(path("year"), Comparison::Eq, json!(1)),
+            ],
+            0,
+        ),
+        (vec![fts("Der", CaseSensitivity::Sensitive)], 2),
+    ] {
+        let query = Query {
+            terms,
+            ..Query::default()
+        };
+        let trace = collection
+            .execute_with_diagnostics(&query, |_| Ok::<_, ()>(()))
+            .unwrap();
+        assert_eq!(run(&collection, &query), run(&oracle, &query));
+        assert_eq!(trace.work_by_term[0].records_scanned, 0);
+        assert_eq!(trace.work_by_term[0].candidates_checked, checked);
+    }
 }

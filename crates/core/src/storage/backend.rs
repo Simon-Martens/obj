@@ -1,7 +1,11 @@
 //! Crate-internal index backends and prepared query probes.
 use std::{borrow::Cow, sync::OnceLock};
 
-use super::{Cursor, Slots, bigram::Gram, field::FieldIndex, text::TextIndex};
+use super::{
+    Cursor, Slots,
+    field::FieldIndex,
+    text::{TextIndex, TextProbe},
+};
 use crate::{
     Comparison, Error,
     diagnostics::{IndexInventory, ScanReason},
@@ -43,7 +47,8 @@ pub(crate) enum Prepared<'a> {
     Text {
         index: &'a TextIndex,
         needle: &'a Needle<'a>,
-        grams: OnceLock<Vec<Gram>>,
+        probe: OnceLock<TextProbe>,
+        verify: bool,
     },
     #[cfg(test)]
     Stub { slots: &'a Slots, verify: bool },
@@ -108,8 +113,7 @@ impl Backend {
 impl<'a> Prepared<'a> {
     pub(crate) fn needs_verify(&self) -> bool {
         match self {
-            Self::Field { verify, .. } => *verify,
-            Self::Text { .. } => true,
+            Self::Field { verify, .. } | Self::Text { verify, .. } => *verify,
             #[cfg(test)]
             Self::Stub { verify, .. } => *verify,
         }
@@ -132,8 +136,9 @@ impl<'a> Prepared<'a> {
             Self::Text {
                 index,
                 needle,
-                grams,
-            } => index.lookup(segment, needle, grams, input),
+                probe,
+                ..
+            } => index.lookup(segment, needle, probe, input),
             #[cfg(test)]
             Self::Stub { slots, .. } => Ok((segment == 0).then_some(Cow::Borrowed(slots))),
         }

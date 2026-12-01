@@ -755,11 +755,17 @@ fn assert_all_segments_mapped<L: FileLoader>(col: &FileCollection<L>, expect_fts
             Some(text) => {
                 assert!(expect_fts);
                 assert!(text.is_mapped(), "BigramIndex must be mmap-backed");
-                let BigramIndex::Packed { adjacent, skip_one } = text else {
+                let BigramIndex::Packed {
+                    adjacent,
+                    skip_one,
+                    codepoints,
+                } = text
+                else {
                     panic!("expected persisted Packed BigramIndex");
                 };
                 assert!(adjacent.is_mapped());
                 assert!(skip_one.is_mapped());
+                assert!(codepoints.is_mapped());
                 if adjacent.len() > 0 && skip_one.len() > 0 {
                     assert!(!adjacent.as_raw_bytes().is_empty());
                     assert!(!skip_one.as_raw_bytes().is_empty());
@@ -1831,4 +1837,99 @@ fn open_precomputes_file_order_and_sort_by_path_handles_shared_and_mixed_parents
 
     let mixed = make_table(&["/b/x.json", "/a/z.json", "/a/a.json"]);
     assert_eq!(mixed.order(1, true).files, vec![2, 1, 0]);
+}
+
+#[test]
+fn exact_scalars_survive_reopen_refresh_and_compaction() {
+    async fn check(
+        col: &FileCollection<PersistJsonLoader>,
+        needle: &'static str,
+        expected: &[&str],
+    ) {
+        let query = query_of(vec![Term::Fts {
+            needle: needle.into(),
+            case: CaseSensitivity::Sensitive,
+        }]);
+        let (hits, summary) = run_query(col, query, FileDelivery::Locator).await;
+        assert!(
+            hits.iter()
+                .map(|h| h.id.as_str())
+                .eq(expected.iter().copied())
+        );
+        assert_eq!(summary.total, expected.len() as u64);
+        if needle.chars().count() == 1 {
+            assert_eq!(
+                (summary.scan_files_opened, summary.candidates_scanned),
+                (0, 0)
+            );
+        }
+    }
+
+    let data = TestDir::new("scalar-data");
+    let cache = TestDir::new("scalar-cache");
+    data.write("0.json", br#"{"id":"0","v":"a"}"#);
+    data.write("1.json", r#"{"id":"1","v":"ü🎉Der"}"#.as_bytes());
+    data.write("2.json", r#"{"id":"2","v":"AÜder"}"#.as_bytes());
+    runtime().block_on(async {
+        let mut col = FileCollection::build(
+            PersistJsonLoader::new(&data),
+            base_settings(),
+            opts(1, Some(64)),
+        )
+        .await
+        .unwrap();
+        col.save(&cache.0).unwrap();
+        for use_mmap in [false, true] {
+            let opened = FileCollection::open(
+                PersistJsonLoader::new(&data),
+                base_settings(),
+                opts(1, Some(64)),
+                &cache.0,
+                CacheOptions {
+                    use_mmap,
+                    verify_segment_checksums: true,
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                opened.catalog.sources.chunks[0]
+                    .indexes
+                    .text_ref()
+                    .unwrap()
+                    .is_mapped(),
+                use_mmap
+            );
+            for (needle, id) in [("a", "0"), ("ü", "1"), ("🎉", "1"), ("Der", "1")] {
+                check(&opened, needle, &[id]).await;
+            }
+        }
+        fs::remove_file(data.path("1.json")).unwrap();
+        data.write("0.json", r#"{"id":"0","v":"Ω中"}"#.as_bytes());
+        data.write("3.json", r#"{"id":"3","v":"🎉"}"#.as_bytes());
+        col.refresh().await.unwrap();
+        for compact in [false, true] {
+            if compact {
+                col.compact(CompactPolicy::default()).await.unwrap();
+            }
+            check(&col, "a", &[]).await;
+            check(&col, "ü", &[]).await;
+            check(&col, "🎉", &["3"]).await;
+            check(&col, "中", &["0"]).await;
+        }
+        // An old segment directory has only two channels.
+        let seg = cache.path("seg_00000001.idx");
+        let mut bytes = fs::read(&seg).unwrap();
+        bytes[8..12].copy_from_slice(&1u32.to_le_bytes());
+        fs::write(seg, bytes).unwrap();
+        assert!(
+            FileCollection::open(
+                PersistJsonLoader::new(&data),
+                base_settings(),
+                opts(1, Some(64)),
+                &cache.0,
+                CacheOptions::default()
+            )
+            .is_err()
+        );
+    });
 }

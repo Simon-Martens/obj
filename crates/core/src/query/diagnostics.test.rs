@@ -179,6 +179,11 @@ fn scan_reasons_and_sort_route_are_explained() {
     );
     assert_eq!(
         short.explain(&query).unwrap().terms[0].route,
+        AccessRoute::Exact { index: 0 }
+    );
+    query.terms = vec![fts("a", CaseSensitivity::Insensitive)];
+    assert_eq!(
+        short.explain(&query).unwrap().terms[0].route,
         AccessRoute::Scan(ScanReason::ShortNeedle)
     );
 }
@@ -202,14 +207,20 @@ fn build_inventory_reports_keys_and_posting_memberships() {
     assert_eq!(report.indexes.len(), 2);
     for (info, inventory) in collection.indexes().zip(report.indexes) {
         assert_eq!(inventory.info, *info);
-        assert_eq!(inventory.distinct_keys, 2);
-        assert_eq!(inventory.posting_memberships, 3);
+
         assert_eq!(inventory.info.covered_slots, 4);
-        let expected_bytes = match info.target {
-            crate::IndexTarget::Field(_) => 18,
-            crate::IndexTarget::WholeRecord => 7,
+        let expected = match info.target {
+            crate::IndexTarget::Field(_) => (2, 3, 18),
+            crate::IndexTarget::WholeRecord => (4, 7, 19),
         };
-        assert_eq!(inventory.payload_bytes, expected_bytes);
+        assert_eq!(
+            (
+                inventory.distinct_keys,
+                inventory.posting_memberships,
+                inventory.payload_bytes
+            ),
+            expected
+        );
     }
 }
 
@@ -218,8 +229,8 @@ fn text_inventory_counts_adjacent_and_skip_one_memberships_independently() {
     let records = [json!("aaa"), json!("aa")];
     let (_, report) = Collection::build_with_diagnostics(&records, Settings::default()).unwrap();
     let inventory = &report.indexes[0];
-    assert_eq!(inventory.distinct_keys, 2);
-    assert_eq!(inventory.posting_memberships, 3);
+    assert_eq!(inventory.distinct_keys, 3);
+    assert_eq!(inventory.posting_memberships, 5);
 }
 
 #[test]
@@ -241,8 +252,14 @@ fn inventory_counts_shared_field_keys_and_grams_once_across_segments() {
         .zip(second.indexes)
     {
         let inventory = index.inventory().unwrap();
-        assert_eq!(inventory.distinct_keys, 3);
-        assert_eq!(inventory.posting_memberships, 4);
+        let expected = match inventory.info.target {
+            crate::IndexTarget::Field(_) => (3, 4),
+            crate::IndexTarget::WholeRecord => (7, 12),
+        };
+        assert_eq!(
+            (inventory.distinct_keys, inventory.posting_memberships),
+            expected
+        );
         assert_eq!(
             inventory.payload_bytes,
             first.payload_bytes + second.payload_bytes

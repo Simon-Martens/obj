@@ -62,10 +62,14 @@ pub(crate) fn for_each_folded(mut text: &str, mut emit: impl FnMut(char)) {
             text = &text[1..];
         } else {
             let scalar = text.chars().next().expect("nonempty UTF-8 span");
-            scalar
-                .case_fold_with(Variant::Full, Locale::NonTurkic)
-                .for_each(&mut emit);
+            fold_scalar(scalar, &mut emit);
             text = &text[scalar.len_utf8()..];
         }
     }
+}
+
+pub(crate) fn fold_scalar(scalar: char, emit: impl FnMut(char)) {
+    scalar
+        .case_fold_with(Variant::Full, Locale::NonTurkic)
+        .for_each(emit);
 }

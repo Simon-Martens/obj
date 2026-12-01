@@ -1,35 +1,61 @@
-//! Immutable columns of segment-local bigram memberships, backed by owned or `mmap`ped bytes.
+//! Immutable columns of segment-local text postings, backed by owned or `mmap`ped bytes.
 use std::sync::Arc;
 
-use super::{Slots, bigram::GramBlock, flat::FlatBytes};
+use super::{Slots, bigram::SlotBlock, flat::FlatBytes};
 #[cfg(feature = "file-ingestion")]
 use crate::Error;
 
-const KEY_BYTES: usize = size_of::<u16>();
+/// Integer key encoding used by a packed posting directory.
+pub(crate) trait PackedKey: Copy + Ord + Default {
+    fn write_le(self, bytes: &mut Vec<u8>);
+    fn read_le(bytes: &[u8]) -> Self;
+}
+
+impl PackedKey for u16 {
+    fn write_le(self, bytes: &mut Vec<u8>) {
+        bytes.extend_from_slice(&self.to_le_bytes());
+    }
+
+    fn read_le(bytes: &[u8]) -> Self {
+        Self::from_le_bytes(bytes.try_into().unwrap())
+    }
+}
+
+impl PackedKey for u32 {
+    fn write_le(self, bytes: &mut Vec<u8>) {
+        bytes.extend_from_slice(&self.to_le_bytes());
+    }
+
+    fn read_le(bytes: &[u8]) -> Self {
+        Self::from_le_bytes(bytes.try_into().unwrap())
+    }
+}
+
 const END_BYTES: usize = size_of::<u32>();
 
 const _: () = {
-    assert!(KEY_BYTES == 2);
+    assert!(size_of::<u16>() == 2);
     assert!(END_BYTES == 4);
 };
 
-/// Mutable builder accumulating sorted bigram columns before sealing into one flat `Packed` buffer.
+/// Mutable builder accumulating sorted posting columns before sealing into one flat `Packed` buffer.
 #[derive(Default)]
-pub(super) struct PackedBuilder {
-    keys: Vec<u16>,
+pub(super) struct PackedBuilder<K: PackedKey = u16> {
+    keys: Vec<K>,
     ends: Vec<u32>,
     data: Vec<u8>,
     dense_bytes: usize,
 }
 
-/// Immutable bigram channel backed by either owned memory or an `mmap`ped segment file.
+/// Immutable text posting channel backed by either owned memory or an `mmap`ped segment file.
 ///
 /// Layout inside `bytes`:
-/// - `keys`: `count` little-endian `u16` sorted bigram keys
+/// - `keys`: `count` sorted little-endian integer keys
 /// - `ends`: `count` little-endian `u32` end offsets into `data`
 /// - `data`: concatenated sparse LEB128 or dense bitset columns
 #[derive(Clone)]
-pub(crate) struct Packed {
+pub(crate) struct Packed<K: PackedKey = u16> {
+    key: std::marker::PhantomData<K>,
     bytes: FlatBytes,
     count: u32,
     ends_start: usize,
@@ -37,7 +63,7 @@ pub(crate) struct Packed {
     dense_bytes: usize,
 }
 
-impl PackedBuilder {
+impl<K: PackedKey> PackedBuilder<K> {
     pub(super) fn new(count: u32) -> Self {
         let dense_bytes = count.div_ceil(64) as usize * 8;
         assert!(dense_bytes.is_multiple_of(8));
@@ -47,7 +73,7 @@ impl PackedBuilder {
         }
     }
 
-    pub(super) fn push(&mut self, blocks: &[GramBlock]) {
+    pub(super) fn push(&mut self, blocks: &[SlotBlock<K>]) {
         debug_assert!(!blocks.is_empty());
         debug_assert!(
             blocks
@@ -59,12 +85,12 @@ impl PackedBuilder {
                 .windows(2)
                 .all(|pair| pair[0].first_slot < pair[1].first_slot)
         );
-        let key = blocks[0].pair;
+        let key = blocks[0].key;
         let members: u64 = blocks
             .iter()
             .map(|block| u64::from(block.bits.count_ones()))
             .sum();
-        if !self.push_sparse(members, blocks.iter().flat_map(GramBlock::slots)) {
+        if !self.push_sparse(members, blocks.iter().flat_map(SlotBlock::slots)) {
             let bytes = self.dense_column();
             for block in blocks {
                 let offset = (block.first_slot / 64) as usize * 8;
@@ -74,7 +100,7 @@ impl PackedBuilder {
         self.finish_column(key);
     }
 
-    pub(super) fn push_slots(&mut self, key: u16, slots: &Slots) {
+    pub(super) fn push_slots(&mut self, key: K, slots: &Slots) {
         if !self.push_sparse(slots.len(), slots.iter()) {
             let bytes = self.dense_column();
             if let Slots::Dense { words, .. } = slots {
@@ -120,7 +146,7 @@ impl PackedBuilder {
         &mut self.data[start..]
     }
 
-    fn finish_column(&mut self, key: u16) {
+    fn finish_column(&mut self, key: K) {
         debug_assert!(self.keys.last().is_none_or(|&last| last < key));
         self.keys.push(key);
         self.ends
@@ -128,19 +154,19 @@ impl PackedBuilder {
     }
 
     /// Pack keys, ends, and data into one contiguous little-endian `FlatBytes` buffer.
-    pub(super) fn seal(self) -> Packed {
+    pub(super) fn seal(self) -> Packed<K> {
         assert_eq!(self.keys.len(), self.ends.len());
         if self.keys.is_empty() {
             assert!(self.data.is_empty());
             return Packed::empty(self.dense_bytes);
         }
         let count = u32::try_from(self.keys.len()).expect("bigram count exceeds u32");
-        let ends_start = self.keys.len() * KEY_BYTES;
+        let ends_start = self.keys.len() * size_of::<K>();
         let data_start = ends_start + self.ends.len() * END_BYTES;
         let total = data_start + self.data.len();
         let mut buf = Vec::with_capacity(total);
         for key in &self.keys {
-            buf.extend_from_slice(&key.to_le_bytes());
+            key.write_le(&mut buf);
         }
         for end in &self.ends {
             buf.extend_from_slice(&end.to_le_bytes());
@@ -148,6 +174,7 @@ impl PackedBuilder {
         buf.extend_from_slice(&self.data);
         assert_eq!(buf.len(), total);
         Packed {
+            key: std::marker::PhantomData,
             bytes: FlatBytes::Owned(Arc::from(buf)),
             count,
             ends_start,
@@ -157,10 +184,11 @@ impl PackedBuilder {
     }
 }
 
-impl Packed {
+impl<K: PackedKey> Packed<K> {
     pub(super) fn empty(dense_bytes: usize) -> Self {
         assert!(dense_bytes.is_multiple_of(8));
         Self {
+            key: std::marker::PhantomData,
             bytes: FlatBytes::Owned(Arc::from([])),
             count: 0,
             ends_start: 0,
@@ -187,6 +215,7 @@ impl Packed {
                 return Err(Error::Storage("corrupt empty packed FTS channel".into()));
             }
             return Ok(Self {
+                key: std::marker::PhantomData,
                 bytes,
                 count: 0,
                 ends_start: 0,
@@ -195,7 +224,7 @@ impl Packed {
             });
         }
         let ends_start = (count as usize)
-            .checked_mul(KEY_BYTES)
+            .checked_mul(size_of::<K>())
             .ok_or_else(|| Error::Storage("packed FTS key count overflow".into()))?;
         let ends_len = (count as usize)
             .checked_mul(END_BYTES)
@@ -213,6 +242,7 @@ impl Packed {
             return Err(Error::Storage("packed FTS data length mismatch".into()));
         }
         Ok(Self {
+            key: std::marker::PhantomData,
             bytes,
             count,
             ends_start,
@@ -245,11 +275,11 @@ impl Packed {
         self.bytes.is_mapped()
     }
 
-    fn key_at(&self, index: usize) -> u16 {
+    fn key_at(&self, index: usize) -> K {
         assert!(index < self.count as usize);
         let buf = self.bytes.as_slice();
-        let off = index * KEY_BYTES;
-        u16::from_le_bytes(buf[off..off + KEY_BYTES].try_into().unwrap())
+        let off = index * size_of::<K>();
+        K::read_le(&buf[off..off + size_of::<K>()])
     }
 
     fn end_at(&self, index: usize) -> usize {
@@ -272,7 +302,7 @@ impl Packed {
         }
     }
 
-    pub(super) fn posting(&self, key: u16) -> Option<Column<'_>> {
+    pub(super) fn posting(&self, key: K) -> Option<Column<'_>> {
         let mut lo = 0usize;
         let mut hi = self.count as usize;
         while lo < hi {
@@ -287,7 +317,7 @@ impl Packed {
     }
 
     /// Visit stored column bytes without materializing their postings.
-    pub(super) fn visit(&self, mut emit: impl FnMut(u16, Column<'_>)) {
+    pub(super) fn visit(&self, mut emit: impl FnMut(K, Column<'_>)) {
         for i in 0..self.count as usize {
             emit(self.key_at(i), self.column(i));
         }

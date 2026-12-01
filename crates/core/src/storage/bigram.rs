@@ -1,8 +1,12 @@
-//! Adjacent and skip-one byte pairs from the UTF-8 encoding of each Unicode-folded span.
-use std::{borrow::Cow, collections::BTreeMap};
+//! Exact Unicode scalars and adjacent and skip-one byte pairs from each folded text span.
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, HashMap},
+};
 
-use super::packed::{Column, Packed, PackedBuilder};
+use super::packed::{Column, Packed, PackedBuilder, PackedKey};
 use crate::FtsBackend;
+#[cfg(feature = "file-ingestion")]
 use crate::query::text::for_each_folded;
 use crate::storage::Slots;
 
@@ -39,6 +43,7 @@ fn pair_walker(mut emit: impl FnMut(Gram)) -> impl FnMut(u8) {
     }
 }
 
+#[cfg(feature = "file-ingestion")]
 pub(crate) fn folded_pairs(span: &str, emit: impl FnMut(Gram)) {
     let mut walk = pair_walker(emit);
     for_each_folded(span, |scalar| {
@@ -60,9 +65,17 @@ pub(crate) fn query_keys(folded: &str) -> Vec<Gram> {
     keys
 }
 
-/// The slots containing one pair in a consecutive group of up to 64 records.
-pub(super) struct GramBlock {
-    pub(super) pair: u16,
+pub(crate) fn query_codepoints(literal: &str) -> Vec<u32> {
+    assert!(!literal.is_empty());
+    let mut keys: Vec<_> = literal.chars().map(u32::from).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    keys
+}
+
+/// The slots containing one posting key in a consecutive group of up to 64 records.
+pub(super) struct SlotBlock<K> {
+    pub(super) key: K,
     pub(super) first_slot: u32,
     pub(super) bits: u64,
 }
@@ -78,7 +91,7 @@ pub(super) fn set_slots(first: u32, mut bits: u64) -> impl Iterator<Item = u32> 
     })
 }
 
-impl GramBlock {
+impl<K> SlotBlock<K> {
     pub(super) fn slots(&self) -> impl Iterator<Item = u32> {
         set_slots(self.first_slot, self.bits)
     }
@@ -88,8 +101,14 @@ impl GramBlock {
 struct Channel {
     words: Box<[u64]>,
     touched: Vec<u16>,
-    blocks: Vec<GramBlock>,
-    postings: Option<BTreeMap<u16, Slots>>,
+    staged: Staged<u16>,
+}
+
+/// Sorted runs shared by the byte-pair and Unicode scalar builders.
+#[derive(Default)]
+struct Staged<K: PackedKey> {
+    blocks: Vec<SlotBlock<K>>,
+    postings: Option<BTreeMap<K, Slots>>,
 }
 
 impl Channel {
@@ -97,8 +116,7 @@ impl Channel {
         Self {
             words: vec![0; PAIR_COUNT].into_boxed_slice(),
             touched: Vec::new(),
-            blocks: Vec::new(),
-            postings: None,
+            staged: Staged::default(),
         }
     }
 
@@ -106,8 +124,7 @@ impl Channel {
         for pair in self.touched.drain(..) {
             self.words[usize::from(pair)] = 0;
         }
-        self.blocks.clear();
-        self.postings = None;
+        self.staged.clear();
     }
 
     #[inline]
@@ -120,19 +137,80 @@ impl Channel {
     }
 
     fn flush(&mut self, first_slot: u32) {
-        if self.blocks.len() + self.touched.len() > BLOCKS_MAX {
-            self.publish();
+        if self.staged.blocks.len() + self.touched.len() > BLOCKS_MAX {
+            self.staged.publish();
         }
-        self.blocks
-            .extend(self.touched.drain(..).map(|pair| GramBlock {
-                pair,
+        self.staged
+            .blocks
+            .extend(self.touched.drain(..).map(|pair| SlotBlock {
+                key: pair,
                 first_slot,
                 bits: std::mem::take(&mut self.words[usize::from(pair)]),
             }));
     }
+}
 
-    fn finish(&mut self, count: u32) -> Packed {
-        assert!(self.touched.is_empty());
+/// Exact scalar memberships in the active 64-record word.
+struct CodepointChannel {
+    latin1: Box<[u64; 256]>,
+    other: HashMap<u32, u64>,
+    staged: Staged<u32>,
+}
+
+impl CodepointChannel {
+    fn new() -> Self {
+        Self {
+            latin1: Box::new([0; 256]),
+            other: HashMap::new(),
+            staged: Staged::default(),
+        }
+    }
+
+    fn reset(&mut self) {
+        self.latin1.fill(0);
+        self.other.clear();
+        self.staged.clear();
+    }
+
+    fn add(&mut self, ch: char, bit: u64) {
+        let key = u32::from(ch);
+        if key < 256 {
+            self.latin1[key as usize] |= bit;
+        } else {
+            *self.other.entry(key).or_default() |= bit;
+        }
+    }
+
+    fn flush(&mut self, first_slot: u32) {
+        if self.staged.blocks.len() + 256 + self.other.len() > BLOCKS_MAX {
+            self.staged.publish();
+        }
+        for (key, word) in self.latin1.iter_mut().enumerate() {
+            if *word != 0 {
+                self.staged.blocks.push(SlotBlock {
+                    key: key as u32,
+                    first_slot,
+                    bits: std::mem::take(word),
+                });
+            }
+        }
+        self.staged
+            .blocks
+            .extend(self.other.drain().map(|(key, bits)| SlotBlock {
+                key,
+                first_slot,
+                bits,
+            }));
+    }
+}
+
+impl<K: PackedKey> Staged<K> {
+    fn clear(&mut self) {
+        self.blocks.clear();
+        self.postings = None;
+    }
+
+    fn finish(&mut self, count: u32) -> Packed<K> {
         let mut packed = PackedBuilder::new(count);
         if self.postings.is_some() {
             self.publish();
@@ -140,8 +218,8 @@ impl Channel {
                 packed.push_slots(pair, &slots);
             }
         } else {
-            self.blocks.sort_unstable_by_key(|b| (b.pair, b.first_slot));
-            for group in self.blocks.chunk_by(|a, b| a.pair == b.pair) {
+            self.blocks.sort_unstable_by_key(|b| (b.key, b.first_slot));
+            for group in self.blocks.chunk_by(|a, b| a.key == b.key) {
                 packed.push(group);
             }
             self.blocks.clear();
@@ -152,8 +230,7 @@ impl Channel {
         sealed
     }
 
-    fn finish_btree(&mut self) -> BTreeMap<u16, Slots> {
-        assert!(self.touched.is_empty());
+    fn finish_btree(&mut self) -> BTreeMap<K, Slots> {
         if !self.blocks.is_empty() {
             // Reuses `publish` so spilled and unspilled blocks merge cleanly while keeping
             // `self.blocks` capacity warm for subsequent segments.
@@ -167,11 +244,11 @@ impl Channel {
 
     fn publish(&mut self) {
         self.blocks
-            .sort_unstable_by_key(|block| (block.pair, block.first_slot));
-        let entries = self.blocks.chunk_by(|a, b| a.pair == b.pair).map(|blocks| {
+            .sort_unstable_by_key(|block| (block.key, block.first_slot));
+        let entries = self.blocks.chunk_by(|a, b| a.key == b.key).map(|blocks| {
             // First slots increase across blocks. Within each word, consume the lowest bit first.
-            let members = blocks.iter().flat_map(GramBlock::slots);
-            (blocks[0].pair, Slots::from_sorted(members))
+            let members = blocks.iter().flat_map(SlotBlock::slots);
+            (blocks[0].key, Slots::from_sorted(members))
         });
         if let Some(postings) = &mut self.postings {
             for (pair, slots) in entries {
@@ -191,6 +268,7 @@ impl Channel {
 pub(crate) struct BigramBuilder {
     adjacent: Channel,
     skip_one: Channel,
+    codepoints: CodepointChannel,
     backend: FtsBackend,
     count: u32,
 }
@@ -205,6 +283,7 @@ impl BigramBuilder {
         let builder = Self {
             adjacent: Channel::new(),
             skip_one: Channel::new(),
+            codepoints: CodepointChannel::new(),
             backend,
             count: 0,
         };
@@ -216,16 +295,34 @@ impl BigramBuilder {
     pub(crate) fn reset(&mut self) {
         self.adjacent.reset();
         self.skip_one.reset();
+        self.codepoints.reset();
         self.count = 0;
     }
 
     pub(crate) fn add_span(&mut self, slot: u32, span: &str) {
         assert_eq!(slot, self.count);
         let bit = 1 << (slot % WORD_BITS);
-        folded_pairs(span, |gram| match gram {
+        let mut walk = pair_walker(|gram| match gram {
             Gram::Adjacent(pair) => self.adjacent.add(pair, bit),
             Gram::SkipOne(pair) => self.skip_one.add(pair, bit),
         });
+        if span.is_ascii() {
+            for byte in span.bytes() {
+                self.codepoints.latin1[usize::from(byte)] |= bit;
+                walk(byte.to_ascii_lowercase());
+            }
+        } else {
+            for scalar in span.chars() {
+                self.codepoints.add(scalar, bit);
+                if scalar.is_ascii() {
+                    walk((scalar as u8).to_ascii_lowercase());
+                } else {
+                    crate::query::text::fold_scalar(scalar, |ch| {
+                        ch.encode_utf8(&mut [0; 4]).bytes().for_each(&mut walk);
+                    });
+                }
+            }
+        }
     }
 
     pub(crate) fn finish_record(&mut self, slot: u32) {
@@ -240,6 +337,7 @@ impl BigramBuilder {
         let first_slot = last_slot - last_slot % WORD_BITS;
         self.adjacent.flush(first_slot);
         self.skip_one.flush(first_slot);
+        self.codepoints.flush(first_slot);
     }
 
     pub(super) fn finish(&mut self, count: u32) -> BigramIndex {
@@ -247,20 +345,25 @@ impl BigramBuilder {
         if !count.is_multiple_of(WORD_BITS) {
             self.flush(count - 1);
         }
+        assert!(self.adjacent.touched.is_empty() && self.skip_one.touched.is_empty());
+        debug_assert!(self.codepoints.latin1.iter().all(|&word| word == 0));
+        assert!(self.codepoints.other.is_empty());
         self.count = 0;
         let index = match self.backend {
             FtsBackend::Packed => BigramIndex::Packed {
-                adjacent: self.adjacent.finish(count),
-                skip_one: self.skip_one.finish(count),
+                adjacent: self.adjacent.staged.finish(count),
+                skip_one: self.skip_one.staged.finish(count),
+                codepoints: self.codepoints.staged.finish(count),
             },
             FtsBackend::BTree => BigramIndex::BTree {
-                adjacent: self.adjacent.finish_btree(),
-                skip_one: self.skip_one.finish_btree(),
+                adjacent: self.adjacent.staged.finish_btree(),
+                skip_one: self.skip_one.staged.finish_btree(),
+                codepoints: self.codepoints.staged.finish_btree(),
             },
         };
         assert_eq!(self.count, 0);
-        assert!(self.adjacent.blocks.is_empty());
-        assert!(self.skip_one.blocks.is_empty());
+        assert!(self.adjacent.staged.blocks.is_empty());
+        assert!(self.skip_one.staged.blocks.is_empty());
         index
     }
 }
@@ -317,64 +420,88 @@ impl<'a> GramColumn<'a> {
     }
 }
 
-/// Physical storage backing for one segment's two bigram channels.
+/// Physical storage backing for one segment's folded bigrams and exact Unicode scalars.
 pub(crate) enum BigramIndex {
     /// Packed sparse LEB128 / dense bitset columns (default, mmap-ready).
-    Packed { adjacent: Packed, skip_one: Packed },
+    Packed {
+        adjacent: Packed,
+        skip_one: Packed,
+        codepoints: Packed<u32>,
+    },
     /// Legacy `BTreeMap<u16, Slots>` channels retained for perf comparisons.
     BTree {
         adjacent: BTreeMap<u16, Slots>,
         skip_one: BTreeMap<u16, Slots>,
+        codepoints: BTreeMap<u32, Slots>,
     },
+}
+
+/// Channel views retained while writing the segment directory and payload.
+#[cfg(feature = "file-ingestion")]
+pub(crate) struct PackedFtsChannels<'a> {
+    pub(crate) adjacent: Cow<'a, Packed>,
+    pub(crate) skip_one: Cow<'a, Packed>,
+    pub(crate) codepoints: Cow<'a, Packed<u32>>,
 }
 
 #[cfg(feature = "file-ingestion")]
 impl BigramIndex {
-    /// Construct a `BigramIndex::Packed` directly from validated owned or `mmap`ped channels.
-    pub(crate) fn from_packed(adjacent: Packed, skip_one: Packed) -> Self {
+    pub(crate) fn from_packed(adjacent: Packed, skip_one: Packed, codepoints: Packed<u32>) -> Self {
         assert_eq!(adjacent.dense_bytes(), skip_one.dense_bytes());
-        Self::Packed { adjacent, skip_one }
+        assert_eq!(adjacent.dense_bytes(), codepoints.dense_bytes());
+        Self::Packed {
+            adjacent,
+            skip_one,
+            codepoints,
+        }
     }
 
-    /// Borrow packed channels directly, or pack `BTree` channels on the fly for persistence.
-    pub(crate) fn as_packed_channels(
-        &self,
-        record_count: u32,
-    ) -> (Cow<'_, Packed>, Cow<'_, Packed>) {
+    pub(crate) fn as_packed_channels(&self, record_count: u32) -> PackedFtsChannels<'_> {
+        fn pack<K: PackedKey>(map: &BTreeMap<K, Slots>, count: u32) -> Packed<K> {
+            let mut builder = PackedBuilder::new(count);
+            for (&key, slots) in map {
+                builder.push_slots(key, slots);
+            }
+            builder.seal()
+        }
         match self {
-            Self::Packed { adjacent, skip_one } => {
-                (Cow::Borrowed(adjacent), Cow::Borrowed(skip_one))
-            }
-            Self::BTree { adjacent, skip_one } => {
-                let pack = |map: &BTreeMap<u16, Slots>| {
-                    let mut builder = PackedBuilder::new(record_count);
-                    for (&pair, slots) in map {
-                        builder.push_slots(pair, slots);
-                    }
-                    builder.seal()
-                };
-                (Cow::Owned(pack(adjacent)), Cow::Owned(pack(skip_one)))
-            }
+            Self::Packed {
+                adjacent,
+                skip_one,
+                codepoints,
+            } => PackedFtsChannels {
+                adjacent: Cow::Borrowed(adjacent),
+                skip_one: Cow::Borrowed(skip_one),
+                codepoints: Cow::Borrowed(codepoints),
+            },
+            Self::BTree {
+                adjacent,
+                skip_one,
+                codepoints,
+            } => PackedFtsChannels {
+                adjacent: Cow::Owned(pack(adjacent, record_count)),
+                skip_one: Cow::Owned(pack(skip_one, record_count)),
+                codepoints: Cow::Owned(pack(codepoints, record_count)),
+            },
         }
     }
 
     #[cfg(test)]
     pub(crate) fn is_mapped(&self) -> bool {
-        match self {
-            Self::Packed { adjacent, skip_one } => adjacent.is_mapped() && skip_one.is_mapped(),
-            Self::BTree { .. } => false,
-        }
+        matches!(self, Self::Packed { adjacent, skip_one, codepoints } if adjacent.is_mapped() && skip_one.is_mapped() && codepoints.is_mapped())
     }
 }
 
 fn packed_candidates<'a>(
     adjacent: &'a Packed,
     skip_one: &'a Packed,
+    codepoints: &'a Packed<u32>,
+    scalar_keys: &[u32],
     keys: &[Gram],
     input: Option<&Slots>,
 ) -> Cow<'a, Slots> {
-    assert!(!keys.is_empty());
-    let mut columns = Vec::with_capacity(keys.len());
+    assert!(!keys.is_empty() || !scalar_keys.is_empty());
+    let mut columns = Vec::with_capacity(keys.len() + scalar_keys.len());
     for &key in keys {
         let slots = match key {
             Gram::Adjacent(pair) => adjacent.posting(pair),
@@ -385,7 +512,12 @@ fn packed_candidates<'a>(
         };
         columns.push(slots);
     }
-    assert_eq!(columns.len(), keys.len());
+    for &key in scalar_keys {
+        let Some(column) = codepoints.posting(key) else {
+            return Cow::Owned(Slots::default());
+        };
+        columns.push(column);
+    }
     Cow::Owned(Column::intersect(&mut columns, input))
 }
 
@@ -422,26 +554,32 @@ fn intersect_slots(sets: &mut [&Slots]) -> Slots {
 fn btree_candidates<'a>(
     adjacent: &'a BTreeMap<u16, Slots>,
     skip_one: &'a BTreeMap<u16, Slots>,
+    codepoints: &'a BTreeMap<u32, Slots>,
+    scalar_keys: &[u32],
     keys: &[Gram],
     input: Option<&Slots>,
 ) -> Cow<'a, Slots> {
-    assert!(!keys.is_empty());
+    assert!(!keys.is_empty() || !scalar_keys.is_empty());
     if input.is_some_and(Slots::is_empty) {
         return Cow::Owned(Slots::default());
     }
-    if keys.len() == 1 && input.is_none() {
-        return match btree_posting(adjacent, skip_one, keys[0]) {
-            Some(posting) => Cow::Borrowed(posting),
-            None => Cow::Owned(Slots::default()),
-        };
+    let mut postings = keys
+        .iter()
+        .map(|&key| btree_posting(adjacent, skip_one, key))
+        .chain(scalar_keys.iter().map(|key| codepoints.get(key)));
+    if keys.len() + scalar_keys.len() == 1 && input.is_none() {
+        return postings
+            .next()
+            .flatten()
+            .map_or_else(|| Cow::Owned(Slots::default()), Cow::Borrowed);
     }
-    let expected = keys.len() + usize::from(input.is_some());
+    let expected = keys.len() + scalar_keys.len() + usize::from(input.is_some());
     let mut sets: Vec<&Slots> = Vec::with_capacity(expected);
     if let Some(input) = input {
         sets.push(input);
     }
-    for &key in keys {
-        let Some(posting) = btree_posting(adjacent, skip_one, key) else {
+    for posting in postings {
+        let Some(posting) = posting else {
             return Cow::Owned(Slots::default());
         };
         sets.push(posting);
@@ -451,13 +589,24 @@ fn btree_candidates<'a>(
 }
 
 impl BigramIndex {
-    pub(super) fn candidates(&self, keys: &[Gram], input: Option<&Slots>) -> Cow<'_, Slots> {
-        assert!(!keys.is_empty());
+    pub(super) fn candidates(
+        &self,
+        keys: &[Gram],
+        scalar_keys: &[u32],
+        input: Option<&Slots>,
+    ) -> Cow<'_, Slots> {
+        assert!(!keys.is_empty() || !scalar_keys.is_empty());
         let result = match self {
-            Self::Packed { adjacent, skip_one } => {
-                packed_candidates(adjacent, skip_one, keys, input)
-            }
-            Self::BTree { adjacent, skip_one } => btree_candidates(adjacent, skip_one, keys, input),
+            Self::Packed {
+                adjacent,
+                skip_one,
+                codepoints,
+            } => packed_candidates(adjacent, skip_one, codepoints, scalar_keys, keys, input),
+            Self::BTree {
+                adjacent,
+                skip_one,
+                codepoints,
+            } => btree_candidates(adjacent, skip_one, codepoints, scalar_keys, keys, input),
         };
         if let Some(input) = input {
             assert!(result.len() <= input.len());
@@ -465,9 +614,24 @@ impl BigramIndex {
         result
     }
 
+    pub(super) fn visit_codepoints(&self, mut emit: impl FnMut(u32, GramColumn<'_>)) {
+        match self {
+            Self::Packed { codepoints, .. } => {
+                codepoints.visit(|key, col| emit(key, GramColumn::Packed(col)))
+            }
+            Self::BTree { codepoints, .. } => {
+                for (&key, slots) in codepoints {
+                    emit(key, GramColumn::BTree(slots));
+                }
+            }
+        }
+    }
+
     pub(super) fn visit(&self, mut emit: impl FnMut(Gram, GramColumn<'_>)) {
         match self {
-            Self::Packed { adjacent, skip_one } => {
+            Self::Packed {
+                adjacent, skip_one, ..
+            } => {
                 adjacent.visit(|pair, column| {
                     assert!(column.length() > 0);
                     emit(Gram::Adjacent(pair), GramColumn::Packed(column));
@@ -477,7 +641,9 @@ impl BigramIndex {
                     emit(Gram::SkipOne(pair), GramColumn::Packed(column));
                 });
             }
-            Self::BTree { adjacent, skip_one } => {
+            Self::BTree {
+                adjacent, skip_one, ..
+            } => {
                 for (&pair, slots) in adjacent {
                     assert!(!slots.is_empty());
                     emit(Gram::Adjacent(pair), GramColumn::BTree(slots));

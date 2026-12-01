@@ -112,9 +112,9 @@ fn bounded_batches_merge_overlapping_slots_and_later_words() {
             channel.add(u16::MAX, 1);
         }
         channel.flush(word as u32 * 64);
-        assert!(channel.blocks.len() <= BLOCKS_MAX);
+        assert!(channel.staged.blocks.len() <= BLOCKS_MAX);
     }
-    let postings = channel.finish(words as u32 * 64 + 1);
+    let postings = channel.staged.finish(words as u32 * 64 + 1);
     for pair in 0..=u16::MAX {
         let slots = postings.posting(pair).unwrap().slots();
         let mut expected = if pair == u16::MAX {
@@ -134,7 +134,7 @@ fn bounded_batches_merge_overlapping_slots_and_later_words() {
 
 #[test]
 fn packed_encodings_and_intersections_match_record_sets() {
-    use super::{Column, GramBlock, PackedBuilder};
+    use super::{Column, PackedBuilder, SlotBlock};
     let count: u32 = 20001;
     // Include a multi-byte first gap, slot zero, and a non-word-aligned last slot.
     let sets: Vec<Vec<u32>> = vec![
@@ -144,18 +144,18 @@ fn packed_encodings_and_intersections_match_record_sets() {
         vec![16639, count - 1],
         vec![655, 12345],
     ];
-    let mut builder = PackedBuilder::new(count);
+    let mut builder = PackedBuilder::<u16>::new(count);
     for (key, set) in sets.iter().enumerate() {
         let blocks: Vec<_> = set
             .chunk_by(|a, b| a / 64 == b / 64)
-            .map(|group| GramBlock {
+            .map(|group| SlotBlock {
                 first_slot: group[0] & !63,
-                pair: key as u16,
+                key: key as u16,
                 bits: group.iter().fold(0, |word, s| word | 1 << (s % 64)),
             })
             .collect();
         builder.push(&blocks);
-        let mut spilled_builder = PackedBuilder::new(count);
+        let mut spilled_builder = PackedBuilder::<u16>::new(count);
         spilled_builder.push_slots(key as u16, &super::Slots::from_sorted(set.iter().copied()));
         let spilled = spilled_builder.seal();
         let spilled_column = spilled.posting(key as u16).unwrap();
@@ -184,11 +184,11 @@ fn packed_encodings_and_intersections_match_record_sets() {
 
 #[test]
 fn packed_encoding_handles_size_ties_and_the_largest_slot() {
-    use super::{Column, GramBlock, PackedBuilder};
+    use super::{Column, PackedBuilder, SlotBlock};
 
-    let mut tie = PackedBuilder::new(64);
-    tie.push(&[GramBlock {
-        pair: u16::MAX,
+    let mut tie = PackedBuilder::<u16>::new(64);
+    tie.push(&[SlotBlock {
+        key: u16::MAX,
         first_slot: 0,
         bits: 255,
     }]);
@@ -196,15 +196,15 @@ fn packed_encoding_handles_size_ties_and_the_largest_slot() {
     assert!(matches!(tie.posting(u16::MAX), Some(Column::Dense(_))));
     // In a 256-slot segment, 31 members can reach the 32-byte dense cost:
     // the gap from 29 to 255 needs two bytes.
-    let mut long_gap = PackedBuilder::new(256);
+    let mut long_gap = PackedBuilder::<u16>::new(256);
     let blocks = [
-        GramBlock {
-            pair: 0,
+        SlotBlock {
+            key: 0,
             first_slot: 0,
             bits: (1 << 30) - 1,
         },
-        GramBlock {
-            pair: 0,
+        SlotBlock {
+            key: 0,
             first_slot: 192,
             bits: 1 << 63,
         },
@@ -213,15 +213,15 @@ fn packed_encoding_handles_size_ties_and_the_largest_slot() {
     let long_gap = long_gap.seal();
     assert!(matches!(long_gap.posting(0), Some(Column::Dense(_))));
     // Wide segment sizes must not require allocating a full dense column for two rare slots.
-    let mut wide = PackedBuilder::new(u32::MAX);
+    let mut wide = PackedBuilder::<u16>::new(u32::MAX);
     wide.push(&[
-        GramBlock {
-            pair: 0,
+        SlotBlock {
+            key: 0,
             first_slot: 0,
             bits: 1,
         },
-        GramBlock {
-            pair: 0,
+        SlotBlock {
+            key: 0,
             first_slot: u32::MAX - 63,
             bits: 1 << 62,
         },
@@ -273,7 +273,7 @@ fn generated_gram_queries_match_independent_candidate_sets() {
                     .iter()
                     .all(|k| expected.get(k).is_some_and(|set| set.contains(s)))
             });
-            assert!(index.candidates(&[a, b], None).iter().eq(candidates));
+            assert!(index.candidates(&[a, b], &[], None).iter().eq(candidates));
         }
     }
 }
@@ -303,9 +303,9 @@ fn text_probes_restrict_dense_sparse_and_missing_pairs_to_field_slots() {
         let input = Slots::from_sorted(ids.into_iter());
         for text in ["common", "rare", "qq"] {
             let keys = super::query_keys(text);
-            let mut expected = index.candidates(&keys, None).into_owned();
+            let mut expected = index.candidates(&keys, &[], None).into_owned();
             expected.intersect(&input);
-            let actual = index.candidates(&keys, Some(&input));
+            let actual = index.candidates(&keys, &[], Some(&input));
             assert!(actual.iter().eq(expected.iter()));
         }
     }
@@ -371,19 +371,19 @@ fn packed_and_btree_match_on_unicode_and_generated_queries() {
     for needle in needles {
         let keys = fold_needle(needle);
         assert!(!keys.is_empty());
-        let p = packed.candidates(&keys, None);
-        let b = btree.candidates(&keys, None);
+        let p = packed.candidates(&keys, &[], None);
+        let b = btree.candidates(&keys, &[], None);
         assert!(p.iter().eq(b.iter()), "mismatch for needle {needle}");
         let first = keys[0];
         // Single-gram probes exercise `Cow::Borrowed` on the BTree backend.
-        let p_one = packed.candidates(&[first], None);
-        let b_one = btree.candidates(&[first], None);
+        let p_one = packed.candidates(&[first], &[], None);
+        let b_one = btree.candidates(&[first], &[], None);
         if !b_one.is_empty() {
             assert!(matches!(b_one, std::borrow::Cow::Borrowed(_)));
         }
         assert!(p_one.iter().eq(b_one.iter()));
-        let p_dup = packed.candidates(&[first, first], None);
-        let b_dup = btree.candidates(&[first, first], None);
+        let p_dup = packed.candidates(&[first, first], &[], None);
+        let b_dup = btree.candidates(&[first, first], &[], None);
         assert!(p_dup.iter().eq(b_dup.iter()));
     }
 }
@@ -417,8 +417,8 @@ fn packed_and_btree_match_on_empty_segments_and_missing_grams() {
         }
         for keys in &missing_keys {
             for input in &inputs {
-                let p = packed.candidates(keys, input.as_ref());
-                let b = btree.candidates(keys, input.as_ref());
+                let p = packed.candidates(keys, &[], input.as_ref());
+                let b = btree.candidates(keys, &[], input.as_ref());
                 assert!(p.is_empty());
                 assert!(b.is_empty());
             }
@@ -476,9 +476,9 @@ fn packed_and_btree_match_with_one_sparse_and_dense_inputs() {
     ] {
         let keys = fold_needle(needle);
         for input in inputs {
-            let p = packed.candidates(&keys, Some(input));
-            let b = btree.candidates(&keys, Some(input));
-            let mut oracle = packed.candidates(&keys, None).into_owned();
+            let p = packed.candidates(&keys, &[], Some(input));
+            let b = btree.candidates(&keys, &[], Some(input));
+            let mut oracle = packed.candidates(&keys, &[], None).into_owned();
             oracle.intersect(input);
             assert!(p.iter().eq(oracle.iter()));
             assert!(b.iter().eq(oracle.iter()));
@@ -503,9 +503,9 @@ fn fill_spilled_channel(channel: &mut super::Channel) -> (usize, usize) {
             channel.add(u16::MAX, 1);
         }
         channel.flush(word as u32 * 64);
-        assert!(channel.blocks.len() <= BLOCKS_MAX);
+        assert!(channel.staged.blocks.len() <= BLOCKS_MAX);
     }
-    assert!(channel.postings.is_some());
+    assert!(channel.staged.postings.is_some());
     (pairs, words)
 }
 
@@ -516,12 +516,12 @@ fn spilled_channel_btree_matches_packed_and_reuses_buffers() {
     let mut btree_ch = Channel::new();
     let (_, words) = fill_spilled_channel(&mut packed_ch);
     let _ = fill_spilled_channel(&mut btree_ch);
-    let btree_cap_before = btree_ch.blocks.capacity();
+    let btree_cap_before = btree_ch.staged.blocks.capacity();
     assert!(btree_cap_before > 0);
-    let packed = packed_ch.finish(words as u32 * 64 + 1);
-    let btree = btree_ch.finish_btree();
-    assert!(btree_ch.blocks.is_empty());
-    assert!(btree_ch.blocks.capacity() >= btree_cap_before);
+    let packed = packed_ch.staged.finish(words as u32 * 64 + 1);
+    let btree = btree_ch.staged.finish_btree();
+    assert!(btree_ch.staged.blocks.is_empty());
+    assert!(btree_ch.staged.blocks.capacity() >= btree_cap_before);
     assert_eq!(btree.len(), usize::from(u16::MAX) + 1);
     for pair in 0..=u16::MAX {
         let p_slots = packed.posting(pair).unwrap().slots();
@@ -545,22 +545,26 @@ fn bigram_builder_reset_reuses_buffers_across_spilled_segments() {
     for backend in [FtsBackend::Packed, FtsBackend::BTree] {
         let mut builder = BigramBuilder::with_backend(backend);
         let spilled_count = trigger_builder_spill(&mut builder);
-        let adj_cap = builder.adjacent.blocks.capacity();
-        let skip_cap = builder.skip_one.blocks.capacity();
+        let adj_cap = builder.adjacent.staged.blocks.capacity();
+        let skip_cap = builder.skip_one.staged.blocks.capacity();
         assert!(adj_cap > 0);
         assert!(skip_cap > 0);
         let spilled = builder.finish(spilled_count);
-        assert!(!spilled.candidates(&[Gram::Adjacent(0)], None).is_empty());
-        assert!(builder.adjacent.blocks.capacity() >= adj_cap);
-        assert!(builder.skip_one.blocks.capacity() >= skip_cap);
+        assert!(
+            !spilled
+                .candidates(&[Gram::Adjacent(0)], &[], None)
+                .is_empty()
+        );
+        assert!(builder.adjacent.staged.blocks.capacity() >= adj_cap);
+        assert!(builder.skip_one.staged.blocks.capacity() >= skip_cap);
 
         // Simulate an aborted mid-segment write, then reset and seal a clean segment.
         builder.reset();
         builder.add_span(0, "aborted_stale");
         builder.finish_record(0);
         builder.reset();
-        assert!(builder.adjacent.blocks.capacity() >= adj_cap);
-        assert!(builder.skip_one.blocks.capacity() >= skip_cap);
+        assert!(builder.adjacent.staged.blocks.capacity() >= adj_cap);
+        assert!(builder.skip_one.staged.blocks.capacity() >= skip_cap);
 
         builder.add_span(0, "Straße");
         builder.finish_record(0);
@@ -573,19 +577,19 @@ fn bigram_builder_reset_reuses_buffers_across_spilled_segments() {
         );
         assert!(
             fresh
-                .candidates(&fold_needle("aborted_stale"), None)
+                .candidates(&fold_needle("aborted_stale"), &[], None)
                 .is_empty()
         );
         assert_eq!(
             fresh
-                .candidates(&fold_needle("strasse"), None)
+                .candidates(&fold_needle("strasse"), &[], None)
                 .iter()
                 .collect::<Vec<_>>(),
             vec![0]
         );
         assert_eq!(
             fresh
-                .candidates(&fold_needle("clean"), None)
+                .candidates(&fold_needle("clean"), &[], None)
                 .iter()
                 .collect::<Vec<_>>(),
             vec![1]
@@ -666,4 +670,53 @@ fn packed_and_btree_visit_and_tally_parity() {
     assert!(packed_inv.distinct_keys > 0);
     assert!(packed_inv.payload_bytes > 0);
     assert!(btree_inv.payload_bytes > 0);
+}
+
+#[test]
+fn exact_scalar_postings_cover_single_spans_across_words_and_builder_reuse() {
+    let spans = ["a", "A", "ü", "Ü", "ß", "Ω", "中", "🎉"];
+    for backend in [super::FtsBackend::Packed, super::FtsBackend::BTree] {
+        let mut builder = super::BigramBuilder::with_backend(backend);
+        builder.add_span(0, "stale🦀");
+        builder.reset();
+        for slot in 0..193 {
+            builder.add_span(slot, spans[slot as usize % spans.len()]);
+            builder.finish_record(slot);
+        }
+        let index = builder.finish(193);
+        for (i, span) in spans.iter().enumerate() {
+            let key = super::query_codepoints(span);
+            assert!(
+                index
+                    .candidates(&[], &key, None)
+                    .iter()
+                    .eq((i as u32..193).step_by(spans.len()))
+            );
+        }
+        for absent in ["🦀", "s", "S"] {
+            assert!(
+                index
+                    .candidates(&[], &super::query_codepoints(absent), None)
+                    .is_empty()
+            );
+        }
+    }
+}
+
+#[test]
+fn scalar_postings_merge_spilled_words_before_sealing() {
+    let count = super::BLOCKS_MAX / 2 + 1;
+    let mut channel = super::CodepointChannel::new();
+    for word in 0..2 {
+        // Supplementary plane keys exercise the wide-key spill path without surrogate gaps.
+        for key in 0x10000..0x10000 + count as u32 {
+            channel.add(char::from_u32(key).unwrap(), 1);
+        }
+        channel.flush(word * 64);
+    }
+    assert!(channel.staged.postings.is_some());
+    let packed = channel.staged.finish(65);
+    for key in [0x10000, 0x10000 + count as u32 - 1] {
+        assert!(packed.posting(key).unwrap().slots().iter().eq([0, 64]));
+    }
 }
