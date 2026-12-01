@@ -128,6 +128,18 @@ pub async fn run_cli_with_cancel<W: Write>(
         return io_exit(err);
     }
 
+    if args.fields {
+        for name in &selected {
+            if let Err(e) =
+                out.write_fields(name, ws.index.collection(name).unwrap().known_fields())
+            {
+                return io_exit(e);
+            }
+        }
+        return out
+            .write_run_done(0, 0, started.elapsed().as_nanos())
+            .map_or_else(io_exit, |_| ExitCode::Success);
+    }
     let mut query_id = 0u64;
     let mut queries_ok = 0u64;
     let mut queries_err = 0u64;
@@ -165,6 +177,26 @@ pub async fn run_cli_with_cancel<W: Write>(
             query
                 .terms
                 .push(runner::regex_term(pattern, args.case_sensitive));
+        }
+        if let Some(request) = args.facet_request(&query) {
+            let targets = selected.iter().map(|n| ws.index.collection(n).unwrap());
+            match runner::collection_facets(targets, &request, cancel).await {
+                Ok(page) => {
+                    if let Err(e) = out.write_facets(query_id, &request.path, page) {
+                        return io_exit(e);
+                    }
+                    queries_ok += 1;
+                }
+                Err(obj_core::Error::Cancelled) => return ExitCode::Cancelled,
+                Err(e) => {
+                    eprintln!("obj: {e}");
+                    if let Err(e) = out.write_query_error(query_id, &req.display, &e.to_string()) {
+                        return io_exit(e);
+                    }
+                    queries_err += 1;
+                }
+            }
+            continue;
         }
         match ws
             .execute_cancellable(&selected, &query, delivery, cancel)

@@ -219,6 +219,46 @@ fn draw_records_view(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: 
     } else {
         draw_results_table(frame, app, theme, body);
     }
+    if app.focus == Focus::Filter && app.overlay.is_none() && app.autocomplete.open() {
+        let popup = &app.autocomplete;
+        let width = area.width.saturating_sub(2).min(60);
+        let height = (area.bottom() - filter_row.bottom())
+            .min(8)
+            .min(popup.items.len() as u16);
+        let first = (popup.selected + 1).saturating_sub(height as usize);
+        for (i, item) in popup
+            .items
+            .iter()
+            .enumerate()
+            .skip(first)
+            .take(height as usize)
+        {
+            let row = Rect::new(
+                area.x + 2,
+                filter_row.bottom() + (i - first) as u16,
+                width,
+                1,
+            );
+            let style = Style::new().fg(theme.text).bg(if i == popup.selected {
+                theme.selected_bg
+            } else {
+                theme.surface
+            });
+            frame.render_widget(Clear, row);
+            let [label, hint] = Layout::horizontal([
+                Constraint::Fill(1),
+                Constraint::Length(item.hint.width() as u16 + 1),
+            ])
+            .areas(row);
+            frame.render_widget(Paragraph::new(item.display.as_str()).style(style), label);
+            frame.render_widget(
+                Paragraph::new(item.hint.as_str())
+                    .style(style)
+                    .right_aligned(),
+                hint,
+            );
+        }
+    }
 }
 
 fn draw_search_bar(frame: &mut Frame<'_>, app: &App, theme: &Theme, area: Rect) {

@@ -119,7 +119,11 @@ impl QueryLineSource {
                 first_line: true,
             });
         }
-        let direct = if args.query.is_some() || args.fts.is_some() || args.regex.is_some() {
+        let direct = if args.facets.is_some()
+            || args.query.is_some()
+            || args.fts.is_some()
+            || args.regex.is_some()
+        {
             let option = if args.regex.is_some() {
                 "--regex"
             } else {
@@ -129,7 +133,7 @@ impl QueryLineSource {
                 (Some(fts), Some(q)) => format!("{option} {fts:?} && {q}"),
                 (Some(fts), None) => format!("{option} {fts:?}"),
                 (None, Some(q)) => q.clone(),
-                (None, None) => unreachable!(),
+                (None, None) => String::new(),
             };
             Some(QueryRequest {
                 display,
@@ -861,4 +865,64 @@ fn compare_sort_values(
         }
         _ => Value::compare_scalar(left, right, descending),
     }
+}
+
+/// Format a data path using the filter parser's round-trippable syntax.
+pub fn format_field_path(path: &obj_core::Path) -> String {
+    use obj_core::PathStep;
+    let mut out = String::new();
+    for step in &path.0 {
+        match step {
+            PathStep::Key(k)
+                if !k.is_empty()
+                    && k.chars()
+                        .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-')) =>
+            {
+                if !out.is_empty() {
+                    out.push('.');
+                }
+                out.push_str(k);
+            }
+            PathStep::Key(k) => {
+                out.push('[');
+                out.push_str(&serde_json::to_string(k).unwrap());
+                out.push(']');
+            }
+            other => {
+                if out.is_empty() {
+                    out.push_str("@root");
+                }
+                match other {
+                    PathStep::Each => out.push_str("[*]"),
+                    PathStep::Index(i) => out.push_str(&format!("[{i}]")),
+                    _ => unreachable!(),
+                }
+            }
+        }
+    }
+    if out.is_empty() { "@root".into() } else { out }
+}
+/// Merge complete local dictionaries before applying the global page.
+pub(crate) async fn collection_facets<'a>(
+    collections: impl IntoIterator<Item = &'a obj_core::FileCollection<obj_loader_json::JsonLoader>>,
+    req: &obj_core::FacetRequest<'_>,
+    cancel: &obj_core::CancelToken,
+) -> Result<obj_core::FacetPage, obj_core::Error> {
+    let mut targets = collections.into_iter().peekable();
+    let mut pages = Vec::new();
+    if let Some(first) = targets.next() {
+        if targets.peek().is_none() {
+            return first.facets_cancellable(req, cancel).await;
+        }
+        let local = obj_core::FacetRequest {
+            offset: 0,
+            limit: usize::MAX,
+            order: obj_core::FacetOrder::KeyAsc,
+            ..req.clone()
+        };
+        for col in std::iter::once(first).chain(targets) {
+            pages.push(col.facets_cancellable(&local, cancel).await?);
+        }
+    }
+    obj_core::FacetPage::merge(pages, req)
 }

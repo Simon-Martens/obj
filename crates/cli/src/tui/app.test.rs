@@ -74,6 +74,29 @@ fn app_executes_fts_filter_sort_case_toggle_and_files_view() {
         .unwrap();
 
     let mut app = App::from_opened(ws, rt.handle().clone(), false);
+    {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        app.focus = Focus::Filter;
+        super::super::handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL),
+        );
+        assert!(app.autocomplete.open());
+        assert_eq!(
+            (
+                &*app.autocomplete.items[0].display,
+                &*app.autocomplete.items[0].hint
+            ),
+            ("year", "[idx]")
+        );
+        super::super::handle_key(&mut app, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(app.filter.text, "year");
+        assert!(!app.autocomplete.open());
+        app.filter.set_text("title = ");
+        app.complete_filter(true);
+        assert!(!app.autocomplete.open());
+        app.filter.clear();
+    }
     assert!(!app.case_sensitive);
     app.launch_query(false);
     let active = app.query_cancel.as_ref().unwrap().token();
@@ -148,4 +171,54 @@ fn read_bounded_file_enforces_size_limit() {
             .unwrap_err()
             .contains("File too large")
     );
+}
+
+#[test]
+fn filter_value_popup_uses_live_dictionaries_without_source_files() {
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let temp = TempDir::new("popup");
+    let path = temp.0.join("record.json");
+    fs::write(
+        &path,
+        serde_json::json!({"étiquette":["café","ca\"ne"],"unindexed":"value"}).to_string(),
+    )
+    .unwrap();
+    let args = Arguments::try_parse_from([
+        "obj",
+        "-p",
+        temp.0.to_str().unwrap(),
+        "-f",
+        "étiquette",
+        "--tui",
+    ])
+    .unwrap();
+    let config = WorkspaceConfig::resolve(&args, &temp.0).unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread().build().unwrap();
+    let ws = rt
+        .block_on(OpenedWorkspace::open_or_build(config, false, false, false))
+        .unwrap();
+    let mut app = App::from_opened(ws, rt.handle().clone(), false);
+    fs::remove_file(path).unwrap();
+    let key =
+        |app: &mut App, key| super::super::handle_key(app, KeyEvent::new(key, KeyModifiers::NONE));
+    app.focus = Focus::Filter;
+    app.filter.set_text("étiquette ");
+    key(&mut app, KeyCode::Char('='));
+    assert_eq!(app.autocomplete.items.len(), 2);
+    assert_eq!(app.autocomplete.items[0].hint, "(1)");
+    key(&mut app, KeyCode::Down);
+    assert_eq!(app.autocomplete.selected, 1);
+    key(&mut app, KeyCode::Up);
+    assert_eq!(app.autocomplete.selected, 0);
+    key(&mut app, KeyCode::Enter);
+    assert!(!app.autocomplete.open());
+    assert_eq!(app.filter.text, r#"étiquette ="ca\"ne""#);
+    assert!(obj_core::Query::parse(&app.filter.text).is_ok());
+    app.filter.set_text("étiquette = ca");
+    app.complete_filter(true);
+    key(&mut app, KeyCode::Esc);
+    assert!(!app.autocomplete.open());
+    assert_eq!(app.filter.text, "étiquette = ca");
+    key(&mut app, KeyCode::Tab);
+    assert_eq!(app.focus, Focus::Results);
 }

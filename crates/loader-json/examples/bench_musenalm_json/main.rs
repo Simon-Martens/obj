@@ -384,6 +384,109 @@ fn build_collections(
     })
 }
 
+/// Expected counts come from walking each fixture JSON document and counting each
+/// distinct scalar once per record (including each contributor's type).
+async fn facet_bench(collections: &Collections) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
+    use obj_core::{CaseSensitivity, FacetRequest};
+    let fields = collections["entries"].known_fields();
+    assert!(fields.len() <= 4096);
+    for (name, indexed) in [
+        ("edit_state", true),
+        ("language", true),
+        ("year", true),
+        ("preferred_title", false),
+    ] {
+        let path = name.parse()?;
+        assert!(
+            fields
+                .iter()
+                .any(|f| f.path == path && f.indexed == indexed)
+        );
+    }
+    let scope = Query::parse("year >= 1800 && year < 1850")?;
+    let cases = [
+        (
+            "entries",
+            "edit_state",
+            None,
+            None,
+            &[
+                ("Edited", 2377),
+                ("Seen", 1597),
+                ("Unknown", 927),
+                ("Review", 26),
+                ("ToDo", 1),
+            ][..],
+        ),
+        (
+            "entries",
+            "language",
+            None,
+            None,
+            &[("ger", 4922), ("fre", 3)][..],
+        ),
+        (
+            "contents",
+            "contributors.type",
+            None,
+            None,
+            &[
+                ("Autor:in", 70390),
+                ("Kupferstecher:in", 30),
+                ("Zeichner:in", 22),
+                ("Komponist:in", 2),
+                ("Herausgeber:in", 1),
+                ("Künstler:in", 1),
+                ("Verlag", 1),
+            ][..],
+        ),
+        (
+            "entries",
+            "edit_state",
+            Some("re"),
+            None,
+            &[("Review", 26)][..],
+        ),
+        (
+            "entries",
+            "edit_state",
+            None,
+            Some(&scope),
+            &[
+                ("Edited", 1621),
+                ("Seen", 1087),
+                ("Unknown", 583),
+                ("Review", 16),
+                ("ToDo", 1),
+            ][..],
+        ),
+    ];
+    let mut measurements = Vec::new();
+    for (collection, path, prefix, query, expected) in cases {
+        let mut req = FacetRequest::new(path.parse()?);
+        req.prefix = prefix.map(str::to_owned);
+        req.prefix_case = CaseSensitivity::Insensitive;
+        req.query = query;
+        req.limit = 10;
+        let start = Instant::now();
+        let page = collections[collection].facets(&req).await?;
+        let elapsed = ms(start.elapsed());
+        assert_eq!(page.scanned_candidates, 0);
+        assert_eq!(page.distinct_total, expected.len() as u64);
+        assert_eq!(page.buckets.len(), expected.len());
+        for (bucket, &(s, n)) in page.buckets.iter().zip(expected) {
+            assert_eq!(bucket.value, obj_core::Value::from(s));
+            assert_eq!(bucket.count, n);
+        }
+        measurements.push(json!({
+            "collection":collection,"field":path,"prefix":prefix,"scoped":query.is_some(),
+            "elapsed_ms":elapsed,"distinct":page.distinct_total,
+            "scanned_candidates":page.scanned_candidates
+        }));
+    }
+    Ok(measurements)
+}
+
 /// Independent counts from decoding the 4,928 entry documents and testing their JSON values.
 async fn modifier_bench(
     collections: &Collections,
@@ -588,12 +691,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         runtime.block_on(modifier_bench(&built.collections))?
     };
+    let facets = if options.scan_comparison {
+        Vec::new()
+    } else {
+        runtime.block_on(facet_bench(&built.collections))?
+    };
     let total_ms = ms(started.elapsed());
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
             "setup_ms":setup_ms, "query_pass_ms":query_pass_ms, "total_ms":total_ms,
-            "builds":built.builds, "queries":results, "regex_queries":regex_samples, "modifier_queries":modifiers
+            "builds":built.builds, "queries":results, "regex_queries":regex_samples,
+            "modifier_queries":modifiers,"facets":facets
         }))?
     );
     if !invalid.is_empty() {

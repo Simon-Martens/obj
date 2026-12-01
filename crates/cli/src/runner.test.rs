@@ -306,3 +306,74 @@ fn multi_collection_open_cache_refresh_and_sorted_merge_work_end_to_end() {
         assert_eq!(page_ids, vec!["b1", "b2"]);
     });
 }
+
+#[test]
+fn cli_merges_dictionaries_before_limiting_and_reports_fields() {
+    let tmp = TempDir::new("facets");
+    let mut paths = Vec::new();
+    for (name, leader) in [("a", "local-a"), ("b", "local-b")] {
+        let dir = tmp.0.join(name);
+        fs::create_dir(&dir).unwrap();
+        for (i, key) in [leader, leader, leader, "shared", "shared"]
+            .into_iter()
+            .enumerate()
+        {
+            fs::write(
+                dir.join(format!("{i}.json")),
+                serde_json::json!({"tag":[key,key],"seen":{"sub":1}}).to_string(),
+            )
+            .unwrap();
+        }
+        paths.push(dir);
+    }
+    let rt = tokio::runtime::Builder::new_multi_thread().build().unwrap();
+    let run = |flags: &[&str]| {
+        let mut argv = vec![
+            "obj",
+            "--no-config",
+            "-p",
+            paths[0].to_str().unwrap(),
+            "-p",
+            paths[1].to_str().unwrap(),
+            "-f",
+            "tag",
+        ];
+        argv.extend(flags);
+        let args = Arguments::try_parse_from(argv).unwrap();
+        args.validate().unwrap();
+        let mut out = Vec::new();
+        assert_eq!(
+            rt.block_on(crate::run_cli(&args, &tmp.0, &mut out)),
+            crate::ExitCode::Success
+        );
+        String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let events = run(&["--facets", "tag", "--limit", "1"]);
+    let bucket = events.iter().find(|r| r["type"] == "facet").unwrap();
+    assert_eq!(bucket["value"], "shared");
+    assert_eq!(bucket["count"], 4);
+    let summary = events.iter().find(|r| r["type"] == "facet_done").unwrap();
+    assert_eq!(summary["distinct_total"], 3);
+    assert_eq!(summary["truncated"], true);
+    let fields = run(&["--fields"]);
+    assert!(
+        fields
+            .iter()
+            .any(|r| r["path"] == "seen.sub" && r["indexed"] == false)
+    );
+    for args in [
+        ["--fields", "--tui"],
+        ["--facets=tag", "--locator-only"],
+        ["--facet-null", "--fields"],
+    ] {
+        assert!(
+            Arguments::try_parse_from(["obj", args[0], args[1]])
+                .map_or(true, |a| a.validate().is_err()),
+            "{args:?}"
+        );
+    }
+}

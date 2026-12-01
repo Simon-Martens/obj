@@ -1,6 +1,7 @@
 //! Terminal lifecycle, input/mouse dispatch, and public entry point for `obj --tui`.
 
 pub mod app;
+mod autocomplete;
 pub mod input;
 pub mod record;
 pub mod snapshot;
@@ -114,6 +115,33 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
         return;
     }
 
+    if app.view == View::Records && app.focus == Focus::Filter {
+        if ctrl && matches!(key.code, KeyCode::Char(' ') | KeyCode::Null) {
+            app.complete_filter(true);
+            return;
+        }
+        if app.autocomplete.open() {
+            match key.code {
+                KeyCode::Up | KeyCode::Down => {
+                    app.autocomplete.step(key.code == KeyCode::Down);
+                    return;
+                }
+                KeyCode::Tab | KeyCode::Enter => {
+                    app.autocomplete.accept(&mut app.filter);
+                    app.schedule_query();
+                    return;
+                }
+                KeyCode::Esc => {
+                    app.autocomplete = Default::default();
+                    return;
+                }
+                _ if ctrl || alt || key.code == KeyCode::BackTab => {
+                    app.autocomplete = Default::default()
+                }
+                _ => {}
+            }
+        }
+    }
     // Detail in-record find input captures keys when open.
     if app.view == View::Detail && app.detail_find_input.is_some() {
         handle_detail_find_key(app, key);
@@ -275,8 +303,11 @@ fn handle_records_key(app: &mut App, key: KeyEvent) {
                 }
             }
             Focus::Filter => {
-                if app.filter.handle_key(key) == Some(true) {
-                    app.schedule_query();
+                if let Some(changed) = app.filter.handle_key(key) {
+                    if changed {
+                        app.schedule_query();
+                    }
+                    app.complete_filter(false);
                 }
             }
             Focus::Results => {}

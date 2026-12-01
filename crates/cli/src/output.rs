@@ -110,6 +110,79 @@ impl<W: Write> OutputWriter<W> {
         }
     }
 
+    pub(crate) fn write_fields(
+        &mut self,
+        collection: &str,
+        fields: Vec<obj_core::KnownField>,
+    ) -> io::Result<()> {
+        if self.format != OutputFormat::Ndjson {
+            writeln!(
+                self.writer,
+                "{collection}  PATH | INDEXED | SCALAR ORDER | MULTIVALUED"
+            )?;
+        }
+        for field in fields {
+            let path = crate::runner::format_field_path(&field.path);
+            if self.format == OutputFormat::Ndjson {
+                self.emit_ndjson(json!({
+                    "type":"field","collection":collection,"path":path,
+                    "indexed":field.indexed,"scalar_order":field.scalar_order,
+                    "is_multivalued":field.is_multivalued
+                }))?;
+            } else {
+                writeln!(
+                    self.writer,
+                    "{path} | {} | {} | {}",
+                    field.indexed, field.scalar_order, field.is_multivalued
+                )?;
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn write_facets(
+        &mut self,
+        id: u64,
+        path: &obj_core::Path,
+        page: obj_core::FacetPage,
+    ) -> io::Result<()> {
+        let field = crate::runner::format_field_path(path);
+        if self.format == OutputFormat::Ndjson {
+            for bucket in page.buckets {
+                self.emit_ndjson(json!({
+                    "type":"facet","query_id":id,"field":field,
+                    "value":bucket.value.as_serializable(),"count":bucket.count
+                }))?;
+            }
+            self.emit_ndjson(json!({
+                "type":"facet_done","query_id":id,"field":field,
+                "distinct_total":page.distinct_total,"truncated":page.truncated,
+                "scanned_candidates":page.scanned_candidates
+            }))
+        } else {
+            let rows = page
+                .buckets
+                .iter()
+                .map(|b| {
+                    (
+                        serde_json::to_string(&b.value.as_serializable()).unwrap(),
+                        b.count,
+                    )
+                })
+                .collect::<Vec<_>>();
+            let width = rows
+                .iter()
+                .map(|(s, _)| s.chars().count())
+                .max()
+                .unwrap_or(0)
+                .max(5);
+            writeln!(self.writer, "{:<width$} | COUNT", "VALUE")?;
+            for (s, count) in rows {
+                writeln!(self.writer, "{s:<width$} | {count}")?;
+            }
+            writeln!(self.writer, "{} distinct", page.distinct_total)
+        }
+    }
+
     /// Emit the initial `run_start` metadata event (NDJSON mode) or lifecycle status.
     pub fn write_run_start(&mut self, ws: &OpenedWorkspace, selected: &[String]) -> io::Result<()> {
         if self.format != OutputFormat::Ndjson {

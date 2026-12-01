@@ -358,6 +358,7 @@ pub struct App {
 
     pub search: Input,
     pub filter: Input,
+    pub(super) autocomplete: super::autocomplete::AutocompleteState,
     pub case_sensitive: bool,
     pub regex_search: bool,
     pub delivery: FileDelivery,
@@ -467,6 +468,7 @@ impl App {
             done: false,
             search: Input::with_text(initial_search),
             filter: Input::with_text(initial_filter),
+            autocomplete: Default::default(),
             case_sensitive,
             regex_search,
             delivery,
@@ -566,6 +568,7 @@ impl App {
             done: false,
             search: Input::default(),
             filter: Input::default(),
+            autocomplete: Default::default(),
             case_sensitive: false,
             regex_search: false,
             delivery: FileDelivery::Record,
@@ -1133,6 +1136,19 @@ impl App {
         ))
     }
 
+    pub(super) fn complete_filter(&mut self, explicit: bool) {
+        let targets = self
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| {
+                matches!(self.scope, Scope::All) || matches!(self.scope,Scope::Single(n) if n==*i)
+            })
+            .filter_map(|(_, s)| s.collection.as_ref())
+            .collect::<Vec<_>>();
+        self.rt
+            .block_on(self.autocomplete.update(&self.filter, explicit, &targets));
+    }
     fn active_snapshots(&self) -> Vec<(String, FileCollection<JsonLoader>)> {
         match self.scope {
             Scope::All => self
@@ -1725,24 +1741,7 @@ fn relative_display(root: &std::path::Path, path: &std::path::Path) -> String {
 }
 
 /// Format an `obj_core::Path` cleanly for display.
-pub fn format_field_path(path: &obj_core::Path) -> String {
-    let mut out = String::new();
-    for step in &path.0 {
-        match step {
-            obj_core::PathStep::Key(k) => {
-                if !out.is_empty() {
-                    out.push('.');
-                }
-                out.push_str(k);
-            }
-            obj_core::PathStep::Index(i) => {
-                out.push_str(&format!("[{i}]"));
-            }
-            obj_core::PathStep::Each => out.push_str("[*]"),
-        }
-    }
-    if out.is_empty() { "@root".into() } else { out }
-}
+pub use crate::runner::format_field_path;
 
 /// Format an `IndexTarget` for the Diagnostics & Indexes popover.
 pub fn format_index_target(target: &IndexTarget) -> String {

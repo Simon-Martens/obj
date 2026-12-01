@@ -131,6 +131,22 @@ pub struct Arguments {
     #[arg(long, value_name = "N")]
     pub segment_records: Option<u32>,
 
+    /// List indexed and observed field paths.
+    #[arg(long, conflicts_with_all=["facets","tui","locator_only"])]
+    pub fields: bool,
+    /// Count distinct scalar values for an indexed path.
+    #[arg(long,value_name="FIELD_PATH",conflicts_with_all=["fields","tui","locator_only","sort"])]
+    pub facets: Option<obj_core::Path>,
+    /// Restrict buckets to strings starting with this prefix.
+    #[arg(long, requires = "facets")]
+    pub facet_prefix: Option<String>,
+    /// Order facet buckets by count, ascending key or descending key.
+    #[arg(long,requires="facets",value_parser=["count","key","key-desc"])]
+    pub facet_order: Option<String>,
+    /// Include explicit null values in the dictionary.
+    #[arg(long, requires = "facets")]
+    pub facet_null: bool,
+
     /// Deliver `FileDelivery::Locator` without reading source record payloads.
     #[arg(long)]
     pub locator_only: bool,
@@ -149,6 +165,31 @@ pub struct Arguments {
 }
 
 impl Arguments {
+    /// Apply CLI prefix and pagination settings independently of the membership query.
+    pub(crate) fn facet_request<'a>(
+        &self,
+        query: &'a obj_core::Query<'a>,
+    ) -> Option<obj_core::FacetRequest<'a>> {
+        let path = self.facets.as_ref()?;
+        let mut request = obj_core::FacetRequest::new(path.clone());
+        request.query = (!query.terms.is_empty()).then_some(query);
+        request.prefix = self.facet_prefix.clone();
+        request.prefix_case = if self.case_sensitive {
+            obj_core::CaseSensitivity::Sensitive
+        } else {
+            obj_core::CaseSensitivity::Insensitive
+        };
+        request.include_null = self.facet_null;
+        request.order = match self.facet_order.as_deref() {
+            Some("key") => obj_core::FacetOrder::KeyAsc,
+            Some("key-desc") => obj_core::FacetOrder::KeyDesc,
+            _ => obj_core::FacetOrder::CountDesc,
+        };
+        request.offset = self.offset;
+        request.limit = usize::try_from(self.limit.unwrap_or(100)).unwrap_or(usize::MAX);
+        Some(request)
+    }
+
     /// Returns true if the caller passed flags that only make sense for ad-hoc `--path` loading.
     pub fn has_adhoc_collection_flags(&self) -> bool {
         self.recursive
@@ -160,6 +201,11 @@ impl Arguments {
 
     /// Validate mutually exclusive modes and required inputs before opening collections.
     pub fn validate(&self) -> Result<(), String> {
+        if self.facets.is_none()
+            && (self.facet_null || self.facet_prefix.is_some() || self.facet_order.is_some())
+        {
+            return Err("facet options require --facets".into());
+        }
         if self.config.is_some() && !self.path.is_empty() {
             return Err("--config cannot be combined with --path".into());
         }
@@ -184,6 +230,8 @@ impl Arguments {
             parse_sort_flags(spec)?;
         }
         if !self.tui
+            && !self.fields
+            && self.facets.is_none()
             && self.query.is_none()
             && self.fts.is_none()
             && self.regex.is_none()
