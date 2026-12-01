@@ -281,6 +281,17 @@ fn choose_access<'a>(
         if matches {
             match index.prepare(term) {
                 Ok(prepared) => return Ok((id, prepared)),
+                // Mixed native/text fields evaluate quoted literals against both families.
+                // Keep the scanner route selected by the field dictionary.
+                Err(reason)
+                    if matches!(term, BoundTerm::Predicate(p)
+                    if matches!(p.literal(), Some(super::term::BoundValue::Text(_))))
+                        && index
+                            .field_index()
+                            .is_some_and(|field| field.domain_flags != 0) =>
+                {
+                    return Err(reason);
+                }
                 Err(reason) => fallback = reason,
             }
         }

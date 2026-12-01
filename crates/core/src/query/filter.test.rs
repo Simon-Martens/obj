@@ -1026,18 +1026,25 @@ fn check_domain_queries(rows: &[Literal<'static>], cases: &[(&str, &[u64], bool)
     let scan = Collection::build(rows, Settings::default()).unwrap();
     let settings = Settings {
         fields: vec![path("v")],
-        auto_fts: false,
+        auto_fts: true,
     };
     for backend in [DictionaryBackend::Memory, DictionaryBackend::Flat] {
         let indexed = Collection::build_segmented(rows, settings.clone(), 2, backend).unwrap();
         for &(filter, expected, exact) in cases {
-            let query = Query::parse(filter).unwrap();
+            let mut query = Query::parse_with(filter, |key| {
+                (key == "empty_object").then(|| Literal::Object(Default::default()))
+            })
+            .unwrap();
+            query.now_utc_ns = Some(crate::DatetimeKey::parse("2026-03-02 00:00:00").unwrap().0);
             let route = indexed.explain(&query).unwrap().terms[0].route;
             assert_eq!(
                 matches!(route, AccessRoute::Exact { .. }),
                 exact,
                 "{filter}: {route:?}"
             );
+            if !exact {
+                assert!(matches!(route, AccessRoute::Scan(_)), "{filter}: {route:?}");
+            }
             for collection in [&scan, &indexed] {
                 let mut hits = Vec::new();
                 collection
@@ -1081,6 +1088,8 @@ fn quoted_queries_probe_the_observed_native_families_across_segments() {
             ("v != '2026-03'", &[1], true),
             ("v != 2026-03", &[1], true),
             ("v >= '19:00'", &[3], true),
+            ("v >= @monthStart && v <= @monthEnd", &[2], true),
+            ("v >= @now - 7d", &[1, 2], true),
             ("v < 21:05", &[], true),
             ("v != 10.1.2.3", &[5, 6], true),
             ("v >= ::", &[6], true),
@@ -1121,8 +1130,43 @@ fn domain_ranges_on_mixed_flattened_values_use_exact_postings_for_both_quantifie
             ("v ?= 10.1.2.3", &[0, 3, 4, 5], true),
             ("v != 10.0.0.0/8", &[2, 9], true),
             ("v ?!= 10.0.0.0/8", &[2, 6, 9], true),
+            ("v ?= $empty_object", &[8], true),
+            ("v ?= 'malformed'", &[], false),
             ("v ?= '10.1.2.3'", &[0, 1, 3, 4, 5], false),
             ("v = '10.1.2.3'", &[0, 1, 3, 5], false),
+        ],
+    );
+}
+
+#[test]
+fn raw_json_strings_only_match_string_operands() {
+    check(
+        &[json!({"n": "2026-03-01"}), json!({"n": "10.1.2.3"})],
+        &[
+            ("n >= 2026-01-01", &[]),
+            ("n != 2026-01-01", &[]),
+            ("n = 10.0.0.0/8", &[]),
+            ("n = '2026-03-01'", &[0]),
+            ("n >= '10.1.2.3'", &[0, 1]),
+        ],
+    );
+}
+
+#[test]
+fn implicit_array_traversal_uses_matching_and_nonmatching_leaves_for_all() {
+    let date = Literal::Date(crate::DateKey::parse("2026-03-01").unwrap());
+    let different = Literal::Date(crate::DateKey::parse("2025-01-01").unwrap());
+    let rows = [
+        Literal::Array(vec![domain_row(date.clone()), domain_row(different)]),
+        Literal::Array(vec![domain_row(date.clone()), Literal::Null]),
+        Literal::Array(vec![domain_row(date), domain_row(Literal::Null)]),
+    ];
+    check_domain_queries(
+        &rows,
+        &[
+            ("v >= 2026-01", &[1], true),
+            ("v ?>= 2026-01", &[0, 1, 2], true),
+            ("v >= '2026-01'", &[1], true),
         ],
     );
 }

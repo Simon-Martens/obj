@@ -138,7 +138,20 @@ impl TextIndex {
                     (Comparison::Eq, Some(BoundValue::Folded(text))) if text.len() >= 2 => {
                         TextSource::FoldedText(text)
                     }
-                    (Comparison::Eq, Some(BoundValue::Text(text))) if !text.is_empty() => {
+                    // Domain-shaped query strings may match native values with a different
+                    // spelling, such as a CIDR prefix or a calendar month.
+                    (Comparison::Eq, Some(BoundValue::Text(text)))
+                        if !text.is_empty()
+                            && [
+                                crate::FieldType::Datetime,
+                                crate::FieldType::Time,
+                                crate::FieldType::Ip,
+                            ]
+                            .into_iter()
+                            .all(|family| {
+                                BoundValue::quoted_domain(family, text, p.comparison).is_none()
+                            }) =>
+                    {
                         TextSource::ExactText(text)
                     }
                     (Comparison::ContainsInsensitive, Some(BoundValue::Pattern(pattern)))
