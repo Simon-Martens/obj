@@ -8,7 +8,8 @@ const _: () = assert!(SEEN_CHILDREN_MAX > 0 && SEEN_CHILDREN_MAX <= SEEN_PATHS_M
 #[derive(Clone, Default)]
 struct Node {
     children: Vec<(Box<str>, usize)>,
-    dynamic: bool,
+    // Sequence number when this node reached the child cap. Zero means open.
+    dynamic: usize,
 }
 
 /// A bounded worker-local trie. Node zero denotes the root.
@@ -25,7 +26,7 @@ impl SeenPathTrie {
         }
         assert!(parent < self.nodes.len());
         let node = &self.nodes[parent];
-        if node.dynamic {
+        if node.dynamic != 0 {
             return None;
         }
         match node
@@ -35,8 +36,8 @@ impl SeenPathTrie {
             Ok(i) => Some(node.children[i].1),
             Err(i) => {
                 if node.children.len() == SEEN_CHILDREN_MAX {
-                    self.nodes[parent].dynamic = true;
                     self.dynamic_count += 1;
+                    self.nodes[parent].dynamic = self.dynamic_count;
                     return None;
                 }
                 if self.nodes.len() > SEEN_PATHS_MAX {
@@ -56,6 +57,28 @@ impl SeenPathTrie {
         self.nodes.len() + self.dynamic_count
     }
 
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn checkpoint(&self) -> (usize, usize) {
+        (self.nodes.len(), self.dynamic_count)
+    }
+
+    /// Discard just the paths learned from a file whose loader eventually failed.
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn rollback(&mut self, checkpoint: (usize, usize)) {
+        if checkpoint == self.checkpoint() {
+            return;
+        }
+        let (count, dynamic_count) = checkpoint;
+        self.nodes.truncate(count);
+        for node in &mut self.nodes {
+            node.children.retain(|(_, child)| *child < count);
+            if node.dynamic > dynamic_count {
+                node.dynamic = 0;
+            }
+        }
+        self.dynamic_count = dynamic_count;
+    }
+
     pub(crate) fn merge(&mut self, other: &Self) {
         if !other.nodes.is_empty() {
             self.merge_node(0, other, 0);
@@ -69,9 +92,9 @@ impl SeenPathTrie {
                 self.merge_node(id, other, *next);
             }
         }
-        if other.nodes[i].dynamic && !self.nodes[parent].dynamic {
-            self.nodes[parent].dynamic = true;
+        if other.nodes[i].dynamic != 0 && self.nodes[parent].dynamic == 0 {
             self.dynamic_count += 1;
+            self.nodes[parent].dynamic = self.dynamic_count;
         }
     }
 

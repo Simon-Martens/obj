@@ -459,21 +459,26 @@ impl<'a> Projector<'a> {
         }
     }
 
+    fn project_raw_text(&self, row: &dyn Record) -> Result<Projection, Error> {
+        let mut out = Projection::default();
+        out.raw = true;
+        if self.auto_fts {
+            row.read(&mut |event| {
+                if let Event::Text(s) = event {
+                    out.spans.push(s);
+                }
+                Ok(Break(()))
+            })?;
+        }
+        Ok(out)
+    }
+
     pub(crate) fn project(&mut self, row: &dyn Record) -> Result<Projection, Error> {
         assert_eq!(self.routes.active.first(), Some(&(0, Mode::Direct)));
-        let mut out = Projection::default();
         if row.is_raw_fallback() {
-            out.raw = true;
-            if self.auto_fts {
-                row.read(&mut |event| {
-                    if let Event::Text(s) = event {
-                        out.spans.push(s);
-                    }
-                    Ok(Break(()))
-                })?;
-            }
-            return Ok(out);
+            return self.project_raw_text(row);
         }
+        let mut out = Projection::default();
         if self.routes.field_count == 0 && !self.auto_fts {
             assert_eq!(self.routes.nodes.len(), 1);
             return Ok(out);

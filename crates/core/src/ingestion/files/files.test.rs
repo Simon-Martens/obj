@@ -63,6 +63,7 @@ struct JsonLoader {
     pointers: Mutex<Vec<(u64, usize)>>,
     cancel_on_second: Option<crate::CancelSource>,
     reject_scan: bool,
+    recover_lines: bool,
     path_order: bool,
     scanned: Mutex<Vec<u64>>,
 }
@@ -109,8 +110,18 @@ impl FileLoader for JsonLoader {
                 .lock()
                 .unwrap()
                 .push((r.start, bytes.as_ptr() as usize));
-            let value: Value =
-                crate::helpers::json_from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
+            let value: Value = match crate::helpers::json_from_slice(bytes) {
+                Ok(value) => value,
+                Err(_) if self.recover_lines => {
+                    emit(
+                        r.clone(),
+                        "broken-line",
+                        &crate::helpers::RawTextRecord::fallback(bytes),
+                    )?;
+                    continue;
+                }
+                Err(e) => return Err(Error::Reader(e.to_string())),
+            };
             emit(r.clone(), value["id"].as_str().unwrap(), &value)?;
         }
         Ok(())
@@ -421,7 +432,12 @@ fn invalid_sources_are_quarantined_without_partial_records() {
                 .await
                 .unwrap();
             assert_eq!(collection.failed_files().len(), 1);
-            assert!(collection.catalog().is_empty());
+            assert_eq!(collection.catalog().len(), 1);
+            let summary = collection
+                .execute(Query::default(), FileDelivery::Locator, |_| Ok::<_, ()>(()))
+                .await
+                .unwrap();
+            assert_eq!((summary.total, summary.raw_total), (0, 1));
         }
         let mut loader = fixture(&folder, &ROWS);
         loader.reject_scan = true;
@@ -1328,5 +1344,164 @@ fn cancellation_reaches_a_queued_blocking_window_before_open() {
         release.send(()).unwrap();
         blocker.await.unwrap();
         assert!(matches!(window.await, Err(Error::Cancelled)));
+    });
+}
+
+#[test]
+fn broken_line_has_independent_results_and_core_decoding() {
+    runtime().block_on(async {
+        let folder = Folder::new();
+        let broken = "{needle!!";
+        let good = r#"{"id":"ok","title":"needle"}"#;
+        let mut loader = fixture(&folder, &[good, broken, good, good]);
+        loader.recover_lines = true;
+        let col = FileCollection::build(
+            loader,
+            Settings {
+                fields: vec![field("title")],
+                ..Default::default()
+            },
+            workers(1),
+        )
+        .await
+        .unwrap();
+        assert_eq!(col.catalog().len(), 4);
+        assert!(col.failed_files().is_empty());
+        for (f, n, raw, scans) in [
+            ("@record.raw = true", 0, 1, 0),
+            ("@record.raw = false", 3, 0, 0),
+            (r#"title = "needle""#, 3, 0, 0),
+            ("/needle/", 3, 1, 4),
+            (r#""needle" && @record.raw = true"#, 0, 1, 1),
+        ] {
+            let q = Query::parse(f).unwrap();
+            let summary = col
+                .execute(q, FileDelivery::Locator, |r| {
+                    assert!(!r.hit.is_raw_fallback);
+                    Ok::<_, ()>(())
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                (
+                    summary.total,
+                    summary.raw_total,
+                    summary.raw_emitted,
+                    summary.candidates_scanned
+                ),
+                (n, raw, 0, scans),
+                "{f}"
+            );
+        }
+        let query = Query::parse("/needle/").unwrap();
+        let opts = RawQueryOptions {
+            evidence: Some(Default::default()),
+            ..Default::default()
+        };
+        let mut handle = None;
+        let stats = col
+            .execute_with_raw(
+                query.clone(),
+                FileDelivery::BytesAndRecord,
+                Some(Default::default()),
+                opts,
+                |r| {
+                    assert!(r.record.is_some() && r.evidence.is_some());
+                    Ok::<_, ()>(())
+                },
+                |r| {
+                    assert!(r.error.is_none() && r.failure_kind.is_none());
+                    assert_eq!(r.payload, Some(broken.as_bytes()));
+                    assert_eq!(r.evidence.unwrap().matches[0].spans[0].start, 1);
+                    handle = Some(r.hit.handle);
+                    Ok(())
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                stats.total,
+                stats.raw_total,
+                stats.emitted,
+                stats.raw_emitted
+            ),
+            (3, 1, 3, 1)
+        );
+        let handle = handle.unwrap();
+        assert_eq!(col.load_raw_bytes(handle).await.unwrap(), broken.as_bytes());
+        assert_eq!(
+            col.load_value(handle).await.unwrap(),
+            crate::Value::from(broken)
+        );
+        assert_eq!(
+            col.collect_evidence(&query, handle, &Default::default())
+                .await
+                .unwrap()
+                .matches[0]
+                .spans[0]
+                .end,
+            7
+        );
+    });
+}
+
+#[test]
+fn whole_file_diagnostics_and_pages_are_independent() {
+    runtime().block_on(async {
+        let dir = Folder::new();
+        let mut loader = JsonLoader::default();
+        for (name, content) in [
+            ("a", r#"{"id":"s","title":"needle"}"#),
+            ("b", "!needle"),
+            ("c", "NEEDLE-broken"),
+        ] {
+            let path = dir.0.join(name);
+            fs::write(&path, content).unwrap();
+            loader.locations.push((path, 0..content.len() as u64));
+        }
+        let col = FileCollection::build(loader, Settings::default(), workers(1))
+            .await
+            .unwrap();
+        assert_eq!(col.failed_files().len(), 2);
+        let mut query = Query::parse(r#""needle":i SORT BY @file.name DESC"#).unwrap();
+        query.limit = Some(0);
+        let options = RawQueryOptions {
+            offset: 1,
+            limit: Some(1),
+            evidence: Some(Default::default()),
+        };
+        let stats = col
+            .execute_with_raw(
+                query,
+                FileDelivery::Bytes,
+                None,
+                options,
+                |_| panic!("structured page empty"),
+                |raw| {
+                    assert_eq!(raw.hit.id, "b");
+                    assert_eq!(raw.failure_kind, Some(FailureKind::Parse));
+                    assert!(raw.error.is_some());
+                    assert_eq!(raw.payload, Some(b"!needle".as_slice()));
+                    assert_eq!(raw.evidence.unwrap().matches[0].spans[0].start, 1);
+                    Ok::<_, ()>(())
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                stats.total,
+                stats.emitted,
+                stats.raw_total,
+                stats.raw_emitted
+            ),
+            (1, 0, 2, 1)
+        );
+        let result = col
+            .search_failed("needle", CaseSensitivity::Insensitive)
+            .await
+            .unwrap();
+        assert_eq!(result.len(), 2);
     });
 }

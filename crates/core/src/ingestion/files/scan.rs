@@ -375,7 +375,11 @@ impl<L: FileLoader> ScanPass<L> {
                         bindings: &bindings,
                         segment: hit.handle.segment,
                         slot: hit.handle.slot,
-                        sort: self.sort,
+                        sort: if hit.is_raw_fallback {
+                            ScanSort::None
+                        } else {
+                            self.sort
+                        },
                         hit,
                     };
                     self.filter.cancel.check()?;

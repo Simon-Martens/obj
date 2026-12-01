@@ -139,6 +139,7 @@ fn metadata_then_search_while_an_earlier_file_and_discovery_are_blocked() {
             },
             Settings::default(),
             BuildOptions {
+                index_failed_as_raw_text: false,
                 segment_records: Some(64),
                 ..opts(2)
             },

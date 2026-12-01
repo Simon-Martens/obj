@@ -369,6 +369,13 @@ fn segment_evidence<L: crate::FileLoader>(
     for (i, term) in plan.terms.iter().enumerate() {
         cancel.check()?;
         let proof = match &term.access {
+            // Fallback rows have a text root, but deliberately contribute no field postings.
+            Ok(_)
+                if collection.catalog.raw_slots(segment).is_some()
+                    && matches!(term.predicate, BoundTerm::Predicate(p) if p.left_meta.is_none() && p.path.0.is_empty()) =>
+            {
+                Evidence::Scan
+            }
             Ok((index, prepared))
                 if segment < collection.indexes[*index].info.covered_segments as usize =>
             {
@@ -497,6 +504,28 @@ fn catalog_predicate_slots<L: crate::FileLoader>(
     scratch: &mut String,
 ) -> Result<Slots, Error> {
     assert!(predicate.catalog_only());
+    if predicate.left_meta == Some(crate::MetadataField::RecordRaw)
+        && predicate.modifier.is_none()
+        && let Some(super::term::BoundValue::Bool(value)) = predicate.literal()
+        && matches!(
+            predicate.comparison,
+            crate::Comparison::Eq | crate::Comparison::Ne
+        )
+    {
+        let mask = collection.catalog.raw_slots(range.index() as usize);
+        let want_raw = *value == (predicate.comparison == crate::Comparison::Eq);
+        return Ok(if want_raw {
+            mask.map_or_else(Slots::default, |slots| {
+                input.map_or_else(|| slots.clone(), |i| slots.intersected_with(i))
+            })
+        } else {
+            let mut slots = input.cloned().unwrap_or_else(|| Slots::all(range.count()));
+            if let Some(raw) = mask {
+                slots.subtract(raw);
+            }
+            slots
+        });
+    }
     let mut slots = Slots::default();
     let mut checked = 0;
     let mut check = |slot: u32| -> Result<(), Error> {

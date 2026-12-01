@@ -82,9 +82,11 @@ pub struct RawQueryOptions {
 /// Counts, timings, and file I/O for one completed [query](crate::FileCollection::execute).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FileQuerySummary {
+    /// Exact number of matching fallback records before raw pagination.
     pub raw_total: u64,
+    /// Fallback records delivered to the raw callback.
     pub raw_emitted: u64,
-    /// Exact total matches across the snapshot, including matches outside the requested page.
+    /// Exact number of matching structured records before structured pagination.
     pub total: u64,
     /// Number of hits delivered to the callback (bounded by `offset` and `limit`).
     pub emitted: u64,
@@ -95,7 +97,7 @@ pub struct FileQuerySummary {
     /// Total wall-clock duration of `execute` in nanoseconds.
     pub elapsed_ns: u128,
     /// Wall-clock duration in nanoseconds from start of `execute` until the first hit is emitted.
-    /// `None` when `emitted == 0`.
+    /// Set when either section emits its first result.
     pub first_hit_ns: Option<u128>,
     /// Number of candidate records verified by `FileLoader::scan` during Phase 1.
     pub candidates_scanned: u64,
@@ -198,7 +200,7 @@ impl FileCatalog {
         mut emit: impl FnMut(usize, &[u8]) -> Result<(), ExecuteError<E>>,
     ) -> Result<(), ExecuteError<E>> {
         assert!(!page.is_empty());
-        assert_eq!(summary.emitted, page.len() as u64);
+        let prior_bytes = summary.payload_bytes_reused + summary.payload_bytes_read;
         let retained = extract_page_retained(page, &mut workers);
         let mut expected_bytes = 0;
         let mut emit = |pos: usize, bytes: &[u8]| {
@@ -245,10 +247,10 @@ impl FileCatalog {
             }
             pos += plan.len();
         }
-        summary.delivery_files_opened = reader.take_files_opened();
+        summary.delivery_files_opened += reader.take_files_opened();
         assert_eq!(
             summary.payload_bytes_reused + summary.payload_bytes_read,
-            expected_bytes
+            prior_bytes + expected_bytes
         );
         Ok(())
     }

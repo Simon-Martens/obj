@@ -87,6 +87,14 @@ impl Metadata {
         }
         let left_meta = p.left_meta?;
         let lit = p.literal()?;
+        if left_meta == MetadataField::RecordRaw
+            && let BoundValue::Bool(b) = lit
+        {
+            return Some(
+                !p.comparison.is_contains()
+                    && p.comparison.matches_order(hit.is_raw_fallback.cmp(b)),
+            );
+        }
         if left_meta.is_timestamp() && !matches!(lit, BoundValue::Null) {
             let time = match left_meta {
                 MetadataField::FileModified => Some(hit.version.modified),

@@ -346,11 +346,50 @@ impl<L: FileLoader> FileCollection<L> {
         term: &str,
         case: crate::CaseSensitivity,
     ) -> Result<Vec<FailedFile>, Error> {
+        let mut matched = std::collections::HashSet::new();
+        if self.catalog.has_raw_fallback()
+            && self
+                .failures
+                .iter()
+                .any(|f| f.searchable() && f.grams().is_none())
+        {
+            let mut query = crate::Query::parse("@record.raw = true")?;
+            query.terms.push(crate::Term::Fts {
+                needle: term.to_owned().into(),
+                case,
+            });
+            self.execute_with_raw(
+                query,
+                FileDelivery::Bytes,
+                None,
+                RawQueryOptions::default(),
+                |_| Ok::<_, std::convert::Infallible>(()),
+                |result| {
+                    if result.error.is_some() {
+                        matched.insert(result.hit.path.to_owned());
+                    }
+                    Ok(())
+                },
+            )
+            .await
+            .map_err(|err| match err {
+                crate::ExecuteError::Query(e) => e,
+                crate::ExecuteError::Callback(e) => match e {},
+            })?;
+        }
         let files = self.failures.clone();
         let term = term.to_owned();
-        tokio::task::spawn_blocking(move || failure::search(&files, &term, case))
-            .await
-            .map_err(|e| Error::Storage(e.to_string()))?
+        tokio::task::spawn_blocking(move || {
+            for found in failure::search(&files, &term, case)? {
+                matched.insert(found.path.to_path_buf());
+            }
+            Ok(files
+                .into_iter()
+                .filter(|f| matched.contains(f.path.as_ref()))
+                .collect())
+        })
+        .await
+        .map_err(|e| Error::Storage(e.to_string()))?
     }
 
     /// Build on the current Tokio runtime, lending whole files from reusable worker buffers.

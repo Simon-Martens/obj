@@ -416,11 +416,16 @@ impl<L: FileLoader> FileCollection<L> {
         } else {
             self.plan_file_query(query.clone(), cancel)?
         };
-        let (page, raw_page, scan, mut summary) = self
+        let (page, raw_page, mut scan, mut summary) = self
             .select_sections(route, filter, internal, raw.as_ref())
             .await?;
         let meta = self.metadata_context();
         let mut first = None;
+        let raw_scan = if page.is_empty() {
+            std::mem::take(&mut scan)
+        } else {
+            ScanOutput::default()
+        };
         self.deliver_page(cancel, &page, scan, internal, &mut summary, |mut result| {
             first.get_or_insert_with(|| started.elapsed().as_nanos());
             if let Some(p) = &prepared {
@@ -435,47 +440,63 @@ impl<L: FileLoader> FileCollection<L> {
         .await
         .map_err(flatten_callback)?;
         if !raw_page.is_empty() {
-            let bytes =
-                delivery.needs_bytes() || raw_evidence.as_ref().is_some_and(|p| !p.catalog_only());
-            let mode = if bytes {
-                FileDelivery::Bytes
-            } else {
-                FileDelivery::Locator
-            };
-            self.deliver_page(
+            self.deliver_raw_page(
                 cancel,
                 &raw_page,
-                ScanOutput::default(),
-                mode,
+                raw_scan,
+                delivery,
+                raw_evidence.as_ref(),
                 &mut summary,
-                |res| {
+                |hit| {
                     first.get_or_insert_with(|| started.elapsed().as_nanos());
-                    let record =
-                        crate::helpers::RawTextRecord::fallback(res.payload.unwrap_or_default());
-                    let evidence = raw_evidence
-                        .as_ref()
-                        .map(|p| p.file(&record, &meta, &res.hit))
-                        .transpose()?;
-                    let failure = self
-                        .catalog
-                        .raw_failure(self.catalog.live_ordinal(res.hit.handle)?);
-                    emit_raw(crate::RawFallbackResult {
-                        hit: res.hit,
-                        payload: res.payload.filter(|_| delivery.needs_bytes()),
-                        error: failure.map(|f| f.message.as_ref()),
-                        failure_kind: failure.map(|f| f.kind),
-                        evidence,
-                    })
-                    .map_err(ExecuteError::Callback)
+                    emit_raw(hit)
                 },
             )
-            .await
-            .map_err(flatten_callback)?;
+            .await?;
         }
         cancel.check()?;
         summary.first_hit_ns = first;
         summary.elapsed_ns = started.elapsed().as_nanos();
         Ok(summary)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn deliver_raw_page<'a, E>(
+        &'a self,
+        cancel: &crate::CancelToken,
+        page: &[usize],
+        scan: ScanOutput,
+        delivery: FileDelivery,
+        raw_evidence: Option<&super::evidence::PreparedEvidence<'_>>,
+        summary: &mut FileQuerySummary,
+        mut emit_raw: impl for<'b> FnMut(crate::RawFallbackResult<'a, 'b>) -> Result<(), E>,
+    ) -> Result<(), ExecuteError<E>> {
+        let meta = self.metadata_context();
+        let bytes = delivery.needs_bytes() || raw_evidence.is_some_and(|p| !p.catalog_only());
+        let mode = if bytes {
+            FileDelivery::Bytes
+        } else {
+            FileDelivery::Locator
+        };
+        self.deliver_page(cancel, page, scan, mode, summary, |res| {
+            let record = crate::helpers::RawTextRecord::fallback(res.payload.unwrap_or_default());
+            let evidence = raw_evidence
+                .map(|p| p.file(&record, &meta, &res.hit))
+                .transpose()?;
+            let failure = self
+                .catalog
+                .raw_failure(self.catalog.live_ordinal(res.hit.handle)?);
+            emit_raw(crate::RawFallbackResult {
+                hit: res.hit,
+                payload: res.payload.filter(|_| delivery.needs_bytes()),
+                error: failure.map(|f| f.message.as_ref()),
+                failure_kind: failure.map(|f| f.kind),
+                evidence,
+            })
+            .map_err(ExecuteError::Callback)
+        })
+        .await
+        .map_err(flatten_callback)
     }
 
     async fn select_sections(
@@ -487,16 +508,21 @@ impl<L: FileLoader> FileCollection<L> {
     ) -> Result<(Vec<usize>, Vec<usize>, ScanOutput, FileQuerySummary), Error> {
         let (mut hits, mut pending) = self.collect_segment_bounds(&filter)?;
         let mut raw_hits = Vec::new();
+        let collect_raw = raw.is_some_and(|options| options.limit != Some(0));
         let has_raw = self.catalog.has_raw_fallback();
+        let mut raw_total = 0;
         if has_raw {
             for (i, h) in hits.iter_mut().enumerate() {
                 if let Some(mask) = self.catalog.raw_slots(i) {
-                    raw_hits.extend(
-                        h.slots
-                            .intersected_with(mask)
-                            .iter()
-                            .map(|s| h.segment.ordinal(s)),
-                    );
+                    if collect_raw {
+                        raw_hits.extend(
+                            h.slots
+                                .intersected_with(mask)
+                                .iter()
+                                .map(|slot| h.segment.ordinal(slot)),
+                        );
+                    }
+                    raw_total += h.slots.intersect_len(mask);
                     h.slots.subtract(mask);
                 }
             }
@@ -533,14 +559,17 @@ impl<L: FileLoader> FileCollection<L> {
                     .catalog
                     .is_raw_fallback(self.catalog.sources.handle(*ordinal))
                 {
-                    raw_hits.push(*ordinal);
+                    raw_total += 1;
+                    if collect_raw {
+                        raw_hits.push(*ordinal);
+                    }
                     false
                 } else {
                     true
                 }
             });
         }
-        let raw_total = raw_hits.len() as u64;
+
         let raw_page = match raw {
             Some(options) if !raw_hits.is_empty() => self.raw_page(raw_hits, &filter, options)?,
             _ => Vec::new(),

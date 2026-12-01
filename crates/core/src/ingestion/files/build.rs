@@ -351,6 +351,7 @@ async fn parse<L: FileLoader>(
     let bytes = source.bytes;
     debug_assert!(staged.tail.is_empty());
     debug_assert!(staged.parts.is_empty());
+    let seen = worker.projector.seen.checkpoint();
     let mut callback_error = None;
     let parsed = loader
         .records(source, scratch, |range, name, value| {
@@ -396,6 +397,7 @@ async fn parse<L: FileLoader>(
             Ok(())
         }
         Err((kind, message)) => {
+            worker.projector.seen.rollback(seen);
             staged.clear();
             if !publisher.options.index_failed_as_raw_text {
                 publisher.failed(

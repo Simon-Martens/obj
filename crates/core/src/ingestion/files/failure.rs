@@ -63,7 +63,11 @@ impl FailedFile {
     }
 
     pub fn searchable(&self) -> bool {
-        self.grams.is_some()
+        self.version.is_some()
+            && matches!(
+                self.kind,
+                FailureKind::Parse | FailureKind::InvalidRange | FailureKind::Schema
+            )
     }
 
     pub(super) fn grams(&self) -> Option<&[Gram]> {
