@@ -105,32 +105,14 @@ impl<'a, R> Collection<'a, R> {
                 self.emit_page(cancel, page, total, ordinals, emit)
             }
             SortRoute::IndexedPrefix { index } => {
-                let mut ordinals = Vec::with_capacity(count as usize);
-                for bucket in merge::prefix_buckets(
+                let ordinals = self.prefix_ordinals(
                     cancel,
-                    &self.indexes[index],
+                    index,
                     matches,
-                    query.sort[0].direction,
+                    &query.sort,
                     start as usize,
                     count as usize,
-                )? {
-                    cancel.check()?;
-                    // A singleton has no tie to resolve, so its suffix is never read.
-                    if bucket.ordinals.len() == 1 {
-                        ordinals.push(bucket.ordinals[0]);
-                        continue;
-                    }
-                    let order = sort::computed_order(
-                        cancel,
-                        self.records,
-                        bucket.ordinals.into_iter(),
-                        &query.sort[1..],
-                        bucket.skip + bucket.take,
-                    )?;
-                    for ordinal in order.skip(bucket.skip) {
-                        ordinals.push(ordinal?);
-                    }
-                }
+                )?;
                 self.emit_page(cancel, 0..count, total, ordinals.into_iter().map(Ok), emit)
             }
             SortRoute::Metadata | SortRoute::MetadataPrefix => unreachable!("file-only sort"),
@@ -147,6 +129,44 @@ impl<'a, R> Collection<'a, R> {
                 self.emit_page(cancel, page, total, ordinals, emit)
             }
         }
+    }
+
+    fn prefix_ordinals(
+        &self,
+        cancel: &crate::CancelToken,
+        index: usize,
+        matches: Vec<SegmentHits>,
+        sorts: &[crate::Sort],
+        start: usize,
+        count: usize,
+    ) -> Result<Vec<usize>, Error> {
+        let mut ordinals = Vec::with_capacity(count);
+        for bucket in merge::prefix_buckets(
+            cancel,
+            &self.indexes[index],
+            matches,
+            sorts[0].direction,
+            start,
+            count,
+        )? {
+            cancel.check()?;
+            // A singleton has no tie to resolve, so its suffix is never read.
+            if bucket.ordinals.len() == 1 {
+                ordinals.push(bucket.ordinals[0]);
+                continue;
+            }
+            let order = sort::computed_order(
+                cancel,
+                self.records,
+                bucket.ordinals.into_iter(),
+                &sorts[1..],
+                bucket.skip + bucket.take,
+            )?;
+            for ordinal in order.skip(bucket.skip) {
+                ordinals.push(ordinal?);
+            }
+        }
+        Ok(ordinals)
     }
 
     fn select(

@@ -348,22 +348,18 @@ fn segment_evidence<L: crate::FileLoader>(
             _ if let BoundTerm::Predicate(p) = term.predicate
                 && p.catalog_only() =>
             {
-                let input = positive_conjunction
-                    .then(|| conjunction_input(&terms[prefix..]))
-                    .flatten();
-                let slots = catalog_predicate_slots(
+                catalog_term_evidence(
                     cancel,
                     p,
                     collection,
                     range,
+                    positive_conjunction,
                     metadata,
-                    input.as_deref(),
+                    &terms[prefix..],
+                    &mut prefix,
+                    terms.len(),
                     &mut scratch,
-                )?;
-                if input.is_some() {
-                    prefix = terms.len();
-                }
-                Evidence::Exact(slots)
+                )?
             }
             _ => Evidence::Scan,
         };
@@ -374,6 +370,37 @@ fn segment_evidence<L: crate::FileLoader>(
     }
     terms.resize_with(plan.terms.len(), || Evidence::Exact(Slots::default()));
     Ok(terms)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn catalog_term_evidence<L: crate::FileLoader>(
+    cancel: &crate::CancelToken,
+    predicate: &super::predicate::Predicate<'_>,
+    collection: &crate::FileCollection<L>,
+    range: crate::segmentation::SegmentRange,
+    positive_conjunction: bool,
+    metadata: &super::metadata::Metadata,
+    prior: &[Evidence],
+    prefix: &mut usize,
+    term_pos: usize,
+    scratch: &mut String,
+) -> Result<Evidence, Error> {
+    let input = positive_conjunction
+        .then(|| conjunction_input(prior))
+        .flatten();
+    let slots = catalog_predicate_slots(
+        cancel,
+        predicate,
+        collection,
+        range,
+        metadata,
+        input.as_deref(),
+        scratch,
+    )?;
+    if input.is_some() {
+        *prefix = term_pos;
+    }
+    Ok(Evidence::Exact(slots))
 }
 
 /// Probe one covered index term; returns `None` when a positive conjunction empties early.

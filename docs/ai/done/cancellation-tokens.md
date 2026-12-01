@@ -395,3 +395,9 @@ The original execution APIs supply a non-cancellable token that allocates nothin
 - Three alternating release-binary runs per revision used the same Linux x86_64 host and the full 148,486-record Musenalm fixture. Original query-pass times were 704.05, 697.95, and 691.72 ms. Integration times were 667.12, 693.14, and 757.95 ms. The median fell from 697.95 to 693.14 ms (0.7%). The spread includes a slower integration run. These measurements show no median regression and do not establish an exact zero overhead.
 
 No unresolved implementation issues. The original task and its local active copy are eligible for removal after this report is pushed.
+
+### Review Polish
+
+- Extracted `Collection::prefix_ordinals` from `Collection::execute_plan` (`crates/core/src/query/execute.rs`) and `catalog_term_evidence` from `segment_evidence` (`crates/core/src/query/file_filter.rs`) so both stay within the 70-line TigerStyle limit.
+- Added vertical spacing between `RunError` items and restored the doc comment placement on `execute_on_collections` in `crates/cli/src/runner.rs`.
+- Re-validated `cargo fmt --check`, `cargo test --workspace --all-targets --all-features`, `cargo test -p obj-core --no-default-features`, and `cargo clippy --workspace --all-targets --all-features -- -D warnings`.

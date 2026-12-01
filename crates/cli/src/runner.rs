@@ -431,18 +431,19 @@ async fn build_index(config: &WorkspaceConfig) -> Result<JsonIndex, String> {
     Ok(index)
 }
 
-/// Execute `query` across one or more named collections, merging unsorted or sorted results.
 /// Query cancellation has its own exit status and never becomes a TUI error message.
 #[derive(Debug)]
 pub enum RunError {
     Cancelled,
     Failed(String),
 }
+
 impl From<String> for RunError {
     fn from(message: String) -> Self {
         Self::Failed(message)
     }
 }
+
 impl std::fmt::Display for RunError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -451,9 +452,11 @@ impl std::fmt::Display for RunError {
         }
     }
 }
+
 fn check_query(cancel: &obj_core::CancelToken) -> Result<(), RunError> {
     cancel.check().map_err(|_| RunError::Cancelled)
 }
+
 fn collection_error(name: &str, err: obj_core::ExecuteError<String>) -> RunError {
     match err {
         obj_core::ExecuteError::Query(obj_core::Error::Cancelled) => RunError::Cancelled,
@@ -461,6 +464,7 @@ fn collection_error(name: &str, err: obj_core::ExecuteError<String>) -> RunError
     }
 }
 
+/// Execute `query` across one or more named collections, merging unsorted or sorted results.
 pub async fn execute_on_collections(
     collections: &[(&str, &FileCollection<JsonLoader>)],
     query: &Query<'static>,
