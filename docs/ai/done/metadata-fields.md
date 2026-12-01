@@ -162,3 +162,12 @@ The release command `cargo run --release --locked --offline -p obj-loader-json -
 The base matched 147 counts. An independent traversal of fixture JSON confirmed that string-only searches for 1808 yield 163 entries and 215 contents. Including numeric tokens gives 165 and 2,114 under native whole-record FTS. The benchmark retains both prototype expectations and records these independently checked native counts for Q020 and Q027. For Q085 the fixture has 4,922 nonempty all-German arrays and three empty arrays. The manifest translation now includes the empty-array case required by its universal predicate. A count or page-size mismatch fails the benchmark after it emits the results.
 
 No dependencies were added. There are no outstanding task issues or subordinate worktrees.
+
+### Review Polish (`080294ef75`)
+
+Follow-up commit `080294ef75` addressed TigerStyle and hot-loop performance review findings:
+- Added zero-allocation stack-buffer integer normalization (`NumberKey::from_i128`, `NumberKey::from_u64`, `NumberKey::cmp_u64_with`) and wired integer metadata literal comparisons and numeric/timestamp sort keys directly in `metadata.rs`, eliminating per-record `u64`/`i128` `.to_string()` + `NumberKey::parse` heap allocations in catalog loops.
+- Added pre/postcondition and compile-time `const _:` assertions across `metadata.rs` (8 assertions) and `timestamp.rs` (11 assertions).
+- Split all five touched core functions exceeding TigerStyle's 70-line limit (`FileFilter::new`, `segment_evidence`, `select_page`, `Parser::atom`, `Predicate::new`) into cohesive helpers; all touched core functions are now ≤ 70 lines with 0 added lines over 100 columns.
+- Re-verified `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo check -p obj-core --no-default-features`, `cargo test --workspace --all-targets` (**292** tests passed, including new `integer_metadata_fast_path_matches_exact_decimal_semantics`), and `cargo test --workspace --doc` (**5** doctests passed).
+- 3-run warm median on `bench_musenalm_json` (1 warm-up + 3 runs): build **286.98 ms**, 150-query pass **888.61 ms** (vs **923.96 ms** on `a841784933` `main`), `Q109` **0.281 ms** (0 opens), `Q111` **0.141 ms** (0 opens), `Q119` **3.191 ms** (0 opens), `Q124` **0.208 ms** (0 opens), `Q127` **0.170 ms** (66 scan opens / 0 delivery opens), `Q149` **0.576 ms** (358 scan opens).
