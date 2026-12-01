@@ -21,14 +21,20 @@ pub(super) struct Fill {
 
 impl Fill {
     pub fn empty(&self) -> bool {
+        if self.records == 0 {
+            assert_eq!(self.bytes, 0);
+        }
         self.records == 0
     }
+
     pub fn records(&self) -> u32 {
         self.records
     }
+
     pub fn bytes(&self) -> usize {
         self.bytes
     }
+
     pub fn push(&mut self, bytes: usize, records_max: u32, bytes_max: usize) -> bool {
         assert!(records_max > 0);
         assert!(bytes_max > 0);
@@ -46,6 +52,7 @@ impl Fill {
         }
     }
 }
+
 /// Ordered input slices and the rows whose handles will use their translated slots.
 #[derive(Default)]
 struct Job {
@@ -55,6 +62,8 @@ struct Job {
 
 impl Job {
     fn seal(self, options: BuildOptions, workers: usize) -> Result<Arc<Segment>, Error> {
+        assert!(!self.rows.is_empty());
+        assert!(!self.slices.is_empty());
         let count = u32::try_from(self.rows.len()).expect("segment count fits in u32");
         Ok(Arc::new(Segment {
             disk_id: 0,
@@ -70,9 +79,28 @@ pub(super) fn segments(
     options: BuildOptions,
     workers: usize,
 ) -> Result<Vec<Arc<Segment>>, Error> {
-    let total: usize = pieces.iter().map(|p| p.rows.len()).sum();
+    let total: usize = pieces.iter().map(|piece| piece.rows.len()).sum();
     let records = options.resolve_segment_records()?;
     let bytes = options.resolve_segment_bytes()?;
+    let jobs = plan_jobs(pieces, records, bytes);
+    let segments = seal_jobs(jobs, options, workers)?;
+    assert_eq!(
+        segments
+            .iter()
+            .map(|segment| segment.rows.len())
+            .sum::<usize>(),
+        total
+    );
+    for segment in &segments {
+        assert!(!segment.rows.is_empty());
+        assert_eq!(segment.rows.len(), segment.indexes.count as usize);
+    }
+    Ok(segments)
+}
+
+fn plan_jobs(pieces: Vec<Piece>, records: u32, bytes: usize) -> Vec<Job> {
+    assert!(records > 0);
+    assert!(bytes > 0);
     let mut jobs = Vec::new();
     let mut job = Job::default();
     let mut fill = Fill::default();
@@ -100,6 +128,7 @@ pub(super) fn segments(
             let full = fill.push(cost, records, bytes);
             let end = slot as u32 + 1;
             if full || end == index.count {
+                assert!(first < end);
                 job.rows.extend(rows.by_ref().take((end - first) as usize));
                 job.slices.push(IndexSlice {
                     index: index.clone(),
@@ -115,6 +144,15 @@ pub(super) fn segments(
     if !job.rows.is_empty() {
         jobs.push(job);
     }
+    jobs
+}
+
+fn seal_jobs(
+    jobs: Vec<Job>,
+    options: BuildOptions,
+    workers: usize,
+) -> Result<Vec<Arc<Segment>>, Error> {
+    assert!(workers > 0 || jobs.is_empty());
     let per_job = workers.checked_div(jobs.len()).unwrap_or(1).max(1);
     let workers = workers.min(jobs.len());
     let segments = if workers <= 1 {
@@ -126,12 +164,13 @@ pub(super) fn segments(
         std::thread::scope(|scope| {
             let mut handles = Vec::new();
             let mut jobs = jobs.into_iter();
+            assert!(count > 0);
             while jobs.len() > 0 {
                 let chunk: Vec<_> = jobs.by_ref().take(count).collect();
                 handles.push(scope.spawn(move || {
                     chunk
                         .into_iter()
-                        .map(|j| j.seal(options, per_job))
+                        .map(|job| job.seal(options, per_job))
                         .collect::<Result<Vec<_>, _>>()
                 }));
             }
@@ -142,11 +181,5 @@ pub(super) fn segments(
             Ok::<_, Error>(segments)
         })?
     };
-    assert_eq!(segments.iter().map(|s| s.rows.len()).sum::<usize>(), total);
-    assert!(
-        segments
-            .iter()
-            .all(|s| !s.rows.is_empty() && s.rows.len() == s.indexes.count as usize)
-    );
     Ok(segments)
 }

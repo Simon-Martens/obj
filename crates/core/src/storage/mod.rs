@@ -33,6 +33,7 @@ use crate::model::ScalarKey;
 pub(crate) use slots::{SlotIter, Slots};
 
 pub(crate) type KeyBounds<'key, Key> = (Bound<&'key Key>, Bound<&'key Key>);
+
 /// Ordered posting cursor over one segment dictionary.
 pub(crate) enum Cursor<'store, Key: Clone = ScalarKey> {
     Memory(std::collections::btree_map::Range<'store, Key, Slots>),

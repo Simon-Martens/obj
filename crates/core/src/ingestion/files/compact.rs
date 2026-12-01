@@ -25,7 +25,8 @@ use crate::{
 pub struct CompactPolicy {
     /// Rewrite any segment whose deleted ratio `deleted / total` meets or exceeds this fraction.
     pub min_deleted_ratio: f64,
-    /// Merge small segments when more than this many have fewer than `segment_records / 2` live rows.
+    /// Merge small segments when more than this many have fewer than `segment_records / 2` live
+    /// rows.
     pub max_small_segments: usize,
 }
 
@@ -84,6 +85,9 @@ fn pack_compacted(
     reused: u32,
 ) -> Result<u32, Error> {
     let records = options.resolve_segment_records()?;
+    // The last reused segment can share a new boundary with the rebuilt suffix.
+    assert!(reused as usize <= state.chunks.len());
+    assert_eq!(state.ranges.len(), state.chunks.len());
     let scan_from = (reused as usize).saturating_sub(1);
     let scan_end = state.chunks.len().saturating_sub(1);
     if scan_from >= scan_end {
@@ -91,38 +95,23 @@ fn pack_compacted(
     }
     let Some(offset) = state.chunks[scan_from..scan_end]
         .iter()
-        .position(|s| s.indexes.count < records)
+        .position(|segment| segment.indexes.count < records)
     else {
         return Ok(reused);
     };
     let start = scan_from + offset;
     assert!(start < scan_end);
     let old_ranges = state.ranges.split_off(start);
-    let mut pieces = Vec::with_capacity(old_ranges.len());
-    let mut original_ids = Vec::with_capacity(old_ranges.len());
-    for chunk in state.chunks.drain(start..) {
-        let segment = Arc::try_unwrap(chunk)
-            .ok()
-            .expect("unpublished compacted segment has one owner");
-        original_ids.push(segment.disk_id);
-        pieces.push(super::pack::Piece {
-            field_bytes: crate::storage::repack::field_costs(
-                &segment.indexes,
-                options.field_backend,
-            )?,
-            index: segment.indexes,
-            rows: segment.rows,
-        });
-    }
+    let (pieces, original_ids) = extract_pieces(state, start, options)?;
     let old_tombstones = std::mem::take(&mut state.tombstones);
     let mut deleted = old_ranges
         .iter()
         .enumerate()
-        .flat_map(|(i, r)| {
+        .flat_map(|(i, range)| {
             old_tombstones
                 .segment(start + i)
                 .iter()
-                .map(move |slot| r.ordinal(slot))
+                .map(move |slot| range.ordinal(slot))
         })
         .peekable();
     let mut masks = old_tombstones.per_segment()[..start].to_vec();
@@ -135,12 +124,12 @@ fn pack_compacted(
             original += 1;
         }
         let same = range == old_ranges[original].ordinals();
-        let seg = Arc::get_mut(&mut segment).unwrap();
+        let destination = Arc::get_mut(&mut segment).unwrap();
         if same {
-            seg.disk_id = original_ids[original];
+            destination.disk_id = original_ids[original];
             still_reused += usize::from(start + original < reused as usize);
         } else {
-            seg.disk_id = state.next_segment_id;
+            destination.disk_id = state.next_segment_id;
             state.next_segment_id += 1;
         }
         let mut mask = crate::storage::Slots::default();
@@ -155,6 +144,33 @@ fn pack_compacted(
     Ok(still_reused as u32)
 }
 
+fn extract_pieces(
+    state: &mut CompactedState,
+    start: usize,
+    options: BuildOptions,
+) -> Result<(Vec<super::pack::Piece>, Vec<u64>), Error> {
+    assert!(start < state.chunks.len());
+    let mut pieces = Vec::with_capacity(state.chunks.len() - start);
+    let mut original_ids = Vec::with_capacity(state.chunks.len() - start);
+    for chunk in state.chunks.drain(start..) {
+        let segment = Arc::try_unwrap(chunk)
+            .ok()
+            .expect("unpublished compacted segment has one owner");
+        original_ids.push(segment.disk_id);
+        pieces.push(super::pack::Piece {
+            // Sealed postings retain distinct memberships after duplicate staging entries collapse.
+            field_bytes: crate::storage::repack::field_costs(
+                &segment.indexes,
+                options.field_backend,
+            )?,
+            index: segment.indexes,
+            rows: segment.rows,
+        });
+    }
+    assert_eq!(pieces.len(), original_ids.len());
+    Ok((pieces, original_ids))
+}
+
 fn classify_segments(
     catalog: &FileCatalog,
     segment_records: u32,
@@ -163,25 +179,25 @@ fn classify_segments(
     let ranges = &catalog.sources.ranges;
     let small_limit = (segment_records / 2).max(1);
     let mut small_count = 0usize;
-    for (seg, range) in ranges.iter().enumerate() {
+    for (segment_index, range) in ranges.iter().enumerate() {
         let total = range.count();
-        let live = total - catalog.tombstones.segment(seg).len() as u32;
+        let live = total - catalog.tombstones.segment(segment_index).len() as u32;
         if live > 0 && live < small_limit {
             small_count += 1;
         }
     }
     let merge_small = small_count > policy.max_small_segments;
     let mut dirty = vec![false; ranges.len()];
-    for (seg, range) in ranges.iter().enumerate() {
+    for (segment_index, range) in ranges.iter().enumerate() {
         let total = range.count();
-        let deleted = catalog.tombstones.segment(seg).len() as u32;
+        let deleted = catalog.tombstones.segment(segment_index).len() as u32;
         let live = total - deleted;
         let ratio = if total == 0 {
             0.0
         } else {
             f64::from(deleted) / f64::from(total)
         };
-        dirty[seg] =
+        dirty[segment_index] =
             live == 0 || ratio >= policy.min_deleted_ratio || (merge_small && live < small_limit);
     }
     propagate_spanning_files(catalog, &mut dirty);
@@ -193,24 +209,26 @@ fn propagate_spanning_files(catalog: &FileCatalog, dirty: &mut [bool]) {
     let ranges = &catalog.sources.ranges;
     let mut spanning = Vec::new();
     for file in 0..catalog.sources.files.len() {
-        let Some(p) = catalog.placement(file) else {
+        let Some(placement) = catalog.placement(file) else {
             continue;
         };
-        if p.count == 0 {
+        if placement.count == 0 {
             continue;
         }
-        let first_seg = ranges.partition_point(|r| r.ordinals().end <= p.first);
-        let last_seg = ranges.partition_point(|r| r.ordinals().end < p.first + p.count);
-        assert!(first_seg <= last_seg && last_seg < dirty.len());
-        if first_seg != last_seg {
-            spanning.push((first_seg, last_seg));
+        let first_segment = ranges.partition_point(|range| range.ordinals().end <= placement.first);
+        let last_segment = ranges
+            .partition_point(|range| range.ordinals().end < placement.first + placement.count);
+        assert!(first_segment <= last_segment);
+        assert!(last_segment < dirty.len());
+        if first_segment != last_segment {
+            spanning.push((first_segment, last_segment));
         }
     }
     let mut changed = true;
     while changed {
         changed = false;
-        for &(first_seg, last_seg) in &spanning {
-            let slice = &mut dirty[first_seg..=last_seg];
+        for &(first_segment, last_segment) in &spanning {
+            let slice = &mut dirty[first_segment..=last_segment];
             if slice.iter().any(|&d| d) && slice.iter().any(|&d| !d) {
                 slice.fill(true);
                 changed = true;
@@ -229,23 +247,27 @@ fn collect_dirty_inputs(catalog: &FileCatalog, dirty: &[bool]) -> DirtyInputs {
     let mut disk_deleted_ranges = HashMap::new();
     let mut inline_sources = Vec::new();
     for file in 0..catalog.sources.files.len() {
-        let Some(p) = catalog.placement(file) else {
+        let Some(placement) = catalog.placement(file) else {
             continue;
         };
-        if p.count == 0 {
+        if placement.count == 0 {
             continue;
         }
-        let seg = ranges.partition_point(|r| r.ordinals().end <= p.first);
-        if !dirty[seg] {
+        let segment_index = ranges.partition_point(|range| range.ordinals().end <= placement.first);
+        if !dirty[segment_index] {
             continue;
         }
-        let deleted_ranges = collect_file_deleted_ranges(catalog, p.first..p.first + p.count);
-        if deleted_ranges.len() == p.count {
+        let deleted_ranges = collect_file_deleted_ranges(
+            catalog,
+            placement.first..placement.first + placement.count,
+        );
+        if deleted_ranges.len() == placement.count {
             continue;
         }
         let source = &catalog.sources.files[file];
         if let Some(bytes) = &source.inline_bytes {
-            let live_id = first_live_id(catalog, p.first..p.first + p.count);
+            let live_id =
+                first_live_id(catalog, placement.first..placement.first + placement.count);
             inline_sources.push(DirtyInlineSource {
                 id: live_id,
                 path: source.path.clone(),
@@ -302,15 +324,15 @@ fn append_clean_segments(
     let mut file_map: HashMap<usize, usize> = HashMap::new();
     let mut file_first: HashMap<usize, usize> = HashMap::new();
     let mut reused = 0u32;
-    for (seg_idx, &is_dirty) in dirty.iter().enumerate() {
+    for (segment_index, &is_dirty) in dirty.iter().enumerate() {
         if is_dirty {
             continue;
         }
-        let old_seg = &old.sources.chunks[seg_idx];
-        let seg_base = state.ranges.last().map_or(0, |r| r.ordinals().end);
-        for (slot, row) in old_seg.rows.iter().enumerate() {
+        let old_segment = &old.sources.chunks[segment_index];
+        let segment_base = state.ranges.last().map_or(0, |range| range.ordinals().end);
+        for (slot, row) in old_segment.rows.iter().enumerate() {
             let old_file = row.loc.file;
-            file_first.entry(old_file).or_insert(seg_base + slot);
+            file_first.entry(old_file).or_insert(segment_base + slot);
             if let std::collections::hash_map::Entry::Vacant(entry) = file_map.entry(old_file) {
                 let new_file = state.files.len();
                 entry.insert(new_file);
@@ -329,26 +351,26 @@ fn append_clean_segments(
         }
         // Preserve existing `disk_id` only when every row's file ID is unchanged so saved `.idx`
         // files remain exact; assign a fresh `disk_id` if file IDs shifted.
-        let file_ids_unchanged = old_seg
+        let file_ids_unchanged = old_segment
             .rows
             .iter()
             .all(|row| file_map[&row.loc.file] == row.loc.file);
-        let disk_id = if file_ids_unchanged && old_seg.disk_id > 0 {
-            old_seg.disk_id
+        let disk_id = if file_ids_unchanged && old_segment.disk_id > 0 {
+            old_segment.disk_id
         } else {
             let id = state.next_segment_id;
             state.next_segment_id += 1;
             id
         };
-        let remapped = clone_segment_with_file_map(old_seg, disk_id, |id| file_map[&id]);
-        for (physical, row) in (seg_base..).zip(&remapped.rows) {
+        let remapped = clone_segment_with_file_map(old_segment, disk_id, |id| file_map[&id]);
+        for (physical, row) in (segment_base..).zip(&remapped.rows) {
             state.routes.index_id(&row.id, physical);
         }
         segmentation::append(&mut state.ranges, remapped.indexes.count)?;
         state.chunks.push(remapped);
         state
             .tombstones
-            .push_mask(old.tombstones.segment(seg_idx).clone());
+            .push_mask(old.tombstones.segment(segment_index).clone());
         reused += 1;
     }
     assert_eq!(state.chunks.len(), reused as usize);
@@ -356,12 +378,12 @@ fn append_clean_segments(
 }
 
 fn clone_clean_source(source: &Source, new_first: usize, revision: u64) -> Source {
-    let placed = source.placed.get().map(|p| {
+    let placed = source.placed.get().map(|placement| {
         OnceLock::from(Placement {
             first: new_first,
-            count: p.count,
+            count: placement.count,
             revision,
-            range_order: p.range_order.clone(),
+            range_order: placement.range_order.clone(),
         })
     });
     let cloned = Source {
@@ -395,7 +417,7 @@ fn append_rebuilt_disk_delta(
     state: &mut CompactedState,
 ) -> Result<u32, Error> {
     let base_file = state.files.len();
-    let base_physical = state.ranges.last().map_or(0, |r| r.ordinals().end);
+    let base_physical = state.ranges.last().map_or(0, |range| range.ordinals().end);
     for local_id in 0..delta.files.len() {
         let src = clone_source_for_revision(&delta.files[local_id], state.revision, base_physical);
         let new_file = state.files.len();
@@ -407,9 +429,9 @@ fn append_rebuilt_disk_delta(
         let disk_id = state.next_segment_id;
         state.next_segment_id += 1;
         let remapped = clone_segment_with_file_map(chunk, disk_id, |id| id + base_file);
-        let seg_idx = state.chunks.len();
-        let seg_base = state.ranges.last().map_or(0, |r| r.ordinals().end);
-        for (physical, row) in (seg_base..).zip(&remapped.rows) {
+        let segment_index = state.chunks.len();
+        let segment_base = state.ranges.last().map_or(0, |range| range.ordinals().end);
+        for (physical, row) in (segment_base..).zip(&remapped.rows) {
             state.routes.index_id(&row.id, physical);
         }
         let count = remapped.indexes.count;
@@ -417,7 +439,7 @@ fn append_rebuilt_disk_delta(
         state.tombstones.push_segment();
         apply_partial_range_tombstones(
             &remapped,
-            seg_idx,
+            segment_index,
             &state.files,
             deleted_ranges,
             &mut state.tombstones,
@@ -431,7 +453,7 @@ fn append_rebuilt_disk_delta(
 
 fn apply_partial_range_tombstones(
     segment: &Segment,
-    seg_idx: usize,
+    segment_index: usize,
     files: &FileTable,
     deleted_ranges: &HashMap<PathBuf, Vec<(u64, u64)>>,
     tombstones: &mut Tombstones,
@@ -447,14 +469,14 @@ fn apply_partial_range_tombstones(
         {
             tombstones.mark_deleted(
                 super::RecordHandle {
-                    segment: seg_idx,
+                    segment: segment_index,
                     slot: slot as u32,
                 },
                 count,
             );
         }
     }
-    assert!(tombstones.segment(seg_idx).len() <= u64::from(count));
+    assert!(tombstones.segment(segment_index).len() <= u64::from(count));
 }
 
 /// One rebuilt inline source plus its extent and preserved partial tombstones.
@@ -564,7 +586,7 @@ async fn rebuild_inline_sources<L: FileLoader>(
             indexes: builder.finish(index, false),
         }));
     }
-    assert!(segments.iter().all(|s| !s.rows.is_empty()));
+    assert!(segments.iter().all(|segment| !segment.rows.is_empty()));
     Ok(PackedInlineDelta {
         sources: out_sources,
         segments,
@@ -576,7 +598,7 @@ fn append_rebuilt_inline_batch(
     state: &mut CompactedState,
 ) -> Result<u32, Error> {
     let base_file = state.files.len();
-    let base_physical = state.ranges.last().map_or(0, |r| r.ordinals().end);
+    let base_physical = state.ranges.last().map_or(0, |range| range.ordinals().end);
     let mut deleted_by_file: HashMap<usize, Vec<(u64, u64)>> = HashMap::new();
     for item in delta.sources {
         let new_file = state.files.len();
@@ -602,9 +624,9 @@ fn append_rebuilt_inline_batch(
         let disk_id = state.next_segment_id;
         state.next_segment_id += 1;
         let remapped = clone_segment_with_file_map(&segment, disk_id, |id| id + base_file);
-        let seg_idx = state.chunks.len();
-        let seg_base = state.ranges.last().map_or(0, |r| r.ordinals().end);
-        for (physical, row) in (seg_base..).zip(&remapped.rows) {
+        let segment_index = state.chunks.len();
+        let segment_base = state.ranges.last().map_or(0, |range| range.ordinals().end);
+        for (physical, row) in (segment_base..).zip(&remapped.rows) {
             state.routes.index_id(&row.id, physical);
         }
         let count = remapped.indexes.count;
@@ -617,7 +639,7 @@ fn append_rebuilt_inline_batch(
             {
                 state.tombstones.mark_deleted(
                     super::RecordHandle {
-                        segment: seg_idx,
+                        segment: segment_index,
                         slot: slot as u32,
                     },
                     count,
@@ -636,7 +658,10 @@ fn preserve_empty_and_failed_files(
     copied_clean: &HashMap<usize, usize>,
     state: &mut CompactedState,
 ) {
-    let failed_paths: HashSet<&Path> = old_failures.iter().map(|f| f.path.as_ref()).collect();
+    let failed_paths: HashSet<&Path> = old_failures
+        .iter()
+        .map(|failure| failure.path.as_ref())
+        .collect();
     for file in 0..old.sources.files.len() {
         if copied_clean.contains_key(&file) || old.tombstones.is_file_removed(file) {
             continue;
@@ -645,8 +670,8 @@ fn preserve_empty_and_failed_files(
         if source.is_inline() {
             continue;
         }
-        if let Some(p) = old.placement(file)
-            && p.count == 0
+        if let Some(placement) = old.placement(file)
+            && placement.count == 0
         {
             let new_file = state.files.len();
             let src = clone_clean_source(source, 0, state.revision);
@@ -664,7 +689,8 @@ fn preserve_empty_and_failed_files(
 }
 
 impl<L: FileLoader> FileCollection<L> {
-    /// Compact tombstoned or overly fragmented delta segments while keeping clean base segments untouched.
+    /// Compact tombstoned or overly fragmented delta segments while keeping clean base segments
+    /// untouched.
     pub async fn compact(&mut self, policy: CompactPolicy) -> Result<CompactSummary, Error> {
         let started = Instant::now();
         self.require_unmapped()?;

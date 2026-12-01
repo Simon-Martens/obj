@@ -393,7 +393,14 @@ fn single_worker_grows_its_staging_tail_only_for_the_first_small_file() {
     ));
     tokio::runtime::Runtime::new()
         .unwrap()
-        .block_on(build::run(loader.clone(), publisher.clone()))
+        .block_on(build::run(
+            loader.clone(),
+            publisher.clone(),
+            (
+                opts(1).resolve_segment_records().unwrap(),
+                opts(1).resolve_segment_bytes().unwrap(),
+            ),
+        ))
         .unwrap();
     assert_eq!(publisher.snapshot(loader).catalog().len(), 32);
     assert_eq!(publisher.tail_growth_files.lock().unwrap().as_slice(), &[0]);
@@ -769,5 +776,112 @@ fn prepared_text_survives_byte_boundaries_and_preceding_sealed_slices() {
                 assert_eq!(summary.candidates_scanned, 0);
             }
         }
+    });
+}
+
+#[test]
+fn consuming_session_releases_change_history_and_preserves_catalog() {
+    let directory = Directory::new();
+    let path = directory.file("slow", b"ok");
+    let missing = directory.0.join("missing");
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let gates = Arc::new(Gates::default());
+        let session = FileCollection::start(
+            Loader {
+                paths: vec![path.clone(), missing],
+                gates: Some(gates.clone()),
+            },
+            Settings::default(),
+            opts(1),
+        )
+        .unwrap();
+        gates.parsing.notified().await;
+        let publisher = session.publisher().clone();
+        assert_eq!(session.changes_since(0).files[0].version.unwrap().len, 2);
+        assert!(!publisher.state.lock().unwrap().changes.is_empty());
+
+        let finish = tokio::spawn(session.finish());
+        while !publisher.unobserved.load(Ordering::Relaxed) {
+            tokio::task::yield_now().await;
+        }
+        gates.parser.notify_one();
+        gates.discovery.notify_one();
+        let collection = finish.await.unwrap().unwrap();
+        {
+            let state = publisher.state.lock().unwrap();
+            assert_eq!(state.visible_files, 2);
+            assert_eq!(state.changes.capacity(), 0);
+        }
+        assert_eq!(collection.failed_files().len(), 1);
+        assert_eq!(collection.catalog().record_id(&path, 0..2), Some("fast"));
+        assert_eq!(
+            collection
+                .execute(Query::default(), FileDelivery::Locator, |_| Ok::<_, ()>(()))
+                .await
+                .unwrap()
+                .total,
+            1
+        );
+    });
+}
+
+#[test]
+fn unobserved_refresh_and_compaction_preserve_updated_file() {
+    let directory = Directory::new();
+    let path = directory.file("good", b"a");
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let mut collection = FileCollection::build(
+            Loader {
+                paths: vec![path.clone()],
+                gates: None,
+            },
+            Settings::default(),
+            opts(1),
+        )
+        .await
+        .unwrap();
+        fs::write(&path, b"updated").unwrap();
+        let refresh = collection.refresh().await.unwrap();
+        assert_eq!(refresh.files_updated, 1);
+        collection
+            .compact(CompactPolicy {
+                min_deleted_ratio: 0.0,
+                max_small_segments: 0,
+            })
+            .await
+            .unwrap();
+        assert_eq!(collection.catalog().record_id(&path, 0..7), Some("good"));
+        assert!(collection.failed_files().is_empty());
+    });
+}
+
+#[test]
+fn observed_change_cursor_delivers_failure_after_open_revision() {
+    let directory = Directory::new();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let gates = Arc::new(Gates::default());
+        let session = FileCollection::start(
+            Loader {
+                paths: vec![directory.file("slow", b"ok"), directory.0.join("missing")],
+                gates: Some(gates.clone()),
+            },
+            Settings::default(), opts(1),
+        ).unwrap();
+        let mut revisions = session.subscribe();
+        gates.parsing.notified().await;
+        let opened = session.changes_since(0);
+        assert_eq!(opened.files.len(), 1);
+        assert_eq!(opened.files[0].version.unwrap().len, 2);
+        assert!(matches!(opened.files[0].status, FileStatus::Parsing));
+        gates.parser.notify_one();
+        while session.progress().failed_files == 0 { revisions.changed().await.unwrap(); }
+        let failed = session.changes_since(opened.revision);
+        assert_eq!(failed.files.len(), 1);
+        assert!(matches!(&failed.files[0].status, FileStatus::Failed(file) if file.kind == FailureKind::Open));
+        let publisher = session.publisher().clone();
+        gates.discovery.notify_one();
+        session.finish().await.unwrap();
+        assert!(!publisher.unobserved.load(Ordering::Relaxed));
+        assert!(!publisher.state.lock().unwrap().changes.is_empty());
     });
 }

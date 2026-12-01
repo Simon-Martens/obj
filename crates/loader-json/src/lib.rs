@@ -31,7 +31,8 @@ use std::{
 
 /// Collection source. Each matching regular file supplies one record in relative-path order.
 /// The ID is its UTF-8 relative path with the final extension removed.
-/// Files with the same stem and different accepted extensions share an ID and are indexed separately.
+/// Files with the same stem and different accepted extensions share an ID and are indexed
+/// separately.
 pub struct JsonLoader {
     directory: PathBuf,
     recursive: bool,
@@ -93,7 +94,8 @@ impl JsonLoader {
     /// use obj_core::{BuildOptions, Error, Settings, ingestion::BuildState};
     /// use obj_loader_json::JsonLoader;
     /// # async fn show() -> Result<(), Error> {
-    /// let session = JsonLoader::new("records")?.start(Settings::default(), BuildOptions::default())?;
+    /// let session = JsonLoader::new("records")?.start(Settings::default(),
+    /// BuildOptions::default())?;
     /// let mut updates = session.subscribe();
     /// let mut revision = 0;
     /// loop {
@@ -129,6 +131,7 @@ impl JsonLoader {
             .await
             .map_err(|e| Error::Reader(format!("JSON directory worker: {e}")))?
     }
+
     fn strip_stem<'a>(&self, path: &'a Path) -> Option<&'a str> {
         path.strip_prefix(&self.directory)
             .ok()
@@ -148,7 +151,8 @@ impl JsonLoader {
     }
 }
 
-/// Lexically collapse `.` and `..` components without touching the filesystem or following symlinks.
+/// Lexically collapse `.` and `..` components without touching the filesystem or following
+/// symlinks.
 /// Required because `std::path::absolute` preserves `..`, while persisted manifests normalize them.
 fn normalize_lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
@@ -193,6 +197,7 @@ impl FileLoader for JsonLoader {
     fn path_order(&self) -> bool {
         true
     }
+
     async fn discover(&self, sender: obj_core::ingestion::Discovery) -> Result<(), Error> {
         let directory = self.directory.clone();
         let extensions = self.extensions.clone();

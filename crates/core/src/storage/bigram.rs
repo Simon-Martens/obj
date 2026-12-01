@@ -28,22 +28,58 @@ pub(crate) enum Gram {
 }
 
 /// Start a new walker for each text or number span so pairs never cross value boundaries.
-fn pair_walker(mut emit: impl FnMut(Gram)) -> impl FnMut(u8) {
-    let mut previous = None;
-    let mut before_previous = None;
-    move |byte| {
-        if let Some(left) = previous {
+#[derive(Default)]
+struct PairWalker {
+    previous: Option<u8>,
+    before_previous: Option<u8>,
+}
+
+impl PairWalker {
+    #[inline]
+    fn push(&mut self, byte: u8, mut emit: impl FnMut(Gram)) {
+        if let Some(left) = self.previous {
             emit(Gram::Adjacent(u16::from_be_bytes([left, byte])));
         }
-        if let Some(left) = before_previous {
+        if let Some(left) = self.before_previous {
             emit(Gram::SkipOne(u16::from_be_bytes([left, byte])));
         }
-        before_previous = previous.replace(byte);
+        self.before_previous = self.previous.replace(byte);
+    }
+}
+
+/// Keep the scalar and gram callbacks separate so the ASCII loop specializes both updates.
+#[inline]
+fn visit_span<T>(
+    target: &mut T,
+    span: &str,
+    mut on_scalar: impl FnMut(&mut T, char),
+    mut on_gram: impl FnMut(&mut T, Gram),
+) {
+    let mut pairs = PairWalker::default();
+    if span.is_ascii() {
+        for byte in span.bytes() {
+            on_scalar(target, char::from(byte));
+            pairs.push(byte.to_ascii_lowercase(), |gram| on_gram(target, gram));
+        }
+    } else {
+        for scalar in span.chars() {
+            on_scalar(target, scalar);
+            let mut walk = |byte| pairs.push(byte, |gram| on_gram(target, gram));
+            if scalar.is_ascii() {
+                walk((scalar as u8).to_ascii_lowercase());
+            } else {
+                crate::query::text::fold_scalar(scalar, |folded| {
+                    folded.encode_utf8(&mut [0; 4]).bytes().for_each(&mut walk);
+                });
+            }
+        }
     }
 }
 
 pub(crate) fn folded_pairs(span: &str, emit: impl FnMut(Gram)) {
-    let mut walk = pair_walker(emit);
+    let mut walker = PairWalker::default();
+    let mut emit = emit;
+    let mut walk = |byte| walker.push(byte, &mut emit);
     for_each_folded(span, |scalar| {
         if scalar.is_ascii() {
             walk(scalar as u8);
@@ -57,7 +93,10 @@ pub(crate) fn query_keys(folded: &str) -> Vec<Gram> {
     #[cfg(test)]
     tests::PREPARATIONS.set(tests::PREPARATIONS.get() + 1);
     let mut keys = Vec::new();
-    folded.bytes().for_each(pair_walker(|gram| keys.push(gram)));
+    let mut walker = PairWalker::default();
+    for byte in folded.bytes() {
+        walker.push(byte, |gram| keys.push(gram));
+    }
     keys.sort_unstable();
     keys.dedup();
     keys
@@ -127,12 +166,13 @@ impl Channel {
     }
 
     #[inline]
-    fn add(&mut self, pair: u16, bit: u64) {
+    fn add(&mut self, pair: u16, mask: u64) {
+        assert_ne!(mask, 0);
         let word = &mut self.words[usize::from(pair)];
         if *word == 0 {
             self.touched.push(pair);
         }
-        *word |= bit;
+        *word |= mask;
     }
 
     fn flush(&mut self, first_slot: u32) {
@@ -171,12 +211,13 @@ impl CodepointChannel {
         self.staged.clear();
     }
 
-    fn add(&mut self, ch: char, bit: u64) {
+    fn add(&mut self, ch: char, mask: u64) {
+        assert_ne!(mask, 0);
         let key = u32::from(ch);
         if key < 256 {
-            self.latin1[key as usize] |= bit;
+            self.latin1[key as usize] |= mask;
         } else {
-            *self.other.entry(key).or_default() |= bit;
+            *self.other.entry(key).or_default() |= mask;
         }
     }
 
@@ -217,7 +258,8 @@ impl<K: PackedKey> Staged<K> {
                 packed.push_slots(pair, &slots);
             }
         } else {
-            self.blocks.sort_unstable_by_key(|b| (b.key, b.first_slot));
+            self.blocks
+                .sort_unstable_by_key(|block| (block.key, block.first_slot));
             for group in self.blocks.chunk_by(|a, b| a.key == b.key) {
                 packed.push(group);
             }
@@ -269,6 +311,8 @@ pub(crate) struct BigramBuilder {
     skip_one: Channel,
     codepoints: CodepointChannel,
     backend: FtsBackend,
+    #[cfg(feature = "file-ingestion")]
+    carry: Option<(std::sync::Arc<ProjectedTextWord>, u8, u8)>,
     count: u32,
 }
 
@@ -277,11 +321,21 @@ const TERM_PAGE_SIZE: usize = 256;
 #[cfg(feature = "file-ingestion")]
 const CODEPOINT_BASE: u32 = 2 * PAIR_COUNT as u32;
 
+#[cfg(feature = "file-ingestion")]
+const _: () = {
+    assert!(TERM_PAGE_SIZE.is_power_of_two());
+    assert!((2 * PAIR_COUNT).is_multiple_of(TERM_PAGE_SIZE));
+    assert!((2 * PAIR_COUNT) / TERM_PAGE_SIZE < u16::MAX as usize);
+    assert!(CODEPOINT_BASE == 2 * PAIR_COUNT as u32);
+    assert!(CODEPOINT_BASE.checked_add(char::MAX as u32).is_some());
+};
+
 /// Slot masks from at most 64 contiguous projected rows, before destination slots are assigned.
 #[cfg(feature = "file-ingestion")]
 pub(crate) struct ProjectedTextWord {
     terms: Vec<(u32, u64)>,
 }
+
 /// Worker-local pages for byte pairs occurring in a read batch, plus exact scalar masks.
 #[cfg(feature = "file-ingestion")]
 pub(crate) struct TextWordScratch {
@@ -291,6 +345,7 @@ pub(crate) struct TextWordScratch {
     active_pages: Vec<usize>,
     others: HashMap<u32, u64>,
 }
+
 #[cfg(feature = "file-ingestion")]
 impl TextWordScratch {
     pub(crate) fn new() -> Self {
@@ -301,43 +356,59 @@ impl TextWordScratch {
             others: HashMap::new(),
         }
     }
+
     #[cold]
-    fn new_page(&mut self, idx: usize) -> usize {
+    fn new_page(&mut self, page_index: usize) -> usize {
         let page = self.active_pages.len() + 1;
-        self.active_pages.push(idx);
-        self.pages[idx] = page as u16;
+        assert!(page_index < self.pages.len());
+        assert!(page < usize::from(u16::MAX));
+        assert_eq!(self.pages[page_index], u16::MAX);
+        assert!(page <= self.words.len());
+        self.active_pages.push(page_index);
+        self.pages[page_index] = page as u16;
         if page == self.words.len() {
             self.words.push([0; TERM_PAGE_SIZE]);
         }
         page
     }
+
     #[inline]
     fn pair(&mut self, key: usize, bit: u64) {
-        let i = key / TERM_PAGE_SIZE;
-        let page = self.pages[i];
+        assert!(key < CODEPOINT_BASE as usize);
+        let page_index = key / TERM_PAGE_SIZE;
+        assert!(page_index < self.pages.len());
+        let page = self.pages[page_index];
         let page = if page == u16::MAX {
-            self.new_page(i)
+            self.new_page(page_index)
         } else {
             page as usize
         };
+        debug_assert!(page < usize::from(u16::MAX));
         self.words[page][key % TERM_PAGE_SIZE] |= bit;
     }
+
     pub(super) fn add(&mut self, slot: usize, text: &str) {
         assert!(slot < WORD_BITS as usize);
         let bit = 1 << slot;
-        folded_pairs(text, |gram| match gram {
-            Gram::Adjacent(key) => self.pair(usize::from(key), bit),
-            Gram::SkipOne(key) => self.pair(PAIR_COUNT + usize::from(key), bit),
-        });
-        for ch in text.chars() {
-            if (ch as u32) < TERM_PAGE_SIZE as u32 {
-                self.words[0][ch as usize] |= bit;
-            } else {
-                *self.others.entry(ch as u32).or_default() |= bit;
-            }
-        }
+        visit_span(
+            self,
+            text,
+            |scratch, scalar| {
+                if (scalar as usize) < TERM_PAGE_SIZE {
+                    scratch.words[0][scalar as usize] |= bit;
+                } else {
+                    *scratch.others.entry(scalar as u32).or_default() |= bit;
+                }
+            },
+            |scratch, gram| match gram {
+                Gram::Adjacent(key) => scratch.pair(usize::from(key), bit),
+                Gram::SkipOne(key) => scratch.pair(PAIR_COUNT + usize::from(key), bit),
+            },
+        );
     }
+
     pub(super) fn take_word(&mut self) -> ProjectedTextWord {
+        assert!(self.active_pages.len() < self.words.len());
         let mut terms = Vec::new();
         for (key, bits) in self.words[0].iter_mut().enumerate() {
             if *bits != 0 {
@@ -351,6 +422,8 @@ impl TextWordScratch {
         );
         for page_id in self.active_pages.drain(..) {
             let page = std::mem::replace(&mut self.pages[page_id], u16::MAX);
+            assert_ne!(page, u16::MAX);
+            assert_ne!(page, 0);
             for (offset, bits) in self.words[usize::from(page)].iter_mut().enumerate() {
                 if *bits != 0 {
                     terms.push((
@@ -363,6 +436,7 @@ impl TextWordScratch {
         ProjectedTextWord { terms }
     }
 }
+
 impl BigramBuilder {
     #[cfg(test)]
     pub(crate) fn new() -> Self {
@@ -375,6 +449,8 @@ impl BigramBuilder {
             skip_one: Channel::new(),
             codepoints: CodepointChannel::new(),
             backend,
+            #[cfg(feature = "file-ingestion")]
+            carry: None,
             count: 0,
         };
         assert_eq!(builder.count, 0);
@@ -383,6 +459,10 @@ impl BigramBuilder {
     }
 
     pub(crate) fn reset(&mut self) {
+        #[cfg(feature = "file-ingestion")]
+        {
+            self.carry = None;
+        }
         self.adjacent.reset();
         self.skip_one.reset();
         self.codepoints.reset();
@@ -390,50 +470,63 @@ impl BigramBuilder {
     }
 
     #[cfg(feature = "file-ingestion")]
-    pub(super) fn add_word(&mut self, slot: u32, word: &ProjectedTextWord, start: u8, end: u8) {
-        assert!(start < end && u32::from(end) <= WORD_BITS);
-        let n = u32::from(end - start);
-        assert!(n <= slot % WORD_BITS + 1);
-        let shift = (slot % WORD_BITS + 1) - n;
-        let filter = u64::MAX >> (WORD_BITS - n);
+    /// The first projected row owns this window. At most one following word can receive its tail.
+    pub(super) fn add_word(
+        &mut self,
+        slot: u32,
+        word: std::sync::Arc<ProjectedTextWord>,
+        start: u8,
+        end: u8,
+    ) {
+        assert!(self.carry.is_none());
+        assert_eq!(slot, self.count);
+        assert!(start < end);
+        assert!(u32::from(end) <= WORD_BITS);
+        let shift = slot % WORD_BITS;
+        let head = (WORD_BITS - shift).min(u32::from(end - start));
+        let middle = start + head as u8;
+        self.apply_window(&word, start, middle, shift);
+        if middle < end {
+            self.carry = Some((word, middle, end));
+        }
+    }
+
+    #[cfg(feature = "file-ingestion")]
+    fn apply_window(&mut self, word: &ProjectedTextWord, start: u8, end: u8, shift: u32) {
+        let slot_count = u32::from(end - start);
+        assert!(slot_count > 0);
+        assert!(shift + slot_count <= WORD_BITS);
+        let filter = u64::MAX >> (WORD_BITS - slot_count);
         for &(key, source) in &word.terms {
             let mask = ((source >> start) & filter) << shift;
             if mask == 0 {
                 continue;
             }
-            match key / PAIR_COUNT as u32 {
-                0 => self.adjacent.add(key as u16, mask),
-                1 => self.skip_one.add(key as u16, mask),
-                _ => self
-                    .codepoints
-                    .add(char::from_u32(key - CODEPOINT_BASE).unwrap(), mask),
+            if key < PAIR_COUNT as u32 {
+                self.adjacent.add(key as u16, mask);
+            } else if key < CODEPOINT_BASE {
+                self.skip_one.add(key as u16, mask);
+            } else {
+                self.codepoints
+                    .add(char::from_u32(key - CODEPOINT_BASE).unwrap(), mask);
             }
         }
     }
+
     pub(crate) fn add_span(&mut self, slot: u32, span: &str) {
         assert_eq!(slot, self.count);
         let bit = 1 << (slot % WORD_BITS);
-        let mut walk = pair_walker(|gram| match gram {
-            Gram::Adjacent(pair) => self.adjacent.add(pair, bit),
-            Gram::SkipOne(pair) => self.skip_one.add(pair, bit),
-        });
-        if span.is_ascii() {
-            for byte in span.bytes() {
-                self.codepoints.latin1[usize::from(byte)] |= bit;
-                walk(byte.to_ascii_lowercase());
-            }
-        } else {
-            for scalar in span.chars() {
-                self.codepoints.add(scalar, bit);
-                if scalar.is_ascii() {
-                    walk((scalar as u8).to_ascii_lowercase());
-                } else {
-                    crate::query::text::fold_scalar(scalar, |ch| {
-                        ch.encode_utf8(&mut [0; 4]).bytes().for_each(&mut walk);
-                    });
-                }
-            }
-        }
+        #[cfg(feature = "file-ingestion")]
+        assert!(self.carry.is_none());
+        visit_span(
+            self,
+            span,
+            |builder, scalar| builder.codepoints.add(scalar, bit),
+            |builder, gram| match gram {
+                Gram::Adjacent(pair) => builder.adjacent.add(pair, bit),
+                Gram::SkipOne(pair) => builder.skip_one.add(pair, bit),
+            },
+        );
     }
 
     pub(crate) fn finish_record(&mut self, slot: u32) {
@@ -441,6 +534,10 @@ impl BigramBuilder {
         self.count += 1;
         if self.count.is_multiple_of(WORD_BITS) {
             self.flush(slot);
+            #[cfg(feature = "file-ingestion")]
+            if let Some((word, start, end)) = self.carry.take() {
+                self.apply_window(&word, start, end, 0);
+            }
         }
     }
 
@@ -452,11 +549,14 @@ impl BigramBuilder {
     }
 
     pub(super) fn finish(&mut self, count: u32) -> BigramIndex {
+        #[cfg(feature = "file-ingestion")]
+        assert!(self.carry.is_none());
         assert_eq!(self.count, count);
         if !count.is_multiple_of(WORD_BITS) {
             self.flush(count - 1);
         }
-        assert!(self.adjacent.touched.is_empty() && self.skip_one.touched.is_empty());
+        assert!(self.adjacent.touched.is_empty());
+        assert!(self.skip_one.touched.is_empty());
         debug_assert!(self.codepoints.latin1.iter().all(|&word| word == 0));
         assert!(self.codepoints.other.is_empty());
         self.count = 0;
@@ -599,7 +699,14 @@ impl BigramIndex {
 
     #[cfg(test)]
     pub(crate) fn is_mapped(&self) -> bool {
-        matches!(self, Self::Packed { adjacent, skip_one, codepoints } if adjacent.is_mapped() && skip_one.is_mapped() && codepoints.is_mapped())
+        match self {
+            Self::Packed {
+                adjacent,
+                skip_one,
+                codepoints,
+            } => adjacent.is_mapped() && skip_one.is_mapped() && codepoints.is_mapped(),
+            Self::BTree { .. } => false,
+        }
     }
 }
 
@@ -728,7 +835,7 @@ impl BigramIndex {
     pub(super) fn visit_codepoints(&self, mut emit: impl FnMut(u32, GramColumn<'_>)) {
         match self {
             Self::Packed { codepoints, .. } => {
-                codepoints.visit(|key, col| emit(key, GramColumn::Packed(col)))
+                codepoints.visit(|key, column| emit(key, GramColumn::Packed(column)))
             }
             Self::BTree { codepoints, .. } => {
                 for (&key, slots) in codepoints {

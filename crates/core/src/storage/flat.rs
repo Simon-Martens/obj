@@ -68,7 +68,8 @@ impl FlatBytes {
             }
             #[cfg(feature = "file-ingestion")]
             Self::Mapped { map, range } => {
-                assert!(range.start <= range.end && range.end <= map.len());
+                assert!(range.start <= range.end);
+                assert!(range.end <= map.len());
                 &map[range.clone()]
             }
         }
@@ -162,6 +163,7 @@ pub(super) fn encoded_key_len(key: &ScalarKey) -> usize {
     assert!(len >= 1);
     len
 }
+
 /// Visit every slot in an encoded `FlatFieldStore` posting without allocating `Slots`.
 #[cfg(feature = "file-ingestion")]
 pub(super) fn visit_posting_slots(bytes: &[u8], mut visit: impl FnMut(u32)) {
@@ -200,7 +202,8 @@ pub(super) fn visit_posting_slots(bytes: &[u8], mut visit: impl FnMut(u32)) {
     }
 }
 
-/// Visit each slot of an encoded posting that lies in `range`, translated to `base + (slot - range.start)`.
+/// Visit each slot of an encoded posting that lies in `range`, translated to `base + (slot -
+/// range.start)`.
 #[cfg(feature = "file-ingestion")]
 pub(super) fn window_posting_each(
     bytes: &[u8],
@@ -256,6 +259,7 @@ pub(super) fn window_posting_each(
         _ => unreachable!("invalid encoded Slots tag"),
     }
 }
+
 /// Encode a `ScalarKey` into its canonical tag-prefixed wire representation.
 pub(crate) fn encode_key(key: &ScalarKey, out: &mut Vec<u8>) {
     let start = out.len();
@@ -683,7 +687,8 @@ pub(crate) fn slots_contains(bytes: &[u8], target: u32) -> bool {
 }
 
 impl FlatFieldStore {
-    /// Visit every `(encoded_key, encoded_posting)` entry in key order without decoding or allocating.
+    /// Visit every `(encoded_key, encoded_posting)` entry in key order without decoding or
+    /// allocating.
     #[cfg(feature = "file-ingestion")]
     pub(super) fn visit_raw<'a>(&'a self, mut visit: impl FnMut(&'a [u8], &'a [u8])) {
         for index in 0..self.count as usize {
@@ -952,7 +957,8 @@ impl FlatFieldStore {
 }
 
 impl<'store> FlatCursor<'store> {
-    /// Decode keys only for intersecting postings. Sparse query hits can probe encoded postings directly.
+    /// Decode keys only for intersecting postings. Sparse query hits can probe encoded postings
+    /// directly.
     pub(super) fn next_matching(
         &mut self,
         reverse: bool,

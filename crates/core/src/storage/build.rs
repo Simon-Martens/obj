@@ -56,6 +56,7 @@ impl SegmentIndexes {
 /// Temporary buffers shared by successive segments on one worker.
 pub(crate) struct SegmentBuilder<'a> {
     routes: super::walk::Routes<'a>,
+    buffers: Vec<String>,
     field_count: usize,
     backend: DictionaryBackend,
     field_builders: Vec<FlatFieldBuilder>,
@@ -81,6 +82,11 @@ impl<'a> SegmentBuilder<'a> {
         assert!(backend == DictionaryBackend::Flat || field_builders.is_empty());
         Self {
             routes: super::walk::Routes::new(settings),
+            buffers: if backend != DictionaryBackend::Flat {
+                vec![String::new(); settings.fields.len()]
+            } else {
+                Vec::new()
+            },
             field_count: settings.fields.len(),
             backend,
             field_builders,
@@ -95,10 +101,12 @@ impl<'a> SegmentBuilder<'a> {
         records: Records<'_, R>,
         measure: bool,
     ) -> Result<SegmentIndexes, Error> {
+        assert!(u32::try_from(records.rows.len()).is_ok());
         let mut batch = self.start();
         for slot in 0..records.rows.len() {
             self.add(&mut batch, &records.view(slot), measure)?;
         }
+        assert_eq!(batch.count as usize, records.rows.len());
         Ok(self.finish(batch, measure))
     }
 
@@ -146,9 +154,12 @@ impl<'a> SegmentBuilder<'a> {
         record: &dyn crate::Record,
         measure: bool,
     ) -> Result<(), Error> {
+        assert!(batch.count < u32::MAX);
+        assert!(batch.text.is_none());
         let before = batch.count;
         self.routes.add(
             batch,
+            &mut self.buffers,
             &mut self.field_builders,
             &mut self.text,
             record,
@@ -168,6 +179,8 @@ impl<'a> SegmentBuilder<'a> {
     ) -> Result<(), Error> {
         assert_eq!(batch.fields.len(), self.field_count);
         let before = batch.count;
+        assert!(before < u32::MAX);
+        assert!(batch.text.is_none());
         let before_bytes = self.staging_bytes();
         let field_backend = if self.backend == DictionaryBackend::Flat {
             crate::FieldBackend::Flat
@@ -180,6 +193,7 @@ impl<'a> SegmentBuilder<'a> {
         assert_eq!(self.staging_bytes() - before_bytes, expected_cost);
         Ok(())
     }
+
     pub(crate) fn finish(&mut self, batch: SegmentIndexes, measure: bool) -> SegmentIndexes {
         self.finish_with_workers(batch, measure, 1)
     }
@@ -193,12 +207,18 @@ impl<'a> SegmentBuilder<'a> {
     ) -> SegmentIndexes {
         assert_eq!(batch.fields.len(), self.field_count);
         assert!(self.field_builders.is_empty() || self.field_builders.len() == self.field_count);
+        assert!(batch.text.is_none());
         let started = measure.then(Instant::now);
         let seal_fields = |fields: &mut [FieldSegment], builders: &mut [FlatFieldBuilder]| {
+            if !builders.is_empty() {
+                assert_eq!(fields.len(), builders.len());
+            }
             for (field, builder) in fields.iter_mut().zip(builders) {
                 field.seal_flat(builder.finish());
             }
         };
+        let has_text = self.text.is_some();
+        assert!(workers > 0);
         let mut finalize_text = || {
             self.text
                 .as_mut()
@@ -208,14 +228,22 @@ impl<'a> SegmentBuilder<'a> {
         const PARALLEL_FINISH_MIN_ROWS: u32 = 512;
         if workers > 1 && batch.count >= PARALLEL_FINISH_MIN_ROWS && !self.field_builders.is_empty()
         {
-            let width = self.field_builders.len().div_ceil(workers - 1);
+            let field_workers = (workers - usize::from(has_text)).min(self.field_builders.len());
             batch.text = std::thread::scope(|scope| {
-                for (fields, builders) in batch
-                    .fields
-                    .chunks_mut(width)
-                    .zip(self.field_builders.chunks_mut(width))
-                {
-                    scope.spawn(move || seal_fields(fields, builders));
+                let mut fields = batch.fields.as_mut_slice();
+                let mut builders = self.field_builders.as_mut_slice();
+                // Give each remaining worker a share. Without text the caller owns the first chunk.
+                for remaining in (1..=field_workers).rev() {
+                    let end = fields.len() - fields.len().div_ceil(remaining);
+                    let (prefix_fields, chunk_fields) = fields.split_at_mut(end);
+                    let (prefix_builders, chunk_builders) = builders.split_at_mut(end);
+                    fields = prefix_fields;
+                    builders = prefix_builders;
+                    if remaining == 1 && !has_text {
+                        seal_fields(chunk_fields, chunk_builders);
+                    } else {
+                        scope.spawn(move || seal_fields(chunk_fields, chunk_builders));
+                    }
                 }
                 finalize_text()
             });
@@ -224,6 +252,7 @@ impl<'a> SegmentBuilder<'a> {
             batch.text = finalize_text();
         }
         batch.finalization_ns = started.map_or(0, |start| start.elapsed().as_nanos());
+        assert_eq!(batch.text.is_some(), has_text);
         assert_eq!(self.staging_bytes(), 0);
         batch
     }

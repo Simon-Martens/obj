@@ -11,7 +11,8 @@ use tokio::sync::watch;
 
 static NEXT_COLLECTION_UID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-/// Generate a non-zero per-collection lineage UID unique across builds in the same or separate runs.
+/// Generate a non-zero per-collection lineage UID unique across builds in the same or separate
+/// runs.
 pub(super) fn next_collection_uid() -> u64 {
     let seq = NEXT_COLLECTION_UID_COUNTER.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()
@@ -32,6 +33,7 @@ pub enum BuildState {
     Failed(Error),
     Cancelled,
 }
+
 /// Status of a discovered file at a particular revision.
 #[derive(Debug, Clone)]
 pub enum FileStatus {
@@ -42,6 +44,7 @@ pub enum FileStatus {
     /// The file failed to open, read, or index. The diagnostic describes the failure.
     Failed(FailedFile),
 }
+
 /// One GUI file-list entry. The handle remains stable until the session is discarded.
 #[derive(Debug, Clone)]
 pub struct FileEntry {
@@ -50,6 +53,7 @@ pub struct FileEntry {
     pub version: Option<FileVersion>,
     pub status: FileStatus,
 }
+
 /// Coalescible notification cursor; use changes_since to catch up without polling every file.
 #[derive(Debug, Clone)]
 pub struct FileChanges {
@@ -68,9 +72,10 @@ pub struct BuildProgress {
     pub segments: usize,
     pub records: usize,
 }
+
 /// Mutable append-only publication log guarded by the session mutex.
 pub(super) struct State {
-    visible_files: usize,
+    pub(super) visible_files: usize,
     pub revision: u64,
     pub next_segment_id: u64,
     pub collection_uid: u64,
@@ -81,12 +86,13 @@ pub(super) struct State {
     pub chunks: Vec<Arc<Segment>>,
     pub ranges: Vec<SegmentRange>,
     pub failures: Vec<FailedFile>,
-    changes: Vec<(u64, usize)>,
+    pub(super) changes: Vec<(u64, usize)>,
 }
+
 /// Shared state owned by the session and its supervised workers.
 pub(super) struct Publisher {
-    /// Set only after the sole session is consumed with no live revision receivers.
-    pub(super) batch_open_events: AtomicBool,
+    /// A consumed session without receivers and internal delta builds have no change-log readers.
+    pub(super) unobserved: AtomicBool,
     /// Giant-file collisions that needed previously sealed postings rebased.
     #[cfg(test)]
     pub repack_calls: std::sync::atomic::AtomicUsize,
@@ -101,12 +107,13 @@ pub(super) struct Publisher {
     pub mapped: bool,
     pub path_order: bool,
 }
+
 impl Publisher {
     pub fn new(settings: Settings, options: BuildOptions, mapped: bool, path_order: bool) -> Self {
         Self {
             #[cfg(test)]
             repack_calls: Default::default(),
-            batch_open_events: AtomicBool::new(false),
+            unobserved: AtomicBool::new(false),
             #[cfg(test)]
             tail_growth_files: Mutex::default(),
             state: Mutex::new(State {
@@ -131,23 +138,34 @@ impl Publisher {
             path_order,
         }
     }
-    fn advance(&self, s: &mut State, files: impl IntoIterator<Item = usize>) {
-        s.revision += 1;
-        s.changes.extend(files.into_iter().map(|i| (s.revision, i)));
+
+    fn advance(&self, state: &mut State, files: impl IntoIterator<Item = usize>) {
+        assert!(state.visible_files <= state.files.len());
+        assert!(state.revision < u64::MAX);
+        state.revision += 1;
+        if !self.unobserved.load(Ordering::Relaxed) {
+            state
+                .changes
+                .extend(files.into_iter().map(|file| (state.revision, file)));
+        }
+        if self.unobserved.load(Ordering::Relaxed) {
+            debug_assert!(state.changes.is_empty());
+        }
         if self.notify.receiver_count() > 0 {
-            self.notify.send_replace(s.revision);
+            self.notify.send_replace(state.revision);
         }
     }
+
     pub fn register(&self, paths: Vec<PathBuf>) -> Result<Vec<(usize, Arc<Path>)>, Error> {
-        let mut s = self.state.lock().unwrap();
-        if s.state != BuildState::Building {
+        let mut state = self.state.lock().unwrap();
+        if state.state != BuildState::Building {
             return Err(Error::Cancelled);
         }
         let mut routes = self.routes.write().unwrap();
         let mut out = Vec::with_capacity(paths.len());
         for path in paths {
             let path: Arc<Path> = path.into();
-            let id = s.files.len();
+            let id = state.files.len();
             let std::collections::hash_map::Entry::Vacant(entry) = routes.paths.entry(path.clone())
             else {
                 return Err(Error::Reader(format!(
@@ -156,64 +174,76 @@ impl Publisher {
                 )));
             };
             entry.insert(id);
-            s.files.push(Source::new(path.clone()));
+            state.files.push(Source::new(path.clone()));
             out.push((id, path));
         }
         Ok(out)
     }
+
     pub fn opened(&self, files: impl Iterator<Item = (usize, FileVersion)>) -> Result<(), Error> {
-        let mut s = self.state.lock().unwrap();
-        if s.state != BuildState::Building {
+        let mut state = self.state.lock().unwrap();
+        if state.state != BuildState::Building {
             return Err(Error::Cancelled);
         }
         // Keep one revision per file even when an unobserved build amortizes locking.
+        assert!(state.visible_files <= state.files.len());
+        let observed = !self.unobserved.load(Ordering::Relaxed);
         for (file, version) in files {
-            let revision = s.revision + 1;
-            let source = &s.files[file];
+            assert!(state.revision < u64::MAX);
+            let revision = state.revision + 1;
+            let source = &state.files[file];
             source.version.set(version).unwrap();
             source.opened.set(revision).unwrap();
-            s.visible_files += 1;
-            s.revision = revision;
-            s.changes.push((revision, file));
+            state.visible_files += 1;
+            state.revision = revision;
+            if observed {
+                state.changes.push((revision, file));
+            }
+        }
+        if self.unobserved.load(Ordering::Relaxed) {
+            debug_assert!(state.changes.is_empty());
         }
         if self.notify.receiver_count() > 0 {
-            self.notify.send_replace(s.revision);
+            self.notify.send_replace(state.revision);
         }
         Ok(())
     }
+
     pub fn failed(&self, file: usize, error: FailedFile) {
-        let mut s = self.state.lock().unwrap();
-        if s.state != BuildState::Building {
+        let mut state = self.state.lock().unwrap();
+        if state.state != BuildState::Building {
             return;
         }
-        if s.files[file].opened.get().is_none() {
-            s.visible_files += 1;
+        if state.files[file].opened.get().is_none() {
+            state.visible_files += 1;
         }
-        s.files[file]
+        state.files[file]
             .failure
-            .set(Box::new((s.revision + 1, error.clone())))
+            .set(Box::new((state.revision + 1, error.clone())))
             .unwrap();
-        s.failures.push(error);
-        self.advance(&mut s, [file]);
+        state.failures.push(error);
+        self.advance(&mut state, [file]);
     }
+
     pub fn publish(
         &self,
         segments: Vec<Arc<Segment>>,
         files: Vec<FileExtent>,
     ) -> Result<(), Error> {
-        let mut s = self.state.lock().unwrap();
-        if s.state != BuildState::Building {
+        let mut state = self.state.lock().unwrap();
+        if state.state != BuildState::Building {
             return Err(Error::Cancelled);
         }
         u32::try_from(
-            s.ranges
+            state
+                .ranges
                 .len()
                 .checked_add(segments.len())
                 .ok_or(Error::TooManySegments)?,
         )
         .map_err(|_| Error::TooManySegments)?;
-        let revision = s.revision + 1;
-        let mut first = s.ranges.last().map_or(0, |r| r.ordinals().end);
+        let revision = state.revision + 1;
+        let mut first = state.ranges.last().map_or(0, |range| range.ordinals().end);
         let mut next_row = first;
         let mut routes = self.routes.write().unwrap();
         for mut segment in segments {
@@ -222,17 +252,18 @@ impl Publisher {
                 routes.index_id(&row.id, next_row);
                 next_row += 1;
             }
-            let disk_id = s.next_segment_id;
-            s.next_segment_id += 1;
+            let disk_id = state.next_segment_id;
+            state.next_segment_id += 1;
             Arc::get_mut(&mut segment)
                 .expect("freshly sealed segment has one owner")
                 .disk_id = disk_id;
             assert!(segment.disk_id > 0);
-            segmentation::append(&mut s.ranges, segment.indexes.count)?;
-            s.chunks.push(segment);
+            segmentation::append(&mut state.ranges, segment.indexes.count)?;
+            state.chunks.push(segment);
         }
         drop(routes);
-        let mut changed = Vec::with_capacity(files.len());
+        let observed = !self.unobserved.load(Ordering::Relaxed);
+        let mut changed = Vec::with_capacity(if observed { files.len() } else { 0 });
         for FileExtent {
             file: id,
             count,
@@ -241,10 +272,10 @@ impl Publisher {
         } in files
         {
             if let Some(hash) = content_hash {
-                let _ = s.files[id].content_hash.set(hash);
+                let _ = state.files[id].content_hash.set(hash);
             }
             assert!(
-                s.files[id]
+                state.files[id]
                     .placed
                     .set(Placement {
                         first,
@@ -254,13 +285,16 @@ impl Publisher {
                     })
                     .is_ok()
             );
-            changed.push(id);
+            if observed {
+                changed.push(id);
+            }
             first += count;
         }
         assert_eq!(first, next_row);
-        self.advance(&mut s, changed);
+        self.advance(&mut state, changed);
         Ok(())
     }
+
     pub fn end(&self, status: BuildState) {
         // Sort outside the publication lock, so the GUI can query during final ordering.
         let bases = if status == BuildState::Complete {
@@ -270,25 +304,33 @@ impl Publisher {
             None
         };
         let completed_at = (status == BuildState::Complete).then(SystemTime::now);
-        let mut s = self.state.lock().unwrap();
-        if s.state == BuildState::Building {
-            s.state = status;
-            s.completed_at = completed_at;
-            s.final_bases = bases;
-            self.advance(&mut s, []);
+        let mut state = self.state.lock().unwrap();
+        if state.state == BuildState::Building {
+            state.state = status;
+            state.completed_at = completed_at;
+            state.final_bases = bases;
+            self.advance(&mut state, []);
         }
     }
+
     fn changes(&self, since: u64) -> FileChanges {
         let (revision, state, table, ids) = {
-            let s = self.state.lock().unwrap();
-            let start = s.changes.partition_point(|&(r, _)| r <= since);
+            let state = self.state.lock().unwrap();
+            let start = state
+                .changes
+                .partition_point(|&(revision, _)| revision <= since);
             let ids = (since != 0).then(|| {
-                s.changes[start..]
+                state.changes[start..]
                     .iter()
                     .map(|&(_, id)| id)
                     .collect::<Vec<_>>()
             });
-            (s.revision, s.state.clone(), s.files.clone(), ids)
+            (
+                state.revision,
+                state.state.clone(),
+                state.files.clone(),
+                ids,
+            )
         };
         let files = if let Some(ids) = ids {
             let mut seen = std::collections::HashSet::new();
@@ -307,6 +349,7 @@ impl Publisher {
             files,
         }
     }
+
     pub fn snapshot<L: FileLoader>(&self, loader: Arc<L>) -> FileCollection<L> {
         let (
             sources,
@@ -318,26 +361,30 @@ impl Publisher {
             failures,
             bases,
         ) = {
-            let s = self.state.lock().unwrap();
+            let state = self.state.lock().unwrap();
             (
                 Sources {
-                    files: s.files.clone(),
-                    chunks: s.chunks.clone(),
-                    ranges: s.ranges.clone(),
+                    files: state.files.clone(),
+                    chunks: state.chunks.clone(),
+                    ranges: state.ranges.clone(),
                     mapped: self.mapped,
                 },
-                s.revision,
-                s.next_segment_id,
-                s.collection_uid,
-                s.state.clone(),
-                s.completed_at,
-                s.failures.clone(),
-                s.final_bases.clone(),
+                state.revision,
+                state.next_segment_id,
+                state.collection_uid,
+                state.state.clone(),
+                state.completed_at,
+                state.failures.clone(),
+                state.final_bases.clone(),
             )
         };
         let indexes = SegmentIndexes::assemble(
             self.settings.clone(),
-            sources.chunks.iter().map(|s| s.indexes.clone()).collect(),
+            sources
+                .chunks
+                .iter()
+                .map(|segment| segment.indexes.clone())
+                .collect(),
             None,
         );
         let segments = sources.ranges.clone();
@@ -366,12 +413,14 @@ impl Publisher {
         }
     }
 }
+
 /// Live build. Drop or cancel the session to stop outstanding discovery and workers.
 pub struct LiveBuild<L: FileLoader> {
     publisher: Arc<Publisher>,
     loader: Arc<L>,
     task: tokio::task::JoinHandle<()>,
 }
+
 impl<L: FileLoader> LiveBuild<L> {
     pub(super) fn start(
         loader: L,
@@ -391,13 +440,17 @@ impl<L: FileLoader> LiveBuild<L> {
             loader.path_order(),
         ));
         let loader = Arc::new(loader);
-        let p = publisher.clone();
-        let l = loader.clone();
+        let task_publisher = publisher.clone();
+        let task_loader = loader.clone();
         let task = tokio::spawn(async move {
             let mut jobs = tokio::task::JoinSet::new();
-            jobs.spawn(super::build::run(l, p.clone()));
+            jobs.spawn(super::build::run(
+                task_loader,
+                task_publisher.clone(),
+                (segment_records, segment_bytes),
+            ));
             let result = jobs.join_next().await.unwrap();
-            p.end(match result {
+            task_publisher.end(match result {
                 Ok(Ok(())) => BuildState::Complete,
                 Ok(Err(e)) => BuildState::Failed(e),
                 Err(e) => BuildState::Failed(Error::Storage(e.to_string())),
@@ -409,52 +462,70 @@ impl<L: FileLoader> LiveBuild<L> {
             task,
         })
     }
+
+    #[cfg(test)]
+    pub(super) fn publisher(&self) -> &Arc<Publisher> {
+        &self.publisher
+    }
+
     #[cfg(test)]
     pub(super) fn repack_calls(&self) -> usize {
         self.publisher
             .repack_calls
             .load(std::sync::atomic::Ordering::Relaxed)
     }
+
     pub fn progress(&self) -> BuildProgress {
-        let s = self.publisher.state.lock().unwrap();
+        let state = self.publisher.state.lock().unwrap();
         BuildProgress {
-            revision: s.revision,
-            state: s.state.clone(),
-            visible_files: s.visible_files,
-            segments: s.chunks.len(),
-            records: s.ranges.last().map_or(0, |r| r.ordinals().end),
-            failed_files: s.failures.len(),
+            revision: state.revision,
+            state: state.state.clone(),
+            visible_files: state.visible_files,
+            segments: state.chunks.len(),
+            records: state.ranges.last().map_or(0, |range| range.ordinals().end),
+            failed_files: state.failures.len(),
         }
     }
+
     pub fn subscribe(&self) -> watch::Receiver<u64> {
-        let s = self.publisher.state.lock().unwrap();
+        let state = self.publisher.state.lock().unwrap();
         // Advance elides watch traffic when nobody is listening. Capture the latest
         // revision under the same lock before the first observer starts watching.
         if self.publisher.notify.receiver_count() == 0 {
-            self.publisher.notify.send_replace(s.revision);
+            self.publisher.notify.send_replace(state.revision);
         }
         self.publisher.notify.subscribe()
     }
+
     pub fn changes_since(&self, revision: u64) -> FileChanges {
         self.publisher.changes(revision)
     }
+
     pub fn snapshot(&self) -> FileCollection<L> {
         self.publisher.snapshot(self.loader.clone())
     }
+
     pub fn cancel(&self) {
         self.publisher.end(BuildState::Cancelled);
         self.task.abort();
     }
+
     pub async fn finish(mut self) -> Result<FileCollection<L>, Error> {
         // Only live observers need metadata revisions. The coordinator publishes terminal state
         // before it exits, so waiting for completion needs a single wakeup.
         if self.publisher.notify.receiver_count() == 0 {
-            self.publisher
-                .batch_open_events
-                .store(true, Ordering::Relaxed);
+            let mut state = self.publisher.state.lock().unwrap();
+            assert!(!self.publisher.unobserved.load(Ordering::Relaxed));
+            state.changes = Vec::new();
+            self.publisher.unobserved.store(true, Ordering::Relaxed);
         }
         let joined = (&mut self.task).await;
-        let status = self.publisher.state.lock().unwrap().state.clone();
+        let state = self.publisher.state.lock().unwrap();
+        if self.publisher.unobserved.load(Ordering::Relaxed) {
+            assert!(state.changes.is_empty());
+        }
+        let status = state.state.clone();
+        drop(state);
         match status {
             BuildState::Complete => Ok(self.snapshot()),
             BuildState::Failed(e) => Err(e),
@@ -465,6 +536,7 @@ impl<L: FileLoader> LiveBuild<L> {
         }
     }
 }
+
 impl<L: FileLoader> Drop for LiveBuild<L> {
     fn drop(&mut self) {
         self.cancel();

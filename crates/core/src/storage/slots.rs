@@ -17,9 +17,11 @@ impl Default for Slots {
 fn word_count(last: u32) -> usize {
     (last / 64) as usize + 1
 }
+
 fn bit(slot: u32) -> u64 {
     1 << (slot % 64)
 }
+
 fn prefers_words(members: u64, nwords: usize) -> bool {
     members > 1 && members >= 2 * nwords as u64
 }
@@ -36,13 +38,15 @@ pub(super) fn window_words(
     assert!(range.start < range.end);
     let mut slot = range.start;
     while slot < range.end && ((slot / 64) as usize) < len {
-        let dest = base + (slot - range.start);
-        let n = (range.end - slot).min(64 - slot % 64).min(64 - dest % 64);
-        let bits = word((slot / 64) as usize) >> (slot % 64) & (u64::MAX >> (64 - n));
+        let destination = base + (slot - range.start);
+        let slot_count = (range.end - slot)
+            .min(64 - slot % 64)
+            .min(64 - destination % 64);
+        let bits = word((slot / 64) as usize) >> (slot % 64) & (u64::MAX >> (64 - slot_count));
         if bits != 0 {
-            emit(dest & !63, bits << (dest % 64));
+            emit(destination & !63, bits << (destination % 64));
         }
-        slot += n;
+        slot += slot_count;
     }
 }
 
@@ -60,9 +64,13 @@ impl Slots {
                 }
             }
             Self::Sparse(ids) => {
-                let lo = ids.partition_point(|&s| s < range.start);
-                let hi = ids.partition_point(|&s| s < range.end);
-                Self::from_sorted(ids[lo..hi].iter().map(|&s| base + (s - range.start)))
+                let start = ids.partition_point(|&slot| slot < range.start);
+                let end = ids.partition_point(|&slot| slot < range.end);
+                Self::from_sorted(
+                    ids[start..end]
+                        .iter()
+                        .map(|&slot| base + (slot - range.start)),
+                )
             }
             Self::Dense { words, .. } => {
                 let capacity = word_count(base + (range.end - range.start) - 1);
@@ -71,7 +79,7 @@ impl Slots {
                     &range,
                     base,
                     words.len(),
-                    |i| words[i],
+                    |index| words[index],
                     |first, bits| {
                         if out.is_empty() {
                             out.resize(capacity, 0);
@@ -92,6 +100,7 @@ impl Slots {
     pub(crate) fn from_sorted(slots: impl Iterator<Item = u32>) -> Self {
         Self::from_ids(slots.collect())
     }
+
     fn from_ids(mut ids: Vec<u32>) -> Self {
         match ids.as_slice() {
             [] => Self::default(),
@@ -113,17 +122,20 @@ impl Slots {
             }
         }
     }
+
     pub(super) fn from_words(mut words: Vec<u64>) -> Self {
         let members = words.iter().map(|w| u64::from(w.count_ones())).sum();
         Self::trim_words(&mut words);
         let set = Self::Dense { words, members };
         set.compact()
     }
+
     fn trim_words(words: &mut Vec<u64>) {
         while words.last() == Some(&0) {
             words.pop();
         }
     }
+
     fn compact(self) -> Self {
         match self {
             Self::Dense { ref words, members } if !prefers_words(members, words.len()) => {
@@ -133,6 +145,7 @@ impl Slots {
             _ => self,
         }
     }
+
     pub(crate) fn all(count: u32) -> Self {
         if count == 0 {
             return Self::default();
@@ -149,6 +162,7 @@ impl Slots {
             members: u64::from(count),
         }
     }
+
     pub(crate) fn len(&self) -> u64 {
         match self {
             Self::One(_) => 1,
@@ -156,9 +170,11 @@ impl Slots {
             Self::Dense { members, .. } => *members,
         }
     }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.len() == 0
     }
+
     pub(crate) fn contains(&self, s: u32) -> bool {
         match self {
             Self::One(x) => s == *x,
@@ -220,6 +236,7 @@ impl Slots {
             }
         }
     }
+
     /// Compute a new posting without allocating for disjoint sparse inputs.
     pub(crate) fn intersected_with(&self, other: &Self) -> Self {
         let (smaller, larger) = if self.len() <= other.len() {
@@ -260,6 +277,7 @@ impl Slots {
             Self::Dense { words, .. } => self.intersect_words(words.len(), |i| words[i]),
         }
     }
+
     /// Merge an ordered ID stream, including gap-coded postings, with this running result.
     pub(super) fn intersect_sparse(&mut self, ids: impl Iterator<Item = u32>) {
         match self {
@@ -281,6 +299,7 @@ impl Slots {
             }
         }
     }
+
     /// Sparse inputs probe individual bits. Dense inputs intersect whole words.
     pub(super) fn intersect_words(&mut self, size: usize, word: impl Fn(usize) -> u64) {
         let contains = |s: u32| {
@@ -309,6 +328,7 @@ impl Slots {
             }
         }
     }
+
     pub(crate) fn union(&mut self, other: &Self) {
         if other.is_empty() {
             return;
@@ -352,6 +372,7 @@ impl Slots {
             }
         }
     }
+
     pub(crate) fn subtract(&mut self, other: &Self) {
         if other.is_empty() {
             return;
@@ -401,6 +422,7 @@ impl Slots {
                 .flat_map(|(i, &w)| super::bigram::set_slots(i as u32 * 64, w)),
         )
     }
+
     pub(crate) fn into_iter(self) -> SlotIter {
         match self {
             Self::One(s) => SlotIter::One(Some(s)),
@@ -424,8 +446,10 @@ pub(crate) enum SlotIter {
         bits: u64,
     },
 }
+
 impl Iterator for SlotIter {
     type Item = u32;
+
     fn next(&mut self) -> Option<u32> {
         match self {
             Self::One(s) => s.take(),

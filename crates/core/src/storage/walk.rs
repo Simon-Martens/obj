@@ -22,31 +22,33 @@ struct Prefix<'a> {
     through_key: Vec<usize>,
 }
 
-/// Worker-local schema routes and reusable traversal and string buffers.
+/// Worker-local schema routes and reusable traversal buffers.
 pub(super) struct Routes<'a> {
     nodes: Vec<Prefix<'a>>,
     active: Vec<usize>,
-    buffers: Vec<String>,
+    field_count: usize,
 }
 
 impl<'a> Routes<'a> {
     pub fn new(settings: &'a Settings) -> Self {
         let mut nodes = vec![Prefix::default()];
         for (field, Path(steps)) in settings.fields.iter().enumerate() {
-            let mut i = 0;
+            let mut node_index = 0;
             for step in steps {
                 let next = nodes.len();
-                let node = &mut nodes[i];
-                i = match step {
+                let node = &mut nodes[node_index];
+                node_index = match step {
                     PathStep::Key(name) => {
+                        debug_assert!(node.through_key.last().is_none_or(|&prior| prior < field));
                         node.through_key.push(field);
                         match node
                             .names
                             .binary_search_by_key(&name.as_str(), |&(key, _)| key)
                         {
-                            Ok(i) => node.names[i].1,
-                            Err(i) => {
-                                node.names.insert(i, (name, next));
+                            Ok(position) => node.names[position].1,
+                            Err(position) => {
+                                assert!(position <= node.names.len());
+                                node.names.insert(position, (name, next));
                                 next
                             }
                         }
@@ -54,29 +56,66 @@ impl<'a> Routes<'a> {
                     PathStep::Index(slot) => *node.slots.entry(*slot).or_insert(next),
                     PathStep::Each => *node.each.get_or_insert(next),
                 };
-                if i == next {
+                assert!(node_index <= next);
+                if node_index == next {
                     nodes.push(Prefix::default());
                 }
             }
-            nodes[i].target = Some(field);
+            assert!(node_index < nodes.len());
+            debug_assert!(nodes[node_index].target.is_none());
+            nodes[node_index].target = Some(field);
         }
+        assert!(!nodes.is_empty());
         Self {
             nodes,
             active: vec![0],
-            buffers: vec![String::new(); settings.fields.len()],
+            field_count: settings.fields.len(),
         }
     }
 
+    fn implicit_arrays(&self, active: Range<usize>, sink: &mut impl VisitSink) {
+        assert!(active.end <= self.active.len());
+        for index in active {
+            for &field in &self.nodes[self.active[index]].through_key {
+                assert!(field < self.field_count);
+                sink.implicit(field);
+            }
+        }
+    }
+
+    fn has_children(&self, active: Range<usize>) -> bool {
+        assert!(active.end <= self.active.len());
+        self.active[active].iter().any(|&node| {
+            assert!(node < self.nodes.len());
+            let prefix = &self.nodes[node];
+            !prefix.names.is_empty() || !prefix.slots.is_empty() || prefix.each.is_some()
+        })
+    }
+
+    fn targets(&self, active: Range<usize>) -> impl Iterator<Item = usize> + '_ {
+        assert!(active.end <= self.active.len());
+        self.active[active].iter().filter_map(|&node| {
+            assert!(node < self.nodes.len());
+            let target = self.nodes[node].target;
+            debug_assert!(target.is_none_or(|field| field < self.field_count));
+            target
+        })
+    }
+
     fn route_child(&mut self, active: Range<usize>, event: Event<'_>, position: u64) {
+        assert!(active.start <= active.end);
+        assert!(active.end <= self.active.len());
         for index in active {
             let prefix = &self.nodes[self.active[index]];
             match event {
                 Event::Field(name, _) => {
                     if let Ok(index) = prefix.names.binary_search_by_key(&name, |&(key, _)| key) {
+                        assert!(prefix.names[index].1 < self.nodes.len());
                         self.active.push(prefix.names[index].1);
                     }
                 }
                 Event::Element(_) => {
+                    debug_assert!(prefix.each.is_none_or(|node| node < self.nodes.len()));
                     self.active.extend(prefix.each);
                     if let Ok(slot) = u32::try_from(position) {
                         self.active.extend(prefix.slots.get(&slot));
@@ -86,31 +125,38 @@ impl<'a> Routes<'a> {
             }
         }
     }
+
     pub fn add(
         &mut self,
         batch: &mut SegmentIndexes,
+        buffers: &mut [String],
         field_builders: &mut [FlatFieldBuilder],
         text: &mut Option<BigramBuilder>,
         record: &dyn Record,
         measure: bool,
     ) -> Result<(), Error> {
         assert!(field_builders.is_empty() || field_builders.len() == batch.fields.len());
-        assert_eq!(self.buffers.len(), batch.fields.len());
-        if self.buffers.is_empty() && text.is_none() {
+        assert_eq!(self.field_count, batch.fields.len());
+        assert_eq!(field_builders.len() + buffers.len(), self.field_count);
+        assert_eq!(self.active.first(), Some(&0));
+        if self.field_count == 0 && text.is_none() {
+            assert!(buffers.is_empty());
+            assert!(field_builders.is_empty());
             return Ok(());
         }
         let start = measure.then(Instant::now);
         let before = batch.fts_ns;
-        let range = 0..usize::from(!self.buffers.is_empty());
+        let range = 0..usize::from(self.field_count != 0);
         self.active.truncate(1);
-        Walker {
-            routes: self,
+        let mut sink = IndexSink {
+            buffers,
             batch,
             field_builders,
             text,
             measure,
-        }
-        .visit(record, range, 0)?;
+        };
+        visit_record(self, &mut sink, record, range, 0)?;
+        assert_eq!(self.active.len(), 1);
         if let Some(text) = text {
             let stamp = measure.then(Instant::now);
             text.finish_record(batch.count);
@@ -128,107 +174,148 @@ impl<'a> Routes<'a> {
     }
 }
 
-/// One traversal drives field postings and the text builder in source order.
-struct Walker<'a, 's> {
-    routes: &'a mut Routes<'s>,
+trait VisitSink {
+    fn needs_text(&self) -> bool;
+
+    fn implicit(&mut self, field: usize);
+
+    fn scalar_text(&mut self, scalar: Event<'_>);
+
+    fn index_child_text(&mut self, child: &dyn Record, depth: usize) -> Result<(), Error>;
+
+    fn scalar(&mut self, field: usize, scalar: Event<'_>) -> Result<(), Error>;
+
+    fn shape(&mut self, field: usize, key: &ScalarKey) -> Result<(), Error>;
+}
+
+fn visit_record<S: VisitSink>(
+    routes: &mut Routes<'_>,
+    sink: &mut S,
+    row: &dyn Record,
+    active: Range<usize>,
+    depth: usize,
+) -> Result<(), Error> {
+    assert!(active.start <= active.end);
+    assert!(active.end <= routes.active.len());
+    if depth > crate::model::record::DEPTH_MAX {
+        return Err(Error::DepthLimit);
+    }
+    let need_children = sink.needs_text() || routes.has_children(active.clone());
+    let mut container = None;
+    let mut position = 0u64;
+    row.read(&mut |event| {
+        match event {
+            Event::Array | Event::Object => {
+                container = Some(if matches!(event, Event::Array) {
+                    routes.implicit_arrays(active.clone(), sink);
+                    ScalarKey::EmptyArray
+                } else {
+                    ScalarKey::EmptyObject
+                });
+                // A whole-container index needs one child to distinguish empty from nonempty.
+                if !need_children && routes.targets(active.clone()).next().is_none() {
+                    return Ok(Break(()));
+                }
+            }
+            Event::Field(_, child) | Event::Element(child) => {
+                container = Some(if matches!(event, Event::Field(..)) {
+                    ScalarKey::NonEmptyObject
+                } else {
+                    ScalarKey::NonEmptyArray
+                });
+                if !need_children {
+                    return Ok(Break(()));
+                }
+                let start = routes.active.len();
+                routes.route_child(active.clone(), event, position);
+                position += 1;
+                let end = routes.active.len();
+                if end > start {
+                    visit_record(routes, sink, child, start..end, depth + 1)?;
+                } else {
+                    sink.index_child_text(child, depth + 1)?;
+                }
+                routes.active.truncate(start);
+            }
+            scalar => {
+                sink.scalar_text(scalar);
+                for field in routes.targets(active.clone()) {
+                    sink.scalar(field, scalar)?;
+                }
+            }
+        }
+        Ok(Continue(()))
+    })?;
+    if let Some(key) = container {
+        for field in routes.targets(active) {
+            sink.shape(field, &key)?;
+        }
+    }
+    Ok(())
+}
+
+/// Write routed memberships directly into the active segment.
+struct IndexSink<'a> {
+    buffers: &'a mut [String],
     batch: &'a mut SegmentIndexes,
     field_builders: &'a mut [FlatFieldBuilder],
     text: &'a mut Option<BigramBuilder>,
     measure: bool,
 }
 
-impl Walker<'_, '_> {
-    fn visit(&mut self, row: &dyn Record, active: Range<usize>, depth: usize) -> Result<(), Error> {
-        if depth > crate::model::record::DEPTH_MAX {
-            return Err(Error::DepthLimit);
-        }
-        let need_children = self.text.is_some()
-            || active.clone().any(|index| {
-                let prefix = &self.routes.nodes[self.routes.active[index]];
-                !prefix.names.is_empty() || !prefix.slots.is_empty() || prefix.each.is_some()
-            });
-        let mut container = None;
-        let mut position = 0u64;
-        row.read(&mut |event| {
-            match event {
-                Event::Array | Event::Object => {
-                    container = Some(if matches!(event, Event::Array) {
-                        self.mark_implicit_arrays(active.clone());
-                        ScalarKey::EmptyArray
-                    } else {
-                        ScalarKey::EmptyObject
-                    });
-                    // A whole-container index needs one child to distinguish empty from nonempty.
-                    if !need_children
-                        && !active.clone().any(|index| {
-                            self.routes.nodes[self.routes.active[index]]
-                                .target
-                                .is_some()
-                        })
-                    {
-                        return Ok(Break(()));
-                    }
-                }
-                Event::Field(_, child) | Event::Element(child) => {
-                    container = Some(if matches!(event, Event::Field(..)) {
-                        ScalarKey::NonEmptyObject
-                    } else {
-                        ScalarKey::NonEmptyArray
-                    });
-                    if !need_children {
-                        return Ok(Break(()));
-                    }
-                    let start = self.routes.active.len();
-                    self.routes.route_child(active.clone(), event, position);
-                    position += 1;
-                    let end = self.routes.active.len();
-                    if end > start {
-                        self.visit(child, start..end, depth + 1)?;
-                    } else {
-                        self.index_child_text(child, depth + 1)?;
-                    }
-                    self.routes.active.truncate(start);
-                }
-                scalar => {
-                    self.index_scalar(active.clone(), scalar)?;
-                }
-            }
-            Ok(Continue(()))
-        })?;
-        if let Some(key) = container {
-            self.index_shape(active, &key)?;
+impl VisitSink for IndexSink<'_> {
+    fn needs_text(&self) -> bool {
+        self.text.is_some()
+    }
+
+    fn implicit(&mut self, field: usize) {
+        assert!(field < self.batch.fields.len());
+        self.batch.fields[field].implicit_array();
+    }
+
+    fn shape(&mut self, field: usize, key: &ScalarKey) -> Result<(), Error> {
+        assert!(field < self.batch.fields.len());
+        debug_assert!(matches!(
+            key,
+            ScalarKey::EmptyArray
+                | ScalarKey::EmptyObject
+                | ScalarKey::NonEmptyArray
+                | ScalarKey::NonEmptyObject
+        ));
+        if let Some(builder) = self.field_builders.get_mut(field) {
+            self.batch.fields[field].mark_container(key);
+            builder.push_key(self.batch.count, key);
+        } else {
+            assert!(self.field_builders.is_empty());
+            self.batch.fields[field].container(self.batch.count, key.clone())?;
         }
         Ok(())
     }
 
-    fn index_shape(&mut self, active: Range<usize>, key: &ScalarKey) -> Result<(), Error> {
-        assert!(
-            self.field_builders.is_empty() || self.field_builders.len() == self.batch.fields.len()
-        );
-        for index in active {
-            if let Some(field) = self.routes.nodes[self.routes.active[index]].target {
-                assert!(field < self.batch.fields.len());
-                if let Some(builder) = self.field_builders.get_mut(field) {
-                    self.batch.fields[field].mark_container(key);
-                    builder.push_key(self.batch.count, key);
-                } else {
-                    self.batch.fields[field].container(self.batch.count, key.clone())?;
-                }
-            }
+    fn scalar(&mut self, field: usize, scalar: Event<'_>) -> Result<(), Error> {
+        assert!(field < self.batch.fields.len());
+        if let Some(builder) = self.field_builders.get_mut(field) {
+            builder.push_event(self.batch.count, scalar)
+        } else {
+            assert!(self.field_builders.is_empty());
+            assert_eq!(self.buffers.len(), self.batch.fields.len());
+            self.batch.fields[field].scalar(self.batch.count, scalar, &mut self.buffers[field])
         }
-        Ok(())
     }
 
-    fn mark_implicit_arrays(&mut self, active: Range<usize>) {
-        for index in active {
-            let prefix = &self.routes.nodes[self.routes.active[index]];
-            for &field in &prefix.through_key {
-                self.batch.fields[field].implicit_array();
+    fn scalar_text(&mut self, scalar: Event<'_>) {
+        if let (Some(text), Event::Text(span) | Event::Number(span)) = (&mut self.text, scalar) {
+            let start = self.measure.then(Instant::now);
+            text.add_span(self.batch.count, span);
+            if let Some(start) = start {
+                self.batch.fts_ns += start.elapsed().as_nanos();
             }
         }
     }
 
     fn index_child_text(&mut self, child: &dyn Record, depth: usize) -> Result<(), Error> {
+        assert!(depth > 0);
+        assert!(depth <= crate::model::record::DEPTH_MAX + 1);
         let Some(text) = &mut self.text else {
             return Ok(());
         };
@@ -240,34 +327,6 @@ impl Walker<'_, '_> {
         })?;
         if let Some(start) = start {
             self.batch.fts_ns += start.elapsed().as_nanos();
-        }
-        Ok(())
-    }
-
-    fn index_scalar(&mut self, active: Range<usize>, scalar: Event<'_>) -> Result<(), Error> {
-        assert!(
-            self.field_builders.is_empty() || self.field_builders.len() == self.batch.fields.len()
-        );
-        if let (Some(text), Event::Text(span) | Event::Number(span)) = (&mut self.text, scalar) {
-            let start = self.measure.then(Instant::now);
-            text.add_span(self.batch.count, span);
-            if let Some(start) = start {
-                self.batch.fts_ns += start.elapsed().as_nanos();
-            }
-        }
-        for index in active {
-            if let Some(field) = self.routes.nodes[self.routes.active[index]].target {
-                assert!(field < self.batch.fields.len());
-                if let Some(builder) = self.field_builders.get_mut(field) {
-                    builder.push_event(self.batch.count, scalar)?;
-                } else {
-                    self.batch.fields[field].scalar(
-                        self.batch.count,
-                        scalar,
-                        &mut self.routes.buffers[field],
-                    )?;
-                }
-            }
         }
         Ok(())
     }
@@ -290,124 +349,79 @@ impl<'a> Projector<'a> {
     }
 
     pub(crate) fn project(&mut self, row: &dyn Record) -> Result<Projection, Error> {
+        assert_eq!(self.routes.active.first(), Some(&0));
         let mut out = Projection::default();
-        if self.routes.buffers.is_empty() && !self.auto_fts {
+        if self.routes.field_count == 0 && !self.auto_fts {
+            assert_eq!(self.routes.nodes.len(), 1);
             return Ok(out);
         }
-        let range = 0..usize::from(!self.routes.buffers.is_empty());
+        debug_assert!(
+            self.routes.nodes.len() > 1
+                || self.routes.nodes[0].target.is_some()
+                || self.routes.field_count == 0
+        );
+        let range = 0..usize::from(self.routes.field_count != 0);
         self.routes.active.truncate(1);
-        ProjectWalker {
-            routes: &mut self.routes,
+        let mut sink = ProjectSink {
             auto_fts: self.auto_fts,
             out: &mut out,
-        }
-        .visit(row, range, 0)?;
+        };
+        visit_record(&mut self.routes, &mut sink, row, range, 0)?;
+        assert_eq!(self.routes.active.len(), 1);
+        assert!(self.auto_fts || out.spans.is_empty());
         Ok(out)
     }
 }
-/// Routes selected fields and text spans into a file transaction before any index is allocated.
+
+/// Stage field and text contributions until this file has been validated.
 #[cfg(feature = "file-ingestion")]
-struct ProjectWalker<'a, 's> {
-    routes: &'a mut Routes<'s>,
+struct ProjectSink<'a> {
     auto_fts: bool,
     out: &'a mut Projection,
 }
+
 #[cfg(feature = "file-ingestion")]
-impl ProjectWalker<'_, '_> {
-    fn visit(&mut self, row: &dyn Record, active: Range<usize>, depth: usize) -> Result<(), Error> {
-        if depth > crate::model::record::DEPTH_MAX {
-            return Err(Error::DepthLimit);
-        }
-        let need_children = self.auto_fts
-            || active.clone().any(|index| {
-                let prefix = &self.routes.nodes[self.routes.active[index]];
-                !prefix.names.is_empty() || !prefix.slots.is_empty() || prefix.each.is_some()
-            });
-        let mut container = None;
-        let mut position = 0u64;
-        row.read(&mut |event| {
-            match event {
-                Event::Array | Event::Object => {
-                    container = Some(if matches!(event, Event::Array) {
-                        self.mark_implicit_arrays(active.clone());
-                        ScalarKey::EmptyArray
-                    } else {
-                        ScalarKey::EmptyObject
-                    });
-                    // A whole-container index needs one child to distinguish empty from nonempty.
-                    if !need_children
-                        && !active.clone().any(|index| {
-                            self.routes.nodes[self.routes.active[index]]
-                                .target
-                                .is_some()
-                        })
-                    {
-                        return Ok(Break(()));
-                    }
-                }
-                Event::Field(_, child) | Event::Element(child) => {
-                    container = Some(if matches!(event, Event::Field(..)) {
-                        ScalarKey::NonEmptyObject
-                    } else {
-                        ScalarKey::NonEmptyArray
-                    });
-                    if !need_children {
-                        return Ok(Break(()));
-                    }
-                    let start = self.routes.active.len();
-                    self.routes.route_child(active.clone(), event, position);
-                    position += 1;
-                    let end = self.routes.active.len();
-                    if end > start {
-                        self.visit(child, start..end, depth + 1)?;
-                    } else {
-                        self.index_child_text(child, depth + 1)?;
-                    }
-                    self.routes.active.truncate(start);
-                }
-                scalar => {
-                    self.index_scalar(active.clone(), scalar)?;
-                }
-            }
-            Ok(Continue(()))
-        })?;
-        if let Some(key) = container {
-            for i in active {
-                if let Some(f) = self.routes.nodes[self.routes.active[i]].target {
-                    assert!(f < self.routes.buffers.len());
-                    self.out.fields.push(FieldOp::Shape(f, key.clone()));
-                }
-            }
-        }
+impl VisitSink for ProjectSink<'_> {
+    fn needs_text(&self) -> bool {
+        self.auto_fts
+    }
+
+    fn implicit(&mut self, field: usize) {
+        self.out.fields.push(FieldOp::Implicit(field));
+    }
+
+    fn shape(&mut self, field: usize, key: &ScalarKey) -> Result<(), Error> {
+        debug_assert!(matches!(
+            key,
+            ScalarKey::EmptyArray
+                | ScalarKey::EmptyObject
+                | ScalarKey::NonEmptyArray
+                | ScalarKey::NonEmptyObject
+        ));
+        self.out.fields.push(FieldOp::Shape(field, key.clone()));
         Ok(())
     }
 
-    fn mark_implicit_arrays(&mut self, active: Range<usize>) {
-        for i in active {
-            for &field in &self.routes.nodes[self.routes.active[i]].through_key {
-                self.out.fields.push(FieldOp::Implicit(field));
-            }
-        }
+    fn scalar(&mut self, field: usize, scalar: Event<'_>) -> Result<(), Error> {
+        self.out.scalar(field, scalar)
     }
-    fn index_child_text(&mut self, child: &dyn Record, depth: usize) -> Result<(), Error> {
-        if self.auto_fts {
-            crate::model::record::any_span(child, depth, &mut |span| {
-                self.out.spans.push(span.to_owned());
-                false
-            })?;
-        }
-        Ok(())
-    }
-    fn index_scalar(&mut self, active: Range<usize>, scalar: Event<'_>) -> Result<(), Error> {
+
+    fn scalar_text(&mut self, scalar: Event<'_>) {
         if self.auto_fts
             && let Event::Text(span) | Event::Number(span) = scalar
         {
             self.out.spans.push(span.to_owned());
         }
-        for i in active {
-            if let Some(field) = self.routes.nodes[self.routes.active[i]].target {
-                self.out.scalar(field, scalar)?;
-            }
+    }
+
+    fn index_child_text(&mut self, child: &dyn Record, depth: usize) -> Result<(), Error> {
+        assert!(depth > 0);
+        assert!(depth <= crate::model::record::DEPTH_MAX + 1);
+        if self.auto_fts {
+            crate::model::record::any_span(child, depth, &mut |span| {
+                self.out.spans.push(span.to_owned());
+                false
+            })?;
         }
         Ok(())
     }

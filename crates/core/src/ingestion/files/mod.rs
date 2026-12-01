@@ -52,12 +52,15 @@ pub use crate::query::file_filter::{ScanQuery, ScanResult};
 /// Callbacks can run concurrently. Each worker owns its reusable scratch.
 pub trait FileLoader: Send + Sync + 'static {
     type Scratch: Default + Send;
+
     /// Discover sources in bounded batches. Generic loaders define input order by send order.
     fn discover(&self, sender: Discovery) -> impl Future<Output = Result<(), Error>> + Send;
+
     /// Sort completed sources by path. Other loaders retain discovery order.
     fn path_order(&self) -> bool {
         false
     }
+
     /// Discover and lend records directly from the opened bytes. Emit absolute file ranges in
     /// ordinal order. Loader IDs may repeat within a file or across files.
     fn records(
@@ -66,11 +69,13 @@ pub trait FileLoader: Send + Sync + 'static {
         scratch: &mut Self::Scratch,
         emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> impl Future<Output = Result<(), Error>> + Send;
+
     /// Discover source files with their current `(len, modified, created)` metadata
     /// without reading file contents. Defaults to calling `discover` + `std::fs::metadata`.
     fn discover_metadata(&self) -> impl Future<Output = Result<Vec<DiscoveredFile>, Error>> + Send {
         delta::default_discover_metadata(self)
     }
+
     /// Parse an in-memory payload for `FileCollection::add(payload, id)`.
     /// Defaults to calling `records` with a synthetic path derived from `id`.
     fn inline_records(
@@ -83,6 +88,7 @@ pub trait FileLoader: Send + Sync + 'static {
         let _ = id;
         self.records(input, scratch, emit)
     }
+
     /// Decode one already-read record slice and lend it as a structured [`Record`].
     /// Invoked during [`FileDelivery::Record`], [`FileDelivery::BytesAndRecord`], and
     /// [`FileCollection::load_value`].
@@ -93,8 +99,10 @@ pub trait FileLoader: Send + Sync + 'static {
         scratch: &mut Self::Scratch,
         emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
     ) -> Result<(), Error>;
+
     /// Decode the candidate once, then evaluate its predicates and ordering using the same record.
-    /// Defaults to delegating to [`FileLoader::decode`]; loaders may override for specialized scans.
+    /// Defaults to delegating to [`FileLoader::decode`]; loaders may override for specialized
+    /// scans.
     fn scan(
         &self,
         query: ScanQuery<'_>,
@@ -119,6 +127,7 @@ pub struct Discovery {
     pub(super) tx: tokio::sync::mpsc::Sender<Vec<PathBuf>>,
     pub(super) workers: usize,
 }
+
 impl Discovery {
     /// Feed an already ordered iterator, giving even a small collection concurrent readers.
     pub async fn ordered(
@@ -132,14 +141,17 @@ impl Discovery {
         }
         Ok(())
     }
+
     pub async fn send(&self, paths: Vec<PathBuf>) -> Result<(), Error> {
         self.check(&paths)?;
         self.tx.send(paths).await.map_err(|_| Error::Cancelled)
     }
+
     pub fn blocking_send(&self, paths: Vec<PathBuf>) -> Result<(), Error> {
         self.check(&paths)?;
         self.tx.blocking_send(paths).map_err(|_| Error::Cancelled)
     }
+
     fn check(&self, paths: &[PathBuf]) -> Result<(), Error> {
         if paths.len() > read::BATCH {
             return Err(Error::Reader("discovery batch exceeds 64 paths".into()));
@@ -147,6 +159,7 @@ impl Discovery {
         Ok(())
     }
 }
+
 /// Immutable search indexes, loader and file catalog for one collection.
 pub struct FileCollection<L> {
     pub(crate) loader: Arc<L>,
@@ -184,19 +197,24 @@ impl<L: FileLoader> FileCollection<L> {
     ) -> Result<LiveBuild<L>, Error> {
         LiveBuild::start(loader, settings, options, false)
     }
+
     pub fn state(&self) -> &BuildState {
         &self.state
     }
+
     pub fn revision(&self) -> u64 {
         self.catalog.revision
     }
+
     /// File metadata and statuses as of this snapshot, including empty and failed sources.
     pub fn files(&self) -> impl Iterator<Item = FileEntry> + '_ {
         let len = self.catalog.sources.files.len();
         (0..len).filter_map(|i| self.catalog.file_entry(i))
     }
+
     /// Logically delete one record by its stable handle.
-    /// Returns `true` if the handle existed and was live, `false` if out of range or already deleted.
+    /// Returns `true` if the handle existed and was live, `false` if out of range or already
+    /// deleted.
     pub fn delete_handle(&mut self, handle: RecordHandle) -> bool {
         let Some(range) = self.segments.get(handle.segment) else {
             return false;
@@ -215,6 +233,7 @@ impl<L: FileLoader> FileCollection<L> {
         }
         deleted
     }
+
     /// Logically delete all live records matching `id`.
     /// Returns the number of newly deleted records (0 if none exist or all were already deleted).
     pub fn delete_by_id(&mut self, id: &str) -> u64 {
@@ -238,6 +257,7 @@ impl<L: FileLoader> FileCollection<L> {
         assert_eq!(catalog.tombstones.deleted_count(), before + newly_deleted);
         newly_deleted
     }
+
     /// Logically delete an entire indexed or failed file and all records it emitted.
     /// Returns the number of newly deleted records (`None` if `path` is not an active file).
     pub fn remove_file(&mut self, path: impl AsRef<Path>) -> Option<u64> {
@@ -282,15 +302,18 @@ impl<L: FileLoader> FileCollection<L> {
         assert!(self.failures.iter().all(|entry| entry.path != stored_path));
         Some(0)
     }
+
     /// Number of tombstoned (logically deleted) record slots still present in sealed segments.
     pub fn deleted_records(&self) -> u64 {
         let deleted = self.catalog.tombstones.deleted_count();
         assert!(deleted <= self.catalog.physical_len() as u64);
         deleted
     }
+
     pub fn failed_files(&self) -> &[FailedFile] {
         &self.failures
     }
+
     pub async fn search_failed(
         &self,
         term: &str,
@@ -302,6 +325,7 @@ impl<L: FileLoader> FileCollection<L> {
             .await
             .map_err(|e| Error::Storage(e.to_string()))?
     }
+
     /// Build on the current Tokio runtime, lending whole files from reusable worker buffers.
     /// Length and modification time are captured at open. Keep sources stable during a read.
     /// A later query that needs source bytes checks their version when reopening the file.
@@ -343,6 +367,7 @@ impl<L: FileLoader> FileCollection<L> {
     pub fn catalog(&self) -> &FileCatalog {
         &self.catalog
     }
+
     pub fn indexes(&self) -> impl ExactSizeIterator<Item = &crate::IndexInfo> {
         self.indexes.iter().map(|i| &i.info)
     }

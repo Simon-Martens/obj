@@ -11,6 +11,7 @@ pub(super) enum FieldOp {
     Shape(usize, ScalarKey),
     Scalar(usize, ScalarKey),
 }
+
 /// Stages only selected fields and text spans; no parsed document survives the callback.
 #[derive(Default)]
 pub(crate) struct Projection {
@@ -18,39 +19,53 @@ pub(crate) struct Projection {
     pub(super) spans: Vec<String>,
     text_window: Option<(std::sync::Arc<super::ProjectedTextWord>, u8, u8)>,
 }
+
 impl Projection {
+    // Short runs cost less to apply directly, and each prepared mask fits in one word.
+    pub(crate) const TEXT_WORD_ROWS: std::ops::RangeInclusive<usize> = 8..=u64::BITS as usize;
+
+    /// Scan worker-local spans once before the destination segment slots are assigned.
     pub(crate) fn prepare_text_word<R>(
         scratch: &mut super::TextWordScratch,
         records: &mut [(R, Self, usize)],
     ) -> std::sync::Arc<super::ProjectedTextWord> {
+        assert!(!records.is_empty());
         assert!(records.len() <= u64::BITS as usize);
         for (slot, (_, row, _)) in records.iter_mut().enumerate() {
+            assert!(row.text_window.is_none());
             for span in std::mem::take(&mut row.spans) {
                 scratch.add(slot, &span);
             }
         }
         std::sync::Arc::new(scratch.take_word())
     }
+
+    /// Attach to the first row so the builder can apply the head and carry the trailing bits.
     pub(crate) fn attach_text_window(
         &mut self,
         word: &std::sync::Arc<super::ProjectedTextWord>,
         start: u8,
         end: u8,
     ) {
-        assert!(self.spans.is_empty() && self.text_window.is_none() && start < end);
+        assert!(self.spans.is_empty());
+        assert!(self.text_window.is_none());
+        assert!(start < end);
+        assert!(u32::from(end) <= u64::BITS);
         self.text_window = Some((word.clone(), start, end));
     }
+
     pub(super) fn scalar(&mut self, field: usize, event: Event<'_>) -> Result<(), Error> {
         let key = match event {
             Event::Null => ScalarKey::Null,
-            Event::Bool(v) => ScalarKey::Bool(v),
-            Event::Number(n) => ScalarKey::Number(NumberKey::parse(n)?),
-            Event::Text(s) => ScalarKey::String(s.into()),
+            Event::Bool(value) => ScalarKey::Bool(value),
+            Event::Number(number) => ScalarKey::Number(NumberKey::parse(number)?),
+            Event::Text(text) => ScalarKey::String(text.into()),
             _ => unreachable!("expected scalar"),
         };
         self.fields.push(FieldOp::Scalar(field, key));
         Ok(())
     }
+
     pub(super) fn apply(
         self,
         batch: &mut SegmentIndexes,
@@ -58,30 +73,32 @@ impl Projection {
         text: &mut Option<BigramBuilder>,
     ) -> Result<(), Error> {
         assert!(field_builders.is_empty() || field_builders.len() == batch.fields.len());
+        assert!(self.text_window.is_none() || text.is_some());
+        assert!(self.text_window.is_none() || self.spans.is_empty());
         let before_count = batch.count;
         for op in self.fields {
             match op {
-                FieldOp::Implicit(f) => batch.fields[f].implicit_array(),
-                FieldOp::Shape(f, key) => {
-                    if let Some(builder) = field_builders.get_mut(f) {
-                        batch.fields[f].mark_container(&key);
+                FieldOp::Implicit(field) => batch.fields[field].implicit_array(),
+                FieldOp::Shape(field, key) => {
+                    if let Some(builder) = field_builders.get_mut(field) {
+                        batch.fields[field].mark_container(&key);
                         builder.push_key(batch.count, &key);
                     } else {
-                        batch.fields[f].container(batch.count, key)?;
+                        batch.fields[field].container(batch.count, key)?;
                     }
                 }
-                FieldOp::Scalar(f, key) => {
-                    if let Some(builder) = field_builders.get_mut(f) {
+                FieldOp::Scalar(field, key) => {
+                    if let Some(builder) = field_builders.get_mut(field) {
                         builder.push_key(batch.count, &key);
                     } else {
-                        batch.fields[f].insert(batch.count, key)?;
+                        batch.fields[field].insert(batch.count, key)?;
                     }
                 }
             }
         }
         if let Some(text) = text {
             if let Some((word, start, end)) = self.text_window {
-                text.add_word(batch.count, &word, start, end);
+                text.add_word(batch.count, word, start, end);
             }
             for span in self.spans {
                 text.add_span(batch.count, &span)

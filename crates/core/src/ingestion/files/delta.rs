@@ -178,6 +178,9 @@ pub(super) async fn ingest_paths_into_delta<L: FileLoader>(
 ) -> Result<IngestedDelta, Error> {
     assert!(!paths.is_empty());
     let publisher = Arc::new(Publisher::new(settings, options, false, path_order));
+    publisher
+        .unobserved
+        .store(true, std::sync::atomic::Ordering::Relaxed);
     run_paths(loader, publisher.clone(), paths).await?;
     let state = publisher.state.lock().unwrap();
     let delta = IngestedDelta {
@@ -258,7 +261,8 @@ pub(super) fn clone_source_for_revision(
     cloned
 }
 
-/// Look up active non-inline file handles only for paths referenced by `mutation` (`O(|mutation|)`).
+/// Look up active non-inline file handles only for paths referenced by `mutation`
+/// (`O(|mutation|)`).
 fn lookup_active_paths(
     catalog: &FileCatalog,
     mutation: &FileMutation,
@@ -303,7 +307,8 @@ fn lookup_active_paths(
 }
 
 /// Indexed file whose length matches the catalog but requires a 2-tier content-hash check
-/// because its `mtime` changed (e.g. `touch`) or falls in the racy-edit window (`mtime >= saved_at`).
+/// because its `mtime` changed (e.g. `touch`) or falls in the racy-edit window (`mtime >=
+/// saved_at`).
 struct HashCandidate {
     id: usize,
     path: PathBuf,
@@ -359,7 +364,8 @@ fn classify_active_file(
     false
 }
 
-/// Diff `discovered` metadata against active non-inline catalog sources without opening clean files.
+/// Diff `discovered` metadata against active non-inline catalog sources without opening clean
+/// files.
 fn diff_discovered_files(
     catalog: &FileCatalog,
     discovered: &[DiscoveredFile],
@@ -798,7 +804,8 @@ impl<L: FileLoader> FileCollection<L> {
         .await
     }
 
-    /// Convenience wrapper: re-ingest an existing file into a delta segment and tombstone its old slots.
+    /// Convenience wrapper: re-ingest an existing file into a delta segment and tombstone its old
+    /// slots.
     pub async fn update_file(&mut self, path: impl Into<PathBuf>) -> Result<RefreshSummary, Error> {
         let path = path.into();
         assert!(!path.as_os_str().is_empty());
@@ -809,7 +816,8 @@ impl<L: FileLoader> FileCollection<L> {
         .await
     }
 
-    /// Walk the loader's sources via `discover_metadata`, diff `(len, modified)` against the catalog
+    /// Walk the loader's sources via `discover_metadata`, diff `(len, modified)` against the
+    /// catalog
     /// with racy-edit (`mtime >= saved_at`) and 2-tier content-hash verification, and call
     /// `apply_changes` only for genuinely added, modified, or removed files.
     /// Never calls `File::open()` on clean unchanged files.

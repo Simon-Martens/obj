@@ -56,6 +56,7 @@ impl FieldSegment {
     pub(crate) fn store_ref(&self) -> &Store<ScalarKey> {
         &self.store
     }
+
     pub(super) fn new(backend: super::DictionaryBackend) -> Self {
         Self {
             store: backend.create(),
@@ -380,6 +381,7 @@ fn range_bounds(key: &ScalarKey, comparison: Comparison) -> KeyBounds<'_, Scalar
         _ => unreachable!("range access requires a range comparison"),
     }
 }
+
 fn field_key_bytes(key: &ScalarKey) -> u64 {
     // Count one byte for the variant and the logical bytes of its payload.
     1 + match key {

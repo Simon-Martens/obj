@@ -720,3 +720,60 @@ fn scalar_postings_merge_spilled_words_before_sealing() {
         assert!(packed.posting(key).unwrap().slots().iter().eq([0, 64]));
     }
 }
+
+#[cfg(feature = "file-ingestion")]
+#[test]
+fn projected_subranges_match_all_direct_text_postings_across_words() {
+    fn postings(index: &BigramIndex) -> (BTreeMap<Gram, Vec<u32>>, BTreeMap<u32, Vec<u32>>) {
+        let mut pairs = BTreeMap::new();
+        let mut scalars = BTreeMap::new();
+        index.visit(|key, column| {
+            pairs.insert(key, column.slots().iter().collect());
+        });
+        index.visit_codepoints(|key, column| {
+            scalars.insert(key, column.slots().iter().collect());
+        });
+        (pairs, scalars)
+    }
+
+    let rows: &[&[&str]] = &[
+        &["abc", "ABC"],
+        &["Straße", "İSTANBUL"],
+        &["ﬁle"],
+        &["燕🦀", "42"],
+        &[""],
+        &[],
+    ];
+    let mut scratch = super::TextWordScratch::new();
+    for backend in [FtsBackend::Packed, FtsBackend::BTree] {
+        for (prefix, start, end) in [(0, 0, 64), (64, 5, 37), (60, 2, 64), (63, 0, 64)] {
+            let mut projected = BigramBuilder::with_backend(backend);
+            let mut direct = BigramBuilder::with_backend(backend);
+            for slot in 0..prefix {
+                direct.add_span(slot, "prefix");
+                projected.add_span(slot, "prefix");
+                direct.finish_record(slot);
+                projected.finish_record(slot);
+            }
+            for index in 0..64 {
+                for span in rows[index % rows.len()] {
+                    scratch.add(index, span);
+                }
+            }
+            projected.add_word(prefix, scratch.take_word().into(), start, end);
+            for index in start..end {
+                let slot = prefix + u32::from(index - start);
+                for span in rows[usize::from(index) % rows.len()] {
+                    direct.add_span(slot, span);
+                }
+                direct.finish_record(slot);
+                projected.finish_record(slot);
+            }
+            let count = prefix + u32::from(end - start);
+            assert_eq!(
+                postings(&direct.finish(count)),
+                postings(&projected.finish(count))
+            );
+        }
+    }
+}

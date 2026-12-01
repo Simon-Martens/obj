@@ -164,3 +164,47 @@ fn projection_flat_bytes_matches_each_staged_delta() {
         assert_eq!(builder.staging_bytes() - before, expected);
     }
 }
+
+#[test]
+fn parallel_finish_without_text_preserves_every_field_dictionary() {
+    let settings = crate::Settings {
+        fields: ["bucket", "name", "active", "other"]
+            .map(|field| field.parse().unwrap())
+            .into(),
+        auto_fts: false,
+    };
+    let rows: Vec<_> = (0..640)
+        .map(|row| {
+            serde_json::json!({
+                "bucket": row % 9, "name": format!("entry-{row}"), "active": row % 2 == 0,
+            })
+        })
+        .collect();
+    let seal = |workers| {
+        let mut builder = super::SegmentBuilder::new(
+            &settings,
+            DictionaryBackend::Flat,
+            crate::FtsBackend::Packed,
+        );
+        let mut batch = builder.start();
+        let records = crate::Records::from(&rows);
+        for slot in 0..rows.len() {
+            builder.add(&mut batch, &records.view(slot), false).unwrap();
+        }
+        let batch = builder.finish_with_workers(batch, false, workers);
+        assert_eq!(batch.count, 640);
+        batch
+            .fields
+            .iter()
+            .map(|field| {
+                let Store::Flat(store) = &*field.store else {
+                    panic!("expected flat fields");
+                };
+                store.as_raw_bytes().to_vec()
+            })
+            .collect::<Vec<_>>()
+    };
+    let serial = seal(1);
+    assert_eq!(serial, seal(2));
+    assert_eq!(serial, seal(4));
+}

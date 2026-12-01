@@ -26,6 +26,8 @@ fn append<K: Ord>(
     range: &Range<u32>,
     base: u32,
 ) {
+    assert!(range.start < range.end);
+    assert!(base.checked_add(range.end - range.start).is_some());
     let shifted = slots.window(range.clone(), base);
     if !shifted.is_empty() {
         target
@@ -50,13 +52,15 @@ impl<K: PackedKey> Channel<K> {
         base: u32,
         count: u32,
     ) {
-        assert!(range.start < range.end && base + (range.end - range.start) <= count);
+        assert!(range.start < range.end);
+        assert!(base + (range.end - range.start) <= count);
         let blocks = &mut self.blocks;
         let mut push_word = |first_slot: u32, bits: u64| {
             if bits == 0 {
                 return;
             }
-            assert!(first_slot.is_multiple_of(64) && first_slot < count);
+            assert!(first_slot.is_multiple_of(64));
+            assert!(first_slot < count);
             if let Some(last) = blocks.last_mut()
                 && last.key == key
                 && last.first_slot == first_slot
@@ -92,11 +96,11 @@ impl<K: PackedKey> Channel<K> {
                 window_words(range, base, words.len(), |i| words[i], push_word)
             }
             GramColumn::Packed(Column::Sparse(bytes)) => super::packed::positions(bytes)
-                .take_while(|&s| s < range.end)
+                .take_while(|&slot| slot < range.end)
                 .for_each(push_slot),
             GramColumn::BTree(slots) => slots
                 .iter()
-                .take_while(|&s| s < range.end)
+                .take_while(|&slot| slot < range.end)
                 .for_each(&mut push_slot),
         }
     }
@@ -119,7 +123,9 @@ impl<K: PackedKey> Channel<K> {
                 .all(|w| (w[0].key, w[0].first_slot) < (w[1].key, w[1].first_slot))
         );
     }
+
     fn packed(mut self, count: u32) -> Packed<K> {
+        assert!(count > 0);
         self.coalesce();
         let mut builder = PackedBuilder::new(count);
         for group in self.blocks.chunk_by(|a, b| a.key == b.key) {
@@ -127,6 +133,7 @@ impl<K: PackedKey> Channel<K> {
         }
         builder.seal()
     }
+
     fn memory(mut self) -> BTreeMap<K, Slots> {
         self.coalesce();
         self.blocks
@@ -146,6 +153,7 @@ pub(crate) fn field_costs(
     index: &SegmentIndexes,
     backend: FieldBackend,
 ) -> Result<Vec<usize>, Error> {
+    assert!(index.count > 0);
     let mut costs = vec![0; index.count as usize];
     if backend == FieldBackend::Flat {
         let mut bytes = Vec::new();
@@ -178,15 +186,24 @@ pub(crate) fn repack(
     options: BuildOptions,
     workers: usize,
 ) -> Result<SegmentIndexes, Error> {
-    assert!(!parts.is_empty() && count > 0);
-    assert!(parts.iter().all(|p| p.range.start < p.range.end
-        && p.range.end <= p.index.count
-        && p.index.fields_slice().len() == parts[0].index.fields_slice().len()
-        && p.index.text_ref().is_some() == parts[0].index.text_ref().is_some()));
+    assert!(!parts.is_empty());
+    assert!(count > 0);
+    for part in &parts {
+        assert!(part.range.start < part.range.end);
+        assert!(part.range.end <= part.index.count);
+        assert_eq!(
+            part.index.fields_slice().len(),
+            parts[0].index.fields_slice().len()
+        );
+        assert_eq!(
+            part.index.text_ref().is_some(),
+            parts[0].index.text_ref().is_some()
+        );
+    }
     assert_eq!(
         parts
             .iter()
-            .map(|p| p.range.end - p.range.start)
+            .map(|part| part.range.end - part.range.start)
             .sum::<u32>(),
         count
     );
@@ -197,8 +214,8 @@ pub(crate) fn repack(
     let (fields, text) = if parts[0].index.text_ref().is_some() {
         join(
             workers,
-            |n| repack_fields(&parts, count, options.field_backend, n),
-            |n| repack_text(&parts, count, options.fts_backend, n),
+            |workers| repack_fields(&parts, count, options.field_backend, workers),
+            |workers| repack_text(&parts, count, options.fts_backend, workers),
         )
     } else {
         return Ok(SegmentIndexes::from_persisted(
@@ -225,17 +242,19 @@ fn join<A: Send, B>(
     }
     std::thread::scope(|scope| {
         let handle = scope.spawn(move || left(workers / 2));
-        let b = right(workers - workers / 2);
+        assert!(workers / 2 > 0);
+        let right_result = right(workers - workers / 2);
         (
             handle.join().expect("dictionary packing worker panicked"),
-            b,
+            right_result,
         )
     })
 }
 
 fn slices(parts: &[IndexSlice]) -> impl Iterator<Item = (&SegmentIndexes, &Range<u32>, u32)> {
     parts.iter().scan(0, |base, part| {
-        assert!(part.range.start < part.range.end && part.range.end <= part.index.count);
+        assert!(part.range.start < part.range.end);
+        assert!(part.range.end <= part.index.count);
         let start = *base;
         *base += part.range.end - part.range.start;
         Some((&part.index, &part.range, start))
@@ -248,15 +267,19 @@ struct EncodedKey<'a>(&'a [u8]);
 
 impl PartialEq for EncodedKey<'_> {
     fn eq(&self, other: &Self) -> bool {
+        // Canonical NumberKey encoding gives equal bytes exactly when cmp_encoded returns Equal.
         self.0 == other.0
     }
 }
+
 impl Eq for EncodedKey<'_> {}
+
 impl PartialOrd for EncodedKey<'_> {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }
 }
+
 impl Ord for EncodedKey<'_> {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         super::flat::cmp_encoded(self.0, other.0)
@@ -264,6 +287,8 @@ impl Ord for EncodedKey<'_> {
 }
 
 fn repack_flat_field(parts: &[IndexSlice], field: usize, count: u32) -> FlatFieldStore {
+    assert!(!parts.is_empty());
+    assert!(count > 0);
     let mut entries = Vec::new();
     for (index, range, base) in slices(parts) {
         let Store::Flat(store) = index.fields_slice()[field].store_ref() else {
@@ -297,12 +322,15 @@ fn repack_flat_field(parts: &[IndexSlice], field: usize, count: u32) -> FlatFiel
     assert_eq!(key_ends.len(), posting_ends.len());
     FlatFieldBuilder::pack_sections(&key_ends, &key_data, &posting_ends, &posting_data)
 }
+
 fn repack_one_field(
     parts: &[IndexSlice],
     field: usize,
     count: u32,
     backend: FieldBackend,
 ) -> Result<FieldSegment, Error> {
+    assert!(!parts.is_empty());
+    assert!(count > 0);
     let mut flags = 1;
     let mut all_flat = backend == FieldBackend::Flat;
     for part in parts {
@@ -324,8 +352,14 @@ fn repack_one_field(
             .store_ref()
             .range((Unbounded, Unbounded))?
         {
-            let p = posting?;
-            append(&mut map, p.key.into_owned(), p.slots.as_ref(), range, base);
+            let posting = posting?;
+            append(
+                &mut map,
+                posting.key.into_owned(),
+                posting.slots.as_ref(),
+                range,
+                base,
+            );
         }
     }
     let store = match backend {
@@ -334,16 +368,19 @@ fn repack_one_field(
     };
     Ok(FieldSegment::from_store(store, flags))
 }
+
 fn repack_fields(
     parts: &[IndexSlice],
     count: u32,
     backend: FieldBackend,
     workers: usize,
 ) -> Result<Vec<FieldSegment>, Error> {
+    assert!(!parts.is_empty());
+    assert!(count > 0);
     let fields = parts[0].index.fields.len();
     let make = |range: Range<usize>| {
         range
-            .map(|f| repack_one_field(parts, f, count, backend))
+            .map(|field| repack_one_field(parts, field, count, backend))
             .collect::<Result<Vec<_>, _>>()
     };
     if fields < 2 || workers < 2 {
@@ -363,17 +400,20 @@ fn repack_fields(
         Ok(result)
     })
 }
+
 fn repack_text(
     parts: &[IndexSlice],
     count: u32,
     backend: FtsBackend,
     workers: usize,
 ) -> BigramIndex {
+    assert!(!parts.is_empty());
+    assert!(count > 0);
     let pairs = |skip| {
         let mut channel = Channel::default();
         for (index, range, base) in slices(parts) {
-            index.text_ref().unwrap().visit_pairs(skip, |key, col| {
-                channel.append(key, col, range, base, count)
+            index.text_ref().unwrap().visit_pairs(skip, |key, column| {
+                channel.append(key, column, range, base, count)
             });
         }
         channel
@@ -384,7 +424,7 @@ fn repack_text(
             index
                 .text_ref()
                 .unwrap()
-                .visit_codepoints(|key, col| channel.append(key, col, range, base, count));
+                .visit_codepoints(|key, column| channel.append(key, column, range, base, count));
         }
         channel
     };
@@ -393,7 +433,7 @@ fn repack_text(
             let (adjacent, (skip_one, codepoints)) = join(
                 workers,
                 |_| pairs(false).memory(),
-                |n| join(n, |_| pairs(true).memory(), |_| codepoints().memory()),
+                |workers| join(workers, |_| pairs(true).memory(), |_| codepoints().memory()),
             );
             BigramIndex::BTree {
                 adjacent,
@@ -405,9 +445,9 @@ fn repack_text(
             let (adjacent, (skip_one, codepoints)) = join(
                 workers,
                 |_| pairs(false).packed(count),
-                |n| {
+                |workers| {
                     join(
-                        n,
+                        workers,
                         |_| pairs(true).packed(count),
                         |_| codepoints().packed(count),
                     )

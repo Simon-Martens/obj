@@ -8,6 +8,7 @@ use crate::Error;
 /// Integer key encoding used by a packed posting directory.
 pub(crate) trait PackedKey: Copy + Ord + Default {
     fn write_le(self, bytes: &mut Vec<u8>);
+
     fn read_le(bytes: &[u8]) -> Self;
 }
 
@@ -38,7 +39,8 @@ const _: () = {
     assert!(END_BYTES == 4);
 };
 
-/// Mutable builder accumulating sorted posting columns before sealing into one flat `Packed` buffer.
+/// Mutable builder accumulating sorted posting columns before sealing into one flat `Packed`
+/// buffer.
 #[derive(Default)]
 pub(super) struct PackedBuilder<K: PackedKey = u16> {
     keys: Vec<K>,
