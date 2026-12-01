@@ -507,10 +507,16 @@ fn configured_domains_filter_and_sort_across_collections() {
         fs::create_dir(&path).unwrap();
         fs::write(
             path.join("row.json"),
-            serde_json::json!({"ts":ts,"ip":"10.0.0.1"}).to_string(),
+            serde_json::json!({"ts":ts,"ip":if name == "a" {"10.0.0.10"} else {"10.0.0.2"}})
+                .to_string(),
         )
         .unwrap();
-        collections.insert(name.into(), serde_json::json!({"path":name,"fields":["ts","ip"],"field_types":{"ts":"datetime","ip":"ip"}}));
+        let config = serde_json::json!({
+            "path": name,
+            "fields": ["ts", "ip"],
+            "field_types": {"ts": "datetime", "ip": "ip"}
+        });
+        collections.insert(name.into(), config);
     }
     fs::write(
         dir.0.join("obj.json"),
@@ -521,27 +527,87 @@ fn configured_domains_filter_and_sort_across_collections() {
         .worker_threads(2)
         .build()
         .unwrap();
-    let args =
-        Arguments::try_parse_from(["obj", "--evidence", "ip = 10.0.0.0/8 SORT BY ts"]).unwrap();
-    let mut output = Vec::new();
-    assert_eq!(
-        rt.block_on(crate::run_cli(&args, &dir.0, &mut output)),
-        crate::ExitCode::Success
-    );
-    let events = std::str::from_utf8(&output)
-        .unwrap()
-        .lines()
-        .map(|s| serde_json::from_str::<serde_json::Value>(s).unwrap())
-        .collect::<Vec<_>>();
-    let hits = events
-        .iter()
-        .filter(|v| v["type"] == "hit")
-        .collect::<Vec<_>>();
-    assert_eq!(hits.len(), 2);
-    for (hit, ts) in hits.into_iter().zip([early, late]) {
-        assert_eq!(hit["data"]["ts"], ts);
-        assert_eq!(hit["matches"][0]["target"], "ip");
+    for filter in [
+        "ip = 10.0.0.0/8 SORT BY ts",
+        r#"ts >= "2026-02-28 22:00:00" SORT BY ip"#,
+        r#"ip = "10.0.0.0/8" SORT BY ts"#,
+    ] {
+        let args = Arguments::try_parse_from(["obj", "--evidence", filter]).unwrap();
+        let mut output = Vec::new();
+        assert_eq!(
+            rt.block_on(crate::run_cli(&args, &dir.0, &mut output)),
+            crate::ExitCode::Success
+        );
+        let events = std::str::from_utf8(&output)
+            .unwrap()
+            .lines()
+            .map(|s| serde_json::from_str::<serde_json::Value>(s).unwrap())
+            .collect::<Vec<_>>();
+        let hits = events
+            .iter()
+            .filter(|v| v["type"] == "hit")
+            .collect::<Vec<_>>();
+        assert_eq!(hits.len(), 2);
+        for (hit, name) in hits.into_iter().zip(["b", "a"]) {
+            assert_eq!(hit["collection"], name);
+            let ts = if name == "b" { early } else { late };
+            assert_eq!(
+                hit["data"]["ts"],
+                obj_core::DatetimeKey::parse(ts).unwrap().format()
+            );
+            assert_eq!(
+                hit["matches"][0]["target"],
+                filter.split_whitespace().next().unwrap()
+            );
+        }
     }
+}
+
+#[test]
+fn changing_only_loader_types_rebuilds_the_workspace_cache() {
+    let dir = TempDir::new("cached-domain");
+    fs::create_dir(dir.0.join("docs")).unwrap();
+    fs::write(dir.0.join("docs/a.json"), r#"{"date":"2026-03-01"}"#).unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        for (types, mode, count) in [
+            (serde_json::json!({}), StartupMode::BuiltAndSaved, 0),
+            (
+                serde_json::json!({"date":"date"}),
+                StartupMode::RebuiltCache,
+                1,
+            ),
+            (
+                serde_json::json!({"date":"date"}),
+                StartupMode::OpenedCache,
+                1,
+            ),
+        ] {
+            let config = serde_json::json!({"cache":"cache", "collections":{
+                "docs":{"path":"docs","fields":["date"],"field_types":types}
+            }});
+            fs::write(dir.0.join("obj.json"), config.to_string()).unwrap();
+            let args = Arguments::try_parse_from(["obj", "date = 2026-03"]).unwrap();
+            let cfg = WorkspaceConfig::resolve(&args, &dir.0).unwrap();
+            let ws = OpenedWorkspace::open_or_build(cfg, false, false, false)
+                .await
+                .unwrap();
+            assert_eq!(ws.startup_mode, mode);
+            let result = ws
+                .execute(
+                    &["docs".into()],
+                    &Query::parse("date = 2026-03").unwrap(),
+                    FileDelivery::Locator,
+                )
+                .await
+                .unwrap();
+            assert_eq!(result.total, count);
+            assert_eq!(result.io.candidates_scanned, 0);
+        }
+    });
 }
 
 #[test]

@@ -172,11 +172,7 @@ impl<L: FileLoader> FileCollection<L> {
         handle: RecordHandle,
         options: &crate::EvidenceOptions,
     ) -> Result<crate::MatchEvidence, Error> {
-        let prepared = super::evidence::PreparedEvidence::new(
-            query,
-            *options,
-            true,
-        )?;
+        let prepared = super::evidence::PreparedEvidence::new(query, *options, true)?;
         let hit = self.catalog.hit(self.catalog.live_ordinal(handle)?);
         let meta = self.metadata_context();
         if prepared.catalog_only() {
@@ -218,11 +214,7 @@ impl<L: FileLoader> FileCollection<L> {
         mut emit: impl FnMut(crate::MatchEvidence) -> Result<(), E>,
     ) -> Result<FileQuerySummary, ExecuteError<E>> {
         cancel.check()?;
-        let prepared = super::evidence::PreparedEvidence::new(
-            query,
-            options,
-            true,
-        )?;
+        let prepared = super::evidence::PreparedEvidence::new(query, options, true)?;
         let page = handles
             .iter()
             .map(|h| self.catalog.live_ordinal(*h))
@@ -386,9 +378,7 @@ impl<L: FileLoader> FileCollection<L> {
         let started = Instant::now();
         let raw_opts = raw.as_ref().and_then(|r| r.evidence);
         freeze_evidence_clock(&mut query, evidence.or(raw_opts));
-        let prepare = |opts| {
-            super::evidence::PreparedEvidence::new(&query, opts, true)
-        };
+        let prepare = |opts| super::evidence::PreparedEvidence::new(&query, opts, true);
         let prepared = evidence.map(prepare).transpose()?;
         let raw_evidence = raw_opts.map(prepare).transpose()?;
         let internal = evidence_delivery(delivery, prepared.as_ref());

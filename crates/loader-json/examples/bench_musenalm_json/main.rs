@@ -453,19 +453,13 @@ async fn domain_bench(collections: &Collections) -> Result<Vec<Value>, Box<dyn s
     let settings = Settings {
         fields: vec![ts.clone(), ip.clone()],
         auto_fts: false,
-        ..Default::default()
     };
     let loader = JsonLoader::new(&dir.path)?
-    .with_field_type(ts, obj_core::FieldType::Datetime)
-    .with_field_type(ip, obj_core::FieldType::Ip);
+        .with_field_type(ts, obj_core::FieldType::Datetime)
+        .with_field_type(ip, obj_core::FieldType::Ip);
     let mut index = JsonIndex::new();
     let col = index
-        .build_collection(
-            "domain",
-            loader,
-            settings,
-            Default::default(),
-        )
+        .build_collection("domain", loader, settings, Default::default())
         .await?;
     for (filter, count) in [
         ("ts >= 2026-01-01T00:00:00Z", 800),

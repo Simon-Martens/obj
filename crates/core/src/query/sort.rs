@@ -97,11 +97,7 @@ pub(super) fn computed_order<R>(
     Ok(ranks.into_iter().map(|rank| Ok(rank.ordinal)))
 }
 
-fn rank_key(
-    ordinal: usize,
-    record: &dyn Record,
-    sort: &Sort,
-) -> Result<Option<Key>, Error> {
+fn rank_key(ordinal: usize, record: &dyn Record, sort: &Sort) -> Result<Option<Key>, Error> {
     let mut key = None;
     sort.path
         .data()

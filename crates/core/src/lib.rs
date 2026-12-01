@@ -75,8 +75,8 @@ pub use model::{
     TemporalMacro, TimeKey, parse_duration_ns,
 };
 pub use model::{
-    Event, Literal, NumberError, Path, PathStep, Record, SerializableValue, Value, Visitor,
-    extract_field,
+    DomainText, Event, Literal, NumberError, Path, PathStep, Record, SerializableValue, Value,
+    Visitor, extract_field,
 };
 pub use query::{
     CancelSource, CancelToken, CaseSensitivity, CollationStrength, Comparison, CompiledCollation,

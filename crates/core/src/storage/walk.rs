@@ -230,14 +230,9 @@ trait VisitSink {
         depth: usize,
     ) -> Result<(), Error>;
 
-    fn scalar(
-        &mut self,
-        field: usize,
-        scalar: Event<'_>,
-        element: bool,
-    ) -> Result<(), Error>;
+    fn scalar(&mut self, field: usize, scalar: Event<'_>, element: bool) -> Result<(), Error>;
 
-    fn shape(&mut self, field: usize, key: &ScalarKey) -> Result<(), Error>;
+    fn shape(&mut self, field: usize, key: &ScalarKey, element: bool) -> Result<(), Error>;
 }
 
 fn visit_record<S: VisitSink>(
@@ -301,8 +296,11 @@ fn visit_record<S: VisitSink>(
     })?;
     if let Some(key) = container {
         for (field, mode) in routes.targets(active) {
-            if mode == Mode::Direct {
-                sink.shape(field, &key)?;
+            // Flattened arrays omit array wrappers, but object elements fail scalar comparisons.
+            if mode == Mode::Direct
+                || matches!(key, ScalarKey::EmptyObject | ScalarKey::NonEmptyObject)
+            {
+                sink.shape(field, &key, mode == Mode::Elements)?;
             }
         }
     }
@@ -323,11 +321,7 @@ fn visit_scalar<S: VisitSink>(
         sink.scalar_text(scalar);
     }
     for (field, mode) in routes.targets(active) {
-        sink.scalar(
-            field,
-            scalar,
-            mode == Mode::Elements,
-        )?;
+        sink.scalar(field, scalar, mode == Mode::Elements)?;
     }
     Ok(())
 }
@@ -354,7 +348,7 @@ impl VisitSink for IndexSink<'_> {
         self.batch.fields[field].implicit_array();
     }
 
-    fn shape(&mut self, field: usize, key: &ScalarKey) -> Result<(), Error> {
+    fn shape(&mut self, field: usize, key: &ScalarKey, element: bool) -> Result<(), Error> {
         assert!(field < self.batch.fields.len());
         debug_assert!(matches!(
             key,
@@ -363,37 +357,34 @@ impl VisitSink for IndexSink<'_> {
                 | ScalarKey::NonEmptyArray
                 | ScalarKey::NonEmptyObject
         ));
-        self.batch.fields[field].mark_present(self.batch.count);
+        let slot = super::field::posting_slot(self.batch.count, element);
+        if !element {
+            self.batch.fields[field].mark_present(self.batch.count);
+        }
         if let Some(builder) = self.field_builders.get_mut(field) {
             self.batch.fields[field].mark_container(key);
-            builder.push_key(self.batch.count, key);
+            builder.push_key(slot, key);
         } else {
             assert!(self.field_builders.is_empty());
-            self.batch.fields[field].container(self.batch.count, key.clone())?;
+            self.batch.fields[field].container(slot, key.clone())?;
         }
         Ok(())
     }
 
-    fn scalar(
-        &mut self,
-        field: usize,
-        scalar: Event<'_>,
-        element: bool,
-    ) -> Result<(), Error> {
+    fn scalar(&mut self, field: usize, scalar: Event<'_>, element: bool) -> Result<(), Error> {
         assert!(field < self.batch.fields.len());
         if !element {
             self.batch.fields[field].mark_present(self.batch.count);
         }
         let slot = super::field::posting_slot(self.batch.count, element);
         self.batch.fields[field].observe_event(scalar);
+        self.batch.fields[field].direct_strings |= !element && matches!(scalar, Event::Text(_));
         if let Some(builder) = self.field_builders.get_mut(field) {
             builder.push_event(slot, scalar)?;
-            self.batch.fields[field].direct_strings |= !element && matches!(scalar, Event::Text(_));
             Ok(())
         } else {
             assert!(self.field_builders.is_empty());
             assert_eq!(self.buffers.len(), self.batch.fields.len());
-            self.batch.fields[field].direct_strings |= !element && matches!(scalar, Event::Text(_));
             self.batch.fields[field].scalar(slot, scalar, &mut self.buffers[field])
         }
     }
@@ -520,7 +511,7 @@ impl VisitSink for ProjectSink<'_> {
         self.out.fields.push(FieldOp::Implicit(field));
     }
 
-    fn shape(&mut self, field: usize, key: &ScalarKey) -> Result<(), Error> {
+    fn shape(&mut self, field: usize, key: &ScalarKey, element: bool) -> Result<(), Error> {
         debug_assert!(matches!(
             key,
             ScalarKey::EmptyArray
@@ -528,16 +519,13 @@ impl VisitSink for ProjectSink<'_> {
                 | ScalarKey::NonEmptyArray
                 | ScalarKey::NonEmptyObject
         ));
-        self.out.fields.push(FieldOp::Shape(field, key.clone()));
+        self.out
+            .fields
+            .push(FieldOp::Shape(field, key.clone(), element));
         Ok(())
     }
 
-    fn scalar(
-        &mut self,
-        field: usize,
-        scalar: Event<'_>,
-        element: bool,
-    ) -> Result<(), Error> {
+    fn scalar(&mut self, field: usize, scalar: Event<'_>, element: bool) -> Result<(), Error> {
         self.out.scalar(field, scalar, element)
     }
 

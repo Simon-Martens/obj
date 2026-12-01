@@ -158,10 +158,7 @@ fn generated_records_agree_with_scans_across_coverage_and_page_shapes() {
             for fields in [vec![], vec![path("score"), path("tags"), tags.clone()]] {
                 let corpus = Collection::build_segmented(
                     &records,
-                    Settings {
-                        fields,
-                        auto_fts,
-                    },
+                    Settings { fields, auto_fts },
                     size,
                     backend,
                 )

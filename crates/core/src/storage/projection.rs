@@ -8,7 +8,7 @@ use crate::{
 /// Deferred field index update emitted during record projection.
 pub(super) enum FieldOp {
     Implicit(usize),
-    Shape(usize, ScalarKey),
+    Shape(usize, ScalarKey, bool),
     Scalar(usize, ScalarKey, bool),
 }
 
@@ -117,13 +117,16 @@ impl Projection {
         for op in self.fields {
             match op {
                 FieldOp::Implicit(field) => batch.fields[field].implicit_array(),
-                FieldOp::Shape(field, key) => {
-                    batch.fields[field].mark_present(batch.count);
+                FieldOp::Shape(field, key, element) => {
+                    let slot = super::field::posting_slot(batch.count, element);
+                    if !element {
+                        batch.fields[field].mark_present(batch.count);
+                    }
                     if let Some(builder) = field_builders.get_mut(field) {
                         batch.fields[field].mark_container(&key);
-                        builder.push_key(batch.count, &key);
+                        builder.push_key(slot, &key);
                     } else {
-                        batch.fields[field].container(batch.count, key)?;
+                        batch.fields[field].container(slot, key)?;
                     }
                 }
                 FieldOp::Scalar(field, key, element) => {
@@ -174,7 +177,7 @@ impl Projection {
         for op in &self.fields {
             match op {
                 FieldOp::Implicit(_) => {}
-                FieldOp::Shape(_, key) | FieldOp::Scalar(_, key, _) => {
+                FieldOp::Shape(_, key, _) | FieldOp::Scalar(_, key, _) => {
                     total = total
                         .checked_add(encoded_key_len(key) + ENTRY_BYTES)
                         .expect("projection flat staging byte count overflow");

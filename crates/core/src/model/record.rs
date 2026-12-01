@@ -47,7 +47,7 @@ pub enum Event<'a> {
 }
 
 /// Every domain spelling fits in 64 ASCII bytes, including an out-of-calendar i128.
-pub(crate) struct DomainText {
+pub struct DomainText {
     bytes: [u8; 64],
     len: usize,
 }
@@ -72,7 +72,8 @@ impl std::ops::Deref for DomainText {
 }
 
 impl Event<'_> {
-    pub(crate) fn domain_text(self) -> Option<DomainText> {
+    /// Format a native domain event into a stack-backed canonical string.
+    pub fn domain_text(self) -> Option<DomainText> {
         use std::fmt::Write;
         let mut text = DomainText {
             bytes: [0; 64],

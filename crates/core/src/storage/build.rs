@@ -280,9 +280,7 @@ impl SegmentIndexes {
         let mut fields: Vec<_> = settings
             .fields
             .into_iter()
-            .map(|path| {
-                (path, FieldIndex::new(segments.len()))
-            })
+            .map(|path| (path, FieldIndex::new(segments.len())))
             .collect();
         let mut text = TextIndex(Vec::with_capacity(if settings.auto_fts {
             segments.len()

@@ -2,7 +2,7 @@ use super::*;
 use serde_json::json;
 fn check(filter: &str, row: serde_json::Value, opts: EvidenceOptions) -> MatchEvidence {
     let q = Query::parse(filter).unwrap();
-    PreparedEvidence::new(&q, opts, false, &Default::default())
+    PreparedEvidence::new(&q, opts, false)
         .unwrap()
         .resident(&row)
         .unwrap()
@@ -123,59 +123,57 @@ fn native_domain_values_share_fts_facets_sorting_and_evidence() {
         fields: vec![path.clone()],
         ..Default::default()
     };
-    {
-        let c = Collection::build(&rows, cfg).unwrap();
-        let facets = c.facets(&FacetRequest::new(path.clone())).unwrap();
-        assert_eq!(facets.distinct_total, 4);
-        for value in &rows {
-            assert!(facets.buckets.iter().any(|b| &b.value == value));
-        }
-        for (f, n) in [("@root = 2026-01-01", 2), ("@root = 192.168.0.0/16", 1)] {
-            let q = Query::parse(f).unwrap();
-            assert!(matches!(
-                c.explain(&q).unwrap().terms[0].route,
-                AccessRoute::Exact { .. }
-            ));
-            assert_eq!(
-                c.execute(&q, |_| Ok::<_, std::convert::Infallible>(()))
-                    .unwrap()
-                    .total,
-                n
-            );
-        }
-        let sorted = Query::parse("SORT BY @root").unwrap();
+    let c = Collection::build(&rows, cfg.clone()).unwrap();
+    let facets = c.facets(&FacetRequest::new(path.clone())).unwrap();
+    assert_eq!(facets.distinct_total, 4);
+    for value in &rows {
+        assert!(facets.buckets.iter().any(|b| &b.value == value));
+    }
+    for (f, n) in [("@root = 2026-01-01", 2), ("@root = 192.168.0.0/16", 1)] {
+        let q = Query::parse(f).unwrap();
         assert!(matches!(
-            c.explain(&sorted).unwrap().sort,
-            SortRoute::Indexed { .. }
+            c.explain(&q).unwrap().terms[0].route,
+            AccessRoute::Exact { .. }
         ));
-        for (f, n, frag) in [
-            (r#""2026-01""#, 2, "2026-01"),
-            (r"/192\.168\./", 1, "192.168."),
-        ] {
-            let q = Query::parse(f).unwrap();
-            let summary = c
-                .execute_with_evidence(&q, Default::default(), |hit| {
-                    let evidence = hit.evidence.unwrap();
-                    let m = &evidence.matches[0];
-                    let span = m.spans[0];
-                    assert_eq!(&m.value.as_ref().unwrap()[span.start..span.end], frag);
-                    Ok::<_, std::convert::Infallible>(())
-                })
-                .unwrap();
-            assert_eq!(summary.total, n);
-        }
+        assert_eq!(
+            c.execute(&q, |_| Ok::<_, std::convert::Infallible>(()))
+                .unwrap()
+                .total,
+            n
+        );
+    }
+    let sorted = Query::parse("SORT BY @root").unwrap();
+    assert!(matches!(
+        c.explain(&sorted).unwrap().sort,
+        SortRoute::Indexed { .. }
+    ));
+    for (f, n, frag) in [
+        (r#""2026-01""#, 2, "2026-01"),
+        (r"/192\.168\./", 1, "192.168."),
+    ] {
+        let q = Query::parse(f).unwrap();
+        let summary = c
+            .execute_with_evidence(&q, Default::default(), |hit| {
+                let evidence = hit.evidence.unwrap();
+                let m = &evidence.matches[0];
+                let span = m.spans[0];
+                assert_eq!(&m.value.as_ref().unwrap()[span.start..span.end], frag);
+                Ok::<_, std::convert::Infallible>(())
+            })
+            .unwrap();
+        assert_eq!(summary.total, n);
     }
     let mixed = [rows[0].clone(), Value::from("2026-01-01")];
     let c = Collection::build(&mixed, cfg).unwrap();
     let q = Query::parse("@root = 2026-01-01").unwrap();
     assert!(matches!(
         c.explain(&q).unwrap().terms[0].route,
-        AccessRoute::Scan(_)
+        AccessRoute::Exact { .. }
     ));
     assert_eq!(
         c.execute(&q, |_| Ok::<_, std::convert::Infallible>(()))
             .unwrap()
             .total,
-        2
+        1
     );
 }

@@ -12,7 +12,7 @@ mod number;
 mod path;
 pub(crate) mod record;
 pub use literal::{Literal, SerializableValue, Value, extract_field};
-pub use record::{Event, Record, Visitor};
+pub use record::{DomainText, Event, Record, Visitor};
 
 #[cfg(any(feature = "file-ingestion", test))]
 use crate::Error;

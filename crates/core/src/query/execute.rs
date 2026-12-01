@@ -75,8 +75,7 @@ impl<'a, R> Collection<'a, R> {
         mut emit: impl FnMut(Hit<'a, R>) -> Result<(), E>,
     ) -> Result<QuerySummary, ExecuteError<E>> {
         cancel.check()?;
-        let prepared =
-            super::evidence::PreparedEvidence::new(query, options, false)?;
+        let prepared = super::evidence::PreparedEvidence::new(query, options, false)?;
         if query.sort.iter().any(|s| s.path.metadata().is_some()) {
             return Err(Error::InvalidPredicate(
                 "metadata fields require a file-backed collection",

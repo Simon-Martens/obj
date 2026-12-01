@@ -536,7 +536,9 @@ fn try_open_matching_cache(
         let Some(col) = opened.collection(&spec.name) else {
             return Ok(None);
         };
-        if col.settings() != &spec.settings || col.loader().configured_field_types() != &spec.field_types {
+        if col.settings() != &spec.settings
+            || col.loader().configured_field_types() != &spec.field_types
+        {
             return Ok(None);
         }
     }
