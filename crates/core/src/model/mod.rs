@@ -35,10 +35,10 @@ pub enum ScalarKey {
     NonEmptyArray,
     EmptyObject,
     NonEmptyObject,
-    Date(crate::DateKey),
-    Time(crate::TimeKey),
-    Datetime(crate::DatetimeKey),
-    Ip(crate::IpKey),
+    Date(DateKey),
+    Time(TimeKey),
+    Datetime(DatetimeKey),
+    Ip(IpKey),
 }
 
 impl ScalarKey {
