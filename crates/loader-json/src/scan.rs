@@ -1,34 +1,96 @@
-//! Match the same decoded scalar spans used by the collection's FTS index.
+//! Search only decoded string and number values, with an escape-aware raw rejection.
+use crate::record::{Node, SonicRecord, decoded, invalid};
+use memchr::{memchr, memmem};
 use obj_core::{
     Error,
     helpers::{TextFinder, scan_bytes},
 };
-use serde_json::Value;
+use std::{collections::BTreeSet, ops::ControlFlow};
 
 pub(super) fn matches(
     term: &TextFinder,
-    value: &Value,
+    row: &SonicRecord<'_>,
     scratch: &mut String,
 ) -> Result<bool, Error> {
-    match value {
-        Value::String(s) => scan_bytes(term, s.as_bytes(), scratch),
-        Value::Number(n) => scan_bytes(term, n.as_str().as_bytes(), scratch),
-        Value::Array(items) => any(term, items.iter(), scratch),
-        Value::Object(object) => any(term, object.values(), scratch),
-        Value::Bool(_) | Value::Null => Ok(false),
+    if let Some(raw) = row.unescaped_raw()
+        && !scan_bytes(term, raw, scratch)?
+    {
+        return Ok(false);
+    }
+    let mut matched = false;
+    row.visit_roots(|_, node| {
+        matched = contains(term, node, scratch)?;
+        Ok(if matched {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        })
+    })?;
+    Ok(matched)
+}
+
+fn contains(term: &TextFinder, node: Node<'_>, scratch: &mut String) -> Result<bool, Error> {
+    match node.raw.as_bytes()[0] {
+        b'"' => scan_bytes(
+            term,
+            decoded(node.raw, node.path, node.escaped)?.as_bytes(),
+            scratch,
+        ),
+        b'0'..=b'9' | b'-' => scan_bytes(term, node.raw.as_bytes(), scratch),
+        b'[' => {
+            if let Some(lazy) = node.lazy {
+                for value in lazy.clone().into_array_iter().unwrap() {
+                    let value = value.map_err(|e| invalid(node.path, e))?;
+                    if contains(
+                        term,
+                        Node {
+                            raw: value.as_raw_str(),
+                            lazy: Some(&value),
+                            ..node
+                        },
+                        scratch,
+                    )? {
+                        return Ok(true);
+                    }
+                }
+            }
+            Ok(false)
+        }
+        b'{' => object_contains(term, node, scratch),
+        _ => Ok(false),
     }
 }
 
-// serde_json enforces its nesting limit while decoding, before this traversal runs.
-fn any<'a>(
-    term: &TextFinder,
-    values: impl Iterator<Item = &'a Value>,
-    scratch: &mut String,
-) -> Result<bool, Error> {
-    for value in values {
-        if matches(term, value, scratch)? {
-            return Ok(true);
+fn object_contains(term: &TextFinder, node: Node<'_>, scratch: &mut String) -> Result<bool, Error> {
+    let Some(lazy) = node.lazy else {
+        return Ok(false);
+    };
+    let mut candidates = BTreeSet::new();
+    for field in lazy.clone().into_object_iter().unwrap() {
+        let (key, value) = field.map_err(|e| invalid(node.path, e))?;
+        let raw = value.as_raw_str();
+        if contains(
+            term,
+            Node {
+                raw,
+                lazy: Some(&value),
+                ..node
+            },
+            scratch,
+        )? {
+            // A later duplicate can shadow this hit. If its spelling cannot occur in
+            // the remaining bytes, stop immediately. Escaped names require decoded comparison.
+            let end = raw.as_ptr() as usize - node.raw.as_ptr() as usize + raw.len();
+            let suffix = &node.raw.as_bytes()[end..];
+            if (!node.escaped || memchr(b'\\', suffix).is_none())
+                && memmem::find(suffix, key.as_bytes()).is_none()
+            {
+                return Ok(true);
+            }
+            candidates.insert(key);
+        } else if !candidates.is_empty() {
+            candidates.remove(&key);
         }
     }
-    Ok(false)
+    Ok(!candidates.is_empty())
 }

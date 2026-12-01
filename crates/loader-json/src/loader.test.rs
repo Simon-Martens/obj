@@ -472,3 +472,29 @@ fn json_loader_delivers_structured_records_and_loads_values_by_handle() {
         assert_eq!(loaded, got[0]);
     });
 }
+
+#[test]
+fn malformed_unindexed_subtrees_are_reported_on_ingestion() {
+    let dir = Directory::new();
+    dir.write("bad.json", r#"{"ok":1,"ignored":{"bad":[1,]}}"#);
+    dir.write("escape.json", r#"{"ok":1,"ignored":{"bad":"\uZZZZ"}}"#);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let col = dir
+            .loader()
+            .load(
+                Settings {
+                    fields: vec![],
+                    auto_fts: false,
+                },
+                BuildOptions::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(col.catalog().len(), 0);
+        let failures = col.failed_files();
+        assert_eq!(failures.len(), 2);
+        for file in failures {
+            assert!(file.message.contains(".json"));
+        }
+    });
+}

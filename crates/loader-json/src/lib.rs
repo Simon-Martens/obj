@@ -14,13 +14,14 @@
 //! ```
 mod discovery;
 mod index;
+mod layout;
+mod record;
 mod scan;
 
 pub use index::JsonIndex;
 
 use obj_core::{
     BuildOptions, Error, FileCollection, FileLoader, Record, Settings,
-    helpers::json_from_slice,
     ingestion::{DiscoveredFile, FileInput, ScanQuery, ScanResult},
 };
 use std::{
@@ -187,12 +188,15 @@ fn normalize_lexical(path: &Path) -> PathBuf {
     out
 }
 
-fn parse(path: &Path, bytes: &[u8]) -> Result<serde_json::Value, Error> {
-    json_from_slice(bytes).map_err(|e| Error::Reader(format!("{}: {e}", path.display())))
+/// Per-worker JSON layout and Unicode folding scratch.
+#[derive(Default)]
+pub struct JsonScratch {
+    layout: layout::Layout,
+    fold: String,
 }
 
 impl FileLoader for JsonLoader {
-    type Scratch = String;
+    type Scratch = JsonScratch;
 
     fn path_order(&self) -> bool {
         true
@@ -243,10 +247,10 @@ impl FileLoader for JsonLoader {
     async fn records(
         &self,
         input: FileInput<'_>,
-        _: &mut String,
+        scratch: &mut JsonScratch,
         mut emit: impl FnMut(std::ops::Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
-        let row = parse(input.path, input.bytes)?;
+        let row = record::SonicRecord::parse(input.path, input.bytes, &mut scratch.layout)?;
         let id = self.id(input.path)?;
         emit(0..input.version.len, id.as_ref(), &row)
     }
@@ -255,10 +259,10 @@ impl FileLoader for JsonLoader {
         &self,
         id: &str,
         input: FileInput<'_>,
-        _: &mut String,
+        scratch: &mut JsonScratch,
         mut emit: impl FnMut(std::ops::Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
-        let row = parse(input.path, input.bytes)?;
+        let row = record::SonicRecord::parse(input.path, input.bytes, &mut scratch.layout)?;
         emit(0..input.version.len, id, &row)
     }
 
@@ -266,10 +270,10 @@ impl FileLoader for JsonLoader {
         &self,
         hit: obj_core::ingestion::FileHit<'_>,
         bytes: &[u8],
-        _: &mut String,
+        scratch: &mut JsonScratch,
         emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        let row = parse(hit.path, bytes)?;
+        let row = record::SonicRecord::parse(hit.path, bytes, &mut scratch.layout)?;
         emit(&row)
     }
 
@@ -277,10 +281,10 @@ impl FileLoader for JsonLoader {
         &self,
         query: ScanQuery<'_>,
         bytes: &[u8],
-        scratch: &mut String,
+        scratch: &mut JsonScratch,
     ) -> Result<ScanResult, Error> {
-        let row = parse(query.hit().path, bytes)?;
-        query.evaluate_with_text(&row, scratch, |finder, buf| {
+        let row = record::SonicRecord::parse(query.hit().path, bytes, &mut scratch.layout)?;
+        query.evaluate_with_text(&row, &mut scratch.fold, |finder, buf| {
             scan::matches(finder, &row, buf)
         })
     }
