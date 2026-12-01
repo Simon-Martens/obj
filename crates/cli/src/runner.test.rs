@@ -543,3 +543,59 @@ fn configured_domains_filter_and_sort_across_collections() {
         assert_eq!(hit["matches"][0]["target"], "ip");
     }
 }
+
+#[test]
+fn raw_and_structured_pages_merge_independently_across_collections() {
+    let tmp = TempDir::new("mixed-sections");
+    for (name, valid, broken) in [("a", "w", "z"), ("b", "c", "b")] {
+        let dir = tmp.0.join(name);
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join(format!("{valid}.json")), r#"{"text":"needle"}"#).unwrap();
+        fs::write(dir.join(format!("{broken}.json")), "{broken needle").unwrap();
+    }
+    fs::write(
+        tmp.0.join("obj.json"),
+        r#"{"collections":{"a":{"path":"a"},"b":{"path":"b"}}}"#,
+    )
+    .unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .build()
+        .unwrap();
+    for (filter, valid, broken) in [
+        (r#""needle""#, "c", "b.json"),
+        (r#""needle" SORT BY @file.name"#, "w", "z.json"),
+    ] {
+        let args = Arguments::try_parse_from([
+            "obj",
+            "--no-cache",
+            "--offset",
+            "1",
+            "--limit",
+            "1",
+            "--evidence",
+            filter,
+        ])
+        .unwrap();
+        let mut out = Vec::new();
+        assert_eq!(
+            rt.block_on(crate::run_cli(&args, &tmp.0, &mut out)),
+            crate::ExitCode::Success
+        );
+        let events = std::str::from_utf8(&out)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+            .collect::<Vec<_>>();
+        let by_kind = |kind: &str| events.iter().find(|e| e["type"] == kind).unwrap();
+        assert_eq!(by_kind("hit")["id"], valid);
+        let raw = by_kind("raw_hit");
+        assert_eq!(raw["id"], broken);
+        assert_eq!(raw["raw"], "{broken needle");
+        assert_eq!(raw["matches"][0]["target"], "@root");
+        let done = by_kind("query_done");
+        assert_eq!(done["total"], 2);
+        assert_eq!(done["raw_total"], 2);
+        assert_eq!(done["raw_emitted"], 1);
+    }
+}

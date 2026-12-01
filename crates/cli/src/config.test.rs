@@ -148,3 +148,35 @@ fn cli_numeric_and_strength_defaults_use_und_and_preserve_configured_locale() {
     let cmp = obj_core::CompiledCollation::compile(&spec).unwrap();
     assert!(cmp.compare("cafe", "Café").is_lt());
 }
+
+#[test]
+fn malformed_file_policy_defaults_on_and_flags_override_build_config() {
+    let args = Arguments::try_parse_from(["obj"]).unwrap();
+    assert!(
+        resolve_build_options(&BuildConfigFile::default(), &args)
+            .unwrap()
+            .index_failed_as_raw_text
+    );
+    let cfg: BuildConfigFile = serde_json::from_str(r#"{"fallback_raw_text":false}"#).unwrap();
+    assert!(
+        !resolve_build_options(&cfg, &args)
+            .unwrap()
+            .index_failed_as_raw_text
+    );
+    let on = Arguments::try_parse_from(["obj", "--fallback-raw-text"]).unwrap();
+    assert!(
+        resolve_build_options(&cfg, &on)
+            .unwrap()
+            .index_failed_as_raw_text
+    );
+    let off = Arguments::try_parse_from(["obj", "--no-fallback-raw-text"]).unwrap();
+    assert!(
+        !resolve_build_options(&BuildConfigFile::default(), &off)
+            .unwrap()
+            .index_failed_as_raw_text
+    );
+    assert!(
+        Arguments::try_parse_from(["obj", "--no-fallback-raw-text", "--fallback-raw-text"])
+            .is_err()
+    );
+}

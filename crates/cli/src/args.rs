@@ -55,6 +55,14 @@ pub struct Arguments {
     #[arg(long, conflicts_with = "recursive")]
     pub no_recurse: bool,
 
+    /// Index readable malformed files for raw-text search.
+    #[arg(long, conflicts_with = "no_fallback_raw_text")]
+    pub fallback_raw_text: bool,
+
+    /// Retain malformed-file diagnostics without publishing raw search results.
+    #[arg(long, conflicts_with = "fallback_raw_text")]
+    pub no_fallback_raw_text: bool,
+
     /// Accepted file extension(s) for ad-hoc `--path` collections (default: `json`).
     #[arg(long = "ext", value_name = "EXT")]
     pub ext: Vec<String>,

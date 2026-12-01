@@ -29,9 +29,11 @@ struct ConfigFile {
 }
 
 /// Optional build and storage backend overrides inside `obj.json`.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BuildConfigFile {
+    #[serde(default = "default_true")]
+    fallback_raw_text: bool,
     #[serde(default)]
     workers: Option<usize>,
     #[serde(default)]
@@ -44,6 +46,20 @@ struct BuildConfigFile {
     field_backend: Option<FieldBackendName>,
     #[serde(default)]
     fts_backend: Option<FtsBackendName>,
+}
+
+impl Default for BuildConfigFile {
+    fn default() -> Self {
+        Self {
+            fallback_raw_text: true,
+            workers: None,
+            segment_records: None,
+            segment_bytes: None,
+            use_mmap: None,
+            field_backend: None,
+            fts_backend: None,
+        }
+    }
 }
 
 /// JSON-friendly spelling for [`FieldBackend`].
@@ -465,6 +481,8 @@ fn resolve_build_options(file: &BuildConfigFile, args: &Arguments) -> Result<Bui
         Some(FtsBackendName::Btree) => FtsBackend::BTree,
     };
     Ok(BuildOptions {
+        index_failed_as_raw_text: args.fallback_raw_text
+            || (!args.no_fallback_raw_text && file.fallback_raw_text),
         max_workers,
         segment_records,
         segment_bytes: file.segment_bytes,

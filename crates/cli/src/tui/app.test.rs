@@ -163,7 +163,7 @@ fn app_executes_fts_filter_sort_case_toggle_and_files_view() {
         app.tick(std::time::Instant::now());
     }
     assert!(!app.is_indexing());
-    assert_eq!(app.slots[0].records(), 2);
+    assert_eq!(app.slots[0].records(), 3);
 }
 
 #[test]
@@ -227,4 +227,52 @@ fn filter_value_popup_uses_live_dictionaries_without_source_files() {
     assert_eq!(app.filter.text, "étiquette = ca");
     key(&mut app, KeyCode::Tab);
     assert_eq!(app.focus, Focus::Results);
+}
+
+#[test]
+fn raw_matches_open_as_text_with_line_relative_evidence() {
+    use crate::tui::snapshot::{buffer_to_plain_text, render_buffer};
+    let temp = TempDir::new("raw-results");
+    fs::write(
+        temp.0.join("broken.json"),
+        "unterminated {\r\nexact needle here",
+    )
+    .unwrap();
+    let args =
+        Arguments::try_parse_from(["obj", "-p", temp.0.to_str().unwrap(), "--tui", "--no-cache"])
+            .unwrap();
+    let config = WorkspaceConfig::resolve(&args, &temp.0).unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let ws = rt
+        .block_on(OpenedWorkspace::open_or_build(config, false, false, false))
+        .unwrap();
+    let mut app = App::from_opened(ws, rt.handle().clone(), false);
+    app.delivery = FileDelivery::Locator;
+    app.search.set_text("needle");
+    app.execute_query_blocking();
+    assert_eq!(app.total, 0);
+    assert_eq!(app.raw_total, 1);
+    assert!(app.raw_hits[0].payload.is_none());
+    let list = buffer_to_plain_text(&render_buffer(&mut app, 95, 24));
+    assert!(list.contains("Raw fallback matches (1)"));
+    assert!(list.contains("[RAW]"));
+    app.open_selected_record_detail();
+    assert_eq!(app.view, View::Detail);
+    let frame = render_buffer(&mut app, 95, 24);
+    let text = buffer_to_plain_text(&frame);
+    let error = app.raw_hits[0].error.as_ref().unwrap();
+    assert!(text.contains(&error.chars().take(20).collect::<String>()));
+    assert!(text.contains("exact needle here"));
+    let highlight = crate::tui::theme::Theme::for_mode(false).match_bg;
+    let highlights: String = frame
+        .content
+        .iter()
+        .filter(|cell| cell.bg == highlight)
+        .map(|c| c.symbol())
+        .collect();
+    assert!(highlights.contains("needle"));
 }

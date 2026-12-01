@@ -55,6 +55,9 @@ fn ndjson_and_ids_output_emit_expected_events() {
 fn sample_result() -> ExecutedQuery {
     let doc = Value::from_record(&json!({"name":"Goethe","y":1})).unwrap();
     ExecutedQuery {
+        raw_hits: vec![],
+        raw_total: 0,
+        raw_emitted: 0,
         hits: vec![OwnedHit {
             evidence: None,
             collection: "people".into(),
@@ -155,4 +158,54 @@ fn compact_and_table_include_the_matched_field_and_snippet() {
             assert!(text.contains("name  Goethe"));
         }
     }
+}
+
+#[test]
+fn raw_matches_have_a_distinct_protocol_and_never_enter_compact_json() {
+    let mut result = sample_result();
+    let structured = &result.hits[0];
+    result.raw_hits.push(OwnedRawHit {
+        collection: structured.collection.clone(),
+        id: "broken".into(),
+        ordinal: 1,
+        path: "bad.json".into(),
+        handle: structured.handle,
+        version: structured.version,
+        range: 0..8,
+        payload: Some(b"{broken}".to_vec()),
+        evidence: None,
+        error: Some("invalid JSON".into()),
+        failure_kind: Some(obj_core::ingestion::FailureKind::Parse),
+    });
+    result.raw_total = 3;
+    result.raw_emitted = 1;
+    let render = |format| {
+        let mut bytes = Vec::new();
+        OutputWriter::new(&mut bytes, format, false)
+            .write_query_result(1, "", &result, &[])
+            .unwrap();
+        String::from_utf8(bytes).unwrap()
+    };
+    let events = render(OutputFormat::Ndjson)
+        .lines()
+        .map(|s| serde_json::from_str::<JsonValue>(s).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(events[0]["type"], "hit");
+    assert_eq!(events[1]["type"], "raw_hit");
+    assert_eq!(events[1]["raw"], "{broken}");
+    assert_eq!(events[1]["error"], "invalid JSON");
+    assert_eq!(events[1]["failure_kind"], "parse");
+    assert!(events[1].get("data").is_none());
+    assert_eq!(events[2]["raw_total"], 3);
+    assert_eq!(events[2]["raw_emitted"], 1);
+    assert_eq!(events[2]["total"], 1);
+    assert_eq!(
+        render(OutputFormat::Ids).lines().last().unwrap(),
+        "people\tbroken\tbad.json\traw"
+    );
+    assert!(render(OutputFormat::Table).contains("--- Raw fallback matches (3) ---"));
+    assert_eq!(
+        serde_json::from_str::<JsonValue>(&render(OutputFormat::Compact)).unwrap()["name"],
+        "Goethe"
+    );
 }

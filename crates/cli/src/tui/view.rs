@@ -209,7 +209,7 @@ fn draw_records_view(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: 
     draw_perf_hud(frame, app, theme, hud_row);
     draw_hairline(frame, theme, divider_row);
 
-    let show_preview = app.show_preview && body.width >= 112 && !app.hits.is_empty();
+    let show_preview = app.show_preview && body.width >= 112 && app.hit_count() > 0;
     if show_preview {
         let preview_w = (body.width * 2 / 5).clamp(40, 56);
         let [table_area, preview_area] =
@@ -450,6 +450,12 @@ fn draw_perf_hud(frame: &mut Frame<'_>, app: &App, theme: &Theme, area: Rect) {
         Style::new().fg(theme.dim),
     ));
 
+    if app.raw_total > 0 {
+        spans.push(Span::styled(
+            format!(" · {} raw", app.raw_total),
+            Style::new().fg(theme.amber),
+        ));
+    }
     if let Some(tel) = &app.telemetry {
         spans.push(Span::styled("  ·  ", Style::new().fg(theme.faint)));
         spans.push(Span::styled(
@@ -504,7 +510,7 @@ fn draw_results_table(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area:
 
     let columns = result_columns(app, area);
     draw_result_header(frame, theme, area, &columns);
-    if app.hits.is_empty() {
+    if app.hit_count() == 0 {
         let msg = if app.is_indexing() {
             "  Indexing in progress — matches will appear live…"
         } else if app.searching {
@@ -525,12 +531,31 @@ fn draw_results_table(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area:
         return;
     }
 
-    let start = app.scroll;
-    let end = (start + app.viewport_rows).min(app.hits.len());
-    app.ensure_hits_parsed(start..end);
-    for (row_offset, idx) in (start..end).enumerate() {
+    let end = (app.scroll + app.viewport_rows)
+        .min(app.hit_count() + usize::from(!app.raw_hits.is_empty()));
+    app.ensure_hits_parsed(app.scroll..end);
+    for (row_offset, row) in (app.scroll..end).enumerate() {
+        let widget = match app.index_at_row(row) {
+            Some(idx) if idx < app.hits.len() => result_row(app, theme, &columns, idx),
+            Some(idx) => {
+                let hit = &app.raw_hits[idx - app.hits.len()];
+                let bg = if idx == app.selected {
+                    theme.selected_bg
+                } else {
+                    theme.bg
+                };
+                Paragraph::new(format!(
+                    "  [RAW] {}  {}",
+                    hit.path.display(),
+                    hit.error.as_deref().unwrap_or("Malformed record")
+                ))
+                .style(Style::new().fg(theme.amber).bg(bg))
+            }
+            None => Paragraph::new(format!("── Raw fallback matches ({}) ──", app.raw_total))
+                .style(Style::new().fg(theme.amber)),
+        };
         frame.render_widget(
-            result_row(app, theme, &columns, idx),
+            widget,
             Rect {
                 x: area.x,
                 y: area.y + 1 + row_offset as u16,
@@ -679,8 +704,8 @@ fn result_row(app: &App, theme: &Theme, columns: &ResultColumns, idx: usize) -> 
 }
 
 fn draw_results_scrollbar(frame: &mut Frame<'_>, app: &App, theme: &Theme, area: Rect) {
-    if app.hits.len() > app.viewport_rows {
-        let mut sb_state = ScrollbarState::new(app.hits.len()).position(app.selected);
+    if app.hit_count() > app.viewport_rows {
+        let mut sb_state = ScrollbarState::new(app.hit_count()).position(app.selected);
         frame.render_stateful_widget(
             Scrollbar::new(ScrollbarOrientation::VerticalRight)
                 .thumb_symbol("┃")
@@ -711,6 +736,10 @@ fn draw_results_scrollbar(frame: &mut Frame<'_>, app: &App, theme: &Theme, area:
 }
 
 fn draw_preview_pane(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: Rect) {
+    if let Some(raw) = app.current_raw_hit() {
+        draw_fallback_detail(frame, theme, area, raw, 0);
+        return;
+    }
     app.ensure_current_hit_parsed();
     let Some(hit) = app.hits.get(app.selected) else {
         return;
@@ -1006,6 +1035,10 @@ fn draw_files_view(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: Re
 }
 
 fn draw_detail_view(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: Rect) {
+    if let Some(raw) = app.current_raw_hit() {
+        draw_fallback_detail(frame, theme, area, raw, app.detail.raw_scroll);
+        return;
+    }
     app.ensure_current_hit_parsed();
     let Some(hit) = app.current_hit() else {
         frame.render_widget(
@@ -1079,13 +1112,105 @@ fn draw_raw_detail(
                 .map(|b| String::from_utf8_lossy(b).into_owned())
         })
         .unwrap_or_else(|| "<payload unavailable>".into());
-    let all_lines: Vec<Line<'_>> = raw_text
-        .lines()
-        .skip(raw_scroll)
+    draw_raw_lines(frame, theme, body, &raw_text, &[], raw_scroll);
+}
+
+fn draw_fallback_detail(
+    frame: &mut Frame<'_>,
+    theme: &Theme,
+    area: Rect,
+    hit: &crate::runner::OwnedRawHit,
+    scroll: usize,
+) {
+    let [title, error, body] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Fill(1),
+    ])
+    .areas(area);
+    frame.render_widget(
+        Paragraph::new(format!(
+            "  [RAW] {} / {}",
+            hit.collection,
+            hit.path.display()
+        ))
+        .style(Style::new().fg(theme.amber)),
+        title,
+    );
+    frame.render_widget(
+        Paragraph::new(hit.error.as_deref().unwrap_or("Malformed record"))
+            .style(Style::new().fg(theme.red)),
+        error,
+    );
+    let Some(bytes) = &hit.payload else {
+        frame.render_widget(Paragraph::new("Open detail to read the raw bytes."), body);
+        return;
+    };
+    let mut ranges = Vec::new();
+    if let Some(evidence) = &hit.evidence {
+        for m in &evidence.matches {
+            if matches!(&m.target, obj_core::Target::Data(p) if p.0.is_empty()) {
+                ranges.extend(m.spans.iter().map(|s| obj_core::MatchSpan {
+                    start: m.value_start + s.start,
+                    end: m.value_start + s.end,
+                }));
+            }
+        }
+        ranges.sort_unstable_by_key(|s| s.start);
+    }
+    draw_raw_lines(
+        frame,
+        theme,
+        body,
+        &String::from_utf8_lossy(bytes),
+        &ranges,
+        scroll,
+    );
+}
+
+fn draw_raw_lines(
+    frame: &mut Frame<'_>,
+    theme: &Theme,
+    body: Rect,
+    text: &str,
+    ranges: &[obj_core::MatchSpan],
+    scroll: usize,
+) {
+    let lines = text
+        .split_inclusive('\n')
+        .scan(0, |offset, part| {
+            let start = *offset;
+            *offset += part.len();
+            let line = part.strip_suffix('\n').unwrap_or(part);
+            Some((start, line.strip_suffix('\r').unwrap_or(line)))
+        })
+        .skip(scroll)
         .take(body.height as usize)
-        .map(|l| Line::from(Span::styled(format!("  {l}"), Style::new().fg(theme.text))))
-        .collect();
-    frame.render_widget(Paragraph::new(all_lines).wrap(Wrap { trim: false }), body);
+        .map(|(start, line)| {
+            let mut spans = vec![Span::raw("  ")];
+            let mut pos = 0;
+            let normal = Style::new().fg(theme.text);
+            let matched = Style::new()
+                .fg(theme.match_fg)
+                .bg(theme.match_bg)
+                .add_modifier(Modifier::BOLD);
+            for range in ranges
+                .iter()
+                .filter(|s| s.start < start + line.len() && s.end > start)
+            {
+                let left = range.start.saturating_sub(start).max(pos);
+                let right = (range.end - start).min(line.len());
+                if left < right {
+                    spans.push(Span::styled(&line[pos..left], normal));
+                    spans.push(Span::styled(&line[left..right], matched));
+                    pos = right;
+                }
+            }
+            spans.push(Span::styled(&line[pos..], normal));
+            Line::from(spans)
+        })
+        .collect::<Vec<_>>();
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body);
 }
 
 fn draw_detail_header(

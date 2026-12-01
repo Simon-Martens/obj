@@ -298,6 +298,7 @@ pub fn decode_hit_value(hit: &OwnedHit) -> Option<Value> {
         .or_else(|_| JsonLoader::new("."))
         .ok()?;
     let file_hit = FileHit {
+        is_raw_fallback: false,
         id: &hit.id,
         handle: hit.handle,
         ordinal: hit.ordinal,
