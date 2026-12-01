@@ -1022,70 +1022,107 @@ fn modifiers_preserve_missing_values_shapes_and_unicode_across_index_routes() {
     }
 }
 
-#[test]
-fn typed_string_indexes_agree_with_scans_and_bind_quoted_operands() {
-    use crate::{Collection, DatetimeKey, FieldType, Query, Settings, diagnostics::AccessRoute};
-    let rows = [
-        serde_json::json!({"ts":"2026-03-01T01:00:00+02:00","ip":"10.1.2.3","day":"2024-02-29","at":"21:05","year":2026}),
-        serde_json::json!({"ts":"2026-03-31 23:59:59.999999999","ip":"::ffff:10.1.2.3","day":"2020-01-01","at":"07:01","year":2000}),
-        serde_json::json!({"ts":"dirty","ip":"127.0.0.1","day":"bad","at":"invalid"}),
-    ];
-    let mut settings = Settings::default();
-    for (s, ty) in [
-        ("ts", FieldType::Datetime),
-        ("day", FieldType::Date),
-        ("at", FieldType::Time),
-        ("ip", FieldType::Ip),
-    ] {
-        settings = settings.with_field_type(s.parse().unwrap(), ty);
-    }
-    let scan = Collection::build(&rows, settings.clone()).unwrap();
-    settings.fields = ["ts", "day", "at", "ip", "year"]
-        .map(|s| s.parse().unwrap())
-        .to_vec();
-    let idx = Collection::build(&rows, settings).unwrap();
-    for (f, n, exact) in [
-        ("ts = 2026-03", 1, true),
-        ("ts >= 2026-03-01", 1, true),
-        (r#"ts >= "2026-03-01 00:00:00""#, 1, true),
-        (r#"ts >= "2026-03-01""#, 1, true),
-        ("ts < 2026-03", 1, true),
-        ("ts <= 2026-03", 2, true),
-        ("ts > 2026-03", 0, true),
-        ("ts != 2026-03", 1, false),
-        ("day = 2024-02", 1, true),
-        ("at >= 19:00", 1, true),
-        ("at != 07:01", 1, true),
-        ("at <= 07:01", 1, true),
-        ("at < 07:01", 0, true),
-        ("at > 07:01", 1, true),
-        ("ts != 2026-03-31T23:59:59.999999999Z", 1, true),
-        ("ip != 10.1.2.3", 2, true),
-        ("ip < ::", 2, true),
-        ("ip >= ::", 1, true),
-        ("ip = 10.0.0.0/8", 1, true),
-        ("ip != 10.0.0.0/8", 1, false),
-        ("ip = ::ffff:10.1.2.3", 1, true),
-        ("year = @year", 1, true),
-        ("ts >= @monthStart && ts <= @monthEnd", 1, true),
-        ("ts >= @now - 7d", 2, true),
-        (r#"ts ~ "dirty""#, 1, false),
-    ] {
-        let mut q = Query::parse(f).unwrap();
-        q.now_utc_ns = Some(DatetimeKey::parse("2026-03-02 00:00:00").unwrap().0);
-        assert_eq!(
-            matches!(
-                idx.explain(&q).unwrap().terms[0].route,
-                AccessRoute::Exact { .. }
-            ),
-            exact,
-            "{f}"
-        );
-        for c in [&scan, &idx] {
-            let hits = c
-                .execute(&q, |_| Ok::<_, std::convert::Infallible>(()))
-                .unwrap();
-            assert_eq!(hits.total, n, "{f}");
+fn check_domain_queries(rows: &[Literal<'static>], cases: &[(&str, &[u64], bool)]) {
+    let scan = Collection::build(rows, Settings::default()).unwrap();
+    let settings = Settings {
+        fields: vec![path("v")],
+        auto_fts: false,
+    };
+    for backend in [DictionaryBackend::Memory, DictionaryBackend::Flat] {
+        let indexed = Collection::build_segmented(rows, settings.clone(), 2, backend).unwrap();
+        for &(filter, expected, exact) in cases {
+            let query = Query::parse(filter).unwrap();
+            let route = indexed.explain(&query).unwrap().terms[0].route;
+            assert_eq!(
+                matches!(route, AccessRoute::Exact { .. }),
+                exact,
+                "{filter}: {route:?}"
+            );
+            for collection in [&scan, &indexed] {
+                let mut hits = Vec::new();
+                collection
+                    .execute(&query, |hit| {
+                        hits.push(hit.ordinal);
+                        Ok::<_, Infallible>(())
+                    })
+                    .unwrap();
+                assert_eq!(hits, expected, "{filter} ({backend:?})");
+            }
         }
     }
+}
+
+fn domain_row(v: Literal<'static>) -> Literal<'static> {
+    Literal::Object([("v".into(), v)].into())
+}
+
+#[test]
+fn quoted_queries_probe_the_observed_native_families_across_segments() {
+    use crate::{DateKey, DatetimeKey, IpKey, TimeKey};
+    let rows = [
+        Literal::Date(DateKey::parse("2026-03-01").unwrap()),
+        Literal::Datetime(DatetimeKey::parse("2026-03-01T01:00:00+02:00").unwrap()),
+        Literal::Datetime(DatetimeKey::parse("2026-03-31 23:59:59.999999999").unwrap()),
+        Literal::Time(TimeKey::parse("21:05").unwrap()),
+        Literal::Ip(IpKey::parse("10.1.2.3").unwrap()),
+        Literal::Ip(IpKey::parse("127.0.0.1").unwrap()),
+        Literal::Ip(IpKey::parse("::ffff:10.1.2.3").unwrap()),
+    ]
+    .map(domain_row);
+    check_domain_queries(
+        &rows,
+        &[
+            ("v = 2026-03", &[0, 2], true),
+            ("v = '2026-03'", &[0, 2], true),
+            ("v >= '2026-03-01 00:00:00'", &[2], true),
+            ("v >= '2026-03-01'", &[0, 2], true),
+            ("v > 2026-03", &[], true),
+            ("v < 2026-03", &[1], true),
+            ("v != '2026-03'", &[1], true),
+            ("v != 2026-03", &[1], true),
+            ("v >= '19:00'", &[3], true),
+            ("v < 21:05", &[], true),
+            ("v != 10.1.2.3", &[5, 6], true),
+            ("v >= ::", &[6], true),
+            ("v = '10.0.0.0/8'", &[4], true),
+            ("v != '10.0.0.0/8'", &[5], true),
+            ("v != 0.0.0.0/0", &[], true),
+            ("v != ::/128", &[6], true),
+            ("v > '10.0.0.0/8'", &[], true),
+            ("v != 'invalid'", &[], true),
+        ],
+    );
+}
+
+#[test]
+fn domain_ranges_on_mixed_flattened_values_use_exact_postings_for_both_quantifiers() {
+    use crate::IpKey;
+    let ip = Literal::Ip(IpKey::parse("10.1.2.3").unwrap());
+    let other = Literal::Ip(IpKey::parse("1.2.3.4").unwrap());
+    let text = Literal::String("10.1.2.3".into());
+    let empty_object = Literal::Object(Default::default());
+    let rows = [
+        ip.clone(),
+        text.clone(),
+        other.clone(),
+        Literal::Array(vec![ip.clone(), Literal::Array(vec![ip.clone()])]),
+        Literal::Array(vec![ip.clone(), empty_object.clone()]),
+        Literal::Array(vec![ip.clone(), text.clone()]),
+        Literal::Array(vec![other.clone(), Literal::Null]),
+        Literal::Array(vec![]),
+        empty_object,
+        Literal::Array(vec![Literal::Array(vec![]), other]),
+    ]
+    .map(domain_row);
+    check_domain_queries(
+        &rows,
+        &[
+            ("v = 10.1.2.3", &[0, 3], true),
+            ("v ?= 10.1.2.3", &[0, 3, 4, 5], true),
+            ("v != 10.0.0.0/8", &[2, 9], true),
+            ("v ?!= 10.0.0.0/8", &[2, 6, 9], true),
+            ("v ?= '10.1.2.3'", &[0, 1, 3, 4, 5], false),
+            ("v = '10.1.2.3'", &[0, 1, 3, 5], false),
+        ],
+    );
 }

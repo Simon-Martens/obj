@@ -37,7 +37,7 @@ pub(crate) enum Prepared<'a> {
     Domain {
         index: &'a FieldIndex,
         ranges: Vec<(std::ops::Bound<ScalarKey>, std::ops::Bound<ScalarKey>)>,
-        verify: bool,
+        universal: bool,
     },
     Modifier {
         index: &'a FieldIndex,
@@ -126,10 +126,8 @@ impl Backend {
 impl<'a> Prepared<'a> {
     pub(crate) fn needs_verify(&self) -> bool {
         match self {
-            Self::Modifier { .. } => false,
-            Self::Domain { verify, .. }
-            | Self::Field { verify, .. }
-            | Self::Text { verify, .. } => *verify,
+            Self::Modifier { .. } | Self::Domain { .. } => false,
+            Self::Field { verify, .. } | Self::Text { verify, .. } => *verify,
             #[cfg(test)]
             Self::Stub { verify, .. } => *verify,
         }
@@ -155,7 +153,11 @@ impl<'a> Prepared<'a> {
         input: Option<&Slots>,
     ) -> Result<Option<Cow<'a, Slots>>, Error> {
         match self {
-            Self::Domain { index, ranges, .. } => index.lookup_domain(segment, ranges, input),
+            Self::Domain {
+                index,
+                ranges,
+                universal,
+            } => index.lookup_domain(segment, ranges, *universal, input),
             Self::Modifier { index, predicate } => index.modified(segment, predicate),
             Self::Field {
                 index,

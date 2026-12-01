@@ -37,10 +37,7 @@ impl<'query> BoundTerm<'query> {
     pub(crate) fn bind(term: &'query Term) -> Result<Self, Error> {
         Self::bind_with(term, 0)
     }
-    pub(crate) fn bind_with(
-        term: &'query Term,
-        now: i128,
-    ) -> Result<Self, Error> {
+    pub(crate) fn bind_with(term: &'query Term, now: i128) -> Result<Self, Error> {
         Ok(match term {
             Term::And(_) | Term::Or(_) | Term::Not(_) => unreachable!("planner binds leaves"),
             Term::Predicate {
@@ -163,18 +160,7 @@ impl Comparison {
 
 impl BoundValue<'_> {
     pub(crate) fn domain_match(&self, event: crate::Event, c: Comparison) -> Option<bool> {
-        use crate::{DatePeriod, Event, FieldType};
-        if let Self::Text(text) = self {
-            let family = match event {
-                Event::Date(_) => FieldType::Date,
-                Event::Time(_) => FieldType::Time,
-                Event::Datetime(_) => FieldType::Datetime,
-                Event::Ip(_) => FieldType::Ip,
-                _ => return None,
-            };
-            return Some(Self::quoted_domain(family, text, c)
-                .and_then(|query| query.domain_match(event, c)).unwrap_or(false));
-        }
+        use crate::{DatePeriod, Event};
         let order = match (event, self) {
             (Event::Date(a), Self::Date(b)) => a.cmp(b),
             (Event::Date(a), Self::DatePeriod(p)) => p.cmp_date(a),
@@ -188,8 +174,15 @@ impl BoundValue<'_> {
             (Event::Ip(a), Self::Cidr(b)) if a.is_v4() == b.net.is_v4() => {
                 return Some(b.contains(a) == (c == Comparison::Eq));
             }
-            (_, Self::Date(_) | Self::DatePeriod(_) | Self::Datetime(_) | Self::Time(_)
-                | Self::Ip(_) | Self::Cidr(_)) => return Some(false),
+            (
+                _,
+                Self::Date(_)
+                | Self::DatePeriod(_)
+                | Self::Datetime(_)
+                | Self::Time(_)
+                | Self::Ip(_)
+                | Self::Cidr(_),
+            ) => return Some(false),
             _ => return None,
         };
         Some(!c.is_contains() && c.matches_order(order))

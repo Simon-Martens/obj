@@ -104,9 +104,7 @@ impl<'a> Predicate<'a> {
             _ => None,
         };
         let right = match operand {
-            Operand::Literal(lit) => {
-                Right::Literal(bind_literal(lit, left_meta, comparison, now)?)
-            }
+            Operand::Literal(lit) => Right::Literal(bind_literal(lit, left_meta, comparison, now)?),
             Operand::Field(right) => bind_field_operand(path, right.data().unwrap_or(&ROOT))?,
         };
         Ok(Self {
@@ -226,7 +224,7 @@ impl<'a> Predicate<'a> {
                         BoundValue::Container(literal) => {
                             literal.equals(selected)? == (self.comparison == Comparison::Eq)
                         }
-                        _ => event_matches(
+                        _ => literal_event_matches(
                             header.expect("flattened value"),
                             self.comparison,
                             value,
@@ -289,7 +287,7 @@ impl<'a> Predicate<'a> {
                 (_, BoundValue::Container(lit)) => {
                     Ok(lit.equals(selected)? == (self.comparison == Comparison::Eq))
                 }
-                _ => event_matches(header, self.comparison, value, scratch),
+                _ => literal_event_matches(header, self.comparison, value, scratch),
             },
         }
     }
@@ -499,8 +497,9 @@ fn bind_literal<'a>(
         return Err(Error::InvalidPredicate("contains requires a text field"));
     }
     if timestamp && let Literal::String(s) = lit {
-        return B::quoted_domain(FieldType::Datetime, s, comparison)
-            .ok_or(Error::InvalidPredicate("expected a datetime or date literal"));
+        return B::quoted_domain(FieldType::Datetime, s, comparison).ok_or(
+            Error::InvalidPredicate("expected a datetime or date literal"),
+        );
     }
     if timestamp && let Literal::Number(s) = lit {
         return DatetimeKey::parse_unix_seconds(s)
@@ -541,19 +540,26 @@ fn bind_literal<'a>(
 }
 impl BoundValue<'_> {
     /// Interpret a query string in the observed event family.
-    pub(crate) fn quoted_domain(ty: crate::FieldType, s: &str, comparison: Comparison)
-        -> Option<BoundValue<'static>> {
+    pub(crate) fn quoted_domain(
+        ty: crate::FieldType,
+        s: &str,
+        comparison: Comparison,
+    ) -> Option<BoundValue<'static>> {
         use crate::{CidrRange, DateKey, DatePeriod, DatetimeKey, FieldType, IpKey, TimeKey};
         use BoundValue as B;
         match ty {
-            FieldType::Date => DateKey::parse(s).map(B::Date)
+            FieldType::Date => DateKey::parse(s)
+                .map(B::Date)
                 .or_else(|| DatePeriod::parse_year_month(s).map(B::DatePeriod)),
-            FieldType::Datetime => DatetimeKey::parse(s).map(B::Datetime)
+            FieldType::Datetime => DatetimeKey::parse(s)
+                .map(B::Datetime)
                 .or_else(|| Self::quoted_domain(FieldType::Date, s, comparison)),
             FieldType::Time => TimeKey::parse(s).map(B::Time),
-            FieldType::Ip => IpKey::parse(s).map(B::Ip).or_else(||
+            FieldType::Ip => IpKey::parse(s).map(B::Ip).or_else(|| {
                 matches!(comparison, Comparison::Eq | Comparison::Ne)
-                    .then(|| CidrRange::parse(s).map(B::Cidr)).flatten()),
+                    .then(|| CidrRange::parse(s).map(B::Cidr))
+                    .flatten()
+            }),
             FieldType::Auto => None,
         }
     }
@@ -598,6 +604,30 @@ fn bind_field_operand<'a>(left_path: &Path, right_path: &'a Path) -> Result<Righ
 }
 
 /// Evaluate a scalar predicate directly while its reader-provided span is borrowed.
+fn literal_event_matches(
+    header: Event<'_>,
+    comparison: Comparison,
+    value: &BoundValue,
+    folded: &mut String,
+) -> Result<bool, Error> {
+    if let BoundValue::Text(text) = value {
+        use crate::FieldType;
+        let family = match header {
+            Event::Date(_) => Some(FieldType::Date),
+            Event::Time(_) => Some(FieldType::Time),
+            Event::Datetime(_) => Some(FieldType::Datetime),
+            Event::Ip(_) => Some(FieldType::Ip),
+            _ => None,
+        };
+        if let Some(family) = family {
+            return Ok(BoundValue::quoted_domain(family, text, comparison)
+                .and_then(|bound| bound.domain_match(header, comparison))
+                .unwrap_or(false));
+        }
+    }
+    event_matches(header, comparison, value, folded)
+}
+
 fn event_matches(
     header: Event<'_>,
     comparison: Comparison,
