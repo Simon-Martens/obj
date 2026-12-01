@@ -1133,12 +1133,7 @@ impl App {
 
     /// Ensure the currently selected hit (in `View::Records` or `View::Detail`) is decoded if needed.
     pub fn ensure_current_hit_parsed(&mut self) {
-        if self.view == View::Detail
-            && let Some(hit) = &mut self.detail_standalone_hit
-        {
-            if hit.value.is_none() && hit.payload.is_some() {
-                hit.value = decode_hit_value(hit);
-            }
+        if self.view == View::Detail && self.detail_standalone_hit.is_some() {
             return;
         }
         if self.selected < self.hits.len() {
@@ -1303,7 +1298,7 @@ impl App {
             modified: std::time::SystemTime::UNIX_EPOCH,
         });
         let end = version.len;
-        self.detail_standalone_hit = Some(OwnedHit {
+        let mut hit = OwnedHit {
             collection: row.collection,
             id: row.relative_path,
             handle: RecordHandle {
@@ -1316,7 +1311,10 @@ impl App {
             version,
             payload: bytes,
             value: None,
-        });
+        };
+        // Decode once per open so malformed files keep their raw fallback across redraws.
+        hit.value = decode_hit_value(&hit);
+        self.detail_standalone_hit = Some(hit);
         self.detail.reset();
         self.detail_return_view = View::Files;
         self.view = View::Detail;
