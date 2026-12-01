@@ -483,6 +483,7 @@ fn zero_length_record_delivers_a_present_empty_slice() {
     });
 }
 
+/// Reads one JSON record per line and submits the supplied batches in order.
 struct JsonLines {
     batches: Vec<Vec<PathBuf>>,
 }

@@ -1,0 +1,626 @@
+{
+  "baseline_main": "821f702262",
+  "original_uniform_sizing": "ba317e75f1",
+  "candidate": "fba4dfaab9",
+  "protocol": {
+    "warmups_per_revision": 1,
+    "measured_runs_per_revision": 6,
+    "order": "Six permutations of the three revisions, one permutation per round, with all three running serially. Fresh cache directory per build, warm OS filesystem cache, identical canonical input paths.",
+    "musenalm": "7 collections. Fresh build and query pass from bench_musenalm_json. --save-cache for a second fresh build, disk sizes, segment counts and peak RSS. --open-cache for reopen and query after open.",
+    "amazon": "1,000,000 files. --save-cache for a fresh build. --open-cache for reopen and query latency. /usr/bin/time -v reports maximum resident set size in KiB."
+  },
+  "datasets": {
+    "musenalm": {
+      "821f702262": {
+        "medians": {
+          "build_ms": 351.62,
+          "save_build_ms": 349.694,
+          "query_ms": 1180.519,
+          "open_query_ms": 1153.812,
+          "open_ms": 79.483,
+          "bytes": 65030533.0,
+          "segments": 294.0,
+          "save_rss_kib": 349048.0,
+          "open_rss_kib": 264792.0
+        },
+        "runs": [
+          {
+            "build_ms": 351.641819,
+            "save_build_ms": 354.782195,
+            "query_ms": 1177.03033,
+            "open_query_ms": 1143.723265,
+            "open_ms": 79.980698,
+            "bytes": 65069718,
+            "segments": 296,
+            "per_collection": {
+              "agents": 63,
+              "contents": 78,
+              "entries": 64,
+              "items": 64,
+              "pages": 2,
+              "places": 5,
+              "series": 20
+            },
+            "save_rss_kib": 342040,
+            "open_rss_kib": 272992
+          },
+          {
+            "build_ms": 351.598128,
+            "save_build_ms": 352.749362,
+            "query_ms": 1182.854012,
+            "open_query_ms": 1145.2869210000001,
+            "open_ms": 79.119897,
+            "bytes": 65028026,
+            "segments": 294,
+            "per_collection": {
+              "agents": 62,
+              "contents": 77,
+              "entries": 64,
+              "items": 64,
+              "pages": 2,
+              "places": 5,
+              "series": 20
+            },
+            "save_rss_kib": 351536,
+            "open_rss_kib": 263424
+          },
+          {
+            "build_ms": 350.990304,
+            "save_build_ms": 353.965193,
+            "query_ms": 1204.406657,
+            "open_query_ms": 1153.803874,
+            "open_ms": 79.618623,
+            "bytes": 65051020,
+            "segments": 295,
+            "per_collection": {
+              "agents": 62,
+              "contents": 78,
+              "entries": 64,
+              "items": 64,
+              "pages": 2,
+              "places": 5,
+              "series": 20
+            },
+            "save_rss_kib": 347916,
+            "open_rss_kib": 266160
+          },
+          {
+            "build_ms": 356.847305,
+            "save_build_ms": 346.138307,
+            "query_ms": 1198.173275,
+            "open_query_ms": 1154.447865,
+            "open_ms": 79.34837,
+            "bytes": 65033040,
+            "segments": 294,
+            "per_collection": {
+              "agents": 62,
+              "contents": 77,
+              "entries": 64,
+              "items": 64,
+              "pages": 2,
+              "places": 5,
+              "series": 20
+            },
+            "save_rss_kib": 350180,
+            "open_rss_kib": 260776
+          },
+          {
+            "build_ms": 353.298614,
+            "save_build_ms": 338.49615300000005,
+            "query_ms": 1154.483285,
+            "open_query_ms": 1161.212125,
+            "open_ms": 81.03912700000001,
+            "bytes": 64822677,
+            "segments": 284,
+            "per_collection": {
+              "agents": 62,
+              "contents": 67,
+              "entries": 64,
+              "items": 64,
+              "pages": 2,
+              "places": 5,
+              "series": 20
+            },
+            "save_rss_kib": 346428,
+            "open_rss_kib": 270260
+          },
+          {
+            "build_ms": 345.890591,
+            "save_build_ms": 346.637972,
+            "query_ms": 1178.1838890000001,
+            "open_query_ms": 1153.819986,
+            "open_ms": 79.27121,
+            "bytes": 64993178,
+            "segments": 291,
+            "per_collection": {
+              "agents": 63,
+              "contents": 75,
+              "entries": 64,
+              "items": 62,
+              "pages": 2,
+              "places": 5,
+              "series": 20
+            },
+            "save_rss_kib": 355700,
+            "open_rss_kib": 261892
+          }
+        ]
+      },
+      "ba317e75f1": {
+        "medians": {
+          "build_ms": 376.852,
+          "save_build_ms": 381.232,
+          "query_ms": 1068.764,
+          "open_query_ms": 1079.936,
+          "open_ms": 79.02,
+          "bytes": 59740356.0,
+          "segments": 41.0,
+          "save_rss_kib": 361282.0,
+          "open_rss_kib": 255838.0
+        },
+        "runs": [
+          {
+            "build_ms": 376.87091699999996,
+            "save_build_ms": 392.484374,
+            "query_ms": 1091.84339,
+            "open_query_ms": 1087.527619,
+            "open_ms": 76.25485599999999,
+            "bytes": 59740574,
+            "segments": 41,
+            "per_collection": {
+              "agents": 1,
+              "contents": 33,
+              "entries": 2,
+              "items": 2,
+              "pages": 1,
+              "places": 1,
+              "series": 1
+            },
+            "save_rss_kib": 361460,
+            "open_rss_kib": 256332
+          },
+          {
+            "build_ms": 384.462814,
+            "save_build_ms": 386.21547400000003,
+            "query_ms": 1068.663994,
+            "open_query_ms": 1072.34479,
+            "open_ms": 80.188131,
+            "bytes": 59739292,
+            "segments": 41,
+            "per_collection": {
+              "agents": 1,
+              "contents": 33,
+              "entries": 2,
+              "items": 2,
+              "pages": 1,
+              "places": 1,
+              "series": 1
+            },
+            "save_rss_kib": 368592,
+            "open_rss_kib": 259680
+          },
+          {
+            "build_ms": 375.701799,
+            "save_build_ms": 380.197997,
+            "query_ms": 1057.931934,
+            "open_query_ms": 1065.2803580000002,
+            "open_ms": 78.771851,
+            "bytes": 59742795,
+            "segments": 41,
+            "per_collection": {
+              "agents": 1,
+              "contents": 33,
+              "entries": 2,
+              "items": 2,
+              "pages": 1,
+              "places": 1,
+              "series": 1
+            },
+            "save_rss_kib": 361104,
+            "open_rss_kib": 244592
+          },
+          {
+            "build_ms": 376.834024,
+            "save_build_ms": 370.019948,
+            "query_ms": 1062.474761,
+            "open_query_ms": 1091.8616700000002,
+            "open_ms": 80.007194,
+            "bytes": 59737974,
+            "segments": 41,
+            "per_collection": {
+              "agents": 1,
+              "contents": 33,
+              "entries": 2,
+              "items": 2,
+              "pages": 1,
+              "places": 1,
+              "series": 1
+            },
+            "save_rss_kib": 361052,
+            "open_rss_kib": 255344
+          },
+          {
+            "build_ms": 373.78639899999996,
+            "save_build_ms": 371.53456,
+            "query_ms": 1068.864157,
+            "open_query_ms": 1067.576783,
+            "open_ms": 79.26835899999999,
+            "bytes": 59740459,
+            "segments": 41,
+            "per_collection": {
+              "agents": 1,
+              "contents": 33,
+              "entries": 2,
+              "items": 2,
+              "pages": 1,
+              "places": 1,
+              "series": 1
+            },
+            "save_rss_kib": 358224,
+            "open_rss_kib": 257952
+          },
+          {
+            "build_ms": 384.12933100000004,
+            "save_build_ms": 382.266969,
+            "query_ms": 1074.0619869999998,
+            "open_query_ms": 1090.1084999999998,
+            "open_ms": 78.721848,
+            "bytes": 59740253,
+            "segments": 41,
+            "per_collection": {
+              "agents": 1,
+              "contents": 33,
+              "entries": 2,
+              "items": 2,
+              "pages": 1,
+              "places": 1,
+              "series": 1
+            },
+            "save_rss_kib": 362872,
+            "open_rss_kib": 240164
+          }
+        ]
+      },
+      "fba4dfaab9": {
+        "medians": {
+          "build_ms": 312.181,
+          "save_build_ms": 317.808,
+          "query_ms": 1084.853,
+          "open_query_ms": 1064.396,
+          "open_ms": 80.032,
+          "bytes": 59736959.5,
+          "segments": 41.0,
+          "save_rss_kib": 341826.0,
+          "open_rss_kib": 246858.0
+        },
+        "runs": [
+          {
+            "build_ms": 310.253512,
+            "save_build_ms": 318.78028800000004,
+            "query_ms": 1095.481965,
+            "open_query_ms": 1060.3059269999999,
+            "open_ms": 78.279697,
+            "bytes": 59736343,
+            "segments": 41,
+            "per_collection": {
+              "agents": 1,
+              "contents": 33,
+              "entries": 2,
+              "items": 2,
+              "pages": 1,
+              "places": 1,
+              "series": 1
+            },
+            "save_rss_kib": 328996,
+            "open_rss_kib": 248936
+          },
+          {
+            "build_ms": 330.570219,
+            "save_build_ms": 347.333107,
+            "query_ms": 1082.785263,
+            "open_query_ms": 1066.253066,
+            "open_ms": 86.05831599999999,
+            "bytes": 59735516,
+            "segments": 41,
+            "per_collection": {
+              "agents": 1,
+              "contents": 33,
+              "entries": 2,
+              "items": 2,
+              "pages": 1,
+              "places": 1,
+              "series": 1
+            },
+            "save_rss_kib": 347296,
+            "open_rss_kib": 248836
+          },
+          {
+            "build_ms": 314.108743,
+            "save_build_ms": 314.33540999999997,
+            "query_ms": 1086.9201269999999,
+            "open_query_ms": 1062.5379349999998,
+            "open_ms": 80.46225899999999,
+            "bytes": 59736360,
+            "segments": 41,
+            "per_collection": {
+              "agents": 1,
+              "contents": 33,
+              "entries": 2,
+              "items": 2,
+              "pages": 1,
+              "places": 1,
+              "series": 1
+            },
+            "save_rss_kib": 344632,
+            "open_rss_kib": 238928
+          },
+          {
+            "build_ms": 308.708573,
+            "save_build_ms": 316.834944,
+            "query_ms": 1073.8268930000002,
+            "open_query_ms": 1081.253384,
+            "open_ms": 79.60128399999999,
+            "bytes": 59737578,
+            "segments": 41,
+            "per_collection": {
+              "agents": 1,
+              "contents": 33,
+              "entries": 2,
+              "items": 2,
+              "pages": 1,
+              "places": 1,
+              "series": 1
+            },
+            "save_rss_kib": 347744,
+            "open_rss_kib": 246548
+          },
+          {
+            "build_ms": 316.649279,
+            "save_build_ms": 321.23359400000004,
+            "query_ms": 1080.61066,
+            "open_query_ms": 1071.5859320000002,
+            "open_ms": 77.95680300000001,
+            "bytes": 59737559,
+            "segments": 41,
+            "per_collection": {
+              "agents": 1,
+              "contents": 33,
+              "entries": 2,
+              "items": 2,
+              "pages": 1,
+              "places": 1,
+              "series": 1
+            },
+            "save_rss_kib": 339020,
+            "open_rss_kib": 247168
+          },
+          {
+            "build_ms": 307.256566,
+            "save_build_ms": 312.27126,
+            "query_ms": 1106.9786569999999,
+            "open_query_ms": 1057.3607920000002,
+            "open_ms": 83.28965000000001,
+            "bytes": 59737571,
+            "segments": 41,
+            "per_collection": {
+              "agents": 1,
+              "contents": 33,
+              "entries": 2,
+              "items": 2,
+              "pages": 1,
+              "places": 1,
+              "series": 1
+            },
+            "save_rss_kib": 334472,
+            "open_rss_kib": 245432
+          }
+        ]
+      },
+      "validation": "150/150 exact baseline totals and page lengths in every pass. Reopened caches matched the same 147 prototype counts. All header counts checked for each uniform contents build."
+    },
+    "amazon": {
+      "821f702262": {
+        "medians": {
+          "build_ms": 1841.878,
+          "bytes": 391823989.0,
+          "segments": 288.0,
+          "open_ms": 879.588,
+          "open_query_ms": 42.151,
+          "save_rss_kib": 1171886.0,
+          "open_rss_kib": 743442.0
+        },
+        "runs": [
+          {
+            "build_ms": 1828.135358,
+            "bytes": 391824919,
+            "segments": 288,
+            "open_ms": 889.7761320000001,
+            "open_query_ms": 45.836178999999994,
+            "save_rss_kib": 1179968,
+            "open_rss_kib": 743560
+          },
+          {
+            "build_ms": 1846.650965,
+            "bytes": 391824075,
+            "segments": 288,
+            "open_ms": 866.280801,
+            "open_query_ms": 42.235911,
+            "save_rss_kib": 1172680,
+            "open_rss_kib": 744148
+          },
+          {
+            "build_ms": 1837.1056210000002,
+            "bytes": 391820020,
+            "segments": 288,
+            "open_ms": 888.417761,
+            "open_query_ms": 41.621193,
+            "save_rss_kib": 1170656,
+            "open_rss_kib": 743180
+          },
+          {
+            "build_ms": 1812.563594,
+            "bytes": 391823349,
+            "segments": 288,
+            "open_ms": 883.0776860000001,
+            "open_query_ms": 42.065102,
+            "save_rss_kib": 1174092,
+            "open_rss_kib": 745196
+          },
+          {
+            "build_ms": 1869.9202019999998,
+            "bytes": 391825758,
+            "segments": 288,
+            "open_ms": 869.670254,
+            "open_query_ms": 41.049685000000004,
+            "save_rss_kib": 1171092,
+            "open_rss_kib": 743324
+          },
+          {
+            "build_ms": 1850.3650089999999,
+            "bytes": 391823903,
+            "segments": 288,
+            "open_ms": 876.0991839999999,
+            "open_query_ms": 43.019221,
+            "save_rss_kib": 1170152,
+            "open_rss_kib": 742356
+          }
+        ]
+      },
+      "ba317e75f1": {
+        "medians": {
+          "build_ms": 1797.07,
+          "bytes": 391080656.0,
+          "segments": 245.0,
+          "open_ms": 863.27,
+          "open_query_ms": 41.452,
+          "save_rss_kib": 1236184.0,
+          "open_rss_kib": 742536.0
+        },
+        "runs": [
+          {
+            "build_ms": 1793.0839899999999,
+            "bytes": 391079253,
+            "segments": 245,
+            "open_ms": 849.947783,
+            "open_query_ms": 41.648803,
+            "save_rss_kib": 1235380,
+            "open_rss_kib": 741468
+          },
+          {
+            "build_ms": 1799.3515009999999,
+            "bytes": 391072041,
+            "segments": 245,
+            "open_ms": 857.177389,
+            "open_query_ms": 38.792967999999995,
+            "save_rss_kib": 1233304,
+            "open_rss_kib": 743156
+          },
+          {
+            "build_ms": 1865.5901059999999,
+            "bytes": 391082059,
+            "segments": 245,
+            "open_ms": 877.431887,
+            "open_query_ms": 42.808339000000004,
+            "save_rss_kib": 1240312,
+            "open_rss_kib": 741916
+          },
+          {
+            "build_ms": 1794.7886760000001,
+            "bytes": 391087865,
+            "segments": 245,
+            "open_ms": 860.1024120000001,
+            "open_query_ms": 40.173111,
+            "save_rss_kib": 1229388,
+            "open_rss_kib": 744056
+          },
+          {
+            "build_ms": 1800.163298,
+            "bytes": 391085514,
+            "segments": 245,
+            "open_ms": 866.437295,
+            "open_query_ms": 41.255016,
+            "save_rss_kib": 1236988,
+            "open_rss_kib": 741420
+          },
+          {
+            "build_ms": 1792.722782,
+            "bytes": 391077643,
+            "segments": 245,
+            "open_ms": 882.32875,
+            "open_query_ms": 43.67075,
+            "save_rss_kib": 1240172,
+            "open_rss_kib": 743408
+          }
+        ]
+      },
+      "fba4dfaab9": {
+        "medians": {
+          "build_ms": 1199.127,
+          "bytes": 390748160.0,
+          "segments": 245.0,
+          "open_ms": 863.933,
+          "open_query_ms": 41.97,
+          "save_rss_kib": 1178740.0,
+          "open_rss_kib": 742914.0
+        },
+        "runs": [
+          {
+            "build_ms": 1230.555077,
+            "bytes": 390746720,
+            "segments": 245,
+            "open_ms": 868.728691,
+            "open_query_ms": 47.943422,
+            "save_rss_kib": 1182928,
+            "open_rss_kib": 742508
+          },
+          {
+            "build_ms": 1189.2619220000001,
+            "bytes": 390742214,
+            "segments": 245,
+            "open_ms": 862.465322,
+            "open_query_ms": 39.519399,
+            "save_rss_kib": 1171376,
+            "open_rss_kib": 743380
+          },
+          {
+            "build_ms": 1186.241125,
+            "bytes": 390749600,
+            "segments": 245,
+            "open_ms": 870.862668,
+            "open_query_ms": 41.255567,
+            "save_rss_kib": 1170068,
+            "open_rss_kib": 743036
+          },
+          {
+            "build_ms": 1204.945972,
+            "bytes": 390749679,
+            "segments": 245,
+            "open_ms": 865.4013640000001,
+            "open_query_ms": 40.055401999999994,
+            "save_rss_kib": 1178368,
+            "open_rss_kib": 742792
+          },
+          {
+            "build_ms": 1193.3071360000001,
+            "bytes": 390749844,
+            "segments": 245,
+            "open_ms": 860.082806,
+            "open_query_ms": 45.973808999999996,
+            "save_rss_kib": 1186092,
+            "open_rss_kib": 743172
+          },
+          {
+            "build_ms": 1245.632169,
+            "bytes": 390745458,
+            "segments": 245,
+            "open_ms": 836.784467,
+            "open_query_ms": 42.684764,
+            "save_rss_kib": 1179112,
+            "open_rss_kib": 741368
+          }
+        ]
+      },
+      "validation": "One million rows after reopen. In each uniform build, all 245 .idx headers were checked for 244 full 4,096-record segments and a final 576-record segment."
+    }
+  }
+}
