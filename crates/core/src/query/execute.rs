@@ -72,20 +72,41 @@ impl<'a, R> Collection<'a, R> {
                 self.emit_page(page, total, input_order(&matches).map(Ok), emit)
             }
             SortRoute::Indexed { index } => {
-                let direction = query
-                    .sort
-                    .as_ref()
-                    .expect("planned order requires sort")
-                    .direction;
+                let direction = query.sort[0].direction;
                 let ordinals = merge::indexed_order(&self.indexes[index], matches, direction)?;
                 self.emit_page(page, total, ordinals, emit)
             }
+            SortRoute::IndexedPrefix { index } => {
+                let mut ordinals = Vec::with_capacity(count as usize);
+                for bucket in merge::prefix_buckets(
+                    &self.indexes[index],
+                    matches,
+                    query.sort[0].direction,
+                    start as usize,
+                    count as usize,
+                )? {
+                    // A singleton has no tie to resolve, so its suffix is never read.
+                    if bucket.ordinals.len() == 1 {
+                        ordinals.push(bucket.ordinals[0]);
+                        continue;
+                    }
+                    let order = sort::computed_order(
+                        self.records,
+                        bucket.ordinals.into_iter(),
+                        &query.sort[1..],
+                        bucket.skip + bucket.take,
+                    )?;
+                    for ordinal in order.skip(bucket.skip) {
+                        ordinals.push(ordinal?);
+                    }
+                }
+                self.emit_page(0..count, total, ordinals.into_iter().map(Ok), emit)
+            }
             SortRoute::Computed => {
-                let sort = query.sort.as_ref().expect("planned order requires sort");
                 let end = page.end as usize;
                 assert!(end > 0);
                 let ordinals =
-                    sort::computed_order(self.records, input_order(&matches), sort, end)?;
+                    sort::computed_order(self.records, input_order(&matches), &query.sort, end)?;
                 self.emit_page(page, total, ordinals, emit)
             }
         }

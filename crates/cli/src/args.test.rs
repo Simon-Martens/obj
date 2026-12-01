@@ -66,3 +66,12 @@ fn arguments_validate_conflicts_and_modes() {
     assert!(combined_fts.validate().is_ok());
     assert!(!combined_fts.case_sensitive);
 }
+
+#[test]
+fn compound_sort_flag_preserves_quoted_delimiters() {
+    let sorts = parse_sort_flags(r#"year:desc,["a,b:c"]:asc"#).unwrap();
+    assert_eq!(sorts.len(), 2);
+    assert_eq!(sorts[0], parse_sort_flag("year:desc").unwrap());
+    assert_eq!(sorts[1], parse_sort_flag(r#"["a,b:c"]:asc"#).unwrap());
+    assert!(parse_sort_flags("year,").is_err());
+}

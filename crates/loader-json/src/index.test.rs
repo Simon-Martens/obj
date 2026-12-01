@@ -222,10 +222,10 @@ async fn assert_three_collection_parity(orig: &JsonIndex, reopened: &JsonIndex) 
     assert_eq!(reopened.len(), 3);
     assert_eq!(reopened.revision(), orig.revision());
     let sort_born = Query {
-        sort: Some(Sort {
+        sort: vec![Sort {
             path: field("born"),
             direction: SortDirection::Descending,
-        }),
+        }],
         ..Query::default()
     };
     assert_parity(

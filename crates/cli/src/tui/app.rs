@@ -248,6 +248,11 @@ impl QueryTelemetry {
             }
         }
         for (_, exp) in &self.explanations {
+            if let SortRoute::IndexedPrefix { .. } = exp.sort {
+                return exp.sort;
+            }
+        }
+        for (_, exp) in &self.explanations {
             if let SortRoute::Indexed { index } = exp.sort {
                 return SortRoute::Indexed { index };
             }
@@ -267,6 +272,7 @@ impl QueryTelemetry {
         };
         match self.sort_route() {
             SortRoute::InputOrder => access.to_owned(),
+            SortRoute::IndexedPrefix { .. } => format!("{access} · IdxPrefixSort"),
             SortRoute::Indexed { .. } => format!("{access} · IdxSort"),
             SortRoute::Computed => format!("{access} · CompSort"),
         }
@@ -1043,13 +1049,13 @@ impl App {
     pub fn current_query(&self, offset: u64, limit: Option<u64>) -> Result<Query<'static>, String> {
         let filter = (!self.filter.text.trim().is_empty()).then_some(self.filter.text.as_str());
         let fts = (!self.search.text.is_empty()).then_some(self.search.text.as_str());
-        build_query(filter, fts, self.case_sensitive, None, offset, limit)
+        build_query(filter, fts, self.case_sensitive, vec![], offset, limit)
     }
 
     /// Extract active `Sort` label if `Filter` contains a valid `SORT BY` clause.
     pub fn active_sort_label(&self) -> Option<String> {
         let q = self.current_query(0, Some(1)).ok()?;
-        let sort = q.sort?;
+        let sort = q.sort.first()?;
         let arrow = match sort.direction {
             SortDirection::Ascending => "↑",
             SortDirection::Descending => "↓",

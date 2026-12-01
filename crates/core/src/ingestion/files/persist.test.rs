@@ -599,10 +599,10 @@ fn range_and_fts_queries() -> Vec<Query<'static>> {
 
 fn sort_and_order_queries() -> Vec<Query<'static>> {
     let sort_by = |name: &str, direction: SortDirection| {
-        Some(Sort {
+        vec![Sort {
             path: field(name),
             direction,
-        })
+        }]
     };
     vec![
         Query {
@@ -1332,17 +1332,17 @@ fn btree_backend_save_converts_to_mapped_flat_and_packed() {
             Query::parse("score >= 0").unwrap(),
             Query::parse(r#""needle""#).unwrap(),
             Query {
-                sort: Some(Sort {
+                sort: vec![Sort {
                     path: field("score"),
                     direction: SortDirection::Descending,
-                }),
+                }],
                 ..Query::default()
             },
             Query {
-                sort: Some(Sort {
+                sort: vec![Sort {
                     path: field("rank"),
                     direction: SortDirection::Ascending,
-                }),
+                }],
                 ..Query::default()
             },
         ] {
@@ -1527,20 +1527,20 @@ async fn assert_content_parity_vs_fresh(
         (Query::parse(r#""delta_lifecycle_tok""#).unwrap(), false),
         (
             Query {
-                sort: Some(Sort {
+                sort: vec![Sort {
                     path: field("score"),
                     direction: SortDirection::Ascending,
-                }),
+                }],
                 ..Query::default()
             },
             true,
         ),
         (
             Query {
-                sort: Some(Sort {
+                sort: vec![Sort {
                     path: field("rank"),
                     direction: SortDirection::Descending,
-                }),
+                }],
                 ..Query::default()
             },
             true,
@@ -1699,10 +1699,10 @@ fn open_without_mmap_loads_owned_buffers_with_full_parity() {
                     needle: "needle".into(),
                     case: CaseSensitivity::Sensitive,
                 }],
-                sort: Some(Sort {
+                sort: vec![Sort {
                     path: field("score"),
                     direction: SortDirection::Descending,
-                }),
+                }],
                 limit: Some(25),
                 ..Query::default()
             },

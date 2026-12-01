@@ -834,6 +834,62 @@ impl FlatFieldStore {
 }
 
 impl<'store> FlatCursor<'store> {
+    /// Decode keys only for intersecting postings. Sparse query hits can probe encoded postings directly.
+    pub(super) fn next_matching(
+        &mut self,
+        reverse: bool,
+        hits: &Slots,
+    ) -> Option<(Cow<'store, ScalarKey>, Slots)> {
+        while self.lo < self.hi {
+            let index = if reverse {
+                self.hi -= 1;
+                self.hi
+            } else {
+                let index = self.lo;
+                self.lo += 1;
+                index
+            };
+            let bytes = self.store.posting_slice(index);
+            let slots = if bytes[0] == POSTING_ONE {
+                let slot = u32::from_le_bytes(bytes[1..].try_into().unwrap());
+                if !hits.contains(slot) {
+                    continue;
+                }
+                Slots::One(slot)
+            } else if let Slots::One(slot) = hits {
+                if !slots_contains(bytes, *slot) {
+                    continue;
+                }
+                Slots::One(*slot)
+            } else if bytes[0] == POSTING_SPARSE && matches!(hits, Slots::Sparse(_)) {
+                // Both streams are ordered. Decode each gap once and stop at the last hit.
+                let mut gaps = &bytes[1..];
+                let mut slot = read_leb128(&mut gaps);
+                let mut matched = Vec::new();
+                for hit in hits.iter() {
+                    while slot < hit && !gaps.is_empty() {
+                        slot += read_leb128(&mut gaps);
+                    }
+                    if slot == hit {
+                        matched.push(hit);
+                    }
+                    if gaps.is_empty() && slot <= hit {
+                        break;
+                    }
+                }
+                Slots::from_sorted(matched.into_iter())
+            } else if bytes[0] == POSTING_DENSE && hits.len() <= 8 {
+                Slots::from_sorted(hits.iter().filter(|&slot| slots_contains(bytes, slot)))
+            } else {
+                hits.intersected_with(&decode_slots(bytes))
+            };
+            if !slots.is_empty() {
+                return Some((Cow::Owned(decode_key(self.store.key_slice(index))), slots));
+            }
+        }
+        None
+    }
+
     fn decode_entry(&self, index: usize) -> Posting<'store, ScalarKey> {
         assert!(index < self.store.count as usize);
         let key = decode_key(self.store.key_slice(index));

@@ -46,7 +46,7 @@ pub(super) fn parse_query_with<'a>(
     };
     parser.space();
     let (terms, sort) = if parser.eat_sort_by() {
-        (Vec::new(), Some(parser.sort_clause()?))
+        (Vec::new(), parser.sort_clauses()?)
     } else {
         let tree = parser.or(0)?;
         if !within_depth(&tree, 0) {
@@ -54,9 +54,9 @@ pub(super) fn parse_query_with<'a>(
         }
         parser.space();
         let sort = if parser.eat_sort_by() {
-            Some(parser.sort_clause()?)
+            parser.sort_clauses()?
         } else {
-            None
+            Vec::new()
         };
         (vec![tree], sort)
     };
@@ -154,6 +154,15 @@ impl<'a> Parser<'_, 'a> {
         true
     }
 
+    fn sort_clauses(&mut self) -> Result<Vec<Sort>, Error> {
+        let mut sorts = vec![self.sort_clause()?];
+        while self.eat(",") {
+            self.space();
+            sorts.push(self.sort_clause()?);
+        }
+        Ok(sorts)
+    }
+
     /// Parse `<path> [ASC|DESC]` after `SORT BY` has been consumed.
     fn sort_clause(&mut self) -> Result<Sort, Error> {
         let path = self.path()?;
@@ -165,6 +174,7 @@ impl<'a> Parser<'_, 'a> {
         } else {
             SortDirection::Ascending
         };
+        self.space();
         Ok(Sort { path, direction })
     }
 

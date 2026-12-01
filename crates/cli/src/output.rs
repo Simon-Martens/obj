@@ -41,6 +41,7 @@ pub fn format_access_route(route: AccessRoute) -> &'static str {
 pub fn format_sort_route(route: SortRoute) -> &'static str {
     match route {
         SortRoute::InputOrder => "InputOrder",
+        SortRoute::IndexedPrefix { .. } => "IndexedPrefixSort",
         SortRoute::Indexed { .. } => "IndexedSort",
         SortRoute::Computed => "ComputedSort",
     }

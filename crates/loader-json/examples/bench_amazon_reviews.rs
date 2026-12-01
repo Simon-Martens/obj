@@ -334,7 +334,7 @@ fn build_queries(auto_fts: bool) -> Result<Vec<(&'static str, Query<'static>)>, 
 
 fn parsed_query(filter: &str, sort: Option<Sort>) -> Result<Query<'static>, Error> {
     let mut q = Query::parse(filter)?;
-    q.sort = sort;
+    q.sort = sort.into_iter().collect();
     q.limit = Some(PAGE_LIMIT);
     assert_eq!(q.limit, Some(PAGE_LIMIT));
     assert!(!q.terms.is_empty());

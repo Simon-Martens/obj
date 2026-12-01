@@ -97,10 +97,10 @@ fn deferred_workers_overlap_after_pending_hits_fill_the_byte_budget() {
                 .await
                 .unwrap();
             let mut query = Query::parse(r#"certain = true || text = "yes""#).unwrap();
-            query.sort = Some(Sort {
+            query.sort = vec![Sort {
                 path: field("order"),
                 direction: SortDirection::Ascending,
-            });
+            }];
             query.offset = 2;
             let page = (2..rows.len()).collect::<Vec<_>>();
             let summary = check_page(&files, query, FileDelivery::Bytes, &rows, &page).await;
@@ -156,10 +156,10 @@ fn packed_records_use_scan_bytes_or_one_delivery_open() {
                 }
             }
             let mut query = Query::parse("group = 1").unwrap();
-            query.sort = Some(Sort {
+            query.sort = vec![Sort {
                 path: field("group"),
                 direction: SortDirection::Descending,
-            });
+            }];
             for limit in [20, 80] {
                 query.limit = Some(limit);
                 let ordinals: Vec<_> = (0..limit as usize).collect();
@@ -239,10 +239,10 @@ fn top_k_prefers_present_keys_and_unbounded_page_falls_back_within_budget() {
             ),
         ] {
             query.limit = Some(10);
-            query.sort = Some(Sort {
+            query.sort = vec![Sort {
                 path: field("rank"),
                 direction,
-            });
+            }];
             let page =
                 check_page(&files, query.clone(), FileDelivery::Bytes, &rows, &expected).await;
             assert!(page.scan_files_opened > 0);
@@ -251,7 +251,7 @@ fn top_k_prefers_present_keys_and_unbounded_page_falls_back_within_budget() {
                 (0, 0)
             );
         }
-        query.sort = None;
+        query.sort.clear();
         query.limit = None;
         let expected: Vec<_> = (0..rows.len()).collect();
         let page = check_page(&files, query, FileDelivery::Bytes, &rows, &expected).await;

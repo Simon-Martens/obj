@@ -62,7 +62,13 @@ pub enum ScanReason {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SortRoute {
     InputOrder,
-    Indexed { index: usize },
+    Indexed {
+        index: usize,
+    },
+    /// Primary keys come from the index. Page-overlapping ties use the remaining keys.
+    IndexedPrefix {
+        index: usize,
+    },
     Computed,
 }
 

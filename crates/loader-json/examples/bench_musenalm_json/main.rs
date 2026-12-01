@@ -197,16 +197,17 @@ fn prepare(c: &Case, post: Option<&adapter::Filter>) -> Result<Query<'static>, E
             });
         }
     }
-    if c.sort.len() == 1 {
-        let order = &c.sort[0];
-        query.sort = Some(Sort {
-            path: order.field.parse()?,
-            direction: if order.descending {
-                SortDirection::Descending
-            } else {
-                SortDirection::Ascending
-            },
-        });
+    if !c.sort.iter().any(|order| order.field.starts_with('@')) {
+        for order in &c.sort {
+            query.sort.push(Sort {
+                path: order.field.parse()?,
+                direction: if order.descending {
+                    SortDirection::Descending
+                } else {
+                    SortDirection::Ascending
+                },
+            });
+        }
     }
     Ok(query)
 }
@@ -397,7 +398,7 @@ async fn run<L: FileLoader>(
     let mut query = prepare(c, post.as_ref())?;
     let planning = ms(start.elapsed());
     let lookup = matches!(c.id.as_str(), "Q034" | "Q047");
-    let compound = c.sort.len() > 1;
+    let compound = c.sort.len() > 1 && c.sort.iter().any(|order| order.field.starts_with('@'));
     if !compound && post.is_none() {
         query.offset = c.offset;
         query.limit = Some(c.limit);

@@ -85,12 +85,27 @@ pub enum SortDirection {
     Descending,
 }
 
-/// Ordering by a single scalar path. Input ordinal breaks ties.
+/// One scalar ordering key. Input ordinal breaks ties after the final key.
 #[derive(serde::Deserialize, Clone, Debug, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Sort {
+    #[serde(deserialize_with = "deserialize_sort_path")]
     pub path: Path,
     pub direction: SortDirection,
+}
+
+fn deserialize_sort_path<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Path, D::Error> {
+    /// Sort specifications accept a query path string or the original sequence of path steps.
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum SortPath {
+        Steps(Path),
+        Text(String),
+    }
+    match <SortPath as serde::Deserialize>::deserialize(d)? {
+        SortPath::Steps(path) => Ok(path),
+        SortPath::Text(text) => text.parse().map_err(serde::de::Error::custom),
+    }
 }
 
 /// A conjunction evaluated in caller order, with optional ordering and a page.
@@ -100,13 +115,33 @@ pub struct Sort {
 #[serde(default, deny_unknown_fields)]
 pub struct Query<'a> {
     pub terms: Vec<Term<'a>>,
-    pub sort: Option<Sort>,
+    #[serde(default, deserialize_with = "deserialize_sort")]
+    pub sort: Vec<Sort>,
     pub offset: u64,
     pub limit: Option<u64>,
 }
 
+fn deserialize_sort<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<Sort>, D::Error> {
+    /// Accepted representations of a non-null sort specification.
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum SortSpec {
+        One(Sort),
+        Many(Vec<Sort>),
+    }
+    Ok(
+        match <Option<SortSpec> as serde::Deserialize>::deserialize(deserializer)? {
+            None => Vec::new(),
+            Some(SortSpec::One(sort)) => vec![sort],
+            Some(SortSpec::Many(sorts)) => sorts,
+        },
+    )
+}
+
 impl Query<'static> {
-    /// Parse a membership filter and/or trailing `SORT BY <path> [ASC|DESC]` clause.
+    /// Parse a membership filter and/or trailing `SORT BY <path> [ASC|DESC], ...` clause.
     /// Offset and limit can be set separately.
     pub fn parse(input: &str) -> Result<Self, Error> {
         parser::parse_query_with(input, |_| None)
@@ -114,7 +149,7 @@ impl Query<'static> {
 }
 
 impl<'a> Query<'a> {
-    /// Parse a filter and/or trailing `SORT BY <path> [ASC|DESC]` clause with `$name` parameters.
+    /// Parse a filter and/or trailing `SORT BY <path> [ASC|DESC], ...` clause with `$name` parameters.
     pub fn parse_with(
         input: &str,
         parameter: impl Fn(&str) -> Option<Literal<'a>>,

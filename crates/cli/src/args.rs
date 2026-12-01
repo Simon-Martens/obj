@@ -79,7 +79,7 @@ pub struct Arguments {
     #[arg(short = 'i', long = "ignore-case", conflicts_with = "case_sensitive")]
     pub ignore_case: bool,
 
-    /// Sort results by `<path>[:asc|:desc]` (alternative to inline `SORT BY`).
+    /// Sort results by comma-separated `<path>[:asc|:desc]` keys (alternative to inline `SORT BY`).
     #[arg(long, value_name = "SPEC")]
     pub sort: Option<String>,
 
@@ -175,7 +175,7 @@ impl Arguments {
             return Err("--workers must be at least 1".into());
         }
         if let Some(spec) = &self.sort {
-            parse_sort_flag(spec)?;
+            parse_sort_flags(spec)?;
         }
         if !self.tui
             && self.query.is_none()
@@ -193,10 +193,23 @@ impl Arguments {
         Ok(())
     }
 
-    /// Parse the optional `--sort` flag into a typed `obj_core::Sort`.
-    pub fn parsed_sort(&self) -> Result<Option<Sort>, String> {
-        self.sort.as_deref().map(parse_sort_flag).transpose()
+    /// Parse the optional `--sort` flag into ordered sort keys.
+    pub fn parsed_sort(&self) -> Result<Vec<Sort>, String> {
+        self.sort
+            .as_deref()
+            .map_or_else(|| Ok(Vec::new()), parse_sort_flags)
     }
+}
+
+/// Parse comma-separated sort keys, allowing commas inside quoted path components.
+pub fn parse_sort_flags(spec: &str) -> Result<Vec<Sort>, String> {
+    let mut keys = Vec::new();
+    let mut start = 0;
+    for end in separators(spec, b',').chain(std::iter::once(spec.len())) {
+        keys.push(parse_sort_flag(&spec[start..end])?);
+        start = end + 1;
+    }
+    Ok(keys)
 }
 
 /// Parse `--sort <path>[:asc|:desc]` into an `obj_core::Sort`.
@@ -227,11 +240,15 @@ pub fn parse_sort_flag(spec: &str) -> Result<Sort, String> {
 
 /// Split a trailing `:asc` / `:desc` (or `:word`) outside bracket-quoted keys.
 fn split_sort_suffix(spec: &str) -> Option<(&str, &str)> {
+    let colon = separators(spec, b':').last()?;
+    Some((spec[..colon].trim_end(), spec[colon + 1..].trim()))
+}
+
+fn separators(spec: &str, delimiter: u8) -> impl Iterator<Item = usize> + '_ {
     let mut in_quote: Option<u8> = None;
     let mut escaped = false;
     let mut bracket_depth = 0usize;
-    let mut last_colon = None;
-    for (idx, byte) in spec.bytes().enumerate() {
+    spec.bytes().enumerate().filter_map(move |(idx, byte)| {
         if let Some(q) = in_quote {
             if escaped {
                 escaped = false;
@@ -240,18 +257,17 @@ fn split_sort_suffix(spec: &str) -> Option<(&str, &str)> {
             } else if byte == q {
                 in_quote = None;
             }
-            continue;
+            return None;
         }
         match byte {
             b'"' | b'\'' => in_quote = Some(byte),
             b'[' => bracket_depth += 1,
             b']' => bracket_depth = bracket_depth.saturating_sub(1),
-            b':' if bracket_depth == 0 => last_colon = Some(idx),
+            b if b == delimiter && bracket_depth == 0 => return Some(idx),
             _ => {}
         }
-    }
-    let colon = last_colon?;
-    Some((spec[..colon].trim_end(), spec[colon + 1..].trim()))
+        None
+    })
 }
 
 #[cfg(test)]

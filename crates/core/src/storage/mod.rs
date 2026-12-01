@@ -47,6 +47,24 @@ pub(crate) struct Posting<'store, Key: Clone = ScalarKey> {
 }
 
 impl<'store> Cursor<'store, ScalarKey> {
+    /// Advance to a dictionary key whose posting intersects the remaining query hits.
+    pub(crate) fn next_matching(
+        &mut self,
+        reverse: bool,
+        hits: &Slots,
+    ) -> io::Result<Option<(Cow<'store, ScalarKey>, Slots)>> {
+        if let Self::Flat(iter) = self {
+            return Ok(iter.next_matching(reverse, hits));
+        }
+        while let Some(entry) = self.advance(reverse).transpose()? {
+            let slots = hits.intersected_with(entry.slots.as_ref());
+            if !slots.is_empty() {
+                return Ok(Some((entry.key, slots)));
+            }
+        }
+        Ok(None)
+    }
+
     fn advance(&mut self, reverse: bool) -> Option<io::Result<Posting<'store, ScalarKey>>> {
         let (key, slots) = match self {
             Self::Memory(iter) => {

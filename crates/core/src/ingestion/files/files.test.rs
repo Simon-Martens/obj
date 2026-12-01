@@ -230,10 +230,13 @@ fn file_queries_match_direct_order_counts_and_pages() {
             });
             for mut query in queries {
                 for sort in [None, Some("rank"), Some("title")] {
-                    query.sort = sort.map(|name| Sort {
-                        path: field(name),
-                        direction: SortDirection::Descending,
-                    });
+                    query.sort = sort
+                        .into_iter()
+                        .map(|name| Sort {
+                            path: field(name),
+                            direction: SortDirection::Descending,
+                        })
+                        .collect();
                     for offset in [0, 1] {
                         query.offset = offset;
                         query.limit = Some(2);
@@ -299,10 +302,13 @@ fn interleaved_segments_page_in_logical_path_order() {
         for key in [None, Some("indexed"), Some("computed")] {
             for direction in [SortDirection::Ascending, SortDirection::Descending] {
                 let query = Query {
-                    sort: key.map(|name| Sort {
-                        path: field(name),
-                        direction,
-                    }),
+                    sort: key
+                        .into_iter()
+                        .map(|name| Sort {
+                            path: field(name),
+                            direction,
+                        })
+                        .collect(),
                     offset: 1,
                     limit: Some(2),
                     ..Default::default()
@@ -340,10 +346,10 @@ fn exact_index_and_sort_need_no_source_and_stale_scans_fail() {
         .unwrap();
         fs::write(path, "changed").unwrap();
         let mut exact = Query::parse(r#"rank = "2""#).unwrap();
-        exact.sort = Some(Sort {
+        exact.sort = vec![Sort {
             path: field("rank"),
             direction: SortDirection::Ascending,
-        });
+        }];
         assert_eq!(
             files
                 .execute(exact.clone(), FileDelivery::Locator, |_| Ok::<_, ()>(()))
@@ -606,10 +612,10 @@ fn compound_filter_and_computed_order_share_one_decode_per_candidate() {
         .unwrap();
         let mut query =
             Query::parse(r#"rank = "2" && ("Faust" || "Else") && !("missing")"#).unwrap();
-        query.sort = Some(Sort {
+        query.sort = vec![Sort {
             path: field("note"),
             direction: SortDirection::Ascending,
-        });
+        }];
         let mut ids = Vec::new();
         files
             .execute(query, FileDelivery::Locator, |hit| {
@@ -640,10 +646,10 @@ fn computed_sort_opens_proven_matches_only_when_page_needs_them() {
         .await
         .unwrap();
         let mut query = Query::parse(r#"rank = "2" || "FaXs""#).unwrap();
-        query.sort = Some(Sort {
+        query.sort = vec![Sort {
             path: field("title"),
             direction: SortDirection::Ascending,
-        });
+        }];
         for (offset, expected) in [(3, vec![1, 3]), (2, vec![0, 1, 2, 3])] {
             query.offset = offset;
             let mut emitted_bytes = 0;
@@ -742,10 +748,10 @@ fn file_and_resident_sort_validate_the_same_pages() {
             let query = Query {
                 offset,
                 limit: Some(limit),
-                sort: Some(Sort {
+                sort: vec![Sort {
                     path: field("v"),
                     direction: SortDirection::Ascending,
-                }),
+                }],
                 ..Query::default()
             };
             let resident = direct
@@ -1089,5 +1095,94 @@ fn string_predicates_open_only_files_with_uncertain_field_matches() {
                 assert!(ids.iter().any(|id| id == "19"));
             }
         }
+    });
+}
+
+#[test]
+fn indexed_prefix_reads_only_ties_overlapping_the_page() {
+    let folder = Folder::new();
+    let mut loader = JsonLoader::default();
+    for i in 0..30 {
+        let path = folder.0.join(format!("{i:02}"));
+        let row=serde_json::json!({"id":i.to_string(),"year":1800+(i/5).min(3),"number":i,"title":format!("needle{:02}",30-i),"container":[]}).to_string();
+        fs::write(&path, &row).unwrap();
+        loader.locations.push((path, 0..row.len() as u64));
+    }
+    let settings = Settings {
+        fields: vec![field("year"), field("number")],
+        auto_fts: true,
+    };
+    runtime().block_on(async {
+        let files = FileCollection::build(loader, settings, workers(2))
+            .await
+            .unwrap();
+        for (sort, offset, limit, delivery, opens, expected) in [
+            (
+                "SORT BY year, title",
+                0,
+                4,
+                FileDelivery::Locator,
+                5,
+                vec![4, 3, 2, 1],
+            ),
+            (
+                "SORT BY year, title",
+                5,
+                5,
+                FileDelivery::Bytes,
+                5,
+                vec![9, 8, 7, 6, 5],
+            ),
+            (
+                "SORT BY year DESC, title",
+                0,
+                5,
+                FileDelivery::Locator,
+                15,
+                vec![29, 28, 27, 26, 25],
+            ),
+            (
+                "SORT BY number, container",
+                2,
+                3,
+                FileDelivery::Locator,
+                0,
+                vec![2, 3, 4],
+            ),
+            (
+                "title ~ 'needle' SORT BY year, title",
+                0,
+                4,
+                FileDelivery::Locator,
+                35,
+                vec![4, 3, 2, 1],
+            ),
+        ] {
+            let mut query = Query::parse(sort).unwrap();
+            query.offset = offset;
+            query.limit = Some(limit);
+            let mut ids = Vec::new();
+            let summary = files
+                .execute(query, delivery, |row| {
+                    ids.push(row.hit.id.parse::<u32>().unwrap());
+                    Ok::<_, ()>(())
+                })
+                .await
+                .unwrap();
+            assert_eq!(ids, expected);
+            assert_eq!(summary.total, 30);
+            assert_eq!(summary.scan_files_opened, opens);
+            assert_eq!(summary.delivery_files_opened, 0);
+            if delivery == FileDelivery::Bytes {
+                assert!(summary.payload_bytes_reused > 0);
+            }
+        }
+        let query = Query::parse("SORT BY year, container").unwrap();
+        assert!(matches!(
+            files
+                .execute(query, FileDelivery::Locator, |_| Ok::<_, ()>(()))
+                .await,
+            Err(ExecuteError::Query(Error::ContainerSortKey { .. }))
+        ));
     });
 }

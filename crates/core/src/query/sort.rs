@@ -42,26 +42,36 @@ impl Key {
 /// A bounded sort key and its input-order tie breaker.
 struct Rank {
     ordinal: usize,
-    key: Option<Key>,
+    keys: Box<[Option<Key>]>,
 }
 const WINDOW_MAX: usize = 4096;
 
-pub(super) fn validate(sort: Option<&Sort>) -> Result<(), Error> {
-    match sort {
-        Some(sort) if sort.path.0.contains(&PathStep::Each) => Err(Error::WildcardSort),
-        _ => Ok(()),
+pub(super) fn validate(sorts: &[Sort]) -> Result<(), Error> {
+    if sorts
+        .iter()
+        .any(|sort| sort.path.0.contains(&PathStep::Each))
+    {
+        return Err(Error::WildcardSort);
     }
+    Ok(())
 }
 
 pub(super) fn computed_order<R>(
     records: Records<'_, R>,
     matches: impl Iterator<Item = usize>,
-    sort: &Sort,
+    sorts: &[Sort],
     end: usize,
 ) -> Result<impl Iterator<Item = Result<usize, Error>>, Error> {
-    assert!(end > 0);
-    let compare = |left: &Rank, right: &Rank| compare(left, right, records, sort);
-    let mut keys = matches.map(|ordinal| rank(ordinal, &records.view(ordinal), sort));
+    assert!(end > 0 && !sorts.is_empty());
+    let compare = |left: &Rank, right: &Rank| compare(left, right, records, sorts);
+    let mut keys = matches.map(|ordinal| {
+        let record = records.view(ordinal);
+        let keys = sorts
+            .iter()
+            .map(|sort| rank_key(ordinal, &record, sort))
+            .collect::<Result<_, Error>>()?;
+        Ok(Rank { ordinal, keys })
+    });
     let mut ranks = if end <= WINDOW_MAX {
         top_ranks(&mut keys, end, &compare)?
     } else {
@@ -79,7 +89,7 @@ pub(super) fn computed_order<R>(
     Ok(ranks.into_iter().map(|rank| Ok(rank.ordinal)))
 }
 
-fn rank(ordinal: usize, record: &dyn Record, sort: &Sort) -> Result<Rank, Error> {
+fn rank_key(ordinal: usize, record: &dyn Record, sort: &Sort) -> Result<Option<Key>, Error> {
     let mut key = None;
     sort.path.visit(record, |value| {
         value.read(&mut |v| {
@@ -97,7 +107,7 @@ fn rank(ordinal: usize, record: &dyn Record, sort: &Sort) -> Result<Rank, Error>
             Ok(Continue(()))
         })
     })?;
-    Ok(Rank { ordinal, key })
+    Ok(key)
 }
 
 fn text(
@@ -116,36 +126,48 @@ fn text(
     })
 }
 
-fn compare<R>(a: &Rank, b: &Rank, records: Records<'_, R>, sort: &Sort) -> Result<Ordering, Error> {
-    let order = match (&a.key, &b.key) {
-        (None, Some(_)) => return Ok(Ordering::Greater),
-        (Some(_), None) => return Ok(Ordering::Less),
-        (None, None) => Ordering::Equal,
-        (Some(Key::Bool(x)), Some(Key::Bool(y))) => x.cmp(y),
-        (Some(Key::Number(x)), Some(Key::Number(y))) => x.cmp(y),
-        (Some(Key::Text(x)), Some(Key::Text(y))) => {
-            let mut order = x.prefix().cmp(y.prefix());
-            if order.is_eq() {
-                if x.len.min(y.len) <= x.bytes.len() {
-                    order = x.len.cmp(&y.len);
-                } else {
-                    text(&records.view(a.ordinal), sort, |left| {
-                        text(&records.view(b.ordinal), sort, |right| {
-                            order = left.cmp(right);
-                            Ok(())
-                        })
-                    })?;
+fn compare<R>(
+    a: &Rank,
+    b: &Rank,
+    records: Records<'_, R>,
+    sorts: &[Sort],
+) -> Result<Ordering, Error> {
+    assert_eq!(a.keys.len(), sorts.len());
+    assert_eq!(b.keys.len(), sorts.len());
+    for ((left, right), sort) in a.keys.iter().zip(&b.keys).zip(sorts) {
+        let order = match (left, right) {
+            (None, Some(_)) => return Ok(Ordering::Greater),
+            (Some(_), None) => return Ok(Ordering::Less),
+            (None, None) => continue,
+            (Some(Key::Bool(x)), Some(Key::Bool(y))) => x.cmp(y),
+            (Some(Key::Number(x)), Some(Key::Number(y))) => x.cmp(y),
+            (Some(Key::Text(x)), Some(Key::Text(y))) => {
+                let mut order = x.prefix().cmp(y.prefix());
+                if order.is_eq() {
+                    if x.len.min(y.len) <= x.bytes.len() {
+                        order = x.len.cmp(&y.len);
+                    } else {
+                        text(&records.view(a.ordinal), sort, |left| {
+                            text(&records.view(b.ordinal), sort, |right| {
+                                order = left.cmp(right);
+                                Ok(())
+                            })
+                        })?;
+                    }
                 }
+                order
             }
-            order
+            (Some(x), Some(y)) => x.kind().cmp(&y.kind()),
+        };
+        let directed = match sort.direction {
+            SortDirection::Ascending => order,
+            SortDirection::Descending => order.reverse(),
+        };
+        if !directed.is_eq() {
+            return Ok(directed);
         }
-        (Some(x), Some(y)) => x.kind().cmp(&y.kind()),
-    };
-    let directed = match sort.direction {
-        SortDirection::Ascending => order,
-        SortDirection::Descending => order.reverse(),
-    };
-    Ok(directed.then_with(|| a.ordinal.cmp(&b.ordinal)))
+    }
+    Ok(a.ordinal.cmp(&b.ordinal))
 }
 
 /// Retain the smallest page prefix in a max heap while validating every key.

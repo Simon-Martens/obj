@@ -310,10 +310,10 @@ fn flat_and_btree_backends_agree_on_queries_sorts_and_inventory() {
             execute_ordinals(&btree, &query)
         );
         for direction in [SortDirection::Ascending, SortDirection::Descending] {
-            query.sort = Some(Sort {
+            query.sort = vec![Sort {
                 path: rank_path.clone(),
                 direction,
-            });
+            }];
             assert_eq!(
                 execute_ordinals(&flat, &query),
                 execute_ordinals(&btree, &query)

@@ -231,10 +231,10 @@ fn scan_oracle_matches_the_worked_fixture() {
     assert_eq!(matching(&collection, terms), [1]);
 
     let mut query = Query {
-        sort: Some(Sort {
+        sort: vec![Sort {
             path: path("year"),
             direction: SortDirection::Descending,
-        }),
+        }],
         ..Query::default()
     };
     assert_eq!(run(&collection, &query).1, [2, 0, 1, 3, 4]);
@@ -270,10 +270,10 @@ fn computed_order_is_total_for_scalars_and_keeps_missing_values_last() {
         (SortDirection::Descending, [0, 1, 5, 7, 6, 4, 2, 3]),
     ] {
         let query = Query {
-            sort: Some(Sort {
+            sort: vec![Sort {
                 path: path("a"),
                 direction,
-            }),
+            }],
             ..Query::default()
         };
         assert_eq!(run(&collection, &query).1, expected);
@@ -285,10 +285,10 @@ fn validates_every_term_and_sort_before_delivering_a_page() {
     let records = [json!({"a": 2}), json!({"a": []})];
     let collection = scan(&records);
     let mut query = Query {
-        sort: Some(Sort {
+        sort: vec![Sort {
             path: path("a"),
             direction: SortDirection::Ascending,
-        }),
+        }],
         limit: Some(1),
         ..Query::default()
     };
@@ -314,7 +314,7 @@ fn validates_every_term_and_sort_before_delivering_a_page() {
         Err(ExecuteError::Query(Error::EmptyNeedle)),
     );
     query.terms.clear();
-    query.sort.as_mut().unwrap().path.0.push(PathStep::Each);
+    query.sort[0].path.0.push(PathStep::Each);
     assert_eq!(
         collection.execute(&query, reject_emission),
         Err(ExecuteError::Query(Error::WildcardSort)),
@@ -424,10 +424,10 @@ fn computed_pages_cross_sort_windows_with_stable_ties_and_missing_keys() {
             (u64::MAX, Some(1)),
         ] {
             let query = Query {
-                sort: Some(Sort {
+                sort: vec![Sort {
                     path: path("v"),
                     direction,
-                }),
+                }],
                 offset,
                 limit,
                 ..Query::default()
@@ -451,10 +451,10 @@ fn limited_sort_validates_late_keys_before_delivering_any_hit() {
         let query = Query {
             offset,
             limit: Some(limit),
-            sort: Some(Sort {
+            sort: vec![Sort {
                 path: path("v"),
                 direction: SortDirection::Ascending,
-            }),
+            }],
             ..Query::default()
         };
         let result = collection.execute::<()>(&query, |_| panic!("unexpected hit"));
@@ -497,10 +497,10 @@ fn large_computed_pages_extract_each_numeric_key_once() {
         counter.store(0, Ordering::Relaxed);
     }
     let query = Query {
-        sort: Some(Sort {
+        sort: vec![Sort {
             path: Path(vec![]),
             direction: SortDirection::Descending,
-        }),
+        }],
         ..Query::default()
     };
     let mut next = 0;
@@ -516,5 +516,80 @@ fn large_computed_pages_extract_each_numeric_key_once() {
         reads
             .iter()
             .all(|counter| counter.load(Ordering::Relaxed) == 1)
+    );
+}
+
+#[test]
+fn compound_order_matches_across_indexed_and_computed_routes() {
+    use crate::diagnostics::SortRoute;
+    let rows = [
+        json!({"n":1,"s":"a","k":1}),
+        json!({"n":2}),
+        json!({"s":"z"}),
+        json!({"n":1,"s":"a","k":2}),
+        json!({"n":2,"s":"b"}),
+        json!({}),
+        json!({"n":1,"s":"a","k":2}),
+        json!({"n":1,"s":"b"}),
+    ];
+    let indexed = Collection::build_segmented(
+        &rows,
+        Settings {
+            fields: vec![path("n")],
+            auto_fts: false,
+        },
+        2,
+        crate::storage::DictionaryBackend::Memory,
+    )
+    .unwrap();
+    let computed = scan(&rows);
+    let mut q = Query::parse("SORT BY n DESC, s ASC, k DESC").unwrap();
+    assert_eq!(
+        indexed.explain(&q).unwrap().sort,
+        SortRoute::IndexedPrefix { index: 0 }
+    );
+    assert_eq!(computed.explain(&q).unwrap().sort, SortRoute::Computed);
+    let expected = [4, 1, 3, 6, 0, 7, 2, 5];
+    for offset in 0..=rows.len() {
+        for limit in 0..=rows.len() {
+            q.offset = offset as u64;
+            q.limit = Some(limit as u64);
+            for c in [&indexed, &computed] {
+                assert_eq!(
+                    run(c, &q).1,
+                    expected[offset..(offset + limit).min(rows.len())]
+                );
+            }
+        }
+    }
+    let invalid = Query::parse("SORT BY n, tags[*]").unwrap();
+    assert_eq!(
+        indexed.explain(&invalid).unwrap_err(),
+        crate::Error::WildcardSort
+    );
+}
+
+#[test]
+fn indexed_prefix_reads_container_suffix_only_for_overlapping_ties() {
+    let rows = [
+        json!({"n":1, "s":[]}),
+        json!({"n":2, "s":{}}),
+        json!({"n":2,"s":0}),
+    ];
+    let collection = Collection::build(
+        &rows,
+        Settings {
+            fields: vec![path("n")],
+            auto_fts: false,
+        },
+    )
+    .unwrap();
+    let mut query = Query::parse("SORT BY n, s").unwrap();
+    query.limit = Some(1);
+    assert_eq!(run(&collection, &query).1, [0]);
+    query.offset = 1;
+    assert_eq!(
+        collection.execute::<()>(&query, |_| panic!("unexpected hit")),
+        Err(ExecuteError::Query(Error::ContainerSortKey { ordinal: 1 }))
     );
 }

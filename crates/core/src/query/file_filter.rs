@@ -226,17 +226,25 @@ fn segment_evidence(
     Ok(terms)
 }
 
+/// Keys required in this scan pass. Suffix scans receive already verified ordinals.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScanSort {
+    None,
+    All,
+    SuffixOnly,
+}
+
 /// All residual predicates and the optional sort for one borrowed candidate.
 pub struct ScanQuery<'a> {
     pub(crate) filter: &'a FileFilter,
     pub(crate) bindings: &'a [BoundTerm<'a>],
     pub(crate) segment: usize,
     pub(crate) slot: u32,
-    pub(crate) sort: bool,
+    pub(crate) sort: ScanSort,
     pub(crate) hit: FileHit<'a>,
 }
 /// The result of checking a candidate with its optional computed ordering key.
-pub struct ScanResult(pub(crate) Option<Result<Option<ScalarKey>, Error>>);
+pub struct ScanResult(pub(crate) Option<Result<Box<[Option<ScalarKey>]>, Error>>);
 
 impl ScanQuery<'_> {
     pub fn query(&self) -> &Query<'_> {
@@ -268,28 +276,30 @@ impl ScanQuery<'_> {
         row: &dyn Record,
         mut term: impl FnMut(usize) -> Result<bool, Error>,
     ) -> Result<ScanResult, Error> {
-        if !self
-            .filter
-            .expr
-            .matches(
-                &mut |i| match self.filter.evidence[self.segment][i].truth(self.slot) {
-                    Some(yes) => Ok(yes),
-                    None => term(i),
-                },
-            )?
+        if self.sort != ScanSort::SuffixOnly
+            && !self
+                .filter
+                .expr
+                .matches(
+                    &mut |i| match self.filter.evidence[self.segment][i].truth(self.slot) {
+                        Some(yes) => Ok(yes),
+                        None => term(i),
+                    },
+                )?
         {
             return Ok(ScanResult(None));
         }
-        let mut key = None;
-        // Keep sort errors until pagination establishes that ordering is required.
-        let result = if self.sort {
-            self.filter
-                .query
-                .sort
-                .as_ref()
-                .unwrap()
-                .path
-                .visit(row, |value| {
+        let sorts = match self.sort {
+            ScanSort::None => &[][..],
+            ScanSort::All => &self.filter.query.sort,
+            ScanSort::SuffixOnly => &self.filter.query.sort[1..],
+        };
+        // Keep errors until pagination establishes that ordering is required.
+        let keys = sorts
+            .iter()
+            .map(|sort| {
+                let mut key = None;
+                sort.path.visit(row, |value| {
                     let scalar = ScalarKey::from_value(value)?;
                     if scalar >= ScalarKey::EmptyArray {
                         return Err(Error::ContainerSortKey {
@@ -298,10 +308,10 @@ impl ScanQuery<'_> {
                     }
                     key = Some(scalar);
                     Ok(())
-                })
-        } else {
-            Ok(())
-        };
-        Ok(ScanResult(Some(result.map(|()| key))))
+                })?;
+                Ok(key)
+            })
+            .collect();
+        Ok(ScanResult(Some(keys)))
     }
 }

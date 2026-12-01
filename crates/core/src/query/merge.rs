@@ -37,6 +37,14 @@ pub(super) fn indexed_order(
     matches: Vec<SegmentHits>,
     direction: SortDirection,
 ) -> Result<impl Iterator<Item = Result<usize, Error>> + '_, Error> {
+    start_merge(index, matches, direction)
+}
+
+fn start_merge(
+    index: &Index,
+    matches: Vec<SegmentHits>,
+    direction: SortDirection,
+) -> Result<Merge<'_>, Error> {
     let mut merge = Merge {
         segments: Vec::with_capacity(matches.len()),
         heap: BinaryHeap::new(),
@@ -58,27 +66,23 @@ pub(super) fn indexed_order(
 impl<'index> Merge<'index> {
     fn push_group(&mut self, segment_index: usize) -> Result<(), Error> {
         let segment = &mut self.segments[segment_index];
-        while !segment.hits.slots.is_empty() {
-            let entry = match self.direction {
-                SortDirection::Ascending => segment.entries.next(),
-                SortDirection::Descending => segment.entries.next_back(),
+        if !segment.hits.slots.is_empty() {
+            let reverse = self.direction == SortDirection::Descending;
+            let Some((key, slots)) = segment
+                .entries
+                .next_matching(reverse, &segment.hits.slots)?
+            else {
+                return Ok(());
             };
-            let Some(entry) = entry else { break };
-            let entry = entry?;
-            let slots = segment.hits.slots.intersected_with(entry.slots.as_ref());
-            if slots.is_empty() {
-                continue;
-            }
             // With a single-valued path, each hit can occur in only this group.
             // Subtract emitted groups so the slots left at exhaustion are missing.
             segment.hits.slots.subtract(&slots);
             self.heap.push(Group {
-                key: entry.key,
+                key,
                 slots,
                 segment_index,
                 direction: self.direction,
             });
-            break;
         }
         Ok(())
     }
@@ -149,33 +153,47 @@ impl PartialEq for Group<'_> {
 
 impl Eq for Group<'_> {}
 
-/// Interleaved live segments can contain files from different input-order positions.
-/// Merge indexed keys as usual, resolving equal-key slots by the snapshot's logical order.
-#[cfg(feature = "file-ingestion")]
-pub(super) fn file_page(
+/// A page slice within a complete primary-key group, including the final missing-key group.
+pub(super) struct PrefixBucket {
+    pub(super) ordinals: Vec<usize>,
+    pub(super) skip: usize,
+    pub(super) take: usize,
+}
+
+pub(super) fn prefix_buckets(
     index: &Index,
     matches: Vec<SegmentHits>,
     direction: SortDirection,
-    ordinal: impl Fn(usize) -> usize,
+    skip: usize,
+    count: usize,
+) -> Result<Vec<PrefixBucket>, Error> {
+    let mut buckets = Vec::new();
+    visit_buckets(
+        index,
+        matches,
+        direction,
+        skip,
+        count,
+        |group, skip, take| {
+            buckets.push(PrefixBucket {
+                ordinals: mem::take(group),
+                skip,
+                take,
+            });
+        },
+    )?;
+    Ok(buckets)
+}
+
+fn visit_buckets(
+    index: &Index,
+    matches: Vec<SegmentHits>,
+    direction: SortDirection,
     mut skip: usize,
     mut count: usize,
-) -> Result<Vec<usize>, Error> {
-    let mut merge = Merge {
-        segments: Vec::with_capacity(matches.len()),
-        heap: BinaryHeap::new(),
-        active: None,
-        refill: None,
-        next_missing_segment: 0,
-        direction,
-    };
-    for (i, hits) in matches.into_iter().enumerate() {
-        merge.segments.push(SegmentCursor {
-            hits,
-            entries: index.ordered(i)?,
-        });
-        merge.push_group(i)?;
-    }
-    let mut result = Vec::with_capacity(count);
+    mut visit: impl FnMut(&mut Vec<usize>, usize, usize),
+) -> Result<(), Error> {
+    let mut merge = start_merge(index, matches, direction)?;
     let mut group = Vec::new();
     let mut append = |group: &mut Vec<usize>, skip: &mut usize, count: &mut usize| {
         if *skip >= group.len() {
@@ -183,9 +201,8 @@ pub(super) fn file_page(
             group.clear();
             return;
         }
-        group.sort_by_cached_key(|&i| ordinal(i));
         let n = (*count).min(group.len() - *skip);
-        result.extend_from_slice(&group[*skip..*skip + n]);
+        visit(group, *skip, n);
         *skip = 0;
         *count -= n;
         group.clear();
@@ -214,5 +231,31 @@ pub(super) fn file_page(
         }
         append(&mut group, &mut skip, &mut count);
     }
-    Ok(result)
+    assert_eq!(count, 0);
+    Ok(())
+}
+
+/// Resolve ties by logical input order when live segments interleave.
+#[cfg(feature = "file-ingestion")]
+pub(super) fn file_page(
+    index: &Index,
+    matches: Vec<SegmentHits>,
+    direction: SortDirection,
+    ordinal: impl Fn(usize) -> usize,
+    skip: usize,
+    count: usize,
+) -> Result<Vec<usize>, Error> {
+    let mut page = Vec::with_capacity(count);
+    visit_buckets(
+        index,
+        matches,
+        direction,
+        skip,
+        count,
+        |ordinals, skip, take| {
+            ordinals.sort_by_cached_key(|&i| ordinal(i));
+            page.extend_from_slice(&ordinals[skip..skip + take]);
+        },
+    )?;
+    Ok(page)
 }

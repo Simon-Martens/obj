@@ -1,10 +1,14 @@
 use super::*;
-use crate::{model::ScalarKey, query::file_filter::FileFilter};
+use crate::{
+    SortDirection,
+    model::ScalarKey,
+    query::file_filter::{FileFilter, ScanSort},
+};
 use read::{RetainedEntry, WorkerRetained};
 use std::{borrow::Cow, cmp::Ordering, collections::BinaryHeap};
 
 /// One verified ordinal and its sort key, or an ordering error deferred until paging.
-pub(crate) type Verified = (usize, Result<Option<ScalarKey>, Error>);
+pub(crate) type Verified = (usize, Result<Box<[Option<ScalarKey>]>, Error>);
 
 const RETAIN_BYTES_MAX: usize = 8 * 1024 * 1024;
 const RETAIN_MAPPED_MAX: usize = 4096;
@@ -19,11 +23,16 @@ const _: () = {
 };
 
 /// How candidate payloads compete for retention during this query.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) enum RetainStrategy {
     None,
-    InputOrder { top_k: usize },
-    Computed { top_k: usize, descending: bool },
+    InputOrder {
+        top_k: usize,
+    },
+    Computed {
+        top_k: usize,
+        directions: Arc<[SortDirection]>,
+    },
     Bounded,
 }
 
@@ -87,6 +96,23 @@ pub(crate) fn compare_keys(
     }
 }
 
+pub(crate) fn compare_key_slices(
+    a: &[Option<ScalarKey>],
+    b: &[Option<ScalarKey>],
+    directions: &[SortDirection],
+) -> Ordering {
+    assert_eq!(a.len(), directions.len());
+    assert_eq!(b.len(), directions.len());
+    a.iter()
+        .zip(b)
+        .zip(directions)
+        .map(|((x, y), dir)| {
+            compare_keys(x.as_ref(), y.as_ref(), *dir == SortDirection::Descending)
+        })
+        .find(|ord| !ord.is_eq())
+        .unwrap_or(Ordering::Equal)
+}
+
 /// Greater ranks appear later on the page. A candidate borrows its key until admitted.
 #[derive(Eq, PartialEq)]
 enum RetainRank<'a> {
@@ -94,9 +120,9 @@ enum RetainRank<'a> {
         logical: usize,
     },
     Computed {
-        key: Option<Cow<'a, ScalarKey>>,
+        key: Cow<'a, [Option<ScalarKey>]>,
         logical: usize,
-        descending: bool,
+        directions: Arc<[SortDirection]>,
     },
 }
 
@@ -107,11 +133,11 @@ impl RetainRank<'_> {
             Self::Computed {
                 key,
                 logical,
-                descending,
+                directions,
             } => RetainRank::Computed {
-                key: key.map(|k| Cow::Owned(k.into_owned())),
+                key: Cow::Owned(key.into_owned()),
                 logical,
-                descending,
+                directions,
             },
         }
     }
@@ -125,16 +151,16 @@ impl Ord for RetainRank<'_> {
                 Self::Computed {
                     key: a,
                     logical: i,
-                    descending: ad,
+                    directions: ad,
                 },
                 Self::Computed {
                     key: b,
                     logical: j,
-                    descending: bd,
+                    directions: bd,
                 },
             ) => {
                 assert_eq!(ad, bd);
-                compare_keys(a.as_deref(), b.as_deref(), *ad).then_with(|| i.cmp(j))
+                compare_key_slices(a, b, ad).then_with(|| i.cmp(j))
             }
             _ => unreachable!("all heap entries in one retainer share one rank variant"),
         }
@@ -189,7 +215,7 @@ impl Retainer {
         &mut self,
         ordinal: usize,
         logical: usize,
-        result: &Result<Option<ScalarKey>, Error>,
+        result: &Result<Box<[Option<ScalarKey>]>, Error>,
         reader: &read::Reader,
         slot: usize,
         mapped: bool,
@@ -211,7 +237,7 @@ impl Retainer {
         if !self.capacity.fits(cost) {
             return;
         }
-        let (top_k, rank) = match self.strategy {
+        let (top_k, rank) = match &self.strategy {
             RetainStrategy::Bounded => {
                 if self.free.fits(cost) {
                     let entry = reader.retain_into_arena(slot, &mut self.retained.arena);
@@ -219,15 +245,15 @@ impl Retainer {
                 }
                 return;
             }
-            RetainStrategy::InputOrder { top_k } => (top_k, RetainRank::InputOrder { logical }),
-            RetainStrategy::Computed { top_k, descending } => {
+            RetainStrategy::InputOrder { top_k } => (*top_k, RetainRank::InputOrder { logical }),
+            RetainStrategy::Computed { top_k, directions } => {
                 let Ok(key) = result else { return };
                 (
-                    top_k,
+                    *top_k,
                     RetainRank::Computed {
-                        key: key.as_ref().map(Cow::Borrowed),
+                        key: Cow::Borrowed(key),
                         logical,
-                        descending,
+                        directions: directions.clone(),
                     },
                 )
             }
@@ -308,7 +334,7 @@ struct ScanPass<L> {
     filter: Arc<FileFilter>,
     ordinals: Vec<usize>,
     size: usize,
-    sort: bool,
+    sort: ScanSort,
 }
 
 impl<L: FileLoader> ScanPass<L> {
@@ -368,7 +394,7 @@ impl<L: FileLoader> FileCollection<L> {
         &self,
         filter: Arc<FileFilter>,
         mut ordinals: Vec<usize>,
-        sort: bool,
+        sort: ScanSort,
         strategy: RetainStrategy,
         budget: RetainBudget,
     ) -> Result<ScanOutput, Error> {
@@ -404,7 +430,7 @@ impl<L: FileLoader> FileCollection<L> {
         });
         let results = workers::run(count, active_workers, |jobs| {
             pass.clone()
-                .scan_worker(jobs, Retainer::new(strategy, share))
+                .scan_worker(jobs, Retainer::new(strategy.clone(), share))
         })
         .await?;
         let mut scan = ScanOutput::default();

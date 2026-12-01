@@ -1,5 +1,9 @@
 //! Resolve indexed facts first, then verify each outstanding record once per query.
-use super::{execute::SegmentHits, file_filter::FileFilter, merge, plan};
+use super::{
+    execute::SegmentHits,
+    file_filter::{FileFilter, ScanSort},
+    merge, plan,
+};
 use crate::{
     Error, ExecuteError, FileCollection, FileDelivery, FileLoader, FileQuerySummary, FileResult,
     Query, SortDirection, Value,
@@ -39,7 +43,7 @@ impl<L: FileLoader> FileCollection<L> {
         let explanation = plan::describe_plan(&self.indexes, &planned);
         assert_eq!(
             explanation.sort == SortRoute::InputOrder,
-            query.sort.is_none()
+            query.sort.is_empty()
         );
         Ok(explanation)
     }
@@ -56,18 +60,28 @@ impl<L: FileLoader> FileCollection<L> {
         let certain: u64 = hits.iter().map(|hit| hit.slots.len()).sum();
         let query = &filter.query;
         let page_possible = query.limit != Some(0) && certain + pending.len() as u64 > query.offset;
-        let sort = route == SortRoute::Computed && page_possible;
+        let sort = if route == SortRoute::Computed && page_possible {
+            ScanSort::All
+        } else {
+            ScanSort::None
+        };
         // When the certain hits alone cannot fill the offset, wait for the exact count
         // before opening them just to compute sort keys.
         let mut deferred = Vec::new();
-        if sort && certain > query.offset {
+        if sort == ScanSort::All && certain > query.offset {
             pending.extend(super::execute::input_order(&hits));
-        } else if sort {
+        } else if sort == ScanSort::All {
             deferred.extend(super::execute::input_order(&hits));
         }
         let strategy = retain_strategy(query, route, delivery);
         let mut scan = self
-            .scan_files(filter.clone(), pending, sort, strategy, Default::default())
+            .scan_files(
+                filter.clone(),
+                pending,
+                sort,
+                strategy.clone(),
+                Default::default(),
+            )
             .await?;
         let (total, page) = self
             .select_page(filter, route, hits, deferred, strategy, &mut scan)
@@ -199,7 +213,7 @@ impl<L: FileLoader> FileCollection<L> {
         let plan = plan::plan_indexes(&self.indexes, segments, &query, &bindings)?;
         let filter = FileFilter::new(query.clone(), &plan, &self.indexes, segments)?;
         assert_eq!(filter.evidence.len(), segments);
-        assert_eq!(query.sort.is_none(), plan.sort == SortRoute::InputOrder);
+        assert_eq!(query.sort.is_empty(), plan.sort == SortRoute::InputOrder);
         Ok((plan.sort, Arc::new(filter)))
     }
 
@@ -282,34 +296,98 @@ impl<L: FileLoader> FileCollection<L> {
             SortRoute::Indexed { index } => merge::file_page(
                 &self.indexes[index],
                 hits,
-                query.sort.as_ref().unwrap().direction,
+                query.sort[0].direction,
                 |ordinal| self.catalog.ordinal(ordinal),
                 start,
                 count,
             )?,
+            SortRoute::IndexedPrefix { index } => {
+                let buckets = merge::prefix_buckets(
+                    &self.indexes[index],
+                    hits,
+                    query.sort[0].direction,
+                    start,
+                    count,
+                )?;
+                self.prefix_page(filter, buckets, strategy, scan).await?
+            }
             SortRoute::Computed => {
-                let descending =
-                    query.sort.as_ref().unwrap().direction == SortDirection::Descending;
+                let directions: Vec<_> = query.sort.iter().map(|s| s.direction).collect();
                 if !deferred.is_empty() {
                     let second = self
-                        .scan_files(filter, deferred, true, strategy, scan.budget_remaining())
+                        .scan_files(
+                            filter,
+                            deferred,
+                            ScanSort::All,
+                            strategy,
+                            scan.budget_remaining(),
+                        )
                         .await?;
                     scan.verified.extend(second.verified);
                     scan.retained.extend(second.retained);
                     scan.candidates_scanned += second.candidates_scanned;
                     scan.files_opened += second.files_opened;
                 }
-                self.computed_page(std::mem::take(&mut scan.verified), descending, start, count)?
+                self.computed_page(
+                    std::mem::take(&mut scan.verified),
+                    &directions,
+                    start,
+                    count,
+                )?
             }
         };
         assert_eq!(page.len(), count);
         Ok((total, page))
     }
 
+    async fn prefix_page(
+        &self,
+        filter: Arc<FileFilter>,
+        buckets: Vec<merge::PrefixBucket>,
+        strategy: RetainStrategy,
+        scan: &mut ScanOutput,
+    ) -> Result<Vec<usize>, Error> {
+        let tied = buckets
+            .iter()
+            .filter(|b| b.ordinals.len() > 1)
+            .flat_map(|b| b.ordinals.iter().copied())
+            .collect();
+        let directions: Vec<_> = filter.query.sort[1..].iter().map(|s| s.direction).collect();
+        let suffix = self
+            .scan_files(
+                filter,
+                tied,
+                ScanSort::SuffixOnly,
+                strategy,
+                scan.budget_remaining(),
+            )
+            .await?;
+        scan.candidates_scanned += suffix.candidates_scanned;
+        scan.files_opened += suffix.files_opened;
+        scan.retained.extend(suffix.retained);
+        let keys = suffix
+            .verified
+            .into_iter()
+            .map(|(i, k)| Ok((i, k?)))
+            .collect::<Result<std::collections::HashMap<_, _>, Error>>()?;
+        let mut page = Vec::with_capacity(buckets.iter().map(|b| b.take).sum());
+        for mut bucket in buckets {
+            // Singleton groups require no suffix read, including for locator delivery.
+            if bucket.ordinals.len() > 1 {
+                bucket.ordinals.sort_unstable_by(|a, b| {
+                    scan::compare_key_slices(&keys[a], &keys[b], &directions)
+                        .then_with(|| self.catalog.ordinal(*a).cmp(&self.catalog.ordinal(*b)))
+                });
+            }
+            page.extend_from_slice(&bucket.ordinals[bucket.skip..bucket.skip + bucket.take]);
+        }
+        Ok(page)
+    }
+
     fn computed_page(
         &self,
         verified: Vec<scan::Verified>,
-        descending: bool,
+        directions: &[SortDirection],
         start: usize,
         count: usize,
     ) -> Result<Vec<usize>, Error> {
@@ -320,7 +398,7 @@ impl<L: FileLoader> FileCollection<L> {
             .map(|(physical, key)| Ok((key?, self.catalog.ordinal(physical), physical)))
             .collect::<Result<Vec<_>, Error>>()?;
         ranks.sort_unstable_by(|(left, left_order, _), (right, right_order, _)| {
-            scan::compare_keys(left.as_ref(), right.as_ref(), descending)
+            scan::compare_key_slices(left, right, directions)
                 .then_with(|| left_order.cmp(right_order))
         });
         Ok(ranks
@@ -345,7 +423,7 @@ fn retain_strategy(query: &Query<'_>, route: SortRoute, delivery: FileDelivery) 
         (SortRoute::InputOrder, Some(top_k)) => RetainStrategy::InputOrder { top_k },
         (SortRoute::Computed, Some(top_k)) => RetainStrategy::Computed {
             top_k,
-            descending: query.sort.as_ref().unwrap().direction == SortDirection::Descending,
+            directions: query.sort.iter().map(|s| s.direction).collect(),
         },
         _ => RetainStrategy::Bounded,
     }

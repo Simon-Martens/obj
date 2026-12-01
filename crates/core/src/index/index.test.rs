@@ -102,10 +102,10 @@ fn an_uncovered_segment_scans_and_prevents_index_order() {
             quantifier: crate::Quantifier::Any,
             operand: crate::Operand::Literal(1.into()),
         }],
-        sort: Some(Sort {
+        sort: vec![Sort {
             path,
             direction: SortDirection::Ascending,
-        }),
+        }],
         ..Query::default()
     };
     let mut hits = Vec::new();
@@ -190,10 +190,10 @@ fn worker_caps_preserve_exact_dictionaries_and_coverage() {
         for collection in [&one, &many] {
             let mut hits = Vec::new();
             let query = crate::Query {
-                sort: Some(crate::Sort {
+                sort: vec![crate::Sort {
                     path: bucket.clone(),
                     direction: crate::SortDirection::Ascending,
-                }),
+                }],
                 offset: 1,
                 limit: Some(3),
                 ..Default::default()

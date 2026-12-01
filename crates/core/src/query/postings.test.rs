@@ -41,10 +41,10 @@ fn field_indexes_and_ordering_agree_with_scans_on_both_backends() {
             (SortDirection::Descending, [2, 0, 1, 3, 4]),
         ] {
             let mut query = Query {
-                sort: Some(Sort {
+                sort: vec![Sort {
                     path: path("year"),
                     direction,
-                }),
+                }],
                 ..Query::default()
             };
             assert_eq!(run(&indexed, &query).1, expected);
@@ -194,10 +194,10 @@ fn ordered_merge_preserves_ties_and_missing_across_segments() {
             (SortDirection::Descending, [5, 0, 2, 6, 4, 8, 3, 1, 7]),
         ] {
             let query = Query {
-                sort: Some(Sort {
+                sort: vec![Sort {
                     path: path("v"),
                     direction,
-                }),
+                }],
                 ..Query::default()
             };
             assert_eq!(run(&indexed, &query).1, expected);
@@ -232,10 +232,10 @@ fn a_container_in_an_excluded_record_allows_computed_order() {
             quantifier: crate::Quantifier::Any,
             operand: crate::Operand::Literal(1.into()),
         }],
-        sort: Some(Sort {
+        sort: vec![Sort {
             path: path("v"),
             direction: SortDirection::Ascending,
-        }),
+        }],
         ..Query::default()
     };
     assert_eq!(run(&indexed, &query).1, [2, 1]);

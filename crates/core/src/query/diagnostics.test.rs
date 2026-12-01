@@ -140,10 +140,10 @@ fn scan_reasons_and_sort_route_are_explained() {
     let collection = Collection::build(&records, settings).unwrap();
     let mut query = Query {
         terms: vec![compare(path("year"), Comparison::Ne, json!(1808))],
-        sort: Some(Sort {
+        sort: vec![Sort {
             path: path("year"),
             direction: SortDirection::Descending,
-        }),
+        }],
         ..Query::default()
     };
     let trace = collection
@@ -159,7 +159,7 @@ fn scan_reasons_and_sort_route_are_explained() {
     assert_eq!(trace.summary.total, 1);
 
     query.terms = vec![compare(path("tag"), Comparison::Eq, json!(null))];
-    query.sort.as_mut().unwrap().path = path("title");
+    query.sort[0].path = path("title");
     let trace = collection
         .execute_with_diagnostics(&query, |_| Ok::<_, Infallible>(()))
         .unwrap();

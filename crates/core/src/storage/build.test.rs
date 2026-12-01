@@ -247,10 +247,10 @@ fn collection_backend_matrix_produces_identical_query_results() {
         auto_fts: true,
     };
     let mut sorted = Query::parse("bucket >= 2 && bucket <= 4").unwrap();
-    sorted.sort = Some(Sort {
+    sorted.sort = vec![Sort {
         path: "rank".parse().unwrap(),
         direction: SortDirection::Descending,
-    });
+    }];
     let mut fts = Query::default();
     fts.terms.push(Term::Fts {
         needle: "Straße Leipzig".into(),

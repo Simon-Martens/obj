@@ -719,34 +719,34 @@ fn query_parse_supports_sort_by_asc_desc_and_preserves_filter_edge_cases() {
     assert_eq!(q1.terms.len(), 1);
     assert_eq!(
         q1.sort,
-        Some(Sort {
+        vec![Sort {
             path: path("n"),
             direction: SortDirection::Descending,
-        })
+        }]
     );
 
     let q2 = Query::parse("sort by items[0].v asc").unwrap();
     assert!(q2.terms.is_empty());
     assert_eq!(
         q2.sort,
-        Some(Sort {
+        vec![Sort {
             path: Path(vec![
                 PathStep::Key("items".into()),
                 PathStep::Index(0),
                 PathStep::Key("v".into()),
             ]),
             direction: SortDirection::Ascending,
-        })
+        }]
     );
 
     let q3 = Query::parse("SORT BY n").unwrap();
     assert!(q3.terms.is_empty());
     assert_eq!(
         q3.sort,
-        Some(Sort {
+        vec![Sort {
             path: path("n"),
             direction: SortDirection::Ascending,
-        })
+        }]
     );
 
     let field_named_sort = Query::parse("sort = 1 SORT BY sort DESC").unwrap();
@@ -756,23 +756,23 @@ fn query_parse_supports_sort_by_asc_desc_and_preserves_filter_edge_cases() {
     );
     assert_eq!(
         field_named_sort.sort,
-        Some(Sort {
+        vec![Sort {
             path: path("sort"),
             direction: SortDirection::Descending,
-        })
+        }]
     );
 
     let dotted_sort = Query::parse("sort.by = 'SORT BY n DESC'").unwrap();
-    assert_eq!(dotted_sort.sort, None);
+    assert!(dotted_sort.sort.is_empty());
 
     let commented = Query::parse("// SORT BY n DESC\nn = 1 // trailing\nSORT by n desc").unwrap();
     assert_eq!(commented.terms, vec![parse_filter("n = 1").unwrap()]);
     assert_eq!(
         commented.sort,
-        Some(Sort {
+        vec![Sort {
             path: path("n"),
             direction: SortDirection::Descending,
-        })
+        }]
     );
 
     let parameterized = Query::parse_with("n >= $min SORT BY n DESC", |name| {
@@ -791,7 +791,7 @@ fn query_parse_supports_sort_by_asc_desc_and_preserves_filter_edge_cases() {
         "SORT BY",
         "SORT BY n UP",
         "SORT BY n DESC extra",
-        "SORT BY n, tags",
+        "SORT BY n,",
         "(n = 1 SORT BY n)",
         "n = 1 SORT BY",
         "",
@@ -839,7 +839,7 @@ fn insensitive_patterns_fold_fragments_and_verify_the_requested_field() {
         json!({"n":"Straße","item":"STRASSE","s":"Frühling"}),
         json!({"n":["A%c","Abc"],"s":"Ü"}),
         json!({"n":[]}),
-        json!({"note":"Straße"}),
+        json!({"note":"Straße","s":"ü","slash":"A\\B"}),
     ];
     check(
         &rows,
@@ -848,6 +848,9 @@ fn insensitive_patterns_fold_fragments_and_verify_the_requested_field() {
             ("s ~i 'FRÜHLING'", &[0]),
             ("n ~i item", &[0]),
             ("n ~item", &[]),
+            ("n ~ item", &[]),
+            ("s ~i 'Ü'", &[0, 1, 3]),
+            (r"slash ~i 'a\\b'", &[3]),
             ("n ?~i 'a%c'", &[1]),
             (r"n ?~i 'a\%c'", &[1]),
             ("n !~i 'strasse'", &[1]),
@@ -860,6 +863,8 @@ fn insensitive_patterns_fold_fragments_and_verify_the_requested_field() {
         ("n ~i 'STRASSE'", true),
         ("n !~i 'strasse'", false),
         ("n ~i 'a%b'", false),
+        ("n ~i 'a'", false),
+        ("n ~i ''", false),
         ("n ~i '%%'", false),
     ] {
         let route = indexed.explain(&Query::parse(q).unwrap()).unwrap().terms[0].route;
@@ -869,4 +874,22 @@ fn insensitive_patterns_fold_fragments_and_verify_the_requested_field() {
             "{q}"
         );
     }
+}
+
+#[test]
+fn compound_sort_parses_and_deserializes_legacy_and_list_forms() {
+    let q = Query::parse("SORT BY year, title DESC, [\"a,b\"] ASC").unwrap();
+    assert_eq!(q.sort.len(), 3);
+    assert_eq!(q.sort[2].path, path("a,b"));
+    let first = json!({"path":"year","direction":"Ascending"});
+    let second = json!({"path":[{"Key":"title"}],"direction":"Descending"});
+    for (wire, n) in [
+        (json!(null), 0),
+        (first.clone(), 1),
+        (json!([first, second]), 2),
+    ] {
+        let decoded: Query = serde_json::from_value(json!({"sort":wire})).unwrap();
+        assert_eq!(decoded.sort, q.sort[..n]);
+    }
+    assert!(Query::parse("SORT BY a,").is_err());
 }

@@ -189,7 +189,7 @@ fn assert_parity(
                 for (offset, limit) in [(0, None), (2, Some(7)), (3, Some(0)), (80, Some(7))] {
                     let query = Query {
                         terms: terms.clone(),
-                        sort: sort.clone(),
+                        sort: sort.clone().into_iter().collect(),
                         offset,
                         limit,
                     };

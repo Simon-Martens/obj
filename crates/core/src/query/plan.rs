@@ -169,14 +169,18 @@ pub(super) fn plan_indexes<'a>(
             access: choose_access(indexes, predicate),
         })
         .collect();
-    sort::validate(query.sort.as_ref())?;
-    let sort = match &query.sort {
+    sort::validate(&query.sort)?;
+    let sort = match query.sort.first() {
         None => SortRoute::InputOrder,
         Some(sort) => {
             let index = indexes
                 .iter()
                 .position(|index| index.can_order(&sort.path, segment_count));
-            index.map_or(SortRoute::Computed, |index| SortRoute::Indexed { index })
+            match index {
+                None => SortRoute::Computed,
+                Some(index) if query.sort.len() == 1 => SortRoute::Indexed { index },
+                Some(index) => SortRoute::IndexedPrefix { index },
+            }
         }
     };
     Ok(Plan {

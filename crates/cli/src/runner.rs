@@ -186,7 +186,7 @@ pub fn build_query(
     filter_text: Option<&str>,
     fts_text: Option<&str>,
     case_sensitive: bool,
-    explicit_sort: Option<Sort>,
+    explicit_sort: Vec<Sort>,
     offset: u64,
     limit: Option<u64>,
 ) -> Result<Query<'static>, String> {
@@ -215,13 +215,13 @@ pub fn build_query(
             case: fts_case,
         });
     }
-    if let Some(sort) = explicit_sort {
-        if query.sort.is_some() {
+    if !explicit_sort.is_empty() {
+        if !query.sort.is_empty() {
             return Err(
                 "cannot combine `--sort` with an inline `SORT BY` clause in the query".into(),
             );
         }
-        query.sort = Some(sort);
+        query.sort = explicit_sort;
     }
     query.offset = offset;
     query.limit = limit;
@@ -417,8 +417,16 @@ pub async fn execute_on_collections(
             .map_err(|err| format!("collection `{name}`: {err}"))?;
         explanations.push((name.to_owned(), exp));
     }
-    if let Some(sort) = &query.sort {
-        execute_multi_sorted(collections, query, sort, delivery, explanations, started).await
+    if !query.sort.is_empty() {
+        execute_multi_sorted(
+            collections,
+            query,
+            &query.sort,
+            delivery,
+            explanations,
+            started,
+        )
+        .await
     } else {
         execute_multi_unsorted(collections, query, delivery, explanations, started).await
     }
@@ -543,7 +551,7 @@ async fn execute_multi_unsorted(
 async fn execute_multi_sorted(
     collections: &[(&str, &FileCollection<JsonLoader>)],
     query: &Query<'static>,
-    sort: &Sort,
+    sorts: &[Sort],
     delivery: FileDelivery,
     explanations: Vec<(String, Explanation)>,
     started: Instant,
@@ -562,7 +570,7 @@ async fn execute_multi_sorted(
     } else {
         FileDelivery::Record
     };
-    let mut ranked: Vec<(Option<Value>, usize, OwnedHit)> = Vec::new();
+    let mut ranked: Vec<(Vec<Option<Value>>, usize, OwnedHit)> = Vec::new();
     let mut total = 0u64;
     let mut complete = true;
     let mut io = AggregatedIo::default();
@@ -573,18 +581,19 @@ async fn execute_multi_sorted(
         sub_query.limit = per_col_limit;
         let summary = col
             .execute(Arc::new(sub_query), fetch_delivery, |res| {
-                let (key, value) = match res.record {
-                    Some(record) if keep_value => {
-                        let val = Value::from_record(record).map_err(|err| err.to_string())?;
-                        let key = val.get(&sort.path).cloned();
-                        (key, Some(val))
-                    }
-                    Some(record) => {
-                        let key =
-                            extract_field(record, &sort.path).map_err(|err| err.to_string())?;
-                        (key, None)
-                    }
-                    None => (None, None),
+                let (key, value) = if let Some(record) = res.record {
+                    let keys = sorts
+                        .iter()
+                        .map(|sort| extract_field(record, &sort.path))
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(|err| err.to_string())?;
+                    let value = keep_value
+                        .then(|| Value::from_record(record))
+                        .transpose()
+                        .map_err(|err| err.to_string())?;
+                    (keys, value)
+                } else {
+                    (Vec::new(), None)
                 };
                 let payload = keep_bytes
                     .then(|| res.payload.map(|b| b.to_vec()))
@@ -613,14 +622,48 @@ async fn execute_multi_sorted(
         io.add_summary(&summary);
     }
 
-    let descending = sort.direction == SortDirection::Descending;
     ranked.sort_by(|(ka, ca, ha), (kb, cb, hb)| {
-        Value::compare_scalar(ka.as_ref(), kb.as_ref(), descending)
+        ka.iter()
+            .zip(kb)
+            .zip(sorts)
+            .map(|((a, b), s)| compare_sort_values(a.as_ref(), b.as_ref(), s.direction))
+            .find(|o| !o.is_eq())
+            .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| ca.cmp(cb))
             .then_with(|| ha.ordinal.cmp(&hb.ordinal))
     });
 
     let start = usize::try_from(query.offset).unwrap_or(usize::MAX);
+    // A primary group can become tied only after merging the per-collection pages.
+    if sorts.len() > 1 {
+        let page_end = start.saturating_add(
+            query
+                .limit
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(usize::MAX),
+        );
+        let mut group_start = 0;
+        for group in ranked.chunk_by(|a, b| {
+            compare_sort_values(a.0[0].as_ref(), b.0[0].as_ref(), sorts[0].direction).is_eq()
+        }) {
+            let group_end = group_start + group.len();
+            if group_start < page_end && group_end > start && group.len() > 1 {
+                for (keys, _, hit) in group {
+                    if keys
+                        .iter()
+                        .skip(1)
+                        .any(|key| matches!(key, Some(Value::Array(_) | Value::Object(_))))
+                    {
+                        return Err(obj_core::Error::ContainerSortKey {
+                            ordinal: hit.ordinal,
+                        }
+                        .to_string());
+                    }
+                }
+            }
+            group_start = group_end;
+        }
+    }
     let hits: Vec<OwnedHit> = match query.limit {
         Some(limit) => ranked
             .into_iter()
@@ -652,3 +695,33 @@ async fn execute_multi_sorted(
 #[cfg(test)]
 #[path = "runner.test.rs"]
 mod tests;
+
+/// Compare present nulls as scalar keys while keeping missing values last in either direction.
+fn compare_sort_values(
+    left: Option<&Value>,
+    right: Option<&Value>,
+    direction: SortDirection,
+) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let descending = direction == SortDirection::Descending;
+    match (left, right) {
+        (None, None) | (Some(Value::Null), Some(Value::Null)) => Ordering::Equal,
+        (None, _) => Ordering::Greater,
+        (_, None) => Ordering::Less,
+        (Some(Value::Null), _) => {
+            if descending {
+                Ordering::Greater
+            } else {
+                Ordering::Less
+            }
+        }
+        (_, Some(Value::Null)) => {
+            if descending {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            }
+        }
+        _ => Value::compare_scalar(left, right, descending),
+    }
+}

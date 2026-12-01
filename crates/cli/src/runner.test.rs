@@ -36,7 +36,7 @@ fn build_query_defaults_fts_insensitive_and_combines_filter_with_sort() {
         Some("rating = 5 SORT BY helpful_vote DESC"),
         Some("Headphones"),
         false,
-        None,
+        vec![],
         10,
         Some(25),
     )
@@ -49,14 +49,11 @@ fn build_query_defaults_fts_insensitive_and_combines_filter_with_sort() {
             case: CaseSensitivity::Insensitive,
         }
     );
-    assert_eq!(
-        q.sort.as_ref().unwrap().direction,
-        SortDirection::Descending
-    );
+    assert_eq!(q.sort[0].direction, SortDirection::Descending);
     assert_eq!(q.offset, 10);
     assert_eq!(q.limit, Some(25));
 
-    let sensitive = build_query(None, Some("Headphones"), true, None, 0, None).unwrap();
+    let sensitive = build_query(None, Some("Headphones"), true, vec![], 0, None).unwrap();
     assert_eq!(
         sensitive.terms,
         vec![Term::Fts {
@@ -65,7 +62,7 @@ fn build_query_defaults_fts_insensitive_and_combines_filter_with_sort() {
         }]
     );
 
-    let quoted_pos = build_query(Some(r#""Goethe""#), None, false, None, 0, None).unwrap();
+    let quoted_pos = build_query(Some(r#""Goethe""#), None, false, vec![], 0, None).unwrap();
     assert_eq!(
         quoted_pos.terms,
         vec![Term::Fts {
@@ -78,7 +75,7 @@ fn build_query_defaults_fts_insensitive_and_combines_filter_with_sort() {
         Some("SORT BY year ASC"),
         None,
         false,
-        Some(crate::args::parse_sort_flag("year:desc").unwrap()),
+        crate::args::parse_sort_flags("year:desc").unwrap(),
         0,
         None,
     );
@@ -95,7 +92,7 @@ fn multi_collection_open_cache_refresh_and_sorted_merge_work_end_to_end() {
     fs::create_dir_all(&b_dir).unwrap();
     fs::write(
         a_dir.join("a1.json"),
-        r#"{"title":"Goethe Faust","year":1808}"#,
+        r#"{"title":"Goethe Faust","year":1808,"group":1,"suffix":[]}"#,
     )
     .unwrap();
     fs::write(
@@ -105,7 +102,7 @@ fn multi_collection_open_cache_refresh_and_sorted_merge_work_end_to_end() {
     .unwrap();
     fs::write(
         b_dir.join("b1.json"),
-        r#"{"title":"Goethe Werther","year":1774}"#,
+        r#"{"title":"Goethe Werther","year":1774,"group":1,"nullable":null}"#,
     )
     .unwrap();
     fs::write(
@@ -113,8 +110,8 @@ fn multi_collection_open_cache_refresh_and_sorted_merge_work_end_to_end() {
         r#"{
             "cache": "cache",
             "collections": {
-                "a": { "path": "a", "fields": ["year"] },
-                "b": { "path": "b", "fields": ["year"] }
+                "a": { "path": "a", "fields": ["year","group"] },
+                "b": { "path": "b", "fields": ["year","group"] }
             }
         }"#,
     )
@@ -144,7 +141,7 @@ fn multi_collection_open_cache_refresh_and_sorted_merge_work_end_to_end() {
             Some("SORT BY year DESC"),
             Some("goethe"),
             false,
-            None,
+            vec![],
             0,
             Some(10),
         )
@@ -160,6 +157,45 @@ fn multi_collection_open_cache_refresh_and_sorted_merge_work_end_to_end() {
             res.hits
                 .iter()
                 .all(|h| h.payload.is_none() && h.value.is_some())
+        );
+
+        let compound = build_query(
+            Some("SORT BY absent, year ASC"),
+            None,
+            false,
+            vec![],
+            0,
+            None,
+        )
+        .unwrap();
+        let sorted = ws1
+            .execute(&["a".into(), "b".into()], &compound, FileDelivery::Locator)
+            .await
+            .unwrap();
+        assert_eq!(
+            sorted
+                .hits
+                .iter()
+                .map(|hit| hit.id.as_str())
+                .collect::<Vec<_>>(),
+            ["b1", "a2", "a1"]
+        );
+
+        let nulls = Query::parse("SORT BY absent, nullable DESC").unwrap();
+        let sorted = ws1
+            .execute(&["a".into(), "b".into()], &nulls, FileDelivery::Record)
+            .await
+            .unwrap();
+        assert_eq!(sorted.hits[0].id, "b1");
+        let containers = Query::parse("SORT BY group, suffix").unwrap();
+        assert!(
+            ws1.execute(
+                &["a".into(), "b".into()],
+                &containers,
+                FileDelivery::Locator
+            )
+            .await
+            .is_err()
         );
 
         let res_both = ws1
@@ -203,7 +239,7 @@ fn multi_collection_open_cache_refresh_and_sorted_merge_work_end_to_end() {
         assert_eq!(res3.total, 3);
 
         // Unsorted multi-collection parallel path (offset=0) preserves deterministic collection order and limit.
-        let unsorted_all = build_query(None, Some("goethe"), false, None, 0, None).unwrap();
+        let unsorted_all = build_query(None, Some("goethe"), false, vec![], 0, None).unwrap();
         let all_res = ws3
             .execute(
                 &["a".into(), "b".into()],
@@ -216,7 +252,7 @@ fn multi_collection_open_cache_refresh_and_sorted_merge_work_end_to_end() {
         assert_eq!(all_res.total, 3);
         assert_eq!(all_ids, vec!["a1", "b1", "b2"]);
 
-        let unsorted_lim = build_query(None, Some("goethe"), false, None, 0, Some(2)).unwrap();
+        let unsorted_lim = build_query(None, Some("goethe"), false, vec![], 0, Some(2)).unwrap();
         let lim_res = ws3
             .execute(
                 &["a".into(), "b".into()],
@@ -231,7 +267,7 @@ fn multi_collection_open_cache_refresh_and_sorted_merge_work_end_to_end() {
         assert_eq!(lim_ids, vec!["a1", "b1"]);
 
         // Paged multi-collection path (offset > 0) matches the exact tail slice.
-        let unsorted_page = build_query(None, Some("goethe"), false, None, 1, Some(2)).unwrap();
+        let unsorted_page = build_query(None, Some("goethe"), false, vec![], 1, Some(2)).unwrap();
         let page_res = ws3
             .execute(
                 &["a".into(), "b".into()],

@@ -128,10 +128,10 @@ fn custom_loader_keeps_long_sort_keys_and_hits_in_the_source() {
     ];
     let rows = labels.each_ref().map(|s| Line(s));
     let query = Query {
-        sort: Some(Sort {
+        sort: vec![Sort {
             path: path("label"),
             direction: SortDirection::Ascending,
-        }),
+        }],
         ..Query::default()
     };
     for fields in [vec![], vec![path("label")]] {
