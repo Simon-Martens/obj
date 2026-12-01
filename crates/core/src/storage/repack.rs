@@ -295,7 +295,31 @@ impl Ord for EncodedKey<'_> {
     }
 }
 
-fn repack_flat_field(parts: &[IndexSlice], field: usize, count: u32) -> FlatFieldStore {
+/// Dictionary facts for keys with postings that survived the selected slot ranges.
+#[derive(Default)]
+struct ObservedKeys {
+    flags: u8,
+    domain_flags: u8,
+}
+
+impl ObservedKeys {
+    fn observe(&mut self, tag: u8, first_slot: u32) {
+        self.domain_flags |= flat::domain_flag(tag);
+        if tag == flat::TAG_STRING && first_slot < ELEMENT_BASE {
+            self.flags |= 1 << 5;
+        }
+        if matches!(tag, flat::TAG_EMPTY_ARRAY | flat::TAG_NON_EMPTY_ARRAY) {
+            self.flags |= 1 << 2;
+        }
+    }
+}
+
+fn repack_flat_field(
+    parts: &[IndexSlice],
+    field: usize,
+    count: u32,
+    observed: &mut ObservedKeys,
+) -> FlatFieldStore {
     assert!(!parts.is_empty());
     assert!(count > 0);
     let mut entries = Vec::new();
@@ -329,7 +353,9 @@ fn repack_flat_field(parts: &[IndexSlice], field: usize, count: u32) -> FlatFiel
     let mut posting_ends = Vec::new();
     let mut slots = Vec::new();
     for group in entries.chunk_by(|a, b| a.0 == b.0) {
-        key_data.extend_from_slice(group[0].0.0);
+        let (EncodedKey(key), first_slot) = group[0];
+        observed.observe(key[0], first_slot);
+        key_data.extend_from_slice(key);
         key_ends.push(u32::try_from(key_data.len()).expect("segment keys exceed u32"));
         slots.clear();
         slots.extend(group.iter().map(|(_, slot)| slot));
@@ -353,7 +379,7 @@ fn repack_one_field(
     for part in parts {
         let field = &part.index.fields_slice()[field];
         let source = field.flags_byte();
-        flags = (flags & source & 1) | ((flags | source) & 0b11_0110);
+        flags = (flags & source & 1) | ((flags | source) & 0b01_0010);
         all_flat &= matches!(field.store_ref(), Store::Flat(_));
     }
     let mut present = Slots::default();
@@ -366,14 +392,27 @@ fn repack_one_field(
     }
     let present = (present.len() != u64::from(count)).then_some(present);
     flags |= u8::from(present.is_none()) << 3;
-    if all_flat {
-        return Ok(FieldSegment::from_store(
-            Store::Flat(repack_flat_field(parts, field, count)),
-            flags,
-            present,
-            count,
-        ));
-    }
+    let mut observed = ObservedKeys::default();
+    let store = if all_flat {
+        Store::Flat(repack_flat_field(parts, field, count, &mut observed))
+    } else {
+        repack_field_map(parts, field, backend, &mut observed)?
+    };
+    Ok(FieldSegment::from_store(
+        store,
+        flags | observed.flags,
+        observed.domain_flags,
+        present,
+        count,
+    ))
+}
+
+fn repack_field_map(
+    parts: &[IndexSlice],
+    field: usize,
+    backend: FieldBackend,
+    observed: &mut ObservedKeys,
+) -> Result<Store, Error> {
     let mut map = BTreeMap::new();
     for (index, range, base) in slices(parts) {
         for posting in index.fields_slice()[field]
@@ -381,7 +420,7 @@ fn repack_one_field(
             .range((Unbounded, Unbounded))?
         {
             let posting = posting?;
-            if flags & 4 != 0 {
+            if index.fields_slice()[field].has_terminal_array {
                 append(
                     &mut map,
                     posting.key.as_ref().clone(),
@@ -399,11 +438,16 @@ fn repack_one_field(
             );
         }
     }
-    let store = match backend {
+    for (key, slots) in &map {
+        observed.observe(
+            flat::key_tag(key),
+            slots.iter().next().expect("nonempty posting"),
+        );
+    }
+    Ok(match backend {
         FieldBackend::Flat => Store::Flat(FlatFieldStore::from_memory_map(&map)),
         FieldBackend::BTree => Store::Memory(Memory(map)),
-    };
-    Ok(FieldSegment::from_store(store, flags, present, count))
+    })
 }
 
 fn repack_fields(

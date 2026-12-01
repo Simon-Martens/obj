@@ -15,9 +15,9 @@ use super::{KeyBounds, Posting, Slots};
 const TAG_NULL: u8 = 0;
 const TAG_BOOL: u8 = 1;
 const TAG_NUMBER: u8 = 2;
-const TAG_STRING: u8 = 3;
-const TAG_EMPTY_ARRAY: u8 = 4;
-const TAG_NON_EMPTY_ARRAY: u8 = 5;
+pub(super) const TAG_STRING: u8 = 3;
+pub(super) const TAG_EMPTY_ARRAY: u8 = 4;
+pub(super) const TAG_NON_EMPTY_ARRAY: u8 = 5;
 const TAG_EMPTY_OBJECT: u8 = 6;
 const TAG_NON_EMPTY_OBJECT: u8 = 7;
 const TAG_DATE: u8 = 8;
@@ -131,7 +131,18 @@ pub(crate) struct FlatFieldBuilder {
     entries: Vec<(u32, u32, u32)>,
 }
 
-fn key_tag(key: &ScalarKey) -> u8 {
+pub(super) fn domain_flag(tag: u8) -> u8 {
+    use super::field::{DOMAIN_DATE, DOMAIN_DATETIME, DOMAIN_IP, DOMAIN_TIME};
+    match tag {
+        TAG_DATE => DOMAIN_DATE,
+        TAG_TIME => DOMAIN_TIME,
+        TAG_DATETIME => DOMAIN_DATETIME,
+        TAG_IP_V4 | TAG_IP_V6 => DOMAIN_IP,
+        _ => 0,
+    }
+}
+
+pub(super) fn key_tag(key: &ScalarKey) -> u8 {
     let tag = match key {
         ScalarKey::Null => TAG_NULL,
         ScalarKey::Bool(_) => TAG_BOOL,

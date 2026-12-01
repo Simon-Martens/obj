@@ -99,7 +99,7 @@ pub(super) fn content_hash_64(bytes: &[u8]) -> u64 {
     out
 }
 
-/// Fingerprint the field schema, source order and raw fallback policy used during indexing.
+/// Fingerprint the indexed paths, source order, raw fallback policy, and loader schema.
 pub(super) fn schema_hash<L: super::FileLoader>(
     loader: &L,
     settings: &Settings,

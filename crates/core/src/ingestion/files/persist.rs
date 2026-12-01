@@ -73,12 +73,21 @@ pub enum OpenError {
     Io(String),
 }
 
+impl OpenError {
+    /// The persisted schema differs from the configured settings or loader fingerprint.
+    #[allow(non_upper_case_globals)]
+    pub const SchemaMismatch: Self = Self::SchemaChanged;
+}
+
 impl fmt::Display for OpenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::MissingCache => write!(f, "persisted cache not found"),
             Self::IncompatibleVersion => write!(f, "incompatible persisted format version"),
-            Self::SchemaChanged => write!(f, "persisted index schema does not match settings"),
+            Self::SchemaChanged => write!(
+                f,
+                "persisted index schema does not match the loader or settings"
+            ),
             Self::CorruptCache(msg) => write!(f, "corrupt persisted cache: {msg}"),
             Self::Io(msg) => write!(f, "persisted cache I/O error: {msg}"),
         }
@@ -380,7 +389,9 @@ fn read_segment_directories(
     for _ in 0..field_count {
         let flags = cursor.read_u8()?;
         let domain_flags = cursor.read_u8()?;
-        if flags > 63 || domain_flags > 15 { return Err(Error::Storage("invalid field flags".into())); }
+        if flags > 63 || domain_flags > 15 {
+            return Err(Error::Storage("invalid field flags".into()));
+        }
         let present = if flags & 8 == 0 {
             let len = cursor.read_u32()? as usize;
             Some(if len == 0 {
@@ -1051,10 +1062,8 @@ fn validate_manifest_header(
     let expected_schema_flags =
         manifest_schema_flags(path_order, settings.auto_fts, index_failed_as_raw_text);
     let stored_schema_flags = flags & !MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR;
-    if stored_schema_flags != expected_schema_flags
-        || stored_hash != hash
-    {
-        return Err(OpenError::SchemaChanged);
+    if stored_schema_flags != expected_schema_flags || stored_hash != hash {
+        return Err(OpenError::SchemaMismatch);
     }
     decode_system_time(saved_secs, saved_nanos).map_err(|e| OpenError::CorruptCache(e.to_string()))
 }
@@ -1387,7 +1396,12 @@ pub(super) fn open_collection_with_base<L: FileLoader>(
     let base_norm = normalize_absolute(base_dir).map_err(|e| OpenError::Io(e.to_string()))?;
     let path_order = loader.path_order();
     let manifest = parse_manifest(
-        schema_hash(loader.as_ref(), settings, path_order, options.index_failed_as_raw_text),
+        schema_hash(
+            loader.as_ref(),
+            settings,
+            path_order,
+            options.index_failed_as_raw_text,
+        ),
         &cache_dir.join("manifest.bin"),
         options.index_failed_as_raw_text,
         settings,
@@ -1445,7 +1459,12 @@ impl<L: FileLoader> FileCollection<L> {
         let tomb_bytes = serialize_tombstones(&self.catalog.tombstones)?;
         write_atomic(&cache_dir.join("tombstones.bin"), &tomb_bytes)?;
         let manifest_bytes = serialize_manifest(
-            schema_hash(self.loader(), &self.settings, self.catalog.path_order, self.options.index_failed_as_raw_text),
+            schema_hash(
+                self.loader(),
+                &self.settings,
+                self.catalog.path_order,
+                self.options.index_failed_as_raw_text,
+            ),
             &self.catalog,
             self.options.index_failed_as_raw_text,
             &self.settings,

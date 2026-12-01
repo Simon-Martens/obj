@@ -105,3 +105,51 @@ fn sliced_postings_and_decoded_costs_match_direct_build_for_every_backend() {
         }
     }
 }
+
+#[test]
+fn sliced_field_flags_reflect_surviving_dictionary_keys() {
+    use crate::storage::field::{DOMAIN_DATE, DOMAIN_IP};
+    use crate::{DateKey, IpKey, Value};
+    let settings = Settings {
+        fields: vec![crate::Path::default()],
+        auto_fts: false,
+    };
+    let records = vec![
+        Value::Date(DateKey::parse("2000-02-29").unwrap()),
+        Value::String("text".into()),
+        Value::Array(vec![
+            Value::Ip(IpKey::parse("::1").unwrap()),
+            Value::String("element".into()),
+        ]),
+    ];
+    for dictionary in [DictionaryBackend::Memory, DictionaryBackend::Flat] {
+        let mut builder = SegmentBuilder::new(&settings, dictionary, FtsBackend::BTree);
+        let source = builder.build(Records::from(&records), false).unwrap();
+        for field_backend in [FieldBackend::Flat, FieldBackend::BTree] {
+            for (slot, domain_flags, direct_strings, terminal_array) in [
+                (0, DOMAIN_DATE, false, false),
+                (1, 0, true, false),
+                (2, DOMAIN_IP, false, true),
+            ] {
+                let part = IndexSlice {
+                    index: source.clone(),
+                    range: slot..slot + 1,
+                };
+                let result = repack(
+                    vec![part],
+                    1,
+                    BuildOptions {
+                        field_backend,
+                        ..Default::default()
+                    },
+                    1,
+                )
+                .unwrap();
+                let field = &result.fields_slice()[0];
+                assert_eq!(field.domain_flags, domain_flags);
+                assert_eq!(field.direct_strings, direct_strings);
+                assert_eq!(field.has_terminal_array, terminal_array);
+            }
+        }
+    }
+}
