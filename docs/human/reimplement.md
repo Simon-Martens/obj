@@ -6,7 +6,7 @@ We will keep:
 - the offered functionality
 - most of the query language, almost all of it
 - the index types: postings, sorts, FTS
-- the main index data structures: sorted lists, binary trees, bigram indexes, roaring bitmaps (as leaves and data storage)
+- the main index data structures: sorted lists, binary trees (maybe we will do flat tables), bigram indexes, bitmaps (as leaves and data storage)
 - the abstraction from a data file format: the index library is provided w/o a specific data file type in mind. Loaders can implement their files -- providing discovery, ingestion and scanning -- using a core provided helper with callbacks
 - segementation of the index into configurable batches to make modifying the index easy
 
