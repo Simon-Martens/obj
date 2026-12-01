@@ -191,3 +191,21 @@ The release benchmark command was `cargo run --release --locked --offline -p obj
 | `/180[0-9]/` | 33,024 | 27,975 | 77.76% | 24.70 ms |
 
 The user accepted the measured full-fixture pruning for the numeric query and retained the greater-than-95% target for the author query. The 27,975 genuine numeric matches give an upper bound of 81.16% for candidate pruning with full recall. All revised acceptance criteria passed.
+
+### Review Polish & Expanded Benchmark (`cda1ab205f`)
+
+Follow-up commit `cda1ab205f` fixed a case-insensitive regex pruning regression discovered by expanding the benchmark, and resolved the remaining TigerStyle nits:
+- Added `collect_folded_runs` / `uniform_folded_class` in `crates/core/src/query/regex.rs` so case-insensitive words longer than 4 letters (which `regex-syntax` lowers to per-letter `[Gg][Oo]...` classes exceeding the 16-alternative expansion cap) extract folded bigrams directly instead of falling back to 1-char scalar unigrams (`[*] /goethe|schiller/i` dropped from **146,828** candidates / 1.1% pruned to **3,659** candidates / **97.54% pruned**, **7.75 ms**).
+- Added compile-time `const _:` and runtime assertions in `regex.rs`, documented `enum Matcher` and added vertical spacing in `helpers/scan.rs`, and wrapped the >100-column error literal in `crates/cli/src/args.rs`.
+- Expanded `bench_musenalm_json::regex_bench` with 4 additional independently verified regression cases covering case-insensitive regex, anchored regex (`raw_rejection_safe == false`), inline `:i`/`:insensitive` boolean FTS, and combined regex + indexed field filter:
+
+| Scope | Query | Candidates | Matched | Pruned | Median (3 runs) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `*` | `/Goethe&#124;Schiller/` | 3,646 / 148,486 | 1,684 | 97.54% | 6.36 ms |
+| `*` | `/goethe&#124;schiller/i` | 3,659 / 148,486 | 1,773 | 97.54% | 7.75 ms |
+| `*` | `/^Goethe$/` | 1,261 / 148,486 | 90 | 99.15% | 4.29 ms |
+| `*` | `/180[0-9]/` | 33,024 / 148,486 | 27,975 | 77.76% | 24.78 ms |
+| `*` | `"goethe":i && "wien":insensitive` | 283 / 148,486 | 11 | 99.81% | 1.77 ms |
+| `entries` | `/Almanach/ && year >= 1800 && year < 1850` | 923 / 4,928 | 823 | 81.27% | 0.89 ms |
+
+- Re-verified `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo check -p obj-core --no-default-features`, `cargo test --workspace --all-targets` (**297** tests passed), and `cargo test --workspace --doc` (**5** doctests passed).
