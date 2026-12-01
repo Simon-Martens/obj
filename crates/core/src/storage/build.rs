@@ -209,6 +209,9 @@ impl<'a> SegmentBuilder<'a> {
         assert!(self.field_builders.is_empty() || self.field_builders.len() == self.field_count);
         assert!(batch.text.is_none());
         let started = measure.then(Instant::now);
+        for field in &mut batch.fields {
+            field.finish_presence(batch.count);
+        }
         let seal_fields = |fields: &mut [FieldSegment], builders: &mut [FlatFieldBuilder]| {
             if !builders.is_empty() {
                 assert_eq!(fields.len(), builders.len());

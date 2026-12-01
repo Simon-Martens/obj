@@ -16,7 +16,11 @@ fn a_covered_storage_read_error_is_propagated() {
     backend.push(super::FieldSegment {
         store: std::sync::Arc::new(Store::Failing("failed point read")),
         scalar_order: true,
-        has_implicit_array: false,
+        count: 1,
+        repeated_targets: false,
+        direct_strings: false,
+        present: None,
+        is_multivalued: false,
         has_terminal_array: false,
     });
     collection.indexes[0] = backend.seal(root.clone(), 1);

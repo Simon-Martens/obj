@@ -75,6 +75,9 @@ enum Right<'a> {
     },
 }
 
+// Metadata is a scalar record selected at its root.
+static ROOT: Path = Path(Vec::new());
+
 /// One filter comparison, prepared once for all segments.
 pub(crate) struct Predicate<'a> {
     pub(super) left_meta: Option<crate::MetadataField>,
@@ -82,6 +85,7 @@ pub(crate) struct Predicate<'a> {
     pub(crate) path: &'a Path,
     pub(crate) comparison: Comparison,
     pub(crate) quantifier: Quantifier,
+    pub(crate) modifier: Option<crate::Modifier>,
     right: Right<'a>,
 }
 
@@ -92,8 +96,6 @@ impl<'a> Predicate<'a> {
         quantifier: Quantifier,
         operand: &'a Operand<'_>,
     ) -> Result<Self, Error> {
-        // Metadata values are scalar records selected at their root.
-        static ROOT: Path = Path(Vec::new());
         let path = target.data().unwrap_or(&ROOT);
         let left_meta = target.metadata();
         let right_meta = match operand {
@@ -111,6 +113,61 @@ impl<'a> Predicate<'a> {
             comparison,
             quantifier,
             right,
+            modifier: None,
+        })
+    }
+
+    pub(super) fn modified(
+        target: &'a crate::Target,
+        modifier: crate::Modifier,
+        mut comparison: Comparison,
+        quantifier: Quantifier,
+        operand: &'a Operand<'_>,
+    ) -> Result<Self, Error> {
+        use crate::Modifier::*;
+        let path = target.data().unwrap_or(&ROOT);
+        let Operand::Literal(lit) = operand else {
+            return Err(Error::InvalidPredicate(
+                "modifiers require a literal operand",
+            ));
+        };
+        let value = match (modifier, lit) {
+            (Exists | Null, Literal::Bool(b))
+                if matches!(comparison, Comparison::Eq | Comparison::Ne) =>
+            {
+                BoundValue::Bool(*b)
+            }
+            (Length, Literal::Number(n)) if !comparison.is_contains() => {
+                BoundValue::Number(crate::model::NumberKey::parse(n)?)
+            }
+            (Lower, Literal::String(s)) if comparison.is_contains() => {
+                comparison = match comparison {
+                    Comparison::Contains | Comparison::ContainsInsensitive => {
+                        Comparison::ContainsInsensitive
+                    }
+                    _ => Comparison::NotContainsInsensitive,
+                };
+                BoundValue::Pattern(Pattern::new(s, CaseSensitivity::Insensitive))
+            }
+            (Lower, Literal::String(s)) => {
+                let mut folded = String::new();
+                super::text::fold_into(s, &mut folded);
+                BoundValue::Folded(folded)
+            }
+            _ => {
+                return Err(Error::InvalidPredicate(
+                    "invalid modifier comparison or operand",
+                ));
+            }
+        };
+        Ok(Self {
+            path,
+            comparison,
+            quantifier,
+            right: Right::Literal(value),
+            modifier: Some(modifier),
+            left_meta: target.metadata(),
+            right_meta: None,
         })
     }
 
@@ -148,7 +205,60 @@ impl<'a> Predicate<'a> {
         let mut result = self.quantifier == Quantifier::All;
         let state = match &self.right {
             Right::Literal(value) => {
-                let flatten = !matches!(value, BoundValue::Container(_));
+                use crate::Modifier::*;
+                if let (Some(kind @ (Exists | Null)), BoundValue::Bool(expected)) =
+                    (self.modifier, value)
+                {
+                    let mut found = false;
+                    select(
+                        row,
+                        &self.path.0,
+                        if kind == Null {
+                            Flatten::Recursive
+                        } else {
+                            Flatten::None
+                        },
+                        &mut |_, header, _| {
+                            found |= kind == Exists || matches!(header, Some(Event::Null));
+                            Ok(())
+                        },
+                    )?;
+                    return Ok((found == *expected) == (self.comparison == Comparison::Eq));
+                }
+                if let (Some(Length), BoundValue::Number(n)) = (self.modifier, value) {
+                    let state = select(row, &self.path.0, Flatten::None, &mut |selected, _, _| {
+                        let mut len = None;
+                        selected.read(&mut |event| {
+                            match event {
+                                Event::Text(s) => len = Some(s.chars().count() as u64),
+                                Event::Array => {
+                                    len = Some(0);
+                                    return Ok(Continue(()));
+                                }
+                                Event::Element(_) => {
+                                    *len.as_mut().expect("array header") += 1;
+                                    return Ok(Continue(()));
+                                }
+                                _ => {}
+                            }
+                            Ok(Break(()))
+                        })?;
+                        self.combine(
+                            &mut result,
+                            len.is_some_and(|len| {
+                                self.comparison
+                                    .matches_order(crate::model::NumberKey::cmp_u64_with(len, n))
+                            }),
+                        );
+                        Ok(())
+                    })?;
+                    return Ok(state.count != 0 && result);
+                }
+                let flatten = if matches!(value, BoundValue::Container(_)) {
+                    Flatten::None
+                } else {
+                    Flatten::Recursive
+                };
                 select(row, &self.path.0, flatten, &mut |selected, header, _| {
                     let matched = match value {
                         BoundValue::Container(literal) => {
@@ -195,23 +305,28 @@ impl<'a> Predicate<'a> {
         // even if an earlier item lacks one of the fields.
         let mut result = self.quantifier == Quantifier::All;
         let mut pairs = 0;
-        let state = select(row, &self.path.0[..shared], false, &mut |item, _, depth| {
-            if depth != wildcards {
-                return Err(ambiguous());
-            }
-            if let Some(matched) = self.compare_paths(
-                item,
-                item,
-                &self.path.0[shared..],
-                &right.0[shared..],
-                true,
-                folded,
-            )? {
-                self.combine(&mut result, matched);
-                pairs += 1;
-            }
-            Ok(())
-        })?;
+        let state = select(
+            row,
+            &self.path.0[..shared],
+            Flatten::None,
+            &mut |item, _, depth| {
+                if depth != wildcards {
+                    return Err(ambiguous());
+                }
+                if let Some(matched) = self.compare_paths(
+                    item,
+                    item,
+                    &self.path.0[shared..],
+                    &right.0[shared..],
+                    true,
+                    folded,
+                )? {
+                    self.combine(&mut result, matched);
+                    pairs += 1;
+                }
+                Ok(())
+            },
+        )?;
         Ok(state.present && result && pairs > 0)
     }
 
@@ -226,37 +341,42 @@ impl<'a> Predicate<'a> {
     ) -> Result<Option<bool>, Error> {
         let mut result = self.quantifier == Quantifier::All;
         let mut right_selection = None;
-        let left_selection = select(row, left, true, &mut |left, left_header, left_scope| {
-            let state = select(
-                right_row,
-                right,
-                true,
-                &mut |right, right_header, right_scope| {
-                    let left_header = left_header.expect("flattened left field");
-                    let right_header = right_header.expect("flattened right field");
-                    if left_scope > 0 && right_scope > 0
-                        || paired && (left_scope > 0 || right_scope > 0)
-                    {
-                        return Err(ambiguous());
-                    }
-                    let matched = compare_fields(
-                        left,
-                        left_header,
-                        right,
-                        right_header,
-                        self.comparison,
-                        folded,
-                    )?;
-                    self.combine(&mut result, matched);
-                    Ok(())
-                },
-            )?;
-            right_selection = Some(state);
-            Ok(())
-        })?;
+        let left_selection = select(
+            row,
+            left,
+            Flatten::One,
+            &mut |left, left_header, left_scope| {
+                let state = select(
+                    right_row,
+                    right,
+                    Flatten::One,
+                    &mut |right, right_header, right_scope| {
+                        let left_header = left_header.expect("flattened left field");
+                        let right_header = right_header.expect("flattened right field");
+                        if left_scope > 0 && right_scope > 0
+                            || paired && (left_scope > 0 || right_scope > 0)
+                        {
+                            return Err(ambiguous());
+                        }
+                        let matched = compare_fields(
+                            left,
+                            left_header,
+                            right,
+                            right_header,
+                            self.comparison,
+                            folded,
+                        )?;
+                        self.combine(&mut result, matched);
+                        Ok(())
+                    },
+                )?;
+                right_selection = Some(state);
+                Ok(())
+            },
+        )?;
         let right_selection = match right_selection {
             Some(state) => state,
-            None => select(right_row, right, true, &mut |_, _, _| Ok(()))?,
+            None => select(right_row, right, Flatten::One, &mut |_, _, _| Ok(()))?,
         };
         if left_selection.multi && right_selection.multi
             || paired && (left_selection.multi || right_selection.multi)
@@ -350,6 +470,10 @@ fn event_matches(
         (Event::Number(number), BoundValue::Number(right)) => {
             crate::model::NumberKey::parse(number)?.cmp(right)
         }
+        (Event::Text(text), BoundValue::Folded(right)) => {
+            super::text::fold_into(text, folded);
+            folded.as_str().cmp(right)
+        }
         (Event::Text(text), BoundValue::Text(right)) => text.cmp(right),
         (Event::Bool(boolean), BoundValue::Bool(right)) => boolean.cmp(right),
         (Event::Null, BoundValue::Null) if !comparison.is_range() => std::cmp::Ordering::Equal,
@@ -405,10 +529,17 @@ struct Selection {
 
 type Visit<'a> = dyn FnMut(&dyn Record, Option<Event<'_>>, usize) -> Result<(), Error> + 'a;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Flatten {
+    None,
+    One,
+    Recursive,
+}
+
 fn select(
     row: &dyn Record,
     path: &[PathStep],
-    flatten: bool,
+    flatten: Flatten,
     emit: &mut Visit<'_>,
 ) -> Result<Selection, Error> {
     let mut state = Selection::default();
@@ -419,7 +550,7 @@ fn select(
 fn walk(
     row: &dyn Record,
     path: &[PathStep],
-    flatten: bool,
+    flatten: Flatten,
     depth: usize,
     scope: usize,
     state: &mut Selection,
@@ -430,8 +561,8 @@ fn walk(
     }
     let Some((step, rest)) = path.split_first() else {
         state.present = true;
-        if flatten {
-            return visit_leaf(row, scope, true, state, emit);
+        if flatten != Flatten::None {
+            return visit_leaf(row, scope, depth, flatten, state, emit);
         }
         state.count += 1;
         return emit(row, None, scope);
@@ -477,32 +608,48 @@ fn walk(
     Ok(())
 }
 
-/// Flatten at most one array level. Delay container callbacks until their read has ended,
+/// Flatten terminal arrays recursively. Delay container callbacks until their read has ended,
 /// so a structural comparison can visit the same reader's contents.
 fn visit_leaf(
     row: &dyn Record,
     scope: usize,
-    flatten: bool,
+    depth: usize,
+    flatten: Flatten,
     state: &mut Selection,
     emit: &mut Visit<'_>,
 ) -> Result<(), Error> {
+    if depth > crate::model::record::DEPTH_MAX {
+        return Err(Error::DepthLimit);
+    }
     let mut container = None;
     row.read(&mut |event| match event {
-        Event::Element(child) if flatten && matches!(container, Some(Event::Array)) => {
-            visit_leaf(child, scope + 1, false, state, emit)?;
+        Event::Element(child) if matches!(container, Some(Event::Array)) => {
+            visit_leaf(
+                child,
+                scope + 1,
+                depth + 1,
+                if flatten == Flatten::One {
+                    Flatten::None
+                } else {
+                    flatten
+                },
+                state,
+                emit,
+            )?;
             Ok(Continue(()))
         }
-        Event::Array if flatten => {
+        Event::Array if flatten != Flatten::None => {
             container = Some(Event::Array);
             state.multi = true;
             Ok(Continue(()))
         }
-        Event::Array => {
-            container = Some(Event::Array);
-            Ok(Break(()))
-        }
-        Event::Object => {
-            container = Some(Event::Object);
+
+        header @ (Event::Array | Event::Object) => {
+            container = Some(if matches!(header, Event::Array) {
+                Event::Array
+            } else {
+                Event::Object
+            });
             Ok(Break(()))
         }
         Event::Element(_) | Event::Field(_, _) => Ok(Continue(())),
@@ -513,7 +660,7 @@ fn visit_leaf(
         }
     })?;
     if let Some(header) = container
-        && !(flatten && matches!(header, Event::Array))
+        && (flatten == Flatten::None || !matches!(header, Event::Array))
     {
         state.count += 1;
         emit(row, Some(header), scope)?;

@@ -107,7 +107,8 @@ impl<'a> Bindings<'a> {
             }
             _ => {
                 if !file
-                    && let Term::Predicate { path, operand, .. } = term
+                    && let Term::Predicate { path, operand, .. }
+                    | Term::ModifiedPredicate { path, operand, .. } = term
                     && (path.metadata().is_some()
                         || matches!(operand, super::Operand::Field(t) if t.metadata().is_some()))
                 {

@@ -310,7 +310,7 @@ fn malformed_deferred_and_trailing_input_fail_with_no_partial_filter() {
         "x = 12MBad",
         "x = 2026-01-01",
         "x = @now",
-        "x:lower = 'a'",
+        "x:unknown = 'a'",
         "x = y:lower",
         "@now()",
         "$field = 1",
@@ -911,5 +911,108 @@ fn insensitive_quoted_leaves_compose_with_fields() {
     }
     for s in ["'x':unknown", "'x' :i", "'x':insensitively"] {
         assert!(parse_filter(s).is_err());
+    }
+}
+
+#[test]
+fn modifiers_preserve_missing_values_shapes_and_unicode_across_index_routes() {
+    let rows = [
+        json!({}),
+        json!({"tags":null}),
+        json!({"tags":""}),
+        json!({"tags":[]}),
+        json!({"tags":{}}),
+        json!({"tags":[[""],null,"Straße"]}),
+        json!({"tags":"München"}),
+        json!({"tags":["Ä","Ü"]}),
+        json!({"tags":"straße"}),
+        json!({"items":[[{"v":[]},{"v":[""]}]]}),
+        json!({"items":[{"v":[]},{"v":""}]}),
+    ];
+    check(
+        &rows,
+        &[
+            ("tags:exists != false", &[1, 2, 3, 4, 5, 6, 7, 8]),
+            ("tags:exists = false", &[0, 9, 10]),
+            ("items.v:exists = true", &[9, 10]),
+            ("tags:null != false", &[1, 5]),
+            ("tags:null = false", &[0, 2, 3, 4, 6, 7, 8, 9, 10]),
+            ("tags:length = 0", &[2, 3]),
+            ("tags = []", &[3]),
+            ("items.v ?= [ ]", &[9, 10]),
+            ("tags:length <= 0", &[2, 3]),
+            ("tags:length < 1", &[2, 3]),
+            ("tags:length != 0", &[5, 6, 7, 8]),
+            ("tags:length >= 1", &[5, 6, 7, 8]),
+            ("tags:length = 3", &[5]),
+            ("tags:length > 6.5", &[6]),
+            ("items.v:length ?= 0", &[9, 10]),
+            ("items.v:length = 0", &[10]),
+            ("items.v ?= ''", &[9, 10]),
+            ("tags:lower ?= 'STRASSE'", &[5, 8]),
+            ("tags:lower = 'STRASSE'", &[8]),
+            ("tags:lower != 'STRASSE'", &[2, 6, 7]),
+            ("tags:lower < 'straße'", &[2, 6]),
+            ("tags:lower <= 'straße'", &[2, 6, 8]),
+            ("tags:lower > 'STRASSE'", &[7]),
+            ("tags:lower >= 'STRASSE'", &[7, 8]),
+            ("tags:lower ?~ 'ä'", &[7]),
+            ("tags:lower ?~ 'ü'", &[6, 7]),
+            ("tags:lower !~ 'SS'", &[2, 6, 7]),
+            ("tags:lower ?!~ 'SS'", &[2, 5, 6, 7]),
+        ],
+    );
+    let indexed = Collection::build(
+        &rows,
+        Settings {
+            fields: fields(),
+            auto_fts: true,
+        },
+    )
+    .unwrap();
+    for (filter, kind) in [
+        ("items.v ?= ''", "exact"),
+        ("items.v ?>= ''", "exact"),
+        ("items.v = ''", "verify"),
+        ("tags:lower ?= 'STRASSE'", "verify"),
+        ("tags:lower ?~ 'Ü'", "verify"),
+        ("tags:exists = true", "exact"),
+        ("tags:null != true", "exact"),
+        ("items.v:length = 0", "exact"),
+        ("tags:length >= 3", "scan"),
+    ] {
+        let route = indexed
+            .explain(&Query::parse(filter).unwrap())
+            .unwrap()
+            .terms[0]
+            .route;
+        assert_eq!(
+            match route {
+                AccessRoute::Exact { .. } => "exact",
+                AccessRoute::Candidates { .. } => "verify",
+                AccessRoute::Scan(_) => "scan",
+                _ => unreachable!(),
+            },
+            kind,
+            "{filter}"
+        );
+    }
+    let empty = Query::parse_with("items.v = $empty", |_| Some(Literal::Array(vec![]))).unwrap();
+    assert!(matches!(
+        indexed.explain(&empty).unwrap().terms[0].route,
+        AccessRoute::Exact { .. }
+    ));
+    assert!(run(&indexed, &empty).1.is_empty());
+    for bad in [
+        "tags:exists > true",
+        "tags:null = 1",
+        "tags:length = '1'",
+        "tags:lower = 12",
+        "tags:lower = other",
+    ] {
+        assert!(
+            Query::parse(bad).and_then(|q| indexed.explain(&q)).is_err(),
+            "{bad}"
+        );
     }
 }

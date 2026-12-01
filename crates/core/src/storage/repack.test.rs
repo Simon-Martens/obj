@@ -92,7 +92,8 @@ fn sliced_postings_and_decoded_costs_match_direct_build_for_every_backend() {
                         let mut buf = Vec::new();
                         flat::encode_key(&key, &mut buf);
                         for s in slots {
-                            costs[s as usize] += buf.len() + flat::ENTRY_BYTES;
+                            costs[(s % super::ELEMENT_BASE) as usize] +=
+                                buf.len() + flat::ENTRY_BYTES;
                         }
                     }
                 }

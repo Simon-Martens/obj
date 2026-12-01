@@ -5,7 +5,7 @@ mod execute;
 mod merge;
 mod parser;
 mod plan;
-mod predicate;
+pub(crate) mod predicate;
 pub(crate) mod regex;
 mod size_literal;
 pub use parser::{parse_filter, parse_filter_with};
@@ -139,6 +139,15 @@ pub enum Operand<'a> {
     Field(#[serde(deserialize_with = "deserialize_target")] Target),
 }
 
+/// Transformation applied to selected values before comparison.
+#[derive(serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Modifier {
+    Exists,
+    Null,
+    Length,
+    Lower,
+}
+
 /// Boolean expressions over quantified field predicates and full-text searches.
 #[derive(serde::Deserialize, Clone, Debug, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -149,6 +158,14 @@ pub enum Term<'a> {
     Predicate {
         #[serde(deserialize_with = "deserialize_target")]
         path: Target,
+        comparison: Comparison,
+        quantifier: Quantifier,
+        operand: Operand<'a>,
+    },
+    ModifiedPredicate {
+        #[serde(deserialize_with = "deserialize_target")]
+        path: Target,
+        modifier: Modifier,
         comparison: Comparison,
         quantifier: Quantifier,
         operand: Operand<'a>,

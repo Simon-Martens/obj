@@ -1,4 +1,5 @@
 //! Rebase already indexed slot intervals when workers share a final segment.
+use super::field::ELEMENT_BASE;
 use super::{
     FieldSegment, Memory, SegmentIndexes, Slots, Store,
     bigram::{BigramIndex, GramColumn, SlotBlock},
@@ -161,7 +162,9 @@ pub(crate) fn field_costs(
             if let Store::Flat(store) = field.store_ref() {
                 store.visit_raw(|key, posting| {
                     let cost = key.len() + flat::ENTRY_BYTES;
-                    flat::visit_posting_slots(posting, |slot| costs[slot as usize] += cost);
+                    flat::visit_posting_slots(posting, |slot| {
+                        costs[(slot % ELEMENT_BASE) as usize] += cost
+                    });
                 });
                 continue;
             }
@@ -171,7 +174,7 @@ pub(crate) fn field_costs(
                 super::flat::encode_key(&posting.key, &mut bytes);
                 let cost = bytes.len() + flat::ENTRY_BYTES;
                 for slot in posting.slots.iter() {
-                    costs[slot as usize] += cost;
+                    costs[(slot % ELEMENT_BASE) as usize] += cost;
                 }
             }
         }
@@ -295,6 +298,14 @@ fn repack_flat_field(parts: &[IndexSlice], field: usize, count: u32) -> FlatFiel
             unreachable!()
         };
         store.visit_raw(|key, posting| {
+            if index.fields_slice()[field].flags_byte() & 4 != 0 {
+                flat::window_posting_each(
+                    posting,
+                    &(range.start + ELEMENT_BASE..range.end + ELEMENT_BASE),
+                    base + ELEMENT_BASE,
+                    |slot| entries.push((EncodedKey(key), slot)),
+                );
+            }
             flat::window_posting_each(posting, range, base, |slot| {
                 assert!(slot < count);
                 entries.push((EncodedKey(key), slot));
@@ -336,14 +347,25 @@ fn repack_one_field(
     for part in parts {
         let field = &part.index.fields_slice()[field];
         let source = field.flags_byte();
-        flags = (flags & source & 1) | ((flags | source) & 6);
+        flags = (flags & source & 1) | ((flags | source) & 0b11_0110);
         all_flat &= matches!(field.store_ref(), Store::Flat(_));
     }
-    assert!(flags <= 7);
+    let mut present = Slots::default();
+    for (index, range, base) in slices(parts) {
+        let selected = match &index.fields_slice()[field].present {
+            Some(slots) => slots.window(range.clone(), base),
+            None => Slots::from_sorted(base..base + range.len() as u32),
+        };
+        present.union(&selected);
+    }
+    let present = (present.len() != u64::from(count)).then_some(present);
+    flags |= u8::from(present.is_none()) << 3;
     if all_flat {
         return Ok(FieldSegment::from_store(
             Store::Flat(repack_flat_field(parts, field, count)),
             flags,
+            present,
+            count,
         ));
     }
     let mut map = BTreeMap::new();
@@ -353,6 +375,15 @@ fn repack_one_field(
             .range((Unbounded, Unbounded))?
         {
             let posting = posting?;
+            if flags & 4 != 0 {
+                append(
+                    &mut map,
+                    posting.key.as_ref().clone(),
+                    &posting.slots,
+                    &(range.start + ELEMENT_BASE..range.end + ELEMENT_BASE),
+                    base + ELEMENT_BASE,
+                );
+            }
             append(
                 &mut map,
                 posting.key.into_owned(),
@@ -366,7 +397,7 @@ fn repack_one_field(
         FieldBackend::Flat => Store::Flat(FlatFieldStore::from_memory_map(&map)),
         FieldBackend::BTree => Store::Memory(Memory(map)),
     };
-    Ok(FieldSegment::from_store(store, flags))
+    Ok(FieldSegment::from_store(store, flags, present, count))
 }
 
 fn repack_fields(

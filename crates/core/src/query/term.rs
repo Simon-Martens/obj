@@ -15,6 +15,7 @@ pub(crate) enum BoundValue<'a> {
     #[cfg(feature = "file-ingestion")]
     Timestamp(i128),
     Text(&'a str),
+    Folded(String),
     Pattern(super::predicate::Pattern),
     Container(&'a Literal<'a>),
 }
@@ -37,6 +38,19 @@ impl<'query> BoundTerm<'query> {
                 operand,
             } => Self::Predicate(super::predicate::Predicate::new(
                 path,
+                *comparison,
+                *quantifier,
+                operand,
+            )?),
+            Term::ModifiedPredicate {
+                path,
+                modifier,
+                comparison,
+                quantifier,
+                operand,
+            } => Self::Predicate(super::predicate::Predicate::modified(
+                path,
+                *modifier,
                 *comparison,
                 *quantifier,
                 operand,
@@ -109,7 +123,7 @@ impl Comparison {
         matches!(self, Self::Lt | Self::Le | Self::Gt | Self::Ge)
     }
 
-    pub(super) fn matches_order(self, order: Ordering) -> bool {
+    pub(crate) fn matches_order(self, order: Ordering) -> bool {
         match self {
             Self::Eq => order.is_eq(),
             Self::Ne => order.is_ne(),

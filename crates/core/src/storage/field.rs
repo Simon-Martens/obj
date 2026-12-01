@@ -13,14 +13,25 @@ use std::{
     sync::Arc,
 };
 
+// Separate selected scalar values from scalar elements of selected arrays in a single posting.
+pub(super) const ELEMENT_BASE: u32 = crate::segmentation::SEGMENT_RECORDS_MAX;
+pub(super) fn posting_slot(slot: u32, element: bool) -> u32 {
+    if element { ELEMENT_BASE + slot } else { slot }
+}
+
 /// One worker's field dictionary and its observed ordering capability.
 #[derive(Clone)]
 pub(crate) struct FieldSegment {
     pub(super) store: Arc<Store<ScalarKey>>,
     pub(super) scalar_order: bool,
-    // Key traversal through an ancestor array can reach values skipped by the index.
-    has_implicit_array: bool,
-    // Scalar predicates flatten a terminal array, while the index stores its shape.
+    pub(crate) present: Option<Arc<Slots>>,
+    pub(super) count: u32,
+    // Set by traversing an array implicitly, explicitly, or at the field itself.
+    is_multivalued: bool,
+    // A terminal array alone still contributes just one whole value to :length.
+    repeated_targets: bool,
+    pub(super) direct_strings: bool,
+    // The element plane contains scalar values from terminal arrays.
     has_terminal_array: bool,
 }
 
@@ -28,24 +39,41 @@ impl FieldSegment {
     #[cfg(feature = "file-ingestion")]
     pub(crate) fn flags_byte(&self) -> u8 {
         let flags = u8::from(self.scalar_order)
-            | (u8::from(self.has_implicit_array) << 1)
-            | (u8::from(self.has_terminal_array) << 2);
-        assert!(flags <= 0b111);
+            | (u8::from(self.is_multivalued) << 1)
+            | (u8::from(self.has_terminal_array) << 2)
+            | (u8::from(self.present.is_none()) << 3)
+            | (u8::from(self.repeated_targets) << 4)
+            | (u8::from(self.direct_strings) << 5);
+        assert!(flags <= 0b11_1111);
         flags
     }
 
     #[cfg(feature = "file-ingestion")]
-    pub(crate) fn from_persisted(store: super::flat::FlatFieldStore, flags: u8) -> Self {
-        Self::from_store(Store::Flat(store), flags)
+    pub(crate) fn from_persisted(
+        store: super::flat::FlatFieldStore,
+        flags: u8,
+        present: Option<Slots>,
+        count: u32,
+    ) -> Self {
+        Self::from_store(Store::Flat(store), flags, present, count)
     }
 
     #[cfg(feature = "file-ingestion")]
-    pub(super) fn from_store(store: Store<ScalarKey>, flags: u8) -> Self {
-        assert!(flags <= 0b111);
+    pub(super) fn from_store(
+        store: Store<ScalarKey>,
+        flags: u8,
+        present: Option<Slots>,
+        count: u32,
+    ) -> Self {
+        assert!(flags <= 0b11_1111);
         let segment = Self {
             store: Arc::new(store),
+            count,
+            repeated_targets: flags & 16 != 0,
+            direct_strings: flags & 32 != 0,
+            present: present.map(Arc::new),
             scalar_order: (flags & 1) != 0,
-            has_implicit_array: (flags & 2) != 0,
+            is_multivalued: (flags & 2) != 0,
             has_terminal_array: (flags & 4) != 0,
         };
         assert_eq!(segment.flags_byte(), flags);
@@ -60,8 +88,12 @@ impl FieldSegment {
     pub(super) fn new(backend: super::DictionaryBackend) -> Self {
         Self {
             store: backend.create(),
+            repeated_targets: false,
+            direct_strings: false,
+            count: 0,
+            present: Some(Arc::new(Slots::default())),
             scalar_order: true,
-            has_implicit_array: false,
+            is_multivalued: false,
             has_terminal_array: false,
         }
     }
@@ -77,8 +109,27 @@ impl FieldSegment {
         Ok(())
     }
 
+    pub(super) fn mark_present(&mut self, slot: u32) {
+        Arc::get_mut(self.present.as_mut().expect("unsealed field"))
+            .expect("single builder")
+            .insert(slot);
+    }
+
+    pub(super) fn finish_presence(&mut self, count: u32) {
+        self.count = count;
+        if self
+            .present
+            .as_ref()
+            .is_some_and(|s| s.len() == u64::from(count))
+        {
+            self.present = None;
+        }
+    }
+
     pub(super) fn implicit_array(&mut self) {
-        self.has_implicit_array = true;
+        self.scalar_order = false;
+        self.is_multivalued = true;
+        self.repeated_targets = true;
     }
 
     pub(super) fn mark_container(&mut self, key: &ScalarKey) {
@@ -90,8 +141,8 @@ impl FieldSegment {
                 | ScalarKey::NonEmptyObject
         ));
         self.has_terminal_array |= matches!(key, ScalarKey::NonEmptyArray | ScalarKey::EmptyArray);
+        self.is_multivalued |= self.has_terminal_array;
         self.scalar_order = false;
-        assert!(!self.scalar_order);
     }
 
     pub(super) fn seal_flat(&mut self, store: super::flat::FlatFieldStore) {
@@ -149,9 +200,9 @@ impl FieldSegment {
 /// Ordered field postings, one dictionary per covered segment.
 #[derive(Clone)]
 pub(crate) struct FieldIndex {
-    stores: Vec<Arc<Store<ScalarKey>>>,
+    stores: Vec<FieldSegment>,
     scalar_order: bool,
-    has_implicit_array: bool,
+    is_multivalued: bool,
     has_terminal_array: bool,
 }
 
@@ -160,16 +211,16 @@ impl FieldIndex {
         Self {
             stores: Vec::with_capacity(segment_count),
             scalar_order: true,
-            has_implicit_array: false,
+            is_multivalued: false,
             has_terminal_array: false,
         }
     }
 
     pub(super) fn push(&mut self, segment: FieldSegment) {
-        self.stores.push(segment.store);
         self.scalar_order &= segment.scalar_order;
-        self.has_implicit_array |= segment.has_implicit_array;
+        self.is_multivalued |= segment.is_multivalued;
         self.has_terminal_array |= segment.has_terminal_array;
+        self.stores.push(segment);
     }
 
     pub(super) fn seal(self, path: Path, covered_slots: u64) -> Index {
@@ -195,26 +246,41 @@ impl FieldIndex {
         let value = predicate
             .literal()
             .ok_or(ScanReason::UnsupportedComparison)?;
-        if self.has_implicit_array
-            || (self.has_terminal_array && !matches!(value, BoundValue::Container(_)))
-        {
-            return Err(ScanReason::UnsupportedComparison);
+        if let Some(kind) = predicate.modifier {
+            use crate::Modifier::*;
+            if kind == Lower
+                || (kind == Length && self.has_terminal_array && !array_shape_suffices(predicate))
+            {
+                return Err(ScanReason::UnsupportedComparison);
+            }
+            return Ok(Prepared::Modifier {
+                index: self,
+                predicate,
+            });
         }
-        // Wildcard postings cannot prove that every element of a multivalued array matches.
-        if predicate.quantifier == crate::Quantifier::All
-            && predicate.path.0.contains(&PathStep::Each)
-        {
+        let repeated = self.is_multivalued || predicate.path.0.contains(&PathStep::Each);
+        let universal = predicate.quantifier == crate::Quantifier::All && repeated;
+        if universal && predicate.comparison != Comparison::Eq {
             return Err(ScanReason::UnsupportedComparison);
         }
         let comparison = predicate.comparison;
         if comparison != Comparison::Eq && !comparison.is_range() {
             return Err(ScanReason::UnsupportedComparison);
         }
-        let verify = match value {
-            BoundValue::Container(crate::Literal::Array(items)) => !items.is_empty(),
-            BoundValue::Container(crate::Literal::Object(fields)) => !fields.is_empty(),
-            _ => false,
-        };
+        if universal
+            && matches!(value, BoundValue::Container(crate::Literal::Array(v)) if v.is_empty())
+        {
+            return Ok(Prepared::Modifier {
+                index: self,
+                predicate,
+            });
+        }
+        let verify = universal
+            || match value {
+                BoundValue::Container(crate::Literal::Array(items)) => !items.is_empty(),
+                BoundValue::Container(crate::Literal::Object(fields)) => !fields.is_empty(),
+                _ => false,
+            };
         // The dictionary's key representation is only needed on the first actual lookup.
         Ok(Prepared::Field {
             index: self,
@@ -236,14 +302,82 @@ impl FieldIndex {
         self.stores
             .get(segment)
             .map(|store| {
-                field_probe(
-                    store.as_ref(),
-                    comparison,
-                    key.get_or_init(|| posting_key(value)),
-                    input,
-                )
+                let key = key.get_or_init(|| posting_key(value));
+                if store.has_terminal_array
+                    && !matches!(value, BoundValue::Container(_))
+                    && store.count > 0
+                {
+                    let raw = field_probe(&store.store, comparison, key, None)?;
+                    let mut slots = selected_slots(store, &raw, true);
+                    if let Some(input) = input {
+                        slots.intersect(input);
+                    }
+                    return Ok(Cow::Owned(slots));
+                }
+                field_probe(&store.store, comparison, key, input)
             })
             .transpose()
+    }
+
+    pub(super) fn modified<'a>(
+        &'a self,
+        segment: usize,
+        p: &crate::query::predicate::Predicate<'_>,
+    ) -> Result<Option<Cow<'a, Slots>>, Error> {
+        use crate::Modifier::*;
+        let Some(field) = self.stores.get(segment) else {
+            return Ok(None);
+        };
+        if field.count == 0 {
+            return Ok(Some(Cow::Owned(Slots::default())));
+        }
+        let slots = match (p.modifier, p.literal()) {
+            (Some(kind @ (Exists | Null)), Some(BoundValue::Bool(b))) => {
+                let found = if kind == Exists {
+                    field
+                        .present
+                        .as_deref()
+                        .map_or_else(|| Cow::Owned(Slots::all(field.count)), Cow::Borrowed)
+                } else {
+                    let raw = field.store.get(&ScalarKey::Null)?.unwrap_or_default();
+                    if field.has_terminal_array {
+                        Cow::Owned(selected_slots(field, &raw, true))
+                    } else {
+                        raw
+                    }
+                };
+                if *b == (p.comparison == Comparison::Eq) {
+                    found
+                } else {
+                    let mut complement = Slots::all(field.count);
+                    complement.subtract(&found);
+                    Cow::Owned(complement)
+                }
+            }
+            (Some(Length), Some(BoundValue::Number(n))) => Cow::Owned(length_slots(field, p, n)?),
+            // Multiple selected containers may disagree. Only direct occurrences count here.
+            (None, Some(BoundValue::Container(crate::Literal::Array(v)))) if v.is_empty() => {
+                let mut empty = field
+                    .store
+                    .get(&ScalarKey::EmptyArray)?
+                    .unwrap_or_default()
+                    .into_owned();
+                if field.repeated_targets && !empty.is_empty() {
+                    for entry in field.store.range((Unbounded, Unbounded))? {
+                        let entry = entry?;
+                        if *entry.key != ScalarKey::EmptyArray {
+                            empty.subtract(&selected_slots(field, &entry.slots, false));
+                            if empty.is_empty() {
+                                break;
+                            }
+                        }
+                    }
+                }
+                Cow::Owned(empty)
+            }
+            _ => unreachable!("validated indexed modifier"),
+        };
+        Ok(Some(slots))
     }
 
     pub(super) fn ordered(&self, segment: usize) -> Result<Cursor<'_, ScalarKey>, Error> {
@@ -251,13 +385,13 @@ impl FieldIndex {
             .stores
             .get(segment)
             .ok_or_else(|| Error::Storage("missing dictionary in covered segment".into()))?;
-        Ok(store.range((Unbounded, Unbounded))?)
+        Ok(store.store.range((Unbounded, Unbounded))?)
     }
 
     pub(super) fn tally(&self, inventory: &mut IndexInventory) -> Result<(), Error> {
         let mut keys = BTreeSet::new();
         for store in &self.stores {
-            for entry in store.range((Unbounded, Unbounded))? {
+            for entry in store.store.range((Unbounded, Unbounded))? {
                 let entry = entry?;
                 inventory.posting_memberships += entry.slots.len();
                 inventory.payload_bytes +=
@@ -268,6 +402,93 @@ impl FieldIndex {
         inventory.distinct_keys = keys.len() as u64;
         Ok(())
     }
+}
+
+fn length_slots(
+    field: &FieldSegment,
+    p: &crate::query::predicate::Predicate<'_>,
+    n: &crate::model::NumberKey,
+) -> Result<Slots, Error> {
+    let matches = |len| {
+        p.comparison
+            .matches_order(crate::model::NumberKey::cmp_u64_with(len, n))
+    };
+    let check_all = p.quantifier == crate::Quantifier::All && field.repeated_targets;
+    let mut good = Slots::default();
+    let mut bad = Slots::default();
+    let empty = ScalarKey::String(String::new());
+    if !check_all && !field.direct_strings {
+        if field.has_terminal_array {
+            for (key, len) in [(ScalarKey::EmptyArray, 0), (ScalarKey::NonEmptyArray, 1)] {
+                if matches(len)
+                    && let Some(raw) = field.store.get(&key)?
+                {
+                    good.union(&raw);
+                }
+            }
+        }
+        return Ok(good);
+    }
+    let zero_only = array_shape_suffices(p) && matches(0) && !matches(1);
+    if zero_only {
+        if let Some(raw) = field.store.get(&empty)? {
+            good = selected_slots(field, &raw, false);
+        }
+        if field.has_terminal_array
+            && let Some(raw) = field.store.get(&ScalarKey::EmptyArray)?
+        {
+            good.union(&raw);
+        }
+        if !check_all || good.is_empty() {
+            return Ok(good);
+        }
+    }
+    let lower = if check_all {
+        Unbounded
+    } else {
+        Bound::Included(&empty)
+    };
+    let upper = if field.has_terminal_array || check_all {
+        Unbounded
+    } else {
+        Bound::Excluded(&ScalarKey::EmptyArray)
+    };
+    for entry in field.store.range((lower, upper))? {
+        let entry = entry?;
+        let matched = match entry.key.as_ref() {
+            ScalarKey::String(s) => matches(s.chars().count() as u64),
+            ScalarKey::EmptyArray => matches(0),
+            ScalarKey::NonEmptyArray => matches(1),
+            _ => false,
+        };
+        if matched && !zero_only {
+            good.union(&selected_slots(field, &entry.slots, false));
+        }
+        if !matched && check_all {
+            bad.union(&selected_slots(field, &entry.slots, false));
+        }
+    }
+    good.subtract(&bad);
+    Ok(good)
+}
+
+fn selected_slots(field: &FieldSegment, raw: &Slots, elements: bool) -> Slots {
+    if !field.has_terminal_array {
+        return raw.clone();
+    }
+    let mut slots = raw.window(0..field.count, 0);
+    if elements {
+        slots.union(&raw.window(ELEMENT_BASE..ELEMENT_BASE + field.count, 0));
+    }
+    slots
+}
+
+fn array_shape_suffices(p: &crate::query::predicate::Predicate<'_>) -> bool {
+    let Some(BoundValue::Number(n)) = p.literal() else {
+        return false;
+    };
+    let one = crate::model::NumberKey::cmp_u64_with(1, n);
+    one.is_gt() || one.is_eq() && matches!(p.comparison, Comparison::Lt | Comparison::Ge)
 }
 
 fn posting_key(value: &BoundValue<'_>) -> ScalarKey {
@@ -292,7 +513,7 @@ fn posting_key(value: &BoundValue<'_>) -> ScalarKey {
         }
         #[cfg(feature = "file-ingestion")]
         BoundValue::Timestamp(_) => unreachable!("metadata bypasses field indexes"),
-        BoundValue::Pattern(_) | BoundValue::Container(_) => {
+        BoundValue::Folded(_) | BoundValue::Pattern(_) | BoundValue::Container(_) => {
             unreachable!("bound container must be an array or object")
         }
     }

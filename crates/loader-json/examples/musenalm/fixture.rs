@@ -34,7 +34,11 @@ impl Schema {
             .map(|(name, _)| Path(vec![PathStep::Key(name)]))
             .collect();
         for path in self.paths {
-            fields.push(path.parse()?);
+            let mut field: Path = path.parse()?;
+            field.0.retain(|step| *step != PathStep::Each);
+            if !fields.contains(&field) {
+                fields.push(field);
+            }
         }
         Ok((
             self.source,

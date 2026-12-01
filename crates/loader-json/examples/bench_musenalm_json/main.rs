@@ -146,36 +146,14 @@ struct BuiltCollections {
 /// Translate prototype filter spellings into native query expressions.
 fn manifest_filter(c: &Case) -> Option<&str> {
     match c.id.as_str() {
-        // Empty arrays are supplied as typed literals below.
-        "Q113" | "Q117" => None,
-        // This half-open string range selects exactly the names starting with "Leip".
-        "Q067" | "Q070" => Some(r#"name ~i "GOETHE""#),
-        "Q063" => Some(r#"name ~i "LEIPZIG""#),
-        "Q072" => Some(r#"preferred_title ~i "TASCHENBUCH""#),
-        "Q077" => Some(r#"preferred_title ~i "FRÜHLING""#),
         "Q064" => Some(r#"name >= "Leip" && name < "Leiq""#),
-        "Q080" => Some("data.description != null || data.description = null"),
-        "Q108" => Some("data.gnd.preferredName != null || data.gnd.preferredName = null"),
-        "Q085" => Some(r#"language[*] = "ger""#),
-        "Q106" => Some("data = null"),
-        "Q107" | "Q147" => Some("data != null"),
-        "Q110" => Some("edit_fielddata = null"),
-        "Q112" => Some("musenalm_deprecated = null"),
-        "Q114" => Some("places[0] != null || places[0] = null"),
-        "Q115" => Some("items[1] != null || items[1] = null"),
-        "Q116" => Some("contributors[0] != null || contributors[0] = null"),
-        "Q118" => Some("contributors[2] != null || contributors[2] = null"),
-        "Q121" | "Q140" => Some("entries[2] != null || entries[2] = null"),
-        "Q122" => Some("related_entries[0] != null || related_entries[0] = null"),
-        "Q123" => Some("media[0] != null || media[0] = null"),
-        // Loading the fixture schemas establishes the repository root for Q150.
-        "Q150" => Some(concat!(
-            r#"(edit_state = "Edited" || edit_state = "Review") && year >= 1800 && "#,
-            "(places[0] != null || places[0] = null)",
-        )),
-        "Q149" => {
-            Some(r#"@file.path ~ "data/series/" && (entries[2] != null || entries[2] = null)"#)
-        }
+        "Q070" => Some(r#"name:lower ~ "GOETHE""#),
+        // The manifest's universal :each also accepts present empty arrays.
+        "Q085" => Some(r#"language = "ger" || language:length = 0"#),
+        // Loading these schemas establishes the repository root.
+        "Q150" => Some(
+            r#"(edit_state = "Edited" || edit_state = "Review") && year >= 1800 && !(places:length = 0)"#,
+        ),
         "Q125" => Some(r#"@record.collection = "pages""#),
 
         _ => c.filter.as_deref(),
@@ -185,16 +163,6 @@ fn manifest_filter(c: &Case) -> Option<&str> {
 fn prepare(c: &Case) -> Result<Query<'static>, Error> {
     let filter = manifest_filter(c);
     let mut query = filter.map(Query::parse).transpose()?.unwrap_or_default();
-    if let Some(predicate) = empty_array_predicate(c)? {
-        if c.id == "Q085" {
-            // The manifest's universal :each also accepts present empty arrays.
-            let mut alternatives = std::mem::take(&mut query.terms);
-            alternatives.push(predicate);
-            query.terms.push(Term::Or(alternatives));
-        } else {
-            query.terms.push(predicate);
-        }
-    }
     if let Some(text) = &c.fts {
         if let Some(path) = c.fts_fields.first() {
             query.terms.push(obj_core::parse_filter(&format!(
@@ -219,21 +187,6 @@ fn prepare(c: &Case) -> Result<Query<'static>, Error> {
         });
     }
     Ok(query)
-}
-
-fn empty_array_predicate(case: &Case) -> Result<Option<Term<'static>>, Error> {
-    let field = match case.id.as_str() {
-        "Q085" => "language",
-        "Q113" => "places",
-        "Q117" => "contributors",
-        _ => return Ok(None),
-    };
-    Ok(Some(Term::Predicate {
-        path: field.parse()?,
-        comparison: obj_core::Comparison::Eq,
-        quantifier: obj_core::Quantifier::Any,
-        operand: obj_core::Operand::Literal(obj_core::Literal::Array(Vec::new())),
-    }))
 }
 
 fn deliver(
@@ -431,6 +384,57 @@ fn build_collections(
     })
 }
 
+/// Independent counts from decoding the 4,928 entry documents and testing their JSON values.
+async fn modifier_bench(
+    collections: &Collections,
+) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
+    let entries = &collections["entries"];
+    let rows = entries.catalog().len() as u64;
+    let mut samples = Vec::new();
+    for (filter, expected, scans) in [
+        ("language:exists = true", 4928, 0..=0),
+        ("musenalm_deprecated.status:exists = true", 4903, 0..=0),
+        ("musenalm_deprecated.status:exists = false", 25, 0..=0),
+        ("musenalm_deprecated.status:null = true", 981, 0..=0),
+        ("musenalm_deprecated.status:null = false", 3947, 0..=0),
+        ("language:length = 0", 3, 0..=0),
+        ("language:length > 0", 4925, 0..=0),
+        ("editor:length = 0", 4803, 0..=0),
+        ("editor:length > 0", 125, 0..=0),
+        ("edit_state:length >= 6", 3330, 0..=0),
+        ("preferred_title:length >= 6", 4928, rows..=rows),
+        (
+            "preferred_title:lower = 'TASCHENKALENDER, FRANKFURTER 1787'",
+            1,
+            1..=rows / 20,
+        ),
+        ("edit_state:lower != 'REVIEW'", 4902, rows..=rows),
+        ("edit_state:lower < 'REVIEW'", 2377, rows..=rows),
+        ("edit_state:lower >= 'REVIEW'", 2551, rows..=rows),
+    ] {
+        let start = Instant::now();
+        let mut query = Query::parse(filter)?;
+        query.limit = Some(0);
+        let summary = entries
+            .execute(Arc::new(query), FileDelivery::Locator, |_| {
+                Ok::<_, Error>(())
+            })
+            .await?;
+        if summary.total != expected
+            || !scans.contains(&summary.candidates_scanned)
+            || !scans.contains(&summary.scan_files_opened)
+        {
+            return Err(format!(
+                "{filter}: {} matches, expected {expected}; {} scans, expected {scans:?}",
+                summary.total, summary.candidates_scanned
+            )
+            .into());
+        }
+        samples.push(json!({"filter":filter,"matched":summary.total,"scanned":summary.candidates_scanned,"ms":ms(start.elapsed())}));
+    }
+    Ok(samples)
+}
+
 /// Measure regex and inline case-insensitive FTS verification across the indexed collections.
 async fn regex_bench(collections: &Collections) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
     let mut samples = Vec::new();
@@ -522,6 +526,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Queries run sequentially and all scan workers have joined before counters are reset.
         sample["scan_worker_ms"] = json!(scans.worker_ns.swap(0, Ordering::Relaxed) as f64 / 1e6);
         validate_sample(c, &mut sample, &counts);
+        if !options.scan_comparison
+            && matches!(
+                c.id.as_str(),
+                "Q084"
+                    | "Q086"
+                    | "Q087"
+                    | "Q089"
+                    | "Q090"
+                    | "Q091"
+                    | "Q092"
+                    | "Q093"
+                    | "Q094"
+                    | "Q096"
+                    | "Q097"
+                    | "Q098"
+                    | "Q103"
+                    | "Q104"
+            )
+            && (sample["scan_files_opened"] != 0 || sample["scan_candidates"] != 0)
+        {
+            return Err(format!("{} expected exact field lookup: {sample}", c.id).into());
+        }
         results.push(sample);
     }
     let invalid: Vec<_> = results
@@ -535,12 +561,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         runtime.block_on(regex_bench(&built.collections))?
     };
+    let modifiers = if options.scan_comparison {
+        Vec::new()
+    } else {
+        runtime.block_on(modifier_bench(&built.collections))?
+    };
     let total_ms = ms(started.elapsed());
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
             "setup_ms":setup_ms, "query_pass_ms":query_pass_ms, "total_ms":total_ms,
-            "builds":built.builds, "queries":results, "regex_queries":regex_samples
+            "builds":built.builds, "queries":results, "regex_queries":regex_samples, "modifier_queries":modifiers
         }))?
     );
     if !invalid.is_empty() {

@@ -76,6 +76,11 @@ fn unavailable_creation_time_and_pre_epoch_modification_use_catalog_semantics() 
     };
     for (q, expected) in [
         ("@file.created = null", true),
+        ("@file.created:null != false", true),
+        ("@file.name:lower = 'EXAMPLE'", true),
+        ("@file.name:length = 7", true),
+        ("@file.size:exists = true", true),
+        ("@file.size:length = 1", false),
         ("@file.created:null = false", false),
         ("@file.created < 0", false),
         ("@file.modified < 0", true),

@@ -9,7 +9,7 @@ use crate::{
 pub(super) enum FieldOp {
     Implicit(usize),
     Shape(usize, ScalarKey),
-    Scalar(usize, ScalarKey),
+    Scalar(usize, ScalarKey, bool),
 }
 
 /// Stages only selected fields and text spans; no parsed document survives the callback.
@@ -54,7 +54,12 @@ impl Projection {
         self.text_window = Some((word.clone(), start, end));
     }
 
-    pub(super) fn scalar(&mut self, field: usize, event: Event<'_>) -> Result<(), Error> {
+    pub(super) fn scalar(
+        &mut self,
+        field: usize,
+        event: Event<'_>,
+        element: bool,
+    ) -> Result<(), Error> {
         let key = match event {
             Event::Null => ScalarKey::Null,
             Event::Bool(value) => ScalarKey::Bool(value),
@@ -62,7 +67,7 @@ impl Projection {
             Event::Text(text) => ScalarKey::String(text.into()),
             _ => unreachable!("expected scalar"),
         };
-        self.fields.push(FieldOp::Scalar(field, key));
+        self.fields.push(FieldOp::Scalar(field, key, element));
         Ok(())
     }
 
@@ -80,6 +85,7 @@ impl Projection {
             match op {
                 FieldOp::Implicit(field) => batch.fields[field].implicit_array(),
                 FieldOp::Shape(field, key) => {
+                    batch.fields[field].mark_present(batch.count);
                     if let Some(builder) = field_builders.get_mut(field) {
                         batch.fields[field].mark_container(&key);
                         builder.push_key(batch.count, &key);
@@ -87,11 +93,16 @@ impl Projection {
                         batch.fields[field].container(batch.count, key)?;
                     }
                 }
-                FieldOp::Scalar(field, key) => {
+                FieldOp::Scalar(field, key, element) => {
+                    if !element {
+                        batch.fields[field].mark_present(batch.count);
+                        batch.fields[field].direct_strings |= matches!(key, ScalarKey::String(_));
+                    }
+                    let slot = super::field::posting_slot(batch.count, element);
                     if let Some(builder) = field_builders.get_mut(field) {
-                        builder.push_key(batch.count, &key);
+                        builder.push_key(slot, &key);
                     } else {
-                        batch.fields[field].insert(batch.count, key)?;
+                        batch.fields[field].insert(slot, key)?;
                     }
                 }
             }
@@ -124,7 +135,7 @@ impl Projection {
         for op in &self.fields {
             match op {
                 FieldOp::Implicit(_) => {}
-                FieldOp::Shape(_, key) | FieldOp::Scalar(_, key) => {
+                FieldOp::Shape(_, key) | FieldOp::Scalar(_, key, _) => {
                     total = total
                         .checked_add(encoded_key_len(key) + ENTRY_BYTES)
                         .expect("projection flat staging byte count overflow");

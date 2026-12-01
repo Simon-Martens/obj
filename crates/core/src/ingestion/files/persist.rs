@@ -36,9 +36,9 @@ const SEG_MAGIC: &[u8; 8] = b"OBJSEG01";
 const TOMB_MAGIC: &[u8; 8] = b"OBJTMB01";
 const MANIFEST_MAGIC: &[u8; 8] = b"OBJMNF01";
 const TOMB_FORMAT_VERSION: u32 = 1;
-const SEG_FORMAT_VERSION: u32 = 2;
+const SEG_FORMAT_VERSION: u32 = 3;
 /// Manifest v4 requires segments with exact Unicode scalar postings.
-const MANIFEST_FORMAT_VERSION: u32 = 4;
+const MANIFEST_FORMAT_VERSION: u32 = 5;
 /// Header flag bit indicating paths are relative to the collection's `source_dir` (set by `FileIndex`).
 const MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR: u32 = 1 << 2;
 
@@ -56,8 +56,8 @@ const _: () = {
     assert!(TOMB_HEADER_BYTES == 24);
     assert!(MANIFEST_HEADER_BYTES == 48);
     assert!(TOMB_FORMAT_VERSION == 1);
-    assert!(SEG_FORMAT_VERSION == 2);
-    assert!(MANIFEST_FORMAT_VERSION == 4);
+    assert!(SEG_FORMAT_VERSION == 3);
+    assert!(MANIFEST_FORMAT_VERSION == 5);
     assert!(MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR == 4);
 };
 
@@ -117,6 +117,7 @@ struct ParsedManifest {
 
 /// Directory entry for one field inside a `seg_<id>.idx` file.
 struct FieldDirEntry {
+    present: Option<crate::storage::Slots>,
     flags: u8,
     key_count: u32,
     key_data_rel: u32,
@@ -159,14 +160,31 @@ fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
         .text_ref()
         .map(|text| text.as_packed_channels(record_count));
 
-    let field_dir_bytes = fields.len() * (1 + 4 * 4 + 8 * 2);
+    let presence: Vec<_> = fields
+        .iter()
+        .map(|field| {
+            let mut bytes = Vec::new();
+            if let Some(slots) = &field.present {
+                let mut encoded = Vec::new();
+                if !slots.is_empty() {
+                    encode_slots(&slots.iter().collect::<Vec<_>>(), &mut encoded);
+                }
+                push_u32(&mut bytes, encoded.len() as u32);
+                bytes.extend(encoded);
+            }
+            bytes
+        })
+        .collect();
+    let field_dir_bytes =
+        fields.len() * (1 + 4 * 4 + 8 * 2) + presence.iter().map(Vec::len).sum::<usize>();
     let fts_dir_bytes = if has_fts { 3 * (4 * 2 + 8 * 2) } else { 0 };
     let mut blob_offset = (SEG_HEADER_BYTES + body.len() + field_dir_bytes + fts_dir_bytes) as u64;
 
-    for (field, store) in fields.iter().zip(&flat_fields) {
+    for ((field, store), present) in fields.iter().zip(&flat_fields).zip(presence) {
         let (key_count, key_data_rel, posting_ends_rel, posting_data_rel) = store.layout();
         let blob_len = store.as_raw_bytes().len() as u64;
         body.push(field.flags_byte());
+        body.extend(present);
         push_u32(&mut body, key_count);
         push_u32(&mut body, key_data_rel as u32);
         push_u32(&mut body, posting_ends_rel as u32);
@@ -326,13 +344,26 @@ impl SegmentBacking {
 
 fn read_segment_directories(
     cursor: &mut Cursor<'_>,
+    record_count: u32,
     field_count: usize,
     has_fts: bool,
 ) -> Result<(Vec<FieldDirEntry>, Option<[FtsDirEntry; 3]>), Error> {
     let mut field_dirs = Vec::with_capacity(field_count);
     for _ in 0..field_count {
+        let flags = cursor.read_u8()?;
+        let present = if flags & 8 == 0 {
+            let len = cursor.read_u32()? as usize;
+            Some(if len == 0 {
+                crate::storage::Slots::default()
+            } else {
+                try_decode_slots(cursor.read_bytes(len)?, record_count)?
+            })
+        } else {
+            None
+        };
         field_dirs.push(FieldDirEntry {
-            flags: cursor.read_u8()?,
+            flags,
+            present,
             key_count: cursor.read_u32()?,
             key_data_rel: cursor.read_u32()?,
             posting_ends_rel: cursor.read_u32()?,
@@ -367,7 +398,7 @@ fn build_mapped_indexes(
 ) -> Result<SegmentIndexes, Error> {
     let mut fields = Vec::with_capacity(field_dirs.len());
     for entry in field_dirs {
-        if entry.flags > 0b111 {
+        if entry.flags > 0b11_1111 {
             return Err(Error::Storage("invalid persisted field flags".into()));
         }
         let bytes = backing.slice_range(entry.blob_offset, entry.blob_len)?;
@@ -378,7 +409,12 @@ fn build_mapped_indexes(
             entry.posting_ends_rel as usize,
             entry.posting_data_rel as usize,
         )?;
-        fields.push(FieldSegment::from_persisted(store, entry.flags));
+        fields.push(FieldSegment::from_persisted(
+            store,
+            entry.flags,
+            entry.present,
+            record_count,
+        ));
     }
     let text = match fts_dirs {
         Some([adj, skip, cp]) => {
@@ -469,7 +505,7 @@ fn open_mapped_segment(
     }
     let rows = decode_row_catalog(&mut cursor, record_count as usize, file_count)?;
     let (field_dirs, fts_dirs) =
-        read_segment_directories(&mut cursor, field_count as usize, has_fts)?;
+        read_segment_directories(&mut cursor, record_count, field_count as usize, has_fts)?;
     let indexes = build_mapped_indexes(&backing, record_count, field_dirs, fts_dirs)?;
     assert_eq!(rows.len(), indexes.count as usize);
     Ok(Arc::new(Segment {

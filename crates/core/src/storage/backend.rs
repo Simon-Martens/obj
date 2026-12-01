@@ -34,6 +34,10 @@ pub(crate) struct TestTextBackend {
 
 /// One term bound to one backend without heap-allocating lookup or verifier closures.
 pub(crate) enum Prepared<'a> {
+    Modifier {
+        index: &'a FieldIndex,
+        predicate: &'a crate::query::predicate::Predicate<'a>,
+    },
     Field {
         index: &'a FieldIndex,
         comparison: Comparison,
@@ -110,6 +114,7 @@ impl Backend {
 impl<'a> Prepared<'a> {
     pub(crate) fn needs_verify(&self) -> bool {
         match self {
+            Self::Modifier { .. } => false,
             Self::Field { verify, .. } | Self::Text { verify, .. } => *verify,
             #[cfg(test)]
             Self::Stub { verify, .. } => *verify,
@@ -120,6 +125,7 @@ impl<'a> Prepared<'a> {
     #[cfg(feature = "file-ingestion")]
     pub(crate) fn accepts_input(&self) -> bool {
         match self {
+            Self::Modifier { .. } => false,
             Self::Field { comparison, .. } => comparison.is_range(),
             Self::Text { .. } => true,
             #[cfg(test)]
@@ -134,6 +140,7 @@ impl<'a> Prepared<'a> {
         input: Option<&Slots>,
     ) -> Result<Option<Cow<'a, Slots>>, Error> {
         match self {
+            Self::Modifier { index, predicate } => index.modified(segment, predicate),
             Self::Field {
                 index,
                 comparison,

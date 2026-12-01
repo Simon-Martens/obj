@@ -81,6 +81,9 @@ impl Metadata {
 
     /// Zero-allocation comparison path for numeric and timestamp catalog literals.
     fn match_fast_literal(&self, p: &Predicate<'_>, hit: &FileHit<'_>) -> Option<bool> {
+        if p.modifier.is_some() {
+            return None;
+        }
         let left_meta = p.left_meta?;
         let lit = p.literal()?;
         if let BoundValue::Timestamp(ns) = lit {

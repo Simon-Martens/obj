@@ -1933,3 +1933,72 @@ fn exact_scalars_survive_reopen_refresh_and_compaction() {
         );
     });
 }
+
+#[test]
+fn modifiers_survive_heap_and_mapped_reopen_refresh_and_compaction() {
+    async fn check(col: &FileCollection<PersistJsonLoader>, changed: bool) {
+        for (filter, expected) in [
+            ("id:exists = false", 0),
+            ("rows.v:exists = false", 1),
+            ("rows.v:null = true", if changed { 0 } else { 1 }),
+            ("rows.v:exists = true", 2),
+            ("rows.v:length = 0", 1),
+            ("rows.v ?= ''", 1),
+            ("rows.v:length > 0", 1),
+        ] {
+            let (_, summary) =
+                run_query(col, Query::parse(filter).unwrap(), FileDelivery::Locator).await;
+            assert_eq!(
+                (
+                    summary.total,
+                    summary.scan_files_opened,
+                    summary.candidates_scanned
+                ),
+                (expected, 0, 0),
+                "{filter}"
+            );
+        }
+    }
+    let data = TestDir::new("modifier-data");
+    let cache = TestDir::new("modifier-cache");
+    data.write("0.json", br#"{"id":"0","rows":[{"v":[null,[""]]}]}"#);
+    data.write("1.json", br#"{"id":"1","rows":[{"v":[]}]}"#);
+    data.write("2.json", br#"{"id":"2","rows":[]}"#);
+    let settings = Settings {
+        fields: vec!["id".parse().unwrap(), "rows.v".parse().unwrap()],
+        auto_fts: false,
+    };
+    runtime().block_on(async {
+        let mut col = FileCollection::build(
+            PersistJsonLoader::new(&data),
+            settings.clone(),
+            opts(1, Some(64)),
+        )
+        .await
+        .unwrap();
+        check(&col, false).await;
+        col.save(&cache.0).unwrap();
+        for use_mmap in [false, true] {
+            let opened = FileCollection::open(
+                PersistJsonLoader::new(&data),
+                settings.clone(),
+                opts(1, Some(64)),
+                &cache.0,
+                CacheOptions {
+                    use_mmap,
+                    verify_segment_checksums: true,
+                },
+            )
+            .unwrap();
+            let fields = opened.catalog.sources.chunks[0].indexes.fields_slice();
+            assert!(fields[0].present.is_none());
+            assert_eq!(fields[1].present.as_ref().unwrap().len(), 2);
+            check(&opened, false).await;
+        }
+        data.write("0.json", br#"{"id":"0","rows":[{"v":[""]}]}"#);
+        col.refresh().await.unwrap();
+        check(&col, true).await;
+        col.compact(CompactPolicy::default()).await.unwrap();
+        check(&col, true).await;
+    });
+}

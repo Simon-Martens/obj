@@ -27,7 +27,6 @@ fn prefers_words(members: u64, nwords: usize) -> bool {
 }
 
 /// Clip source membership words and shift them to an arbitrary destination slot alignment.
-#[cfg(feature = "file-ingestion")]
 pub(super) fn window_words(
     range: &std::ops::Range<u32>,
     base: u32,
@@ -52,7 +51,6 @@ pub(super) fn window_words(
 
 impl Slots {
     /// Clip to the source interval and translate its first slot to the destination base.
-    #[cfg(feature = "file-ingestion")]
     pub(super) fn window(&self, range: std::ops::Range<u32>, base: u32) -> Self {
         assert!(range.start < range.end);
         match self {

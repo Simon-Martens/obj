@@ -78,7 +78,6 @@ impl NumberKey {
     }
 
     /// Compare an unsigned 64-bit integer against a `NumberKey` without heap allocation.
-    #[cfg(feature = "file-ingestion")]
     pub(crate) fn cmp_u64_with(value: u64, other: &Self) -> Ordering {
         let mut buf = [0u8; 40];
         let parts = integer_parts(i128::from(value), &mut buf);
@@ -205,7 +204,6 @@ fn validate_coefficient(integer: &str, fraction: &str) -> Result<(), NumberError
 }
 
 /// Normalize a signed 128-bit integer into `(negative, exponent, coefficient)` in `buf`.
-#[cfg(feature = "file-ingestion")]
 fn integer_parts(value: i128, buf: &mut [u8; 40]) -> (bool, i64, &str) {
     if value == 0 {
         return (false, 0, "");

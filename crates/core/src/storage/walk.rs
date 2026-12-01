@@ -20,12 +20,21 @@ struct Prefix<'a> {
     each: Option<usize>,
     target: Option<usize>,
     through_key: Vec<usize>,
+    through_each: Vec<usize>,
+}
+
+/// Implicit descent follows only key edges. Terminal-array descent emits only scalar elements.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Mode {
+    Direct,
+    Keys,
+    Elements,
 }
 
 /// Worker-local schema routes and reusable traversal buffers.
 pub(super) struct Routes<'a> {
     nodes: Vec<Prefix<'a>>,
-    active: Vec<usize>,
+    active: Vec<(usize, Mode)>,
     field_count: usize,
 }
 
@@ -54,7 +63,10 @@ impl<'a> Routes<'a> {
                         }
                     }
                     PathStep::Index(slot) => *node.slots.entry(*slot).or_insert(next),
-                    PathStep::Each => *node.each.get_or_insert(next),
+                    PathStep::Each => {
+                        node.through_each.push(field);
+                        *node.each.get_or_insert(next)
+                    }
                 };
                 assert!(node_index <= next);
                 if node_index == next {
@@ -68,7 +80,7 @@ impl<'a> Routes<'a> {
         assert!(!nodes.is_empty());
         Self {
             nodes,
-            active: vec![0],
+            active: vec![(0, Mode::Direct)],
             field_count: settings.fields.len(),
         }
     }
@@ -76,7 +88,16 @@ impl<'a> Routes<'a> {
     fn implicit_arrays(&self, active: Range<usize>, sink: &mut impl VisitSink) {
         assert!(active.end <= self.active.len());
         for index in active {
-            for &field in &self.nodes[self.active[index]].through_key {
+            let (node, mode) = self.active[index];
+            if mode == Mode::Elements {
+                continue;
+            }
+            if mode == Mode::Direct {
+                for &field in &self.nodes[node].through_each {
+                    sink.implicit(field);
+                }
+            }
+            for &field in &self.nodes[node].through_key {
                 assert!(field < self.field_count);
                 sink.implicit(field);
             }
@@ -85,20 +106,24 @@ impl<'a> Routes<'a> {
 
     fn has_children(&self, active: Range<usize>) -> bool {
         assert!(active.end <= self.active.len());
-        self.active[active].iter().any(|&node| {
+        self.active[active].iter().any(|&(node, mode)| {
             assert!(node < self.nodes.len());
             let prefix = &self.nodes[node];
-            !prefix.names.is_empty() || !prefix.slots.is_empty() || prefix.each.is_some()
+            mode != Mode::Elements
+                && (!prefix.names.is_empty()
+                    || mode == Mode::Direct && (!prefix.slots.is_empty() || prefix.each.is_some()))
         })
     }
 
-    fn targets(&self, active: Range<usize>) -> impl Iterator<Item = usize> + '_ {
+    fn targets(&self, active: Range<usize>) -> impl Iterator<Item = (usize, Mode)> + '_ {
         assert!(active.end <= self.active.len());
-        self.active[active].iter().filter_map(|&node| {
+        self.active[active].iter().filter_map(|&(node, mode)| {
             assert!(node < self.nodes.len());
             let target = self.nodes[node].target;
             debug_assert!(target.is_none_or(|field| field < self.field_count));
             target
+                .filter(|_| mode != Mode::Keys)
+                .map(|field| (field, mode))
         })
     }
 
@@ -106,19 +131,33 @@ impl<'a> Routes<'a> {
         assert!(active.start <= active.end);
         assert!(active.end <= self.active.len());
         for index in active {
-            let prefix = &self.nodes[self.active[index]];
+            let (node, mode) = self.active[index];
+            let prefix = &self.nodes[node];
             match event {
                 Event::Field(name, _) => {
-                    if let Ok(index) = prefix.names.binary_search_by_key(&name, |&(key, _)| key) {
+                    if mode != Mode::Elements
+                        && let Ok(index) = prefix.names.binary_search_by_key(&name, |&(key, _)| key)
+                    {
                         assert!(prefix.names[index].1 < self.nodes.len());
-                        self.active.push(prefix.names[index].1);
+                        self.active.push((prefix.names[index].1, Mode::Direct));
                     }
                 }
                 Event::Element(_) => {
                     debug_assert!(prefix.each.is_none_or(|node| node < self.nodes.len()));
-                    self.active.extend(prefix.each);
+                    if mode != Mode::Keys && prefix.target.is_some() {
+                        self.active.push((node, Mode::Elements));
+                    }
+                    if mode != Mode::Elements && !prefix.names.is_empty() {
+                        self.active.push((node, Mode::Keys));
+                    }
+                    if mode != Mode::Direct {
+                        continue;
+                    }
+                    self.active
+                        .extend(prefix.each.map(|node| (node, Mode::Direct)));
                     if let Ok(slot) = u32::try_from(position) {
-                        self.active.extend(prefix.slots.get(&slot));
+                        self.active
+                            .extend(prefix.slots.get(&slot).map(|&node| (node, Mode::Direct)));
                     }
                 }
                 _ => unreachable!("only container children have routes"),
@@ -138,7 +177,7 @@ impl<'a> Routes<'a> {
         assert!(field_builders.is_empty() || field_builders.len() == batch.fields.len());
         assert_eq!(self.field_count, batch.fields.len());
         assert_eq!(field_builders.len() + buffers.len(), self.field_count);
-        assert_eq!(self.active.first(), Some(&0));
+        assert_eq!(self.active.first(), Some(&(0, Mode::Direct)));
         if self.field_count == 0 && text.is_none() {
             assert!(buffers.is_empty());
             assert!(field_builders.is_empty());
@@ -183,7 +222,7 @@ trait VisitSink {
 
     fn index_child_text(&mut self, child: &dyn Record, depth: usize) -> Result<(), Error>;
 
-    fn scalar(&mut self, field: usize, scalar: Event<'_>) -> Result<(), Error>;
+    fn scalar(&mut self, field: usize, scalar: Event<'_>, element: bool) -> Result<(), Error>;
 
     fn shape(&mut self, field: usize, key: &ScalarKey) -> Result<(), Error>;
 }
@@ -200,13 +239,14 @@ fn visit_record<S: VisitSink>(
     if depth > crate::model::record::DEPTH_MAX {
         return Err(Error::DepthLimit);
     }
-    let need_children = sink.needs_text() || routes.has_children(active.clone());
+    let mut need_children = sink.needs_text() || routes.has_children(active.clone());
     let mut container = None;
     let mut position = 0u64;
     row.read(&mut |event| {
         match event {
             Event::Array | Event::Object => {
                 container = Some(if matches!(event, Event::Array) {
+                    need_children |= routes.targets(active.clone()).next().is_some();
                     routes.implicit_arrays(active.clone(), sink);
                     ScalarKey::EmptyArray
                 } else {
@@ -239,16 +279,18 @@ fn visit_record<S: VisitSink>(
             }
             scalar => {
                 sink.scalar_text(scalar);
-                for field in routes.targets(active.clone()) {
-                    sink.scalar(field, scalar)?;
+                for (field, mode) in routes.targets(active.clone()) {
+                    sink.scalar(field, scalar, mode == Mode::Elements)?;
                 }
             }
         }
         Ok(Continue(()))
     })?;
     if let Some(key) = container {
-        for field in routes.targets(active) {
-            sink.shape(field, &key)?;
+        for (field, mode) in routes.targets(active) {
+            if mode == Mode::Direct {
+                sink.shape(field, &key)?;
+            }
         }
     }
     Ok(())
@@ -282,6 +324,7 @@ impl VisitSink for IndexSink<'_> {
                 | ScalarKey::NonEmptyArray
                 | ScalarKey::NonEmptyObject
         ));
+        self.batch.fields[field].mark_present(self.batch.count);
         if let Some(builder) = self.field_builders.get_mut(field) {
             self.batch.fields[field].mark_container(key);
             builder.push_key(self.batch.count, key);
@@ -292,14 +335,19 @@ impl VisitSink for IndexSink<'_> {
         Ok(())
     }
 
-    fn scalar(&mut self, field: usize, scalar: Event<'_>) -> Result<(), Error> {
+    fn scalar(&mut self, field: usize, scalar: Event<'_>, element: bool) -> Result<(), Error> {
         assert!(field < self.batch.fields.len());
+        if !element {
+            self.batch.fields[field].mark_present(self.batch.count);
+            self.batch.fields[field].direct_strings |= matches!(scalar, Event::Text(_));
+        }
+        let slot = super::field::posting_slot(self.batch.count, element);
         if let Some(builder) = self.field_builders.get_mut(field) {
-            builder.push_event(self.batch.count, scalar)
+            builder.push_event(slot, scalar)
         } else {
             assert!(self.field_builders.is_empty());
             assert_eq!(self.buffers.len(), self.batch.fields.len());
-            self.batch.fields[field].scalar(self.batch.count, scalar, &mut self.buffers[field])
+            self.batch.fields[field].scalar(slot, scalar, &mut self.buffers[field])
         }
     }
 
@@ -349,7 +397,7 @@ impl<'a> Projector<'a> {
     }
 
     pub(crate) fn project(&mut self, row: &dyn Record) -> Result<Projection, Error> {
-        assert_eq!(self.routes.active.first(), Some(&0));
+        assert_eq!(self.routes.active.first(), Some(&(0, Mode::Direct)));
         let mut out = Projection::default();
         if self.routes.field_count == 0 && !self.auto_fts {
             assert_eq!(self.routes.nodes.len(), 1);
@@ -402,8 +450,8 @@ impl VisitSink for ProjectSink<'_> {
         Ok(())
     }
 
-    fn scalar(&mut self, field: usize, scalar: Event<'_>) -> Result<(), Error> {
-        self.out.scalar(field, scalar)
+    fn scalar(&mut self, field: usize, scalar: Event<'_>, element: bool) -> Result<(), Error> {
+        self.out.scalar(field, scalar, element)
     }
 
     fn scalar_text(&mut self, scalar: Event<'_>) {

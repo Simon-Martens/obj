@@ -24,6 +24,7 @@ pub(crate) struct TextProbe {
 pub(crate) enum TextSource<'a> {
     Regex(&'a RegexCondition),
     Fts(&'a Needle<'a>),
+    FoldedText(&'a str),
     ExactText(&'a str),
     Pattern(&'a [String]),
     FoldedPattern(&'a [String]),
@@ -49,6 +50,10 @@ impl TextSource<'_> {
                     },
                 }
             }
+            Self::FoldedText(text) => TextProbe {
+                grams: bigram::query_keys(text),
+                codepoints: Vec::new(),
+            },
             Self::ExactText(text) => TextProbe::from_fragments(std::iter::once(*text)),
             Self::FoldedPattern(parts) => {
                 let mut grams: Vec<_> = parts
@@ -130,6 +135,9 @@ impl TextIndex {
             }
             BoundTerm::Predicate(p) => {
                 let source = match (p.comparison, p.literal()) {
+                    (Comparison::Eq, Some(BoundValue::Folded(text))) if text.len() >= 2 => {
+                        TextSource::FoldedText(text)
+                    }
                     (Comparison::Eq, Some(BoundValue::Text(text))) if !text.is_empty() => {
                         TextSource::ExactText(text)
                     }

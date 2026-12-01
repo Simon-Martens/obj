@@ -167,7 +167,7 @@ fn restarting_a_failed_segment_discards_all_partial_text_postings() {
 }
 
 #[test]
-fn indexing_array_shape_stops_at_the_first_element() {
+fn indexing_terminal_arrays_visits_every_element() {
     use crate::model::{ScalarKey, record::tests::CountedRecord};
 
     let values = vec![1; 100];
@@ -180,7 +180,7 @@ fn indexing_array_shape_stops_at_the_first_element() {
     let mut builder = SegmentBuilder::new(&settings, DictionaryBackend::Memory, FtsBackend::Packed);
     let mut batch = builder.start();
     builder.add(&mut batch, &row, false).unwrap();
-    assert_eq!(counted.events(), 2);
+    assert_eq!(counted.events(), values.len() + 1);
     let posting = batch.fields[0]
         .store
         .get(&ScalarKey::NonEmptyArray)

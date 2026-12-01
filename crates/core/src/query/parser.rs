@@ -253,8 +253,35 @@ impl<'a> Parser<'_, 'a> {
         }
         let path = self.target()?;
         self.space();
-        if matches!(path, crate::Target::Metadata(_)) && self.eat(":null") {
-            return self.metadata_null_predicate(path);
+        let modifier = if self.eat(":") {
+            use super::Modifier::*;
+            Some(
+                [
+                    ("exists", Exists),
+                    ("null", Null),
+                    ("length", Length),
+                    ("lower", Lower),
+                ]
+                .into_iter()
+                .find(|(name, _)| self.eat_keyword(name))
+                .ok_or_else(|| self.error("unknown query modifier"))?
+                .1,
+            )
+        } else {
+            None
+        };
+        self.space();
+        // A bare metadata :null is the original shorthand for equality to null.
+        if path.metadata().is_some()
+            && modifier == Some(super::Modifier::Null)
+            && !self.rest().starts_with(['?', '=', '!', '<', '>', '~'])
+        {
+            return Ok(Term::Predicate {
+                path,
+                comparison: Comparison::Eq,
+                quantifier: Quantifier::All,
+                operand: Operand::Literal(Literal::Null),
+            });
         }
         let quantifier = if self.eat("?") {
             Quantifier::Any
@@ -263,34 +290,21 @@ impl<'a> Parser<'_, 'a> {
         };
         let comparison = self.comparison_operator()?;
         self.space();
+        let operand = self.operand(comparison.is_contains())?;
+        if let Some(modifier) = modifier {
+            return Ok(Term::ModifiedPredicate {
+                path,
+                modifier,
+                comparison,
+                quantifier,
+                operand,
+            });
+        }
         Ok(Term::Predicate {
             path,
             comparison,
             quantifier,
-            operand: self.operand(comparison.is_contains())?,
-        })
-    }
-
-    fn metadata_null_predicate(&mut self, path: crate::Target) -> Result<Term<'a>, Error> {
-        assert!(path.metadata().is_some());
-        self.space();
-        let comparison = if self.eat("=") {
-            self.space();
-            if self.eat_keyword("true") {
-                Comparison::Eq
-            } else if self.eat_keyword("false") {
-                Comparison::Ne
-            } else {
-                return Err(self.error("expected boolean after :null ="));
-            }
-        } else {
-            Comparison::Eq
-        };
-        Ok(Term::Predicate {
-            path,
-            comparison,
-            quantifier: Quantifier::All,
-            operand: Operand::Literal(Literal::Null),
+            operand,
         })
     }
 
@@ -393,6 +407,16 @@ impl<'a> Parser<'_, 'a> {
     fn operand(&mut self, pattern: bool) -> Result<Operand<'a>, Error> {
         if self.rest().starts_with(['"', '\'']) {
             return Ok(Operand::Literal(self.string(pattern)?.into()));
+        }
+        if self
+            .rest()
+            .strip_prefix('[')
+            .is_some_and(|tail| tail.trim_start().starts_with(']'))
+        {
+            self.eat("[");
+            self.space();
+            self.require("]")?;
+            return Ok(Operand::Literal(Literal::Array(Vec::new())));
         }
         let word = self.word();
         if self.rest()[word.len()..].starts_with('[') {
