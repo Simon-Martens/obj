@@ -8,7 +8,6 @@ fn a_covered_storage_read_error_is_propagated() {
     let records = [json!(1)];
     let root = Path::default();
     let settings = Settings {
-        field_types: Default::default(),
         fields: vec![root.clone()],
         auto_fts: false,
     };

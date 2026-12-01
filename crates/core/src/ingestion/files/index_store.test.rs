@@ -397,12 +397,10 @@ fn file_index_way1_build_insert_save_and_way2_open_parity() {
     assert!(!index_dir.exists());
 
     let settings_a = Settings {
-        field_types: Default::default(),
         fields: vec![field("group"), field("score")],
         auto_fts: true,
     };
     let settings_b = Settings {
-        field_types: Default::default(),
         fields: vec![field("group")],
         auto_fts: false,
     };
@@ -503,7 +501,6 @@ fn file_index_open_error_matrix() {
                 "alpha",
                 TestIndexLoader::new(data, "json", true),
                 Settings {
-                    field_types: Default::default(),
                     fields: vec![field("group")],
                     auto_fts: true,
                 },
@@ -533,7 +530,6 @@ fn file_index_remove_collection_cleans_orphan_subdir_on_save() {
     );
     let index_dir = ws.path("my.index");
     let settings = Settings {
-        field_types: Default::default(),
         fields: vec![field("group")],
         auto_fts: true,
     };
@@ -591,7 +587,6 @@ fn file_index_collection_replacement_overwrites_stale_segments() {
     ws.write("data/new/new.json", new_doc.as_bytes());
     let index_dir = ws.path("my.index");
     let settings = Settings {
-        field_types: Default::default(),
         fields: vec![field("group"), field("score")],
         auto_fts: true,
     };
@@ -664,7 +659,6 @@ fn file_index_case_insensitive_subdir_collision_safety() {
     ws.write("data/lower/l.json", doc_lower.as_bytes());
     let index_dir = ws.path("my.index");
     let settings = Settings {
-        field_types: Default::default(),
         fields: vec![field("group")],
         auto_fts: true,
     };
@@ -732,7 +726,6 @@ fn file_index_failed_file_relocates_after_workspace_rename() {
                 "docs",
                 TestIndexLoader::new(old_data, "json", true),
                 Settings {
-                    field_types: Default::default(),
                     fields: vec![field("group")],
                     auto_fts: true,
                 },
@@ -782,7 +775,6 @@ fn standalone_file_collection_open_rejects_file_index_subdir() {
     ws.write("data/a.json", make_doc("a-1", "g", 1, "body").as_bytes());
     let index_dir = ws.path("my.index");
     let settings = Settings {
-        field_types: Default::default(),
         fields: vec![field("group")],
         auto_fts: true,
     };

@@ -127,6 +127,7 @@ impl Projection {
                     }
                 }
                 FieldOp::Scalar(field, key, element) => {
+                    batch.fields[field].observe_key(&key);
                     if !element {
                         batch.fields[field].mark_present(batch.count);
                         batch.fields[field].direct_strings |= matches!(key, ScalarKey::String(_));

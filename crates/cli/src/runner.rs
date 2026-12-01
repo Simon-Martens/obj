@@ -536,7 +536,7 @@ fn try_open_matching_cache(
         let Some(col) = opened.collection(&spec.name) else {
             return Ok(None);
         };
-        if col.settings() != &spec.settings {
+        if col.settings() != &spec.settings || col.loader().configured_field_types() != &spec.field_types {
             return Ok(None);
         }
     }
@@ -818,8 +818,7 @@ fn ranked_sort_keys(
                 .metadata_value(*f, hit)
                 .map(|v| (v != Value::Null).then_some(v)),
             obj_core::Target::Data(p) => match row {
-                Some(row) => extract_field(row, p)
-                    .map(|v| v.map(|v| col.settings().field_type(p).sort_value(v))),
+                Some(row) => extract_field(row, p),
                 None => Ok(None),
             },
         })

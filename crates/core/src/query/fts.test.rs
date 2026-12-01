@@ -121,7 +121,6 @@ fn worked_conjunction_verifies_candidates_in_either_term_order() {
     ];
     for auto_fts in [true, false] {
         let settings = Settings {
-            field_types: Default::default(),
             fields: vec![path("year")],
             auto_fts,
         };
@@ -160,7 +159,6 @@ fn generated_records_agree_with_scans_across_coverage_and_page_shapes() {
                 let corpus = Collection::build_segmented(
                     &records,
                     Settings {
-                        field_types: Default::default(),
                         fields,
                         auto_fts,
                     },
@@ -256,7 +254,6 @@ fn exact_scalar_and_case_sensitive_intersections_match_scans() {
     let collection = Collection::build(
         &rows,
         Settings {
-            field_types: Default::default(),
             fields: vec![path("year")],
             auto_fts: true,
         },

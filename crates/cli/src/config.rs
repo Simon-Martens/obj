@@ -116,6 +116,7 @@ pub struct CollectionSpec {
     pub recursive: bool,
     pub extensions: Vec<String>,
     pub settings: Settings,
+    pub field_types: BTreeMap<FieldPath, obj_core::FieldType>,
     pub field_labels: Vec<String>,
     pub columns: Vec<String>,
 }
@@ -128,7 +129,7 @@ impl CollectionSpec {
             .recursive(self.recursive)
             .extensions(&self.extensions)
             .map_err(|err| format!("collection `{}`: {err}", self.name))?;
-        Ok(loader)
+        Ok(loader.field_types(self.field_types.clone()))
     }
 }
 
@@ -189,8 +190,8 @@ fn collection_from_config(
         default_collation: default_collation(args, configured)?,
         recursive: entry.recursive,
         extensions,
+        field_types,
         settings: Settings {
-            field_types,
             fields,
             auto_fts: entry.auto_fts,
         },
@@ -223,8 +224,8 @@ fn adhoc_collection(
         default_collation: collation,
         recursive: args.recursive,
         extensions: extensions.to_vec(),
+        field_types: Default::default(),
         settings: Settings {
-            field_types: Default::default(),
             fields,
             auto_fts: !args.no_fts,
         },

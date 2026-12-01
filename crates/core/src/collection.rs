@@ -18,29 +18,8 @@ pub enum FieldType {
     Ip,
 }
 impl FieldType {
-    /// Interpret a text sort key under this schema, retaining malformed strings verbatim.
-    pub fn sort_value(self, value: crate::Value) -> crate::Value {
-        if let crate::Value::String(s) = &value
-            && let Some(e) = self.parse_event(s)
-        {
-            match e {
-                crate::Event::Date(v) => return crate::Value::Date(v),
-                crate::Event::Time(v) => return crate::Value::Time(v),
-                crate::Event::Datetime(v) => return crate::Value::Datetime(v),
-                crate::Event::Ip(v) => return crate::Value::Ip(v),
-                _ => unreachable!("parsed domain"),
-            }
-        }
-        value
-    }
-    pub(crate) fn coerce(self, event: crate::Event<'_>) -> crate::Event<'_> {
-        match event {
-            crate::Event::Text(s) => self.parse_event(s).unwrap_or(event),
-            _ => event,
-        }
-    }
-
-    pub(crate) fn parse_event(self, text: &str) -> Option<crate::Event<'static>> {
+    /// Parse a loader-provided string as a native domain scalar.
+    pub fn parse_event(self, text: &str) -> Option<crate::Event<'static>> {
         Some(match self {
             Self::Date => crate::Event::Date(crate::DateKey::parse(text)?),
             Self::Time => crate::Event::Time(crate::TimeKey::parse(text)?),
@@ -54,43 +33,13 @@ impl FieldType {
 #[derive(serde::Deserialize, Clone, Debug, Eq, PartialEq)]
 #[serde(default)]
 pub struct Settings {
-    #[serde(default, deserialize_with = "deserialize_field_types")]
-    pub field_types: std::collections::BTreeMap<Path, FieldType>,
     pub fields: Vec<Path>,
     pub auto_fts: bool,
-}
-
-fn deserialize_field_types<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<std::collections::BTreeMap<Path, FieldType>, D::Error> {
-    use serde::Deserialize;
-    let fields = std::collections::BTreeMap::<String, FieldType>::deserialize(deserializer)?;
-    let mut types = std::collections::BTreeMap::new();
-    for (name, ty) in fields {
-        let path = name.parse().map_err(serde::de::Error::custom)?;
-        if types.insert(path, ty).is_some() {
-            return Err(serde::de::Error::custom(format!(
-                "duplicate typed path {name}"
-            )));
-        }
-    }
-    Ok(types)
-}
-
-impl Settings {
-    pub fn field_type(&self, path: &Path) -> FieldType {
-        self.field_types.get(path).copied().unwrap_or_default()
-    }
-    pub fn with_field_type(mut self, path: Path, ty: FieldType) -> Self {
-        self.field_types.insert(path, ty);
-        self
-    }
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            field_types: Default::default(),
             fields: Vec::new(),
             auto_fts: true,
         }
@@ -188,7 +137,6 @@ impl BuildOptions {
 
 /// An immutable collection borrowing decoded records in input order.
 pub struct Collection<'a, R> {
-    pub(crate) field_types: std::collections::BTreeMap<Path, FieldType>,
     pub(crate) seen_paths: Vec<Path>,
     pub(crate) records: Records<'a, R>,
     pub(crate) segments: Vec<SegmentRange>,

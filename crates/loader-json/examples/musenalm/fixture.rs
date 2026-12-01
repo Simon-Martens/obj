@@ -43,7 +43,6 @@ impl Schema {
         Ok((
             self.source,
             Settings {
-                field_types: Default::default(),
                 fields,
                 auto_fts: true,
             },

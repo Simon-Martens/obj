@@ -258,7 +258,6 @@ fn field(name: &str) -> crate::Path {
 
 fn base_settings() -> Settings {
     Settings {
-        field_types: Default::default(),
         fields: vec![field("group"), field("score")],
         auto_fts: true,
     }
@@ -266,7 +265,6 @@ fn base_settings() -> Settings {
 
 fn roundtrip_settings() -> Settings {
     Settings {
-        field_types: Default::default(),
         fields: vec![
             field("group"),
             field("score"),
@@ -1103,7 +1101,6 @@ fn open_error_missing_incompatible_version_and_schema_changed() {
 
         // 3. Change Settings.fields -> SchemaChanged.
         let extra_fields = Settings {
-            field_types: Default::default(),
             fields: vec![field("group"), field("score"), field("rank")],
             auto_fts: true,
         };
@@ -1116,7 +1113,6 @@ fn open_error_missing_incompatible_version_and_schema_changed() {
 
         // 4. Change Settings.auto_fts -> SchemaChanged.
         let no_fts = Settings {
-            field_types: Default::default(),
             fields: vec![field("group"), field("score"), field("rank")],
             auto_fts: false,
         };
@@ -1147,7 +1143,6 @@ fn same_field_count_schema_change_overwrites_segments_on_save() {
         // Swap `score` for `rank` while keeping field_count == 2 and auto_fts == true.
         // A fresh build has a new `collection_uid`, so `save` overwrites `seg_00000001.idx`.
         let swapped = Settings {
-            field_types: Default::default(),
             fields: vec![field("group"), field("rank")],
             auto_fts: true,
         };
@@ -1250,7 +1245,6 @@ fn zero_copy_mmap_verification_contrasts_in_memory_and_loaded_segments() {
     let cache = TestDir::new("mmap-cache");
     let _docs = write_numbered_docs(&data, 96);
     let settings = Settings {
-        field_types: Default::default(),
         fields: vec![field("group"), field("score"), field("never_present")],
         auto_fts: true,
     };
@@ -1977,7 +1971,6 @@ fn modifiers_survive_heap_and_mapped_reopen_refresh_and_compaction() {
     data.write("1.json", br#"{"id":"1","rows":[{"v":[]}]}"#);
     data.write("2.json", br#"{"id":"2","rows":[]}"#);
     let settings = Settings {
-        field_types: Default::default(),
         fields: vec!["id".parse().unwrap(), "rows.v".parse().unwrap()],
         auto_fts: false,
     };

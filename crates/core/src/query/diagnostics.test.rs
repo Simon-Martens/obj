@@ -24,7 +24,6 @@ fn worked_query() -> Query<'static> {
 fn trace_counts_exact_work_in_caller_order() {
     let records = worked_records();
     let settings = Settings {
-        field_types: Default::default(),
         fields: vec![path("year")],
         auto_fts: true,
     };
@@ -92,7 +91,6 @@ fn trace_counts_exact_work_in_caller_order() {
 fn reversed_work_and_empty_delivery_are_reported() {
     let records = worked_records();
     let settings = Settings {
-        field_types: Default::default(),
         fields: vec![path("year")],
         auto_fts: true,
     };
@@ -136,7 +134,6 @@ fn reversed_work_and_empty_delivery_are_reported() {
 fn scan_reasons_and_sort_route_are_explained() {
     let records = worked_records();
     let settings = Settings {
-        field_types: Default::default(),
         fields: vec![path("year")],
         auto_fts: false,
     };
@@ -201,7 +198,6 @@ fn build_inventory_reports_keys_and_posting_memberships() {
         json!({}),
     ];
     let settings = Settings {
-        field_types: Default::default(),
         fields: vec![path("v")],
         auto_fts: true,
     };
@@ -242,7 +238,6 @@ fn text_inventory_counts_adjacent_and_skip_one_memberships_independently() {
 fn inventory_counts_shared_field_keys_and_grams_once_across_segments() {
     let records = [json!("ab"), json!("bc"), json!("ab"), json!("cd")];
     let settings = Settings {
-        field_types: Default::default(),
         fields: vec![crate::Path::default()],
         auto_fts: true,
     };
@@ -285,7 +280,6 @@ fn whole_record_candidates_require_field_verification() {
     let collection = Collection::build(
         &rows,
         Settings {
-            field_types: Default::default(),
             fields: vec![path("title")],
             auto_fts: true,
         },
@@ -338,7 +332,6 @@ fn field_index_has_priority_and_unsupported_predicates_keep_scan_semantics() {
     let mut collection = Collection::build(
         &rows,
         Settings {
-            field_types: Default::default(),
             fields: vec![path("title"), path("rank")],
             auto_fts: true,
         },

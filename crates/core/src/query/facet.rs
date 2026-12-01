@@ -408,7 +408,7 @@ impl<R> Collection<'_, R> {
         let field = resolve(&self.indexes, self.segments.len(), &req.path)?;
         if let Some(q) = req.query {
             let terms =
-                super::plan::bind_terms(&q.terms, false, &self.field_types, super::plan::clock(q))?;
+                super::plan::bind_terms(&q.terms, false, super::plan::clock(q))?;
             let plan = self.plan(&Query::default(), &terms)?;
             let hits = self.select(cancel, &plan, None)?;
             enumerate_facets(

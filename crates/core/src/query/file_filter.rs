@@ -137,7 +137,6 @@ impl Expr {
 /// Query-wide immutable state owned by the asynchronous scan workers.
 pub(crate) struct FileFilter {
     now: i128,
-    pub(super) types: super::plan::FieldTypes,
     pub(super) compiled: Arc<[super::collation::CompiledSort]>,
     pub(crate) cancel: crate::CancelToken,
     pub query: Arc<Query<'static>>,
@@ -204,7 +203,6 @@ impl FileFilter {
         Ok(Self {
             compiled: plan.compiled.clone(),
             now: plan.now,
-            types: collection.settings().field_types.clone(),
             cancel: cancel.clone(),
             query,
             expr,
@@ -222,16 +220,15 @@ impl FileFilter {
             term: &'a Term,
             finders: &[Option<TextFinder>],
             out: &mut Vec<BoundTerm<'a>>,
-            types: &super::plan::FieldTypes,
             now: i128,
         ) -> Result<(), Error> {
             match term {
                 Term::And(parts) | Term::Or(parts) => {
                     for part in parts {
-                        visit(part, finders, out, types, now)?;
+                        visit(part, finders, out, now)?;
                     }
                 }
-                Term::Not(inner) => visit(inner, finders, out, types, now)?,
+                Term::Not(inner) => visit(inner, finders, out, now)?,
                 Term::FtsRegex { .. } => {
                     let regex = finders[out.len()]
                         .as_ref()
@@ -239,13 +236,13 @@ impl FileFilter {
                         .expect("planned regex");
                     out.push(BoundTerm::Regex(regex.clone()));
                 }
-                _ => out.push(BoundTerm::bind_with(term, types, now)?),
+                _ => out.push(BoundTerm::bind_with(term, now)?),
             }
             Ok(())
         }
         let mut terms = Vec::with_capacity(self.finders.len());
         for term in &self.query.terms {
-            visit(term, &self.finders, &mut terms, &self.types, self.now)?;
+            visit(term, &self.finders, &mut terms, self.now)?;
         }
         Ok(terms)
     }
@@ -643,19 +640,6 @@ impl ScanQuery<'_> {
                 }
                 sort.path.data().expect("data sort").visit(row, |value| {
                     let scalar = ScalarKey::from_value(value)?;
-                    let scalar = match scalar {
-                        ScalarKey::String(ref text)
-                            if let Some(v) = sort
-                                .path
-                                .data()
-                                .and_then(|p| self.filter.types.get(p))
-                                .and_then(|ty| ty.parse_event(text))
-                                .and_then(|e| e.domain_key()) =>
-                        {
-                            v
-                        }
-                        _ => scalar,
-                    };
                     if scalar.is_container() {
                         return Err(Error::ContainerSortKey {
                             ordinal: self.hit.ordinal,

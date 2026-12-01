@@ -55,6 +55,9 @@ pub use crate::query::file_filter::{ScanQuery, ScanResult};
 
 /// Callbacks can run concurrently. Each worker owns its reusable scratch.
 pub trait FileLoader: Send + Sync + 'static {
+    /// Append stable loader schema bytes that affect indexed event types.
+    fn schema_fingerprint(&self, _out: &mut Vec<u8>) {}
+
     /// Default base for metadata paths in standalone collections.
     fn metadata_root(&self) -> Option<&std::path::Path> {
         None

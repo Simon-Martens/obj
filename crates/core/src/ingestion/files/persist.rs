@@ -36,9 +36,9 @@ const SEG_MAGIC: &[u8; 8] = b"OBJSEG01";
 const TOMB_MAGIC: &[u8; 8] = b"OBJTMB01";
 const MANIFEST_MAGIC: &[u8; 8] = b"OBJMNF01";
 const TOMB_FORMAT_VERSION: u32 = 1;
-const SEG_FORMAT_VERSION: u32 = 5;
+const SEG_FORMAT_VERSION: u32 = 6;
 const SEG_FLAG_HAS_RAW_FALLBACK: u32 = 1 << 1;
-const MANIFEST_FORMAT_VERSION: u32 = 8;
+const MANIFEST_FORMAT_VERSION: u32 = 9;
 const MANIFEST_FLAG_INDEX_FAILED_RAW: u32 = 1 << 3;
 /// Header flag bit indicating paths are relative to the collection's `source_dir` (set by `FileIndex`).
 const MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR: u32 = 1 << 2;
@@ -58,8 +58,8 @@ const _: () = {
     assert!(TOMB_HEADER_BYTES == 24);
     assert!(MANIFEST_HEADER_BYTES == 48);
     assert!(TOMB_FORMAT_VERSION == 1);
-    assert!(SEG_FORMAT_VERSION == 5);
-    assert!(MANIFEST_FORMAT_VERSION == 8);
+    assert!(SEG_FORMAT_VERSION == 6);
+    assert!(MANIFEST_FORMAT_VERSION == 9);
     assert!(MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR == 4);
 };
 
@@ -120,6 +120,7 @@ struct ParsedManifest {
 
 /// Directory entry for one field inside a `seg_<id>.idx` file.
 struct FieldDirEntry {
+    domain_flags: u8,
     present: Option<crate::storage::Slots>,
     flags: u8,
     key_count: u32,
@@ -225,7 +226,7 @@ fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
         .map(|text| text.as_packed_channels(record_count));
     let presence: Vec<_> = fields.iter().map(encode_presence).collect();
     let field_dir_bytes =
-        fields.len() * (1 + 4 * 4 + 8 * 2) + presence.iter().map(Vec::len).sum::<usize>();
+        fields.len() * (2 + 4 * 4 + 8 * 2) + presence.iter().map(Vec::len).sum::<usize>();
     let fts_dir_bytes = if has_fts { 3 * (4 * 2 + 8 * 2) } else { 0 };
     let mut blob_offset = (SEG_HEADER_BYTES + body.len() + field_dir_bytes + fts_dir_bytes) as u64;
 
@@ -233,6 +234,7 @@ fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
         let (key_count, key_data_rel, posting_ends_rel, posting_data_rel) = store.layout();
         let blob_len = store.as_raw_bytes().len() as u64;
         body.push(field.flags_byte());
+        body.push(field.domain_flags);
         body.extend(present);
         push_u32(&mut body, key_count);
         push_u32(&mut body, key_data_rel as u32);
@@ -377,6 +379,8 @@ fn read_segment_directories(
     let mut field_dirs = Vec::with_capacity(field_count);
     for _ in 0..field_count {
         let flags = cursor.read_u8()?;
+        let domain_flags = cursor.read_u8()?;
+        if flags > 63 || domain_flags > 15 { return Err(Error::Storage("invalid field flags".into())); }
         let present = if flags & 8 == 0 {
             let len = cursor.read_u32()? as usize;
             Some(if len == 0 {
@@ -388,6 +392,7 @@ fn read_segment_directories(
             None
         };
         field_dirs.push(FieldDirEntry {
+            domain_flags,
             flags,
             present,
             key_count: cursor.read_u32()?,
@@ -438,6 +443,7 @@ fn build_mapped_indexes(
         fields.push(FieldSegment::from_persisted(
             store,
             entry.flags,
+            entry.domain_flags,
             entry.present,
             record_count,
         ));
@@ -777,7 +783,9 @@ fn manifest_schema_flags(path_order: bool, auto_fts: bool, index_failed_as_raw_t
         | (u32::from(index_failed_as_raw_text) * MANIFEST_FLAG_INDEX_FAILED_RAW)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn serialize_manifest(
+    hash: u64,
     catalog: &FileCatalog,
     index_failed_as_raw_text: bool,
     settings: &Settings,
@@ -809,8 +817,6 @@ fn serialize_manifest(
     if relative_to_source_dir {
         flags |= MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR;
     }
-    super::persist_codec::encode_field_types(&settings.field_types, &mut body)?;
-    let hash = schema_hash(settings, catalog.path_order, index_failed_as_raw_text);
     let (saved_secs, saved_nanos) = encode_system_time(saved_at);
     let checksum = fnv1a_64(&body);
     let mut out = Vec::with_capacity(MANIFEST_HEADER_BYTES + body.len());
@@ -986,6 +992,7 @@ fn decode_failed_files(
 }
 
 fn validate_manifest_header(
+    hash: u64,
     bytes: &[u8],
     index_failed_as_raw_text: bool,
     settings: &Settings,
@@ -1045,7 +1052,7 @@ fn validate_manifest_header(
         manifest_schema_flags(path_order, settings.auto_fts, index_failed_as_raw_text);
     let stored_schema_flags = flags & !MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR;
     if stored_schema_flags != expected_schema_flags
-        || stored_hash != schema_hash(settings, path_order, index_failed_as_raw_text)
+        || stored_hash != hash
     {
         return Err(OpenError::SchemaChanged);
     }
@@ -1053,6 +1060,7 @@ fn validate_manifest_header(
 }
 
 fn parse_manifest(
+    hash: u64,
     path: &Path,
     index_failed_as_raw_text: bool,
     settings: &Settings,
@@ -1066,6 +1074,7 @@ fn parse_manifest(
         Err(err) => return Err(OpenError::Io(err.to_string())),
     };
     let saved_at = validate_manifest_header(
+        hash,
         &bytes,
         index_failed_as_raw_text,
         settings,
@@ -1073,7 +1082,7 @@ fn parse_manifest(
         relative_to_source_dir,
     )?;
     let mut cursor = Cursor::new(&bytes, MANIFEST_HEADER_BYTES);
-    parse_manifest_body(&mut cursor, saved_at, base_norm, settings)
+    parse_manifest_body(&mut cursor, saved_at, base_norm)
         .map_err(|e| OpenError::CorruptCache(e.to_string()))
 }
 
@@ -1081,7 +1090,6 @@ fn parse_manifest_body(
     cursor: &mut Cursor<'_>,
     saved_at: SystemTime,
     base_norm: &Path,
-    settings: &Settings,
 ) -> Result<ParsedManifest, Error> {
     let revision = cursor.read_u64()?;
     let next_segment_id = cursor.read_u64()?;
@@ -1104,9 +1112,6 @@ fn parse_manifest_body(
     let files = decode_manifest_files(cursor, base_norm, revision, &mut failed_ids)?;
     let failures = decode_failed_files(cursor, base_norm)?;
     let seen_paths = super::persist_codec::decode_settings_fields(cursor)?.into();
-    if super::persist_codec::decode_field_types(cursor)? != settings.field_types {
-        return Err(Error::Storage("field type schema mismatch".into()));
-    }
     if cursor.remaining() != 0 {
         return Err(Error::Storage("trailing bytes in manifest.bin".into()));
     }
@@ -1382,6 +1387,7 @@ pub(super) fn open_collection_with_base<L: FileLoader>(
     let base_norm = normalize_absolute(base_dir).map_err(|e| OpenError::Io(e.to_string()))?;
     let path_order = loader.path_order();
     let manifest = parse_manifest(
+        schema_hash(loader.as_ref(), settings, path_order, options.index_failed_as_raw_text),
         &cache_dir.join("manifest.bin"),
         options.index_failed_as_raw_text,
         settings,
@@ -1439,6 +1445,7 @@ impl<L: FileLoader> FileCollection<L> {
         let tomb_bytes = serialize_tombstones(&self.catalog.tombstones)?;
         write_atomic(&cache_dir.join("tombstones.bin"), &tomb_bytes)?;
         let manifest_bytes = serialize_manifest(
+            schema_hash(self.loader(), &self.settings, self.catalog.path_order, self.options.index_failed_as_raw_text),
             &self.catalog,
             self.options.index_failed_as_raw_text,
             &self.settings,
@@ -1499,7 +1506,8 @@ impl<L: FileLoader> FileCollection<L> {
         self.catalog.saved_at
     }
 
-    pub(super) fn loader(&self) -> &L {
+    /// Loader used to decode this collection and its persisted schema.
+    pub fn loader(&self) -> &L {
         &self.loader
     }
 

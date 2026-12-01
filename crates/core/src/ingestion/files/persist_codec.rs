@@ -100,7 +100,8 @@ pub(super) fn content_hash_64(bytes: &[u8]) -> u64 {
 }
 
 /// Fingerprint the field schema, source order and raw fallback policy used during indexing.
-pub(super) fn schema_hash(
+pub(super) fn schema_hash<L: super::FileLoader>(
+    loader: &L,
     settings: &Settings,
     path_order: bool,
     index_failed_as_raw_text: bool,
@@ -127,7 +128,7 @@ pub(super) fn schema_hash(
             }
         }
     }
-    encode_field_types(&settings.field_types, &mut buf).expect("validated field paths");
+    loader.schema_fingerprint(&mut buf);
     assert!(!buf.is_empty());
     fnv1a_64(&buf)
 }
@@ -466,41 +467,4 @@ pub(super) fn sync_dir(dir: &Path) -> Result<(), Error> {
         let _ = dir;
     }
     Ok(())
-}
-
-pub(super) fn encode_field_types(
-    types: &std::collections::BTreeMap<crate::Path, crate::FieldType>,
-    out: &mut Vec<u8>,
-) -> Result<(), Error> {
-    push_u32(
-        out,
-        u32::try_from(types.len()).map_err(|_| Error::Storage("too many typed fields".into()))?,
-    );
-    for (path, ty) in types {
-        encode_path(path, out)?;
-        out.push(*ty as u8);
-    }
-    Ok(())
-}
-pub(super) fn decode_field_types(
-    cursor: &mut Cursor<'_>,
-) -> Result<std::collections::BTreeMap<crate::Path, crate::FieldType>, Error> {
-    use crate::FieldType::*;
-    let count = cursor.read_u32()?;
-    let mut types = std::collections::BTreeMap::new();
-    for _ in 0..count {
-        let p = decode_path(cursor)?;
-        let ty = match cursor.read_u8()? {
-            0 => Auto,
-            1 => Date,
-            2 => Time,
-            3 => Datetime,
-            4 => Ip,
-            _ => return Err(Error::Storage("invalid field type".into())),
-        };
-        if types.insert(p, ty).is_some() {
-            return Err(Error::Storage("duplicate field type".into()));
-        }
-    }
-    Ok(types)
 }

@@ -6,7 +6,6 @@ use crate::{
 
 use super::{Error, Query, sort, term::BoundTerm};
 
-pub(super) type FieldTypes = std::collections::BTreeMap<crate::Path, crate::FieldType>;
 pub(super) fn clock(query: &Query) -> i128 {
     query
         .now_utc_ns
@@ -65,30 +64,29 @@ pub(super) struct Bindings<'a> {
     program: Vec<Instruction>,
 }
 
-pub(super) fn bind<'a>(query: &'a Query, types: &FieldTypes) -> Result<Bindings<'a>, Error> {
-    bind_query(query, false, types)
+pub(super) fn bind<'a>(query: &'a Query) -> Result<Bindings<'a>, Error> {
+    bind_query(query, false)
 }
 
 #[cfg(feature = "file-ingestion")]
-pub(super) fn bind_file<'a>(query: &'a Query, types: &FieldTypes) -> Result<Bindings<'a>, Error> {
-    bind_query(query, true, types)
+pub(super) fn bind_file<'a>(query: &'a Query) -> Result<Bindings<'a>, Error> {
+    bind_query(query, true)
 }
 
 const FILE_REQUIRED: Error =
     Error::InvalidPredicate("metadata fields require a file-backed collection");
 
-fn bind_query<'a>(query: &'a Query, file: bool, types: &FieldTypes) -> Result<Bindings<'a>, Error> {
+fn bind_query<'a>(query: &'a Query, file: bool) -> Result<Bindings<'a>, Error> {
     if !file && query.sort.iter().any(|s| s.path.metadata().is_some()) {
         return Err(FILE_REQUIRED);
     }
-    bind_terms(&query.terms, file, types, clock(query))
+    bind_terms(&query.terms, file, clock(query))
 }
 
 /// Compile membership independently of ordering for dictionary scopes.
 pub(super) fn bind_terms<'a>(
     terms: &'a [super::Term<'_>],
     file: bool,
-    types: &FieldTypes,
     now: i128,
 ) -> Result<Bindings<'a>, Error> {
     let mut bindings = Bindings {
@@ -97,7 +95,7 @@ pub(super) fn bind_terms<'a>(
         ..Default::default()
     };
     for term in terms {
-        bindings.compile(term, 0, file, types, now)?;
+        bindings.compile(term, 0, file, now)?;
     }
     Ok(bindings)
 }
@@ -107,7 +105,6 @@ impl<'a> Bindings<'a> {
         term: &'a super::Term<'q>,
         depth: usize,
         file: bool,
-        types: &FieldTypes,
         now: i128,
     ) -> Result<(), Error> {
         if depth > super::FILTER_DEPTH_MAX {
@@ -118,12 +115,12 @@ impl<'a> Bindings<'a> {
         match term {
             Term::And(nodes) => {
                 for node in nodes {
-                    self.compile(node, depth + 1, file, types, now)?;
+                    self.compile(node, depth + 1, file, now)?;
                 }
             }
             Term::Not(node) => {
                 self.program.push(Save);
-                self.compile(node, depth + 1, file, types, now)?;
+                self.compile(node, depth + 1, file, now)?;
                 self.program.push(Complement);
             }
             Term::Or(nodes) => {
@@ -131,7 +128,7 @@ impl<'a> Bindings<'a> {
                 self.program.push(Save);
                 for node in nodes {
                     self.program.push(Save);
-                    self.compile(node, depth + 1, file, types, now)?;
+                    self.compile(node, depth + 1, file, now)?;
                     self.program.push(Complement);
                 }
                 self.program.push(Complement);
@@ -156,7 +153,7 @@ impl<'a> Bindings<'a> {
                     );
                 }
                 self.program.push(Instruction::Leaf(self.terms.len()));
-                self.terms.push(BoundTerm::bind_with(term, types, now)?);
+                self.terms.push(BoundTerm::bind_with(term, now)?);
             }
         }
         Ok(())
@@ -166,7 +163,7 @@ impl<'a> Bindings<'a> {
 impl<R> Collection<'_, R> {
     /// Describe the query routes without performing lookups or resident scans.
     pub fn explain(&self, query: &Query) -> Result<Explanation, Error> {
-        let terms = bind(query, &self.field_types)?;
+        let terms = bind(query)?;
         let plan = self.plan(query, &terms)?;
         Ok(self.describe_plan(&plan))
     }

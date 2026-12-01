@@ -95,7 +95,6 @@ impl<'a> Predicate<'a> {
         comparison: Comparison,
         quantifier: Quantifier,
         operand: &'a Operand<'_>,
-        field_type: crate::FieldType,
         now: i128,
     ) -> Result<Self, Error> {
         let path = target.data().unwrap_or(&ROOT);
@@ -106,7 +105,7 @@ impl<'a> Predicate<'a> {
         };
         let right = match operand {
             Operand::Literal(lit) => {
-                Right::Literal(bind_literal(lit, left_meta, comparison, field_type, now)?)
+                Right::Literal(bind_literal(lit, left_meta, comparison, now)?)
             }
             Operand::Field(right) => bind_field_operand(path, right.data().unwrap_or(&ROOT))?,
         };
@@ -486,7 +485,6 @@ fn bind_literal<'a>(
     lit: &'a Literal<'_>,
     left_meta: Option<crate::MetadataField>,
     comparison: Comparison,
-    field_type: crate::FieldType,
     now: i128,
 ) -> Result<BoundValue<'a>, Error> {
     use crate::{DatetimeKey, FieldType};
@@ -500,17 +498,9 @@ fn bind_literal<'a>(
     if timestamp && comparison.is_contains() {
         return Err(Error::InvalidPredicate("contains requires a text field"));
     }
-    let ty = if timestamp {
-        FieldType::Datetime
-    } else {
-        field_type
-    };
-    if !comparison.is_contains()
-        && let Literal::String(s) = lit
-        && ty != FieldType::Auto
-    {
-        let v = typed_literal(ty, s)?;
-        return validate_domain(v, comparison);
+    if timestamp && let Literal::String(s) = lit {
+        return B::quoted_domain(FieldType::Datetime, s, comparison)
+            .ok_or(Error::InvalidPredicate("expected a datetime or date literal"));
     }
     if timestamp && let Literal::Number(s) = lit {
         return DatetimeKey::parse_unix_seconds(s)
@@ -549,30 +539,26 @@ fn bind_literal<'a>(
     }
     validate_domain(value, comparison)
 }
-fn typed_literal(ty: crate::FieldType, s: &str) -> Result<BoundValue<'static>, Error> {
-    use crate::{CidrRange, DateKey, DatePeriod, DatetimeKey, FieldType, IpKey, TimeKey};
-    use BoundValue as B;
-    match ty {
-        FieldType::Date => DateKey::parse(s)
-            .map(B::Date)
-            .or_else(|| DatePeriod::parse_year_month(s).map(B::DatePeriod)),
-        FieldType::Datetime => DatetimeKey::parse(s)
-            .map(B::Datetime)
-            .or_else(|| DateKey::parse(s).map(B::Date))
-            .or_else(|| DatePeriod::parse_year_month(s).map(B::DatePeriod)),
-        FieldType::Time => TimeKey::parse(s).map(B::Time),
-        FieldType::Ip => CidrRange::parse(s)
-            .map(B::Cidr)
-            .or_else(|| IpKey::parse(s).map(B::Ip)),
-        FieldType::Auto => unreachable!(),
+impl BoundValue<'_> {
+    /// Interpret a query string in the observed event family.
+    pub(crate) fn quoted_domain(ty: crate::FieldType, s: &str, comparison: Comparison)
+        -> Option<BoundValue<'static>> {
+        use crate::{CidrRange, DateKey, DatePeriod, DatetimeKey, FieldType, IpKey, TimeKey};
+        use BoundValue as B;
+        match ty {
+            FieldType::Date => DateKey::parse(s).map(B::Date)
+                .or_else(|| DatePeriod::parse_year_month(s).map(B::DatePeriod)),
+            FieldType::Datetime => DatetimeKey::parse(s).map(B::Datetime)
+                .or_else(|| Self::quoted_domain(FieldType::Date, s, comparison)),
+            FieldType::Time => TimeKey::parse(s).map(B::Time),
+            FieldType::Ip => IpKey::parse(s).map(B::Ip).or_else(||
+                matches!(comparison, Comparison::Eq | Comparison::Ne)
+                    .then(|| CidrRange::parse(s).map(B::Cidr)).flatten()),
+            FieldType::Auto => None,
+        }
     }
-    .ok_or(Error::InvalidPredicate(match ty {
-        FieldType::Datetime => "expected a datetime or date literal",
-        FieldType::Date => "expected a date literal",
-        FieldType::Ip => "expected an IP or CIDR literal",
-        _ => "expected a time literal",
-    }))
 }
+
 fn validate_domain(v: BoundValue<'_>, c: Comparison) -> Result<BoundValue<'_>, Error> {
     if matches!(v, BoundValue::DatePeriod(p) if p.start > p.end) {
         return Err(Error::InvalidPredicate("invalid date period"));

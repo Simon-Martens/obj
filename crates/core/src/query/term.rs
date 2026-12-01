@@ -35,11 +35,10 @@ pub(crate) enum BoundTerm<'query> {
 impl<'query> BoundTerm<'query> {
     #[cfg(test)]
     pub(crate) fn bind(term: &'query Term) -> Result<Self, Error> {
-        Self::bind_with(term, &Default::default(), 0)
+        Self::bind_with(term, 0)
     }
     pub(crate) fn bind_with(
         term: &'query Term,
-        types: &super::plan::FieldTypes,
         now: i128,
     ) -> Result<Self, Error> {
         Ok(match term {
@@ -54,10 +53,6 @@ impl<'query> BoundTerm<'query> {
                 *comparison,
                 *quantifier,
                 operand,
-                path.data()
-                    .and_then(|p| types.get(p))
-                    .copied()
-                    .unwrap_or_default(),
                 now,
             )?),
             Term::ModifiedPredicate {
@@ -169,24 +164,17 @@ impl Comparison {
 impl BoundValue<'_> {
     pub(crate) fn domain_match(&self, event: crate::Event, c: Comparison) -> Option<bool> {
         use crate::{DatePeriod, Event, FieldType};
-        let ty = match self {
-            Self::Date(_) | Self::DatePeriod(_) => FieldType::Date,
-            Self::Datetime(_) => FieldType::Datetime,
-            Self::Time(_) => FieldType::Time,
-            Self::Ip(_) | Self::Cidr(_) => FieldType::Ip,
-            _ => return None,
-        };
-        let event = if let Event::Text(s) = event {
-            let parsed = ty.parse_event(s).or_else(|| {
-                (ty == FieldType::Date)
-                    .then(|| FieldType::Datetime.parse_event(s))
-                    .flatten()
-            });
-            let Some(v) = parsed else { return Some(false) };
-            v
-        } else {
-            event
-        };
+        if let Self::Text(text) = self {
+            let family = match event {
+                Event::Date(_) => FieldType::Date,
+                Event::Time(_) => FieldType::Time,
+                Event::Datetime(_) => FieldType::Datetime,
+                Event::Ip(_) => FieldType::Ip,
+                _ => return None,
+            };
+            return Some(Self::quoted_domain(family, text, c)
+                .and_then(|query| query.domain_match(event, c)).unwrap_or(false));
+        }
         let order = match (event, self) {
             (Event::Date(a), Self::Date(b)) => a.cmp(b),
             (Event::Date(a), Self::DatePeriod(p)) => p.cmp_date(a),
@@ -200,7 +188,9 @@ impl BoundValue<'_> {
             (Event::Ip(a), Self::Cidr(b)) if a.is_v4() == b.net.is_v4() => {
                 return Some(b.contains(a) == (c == Comparison::Eq));
             }
-            _ => return Some(false),
+            (_, Self::Date(_) | Self::DatePeriod(_) | Self::Datetime(_) | Self::Time(_)
+                | Self::Ip(_) | Self::Cidr(_)) => return Some(false),
+            _ => return None,
         };
         Some(!c.is_contains() && c.matches_order(order))
     }

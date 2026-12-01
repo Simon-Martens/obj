@@ -13,7 +13,6 @@ pub(super) fn scan(records: &[Value]) -> Collection<'_, serde_json::Value> {
     Collection::build(
         records,
         Settings {
-            field_types: Default::default(),
             fields: vec![],
             auto_fts: false,
         },
@@ -497,7 +496,6 @@ fn large_computed_pages_extract_each_numeric_key_once() {
     let collection = Collection::build(
         records,
         Settings {
-            field_types: Default::default(),
             fields: vec![],
             auto_fts: false,
         },
@@ -546,7 +544,6 @@ fn compound_order_matches_across_indexed_and_computed_routes() {
     let indexed = Collection::build_segmented(
         &rows,
         Settings {
-            field_types: Default::default(),
             fields: vec![path("n")],
             auto_fts: false,
         },
@@ -591,7 +588,6 @@ fn indexed_prefix_reads_container_suffix_only_for_overlapping_ties() {
     let collection = Collection::build(
         &rows,
         Settings {
-            field_types: Default::default(),
             fields: vec![path("n")],
             auto_fts: false,
         },

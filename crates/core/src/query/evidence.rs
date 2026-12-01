@@ -107,11 +107,10 @@ impl PreparedEvidence<'_> {
         q: &'a Query,
         options: EvidenceOptions,
         file: bool,
-        types: &plan::FieldTypes,
     ) -> Result<PreparedEvidence<'a>, Error> {
         Ok(PreparedEvidence {
             tree: &q.terms,
-            bound: plan::bind_terms(&q.terms, file, types, plan::clock(q))?,
+            bound: plan::bind_terms(&q.terms, file, plan::clock(q))?,
             options,
         })
     }

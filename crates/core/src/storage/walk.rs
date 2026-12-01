@@ -36,7 +36,6 @@ enum Mode {
 pub(super) struct Routes<'a> {
     nodes: Vec<Prefix<'a>>,
     active: Vec<(usize, Mode)>,
-    pub(super) field_types: Vec<crate::FieldType>,
     field_count: usize,
 }
 
@@ -83,11 +82,6 @@ impl<'a> Routes<'a> {
         Self {
             nodes,
             active: vec![(0, Mode::Direct)],
-            field_types: settings
-                .fields
-                .iter()
-                .map(|p| settings.field_type(p))
-                .collect(),
             field_count: settings.fields.len(),
         }
     }
@@ -241,7 +235,6 @@ trait VisitSink {
         field: usize,
         scalar: Event<'_>,
         element: bool,
-        ty: crate::FieldType,
     ) -> Result<(), Error>;
 
     fn shape(&mut self, field: usize, key: &ScalarKey) -> Result<(), Error>;
@@ -334,7 +327,6 @@ fn visit_scalar<S: VisitSink>(
             field,
             scalar,
             mode == Mode::Elements,
-            routes.field_types[field],
         )?;
     }
     Ok(())
@@ -387,22 +379,20 @@ impl VisitSink for IndexSink<'_> {
         field: usize,
         scalar: Event<'_>,
         element: bool,
-        ty: crate::FieldType,
     ) -> Result<(), Error> {
         assert!(field < self.batch.fields.len());
         if !element {
             self.batch.fields[field].mark_present(self.batch.count);
-            debug_assert_eq!(ty, self.batch.fields[field].field_type);
         }
         let slot = super::field::posting_slot(self.batch.count, element);
+        self.batch.fields[field].observe_event(scalar);
         if let Some(builder) = self.field_builders.get_mut(field) {
-            let is_text = builder.push_typed_event(slot, scalar, ty)?;
-            self.batch.fields[field].direct_strings |= !element && is_text;
+            builder.push_event(slot, scalar)?;
+            self.batch.fields[field].direct_strings |= !element && matches!(scalar, Event::Text(_));
             Ok(())
         } else {
             assert!(self.field_builders.is_empty());
             assert_eq!(self.buffers.len(), self.batch.fields.len());
-            let scalar = ty.coerce(scalar);
             self.batch.fields[field].direct_strings |= !element && matches!(scalar, Event::Text(_));
             self.batch.fields[field].scalar(slot, scalar, &mut self.buffers[field])
         }
@@ -547,9 +537,8 @@ impl VisitSink for ProjectSink<'_> {
         field: usize,
         scalar: Event<'_>,
         element: bool,
-        ty: crate::FieldType,
     ) -> Result<(), Error> {
-        self.out.scalar(field, ty.coerce(scalar), element)
+        self.out.scalar(field, scalar, element)
     }
 
     fn scalar_text(&mut self, scalar: Event<'_>) {

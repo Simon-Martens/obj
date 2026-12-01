@@ -46,7 +46,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         })
         .collect();
     let settings = Settings {
-        field_types: Default::default(),
         fields: ["a", "b", "x", "y"]
             .into_iter()
             .map(str::parse)

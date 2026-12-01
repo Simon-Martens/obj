@@ -199,7 +199,6 @@ fn review_settings(auto_fts: bool) -> Settings {
     ];
     assert_eq!(fields.len(), 2);
     Settings {
-        field_types: Default::default(),
         fields,
         auto_fts,
     }

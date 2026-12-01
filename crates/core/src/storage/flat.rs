@@ -1198,18 +1198,6 @@ impl FlatFieldBuilder {
         assert!(start_u32 < end_u32);
     }
 
-    /// Stage a scalar under its declared type and report whether it remained text.
-    pub(crate) fn push_typed_event(
-        &mut self,
-        slot: u32,
-        event: Event<'_>,
-        ty: crate::FieldType,
-    ) -> Result<bool, Error> {
-        let scalar = ty.coerce(event);
-        self.push_event(slot, scalar)?;
-        Ok(matches!(scalar, Event::Text(_)))
-    }
-
     /// Encode a scalar event directly into staging storage for `slot`.
     pub(crate) fn push_event(&mut self, slot: u32, event: Event<'_>) -> Result<(), Error> {
         let start = self.raw_keys.len();

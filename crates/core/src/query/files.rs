@@ -176,7 +176,6 @@ impl<L: FileLoader> FileCollection<L> {
             query,
             *options,
             true,
-            &self.settings().field_types,
         )?;
         let hit = self.catalog.hit(self.catalog.live_ordinal(handle)?);
         let meta = self.metadata_context();
@@ -223,7 +222,6 @@ impl<L: FileLoader> FileCollection<L> {
             query,
             options,
             true,
-            &self.settings().field_types,
         )?;
         let page = handles
             .iter()
@@ -341,7 +339,7 @@ impl<L: FileLoader> FileCollection<L> {
     }
     /// Describe planned index and sort routes without performing lookups or disk I/O.
     pub fn explain(&self, query: &Query<'_>) -> Result<Explanation, Error> {
-        let bindings = plan::bind_file(query, &self.settings().field_types)?;
+        let bindings = plan::bind_file(query)?;
         let planned = plan::plan_indexes(&self.indexes, self.segments.len(), query, &bindings)?;
         let explanation = plan::describe_plan(&self.indexes, &planned);
         assert_eq!(
@@ -389,7 +387,7 @@ impl<L: FileLoader> FileCollection<L> {
         let raw_opts = raw.as_ref().and_then(|r| r.evidence);
         freeze_evidence_clock(&mut query, evidence.or(raw_opts));
         let prepare = |opts| {
-            super::evidence::PreparedEvidence::new(&query, opts, true, &self.settings().field_types)
+            super::evidence::PreparedEvidence::new(&query, opts, true)
         };
         let prepared = evidence.map(prepare).transpose()?;
         let raw_evidence = raw_opts.map(prepare).transpose()?;
@@ -743,7 +741,7 @@ impl<L: FileLoader> FileCollection<L> {
         query: Arc<Query<'static>>,
         cancel: &crate::CancelToken,
     ) -> Result<(SortRoute, Arc<FileFilter>), Error> {
-        let bindings = plan::bind_file(&query, &self.settings().field_types)?;
+        let bindings = plan::bind_file(&query)?;
         self.plan_bound_query(&query, &bindings, cancel)
     }
     fn plan_bound_query(

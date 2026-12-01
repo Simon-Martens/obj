@@ -66,7 +66,6 @@ pub(super) fn computed_order<R>(
     matches: impl Iterator<Item = usize>,
     sorts: &[Sort],
     compiled: &[CompiledSort],
-    types: &super::plan::FieldTypes,
     end: usize,
 ) -> Result<impl Iterator<Item = Result<usize, Error>>, Error> {
     assert!(end > 0 && !sorts.is_empty());
@@ -76,18 +75,7 @@ pub(super) fn computed_order<R>(
         let record = records.view(ordinal);
         let keys = sorts
             .iter()
-            .map(|sort| {
-                rank_key(
-                    ordinal,
-                    &record,
-                    sort,
-                    sort.path
-                        .data()
-                        .and_then(|p| types.get(p))
-                        .copied()
-                        .unwrap_or_default(),
-                )
-            })
+            .map(|sort| rank_key(ordinal, &record, sort))
             .collect::<Result<_, Error>>()?;
         Ok(Rank { ordinal, keys })
     });
@@ -113,7 +101,6 @@ fn rank_key(
     ordinal: usize,
     record: &dyn Record,
     sort: &Sort,
-    ty: crate::FieldType,
 ) -> Result<Option<Key>, Error> {
     let mut key = None;
     sort.path
@@ -126,11 +113,6 @@ fn rank_key(
                     Event::Bool(b) => Key::Bool(b),
                     Event::Number(n) => Key::Number(NumberKey::parse(n)?),
                     e if let Some(key) = e.domain_key() => Key::Domain(key),
-                    Event::Text(s)
-                        if let Some(key) = ty.parse_event(s).and_then(|e| e.domain_key()) =>
-                    {
-                        Key::Domain(key)
-                    }
                     Event::Text(s) if sort.collation.is_some() => Key::CollatedText(s.into()),
                     Event::Text(s) => Key::Text(Prefix::new(s)),
                     _ => {

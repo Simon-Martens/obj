@@ -109,7 +109,7 @@ fn patterns_and_regex_report_exact_disjoint_ranges() {
 #[test]
 fn native_domain_values_share_fts_facets_sorting_and_evidence() {
     use crate::{
-        Collection, DateKey, DatetimeKey, FacetRequest, FieldType, IpKey, Settings, TimeKey, Value,
+        Collection, DateKey, DatetimeKey, FacetRequest, IpKey, Settings, TimeKey, Value,
         diagnostics::{AccessRoute, SortRoute},
     };
     let path = crate::Path::default();
@@ -123,8 +123,8 @@ fn native_domain_values_share_fts_facets_sorting_and_evidence() {
         fields: vec![path.clone()],
         ..Default::default()
     };
-    for ty in [FieldType::Auto, FieldType::Date] {
-        let c = Collection::build(&rows, cfg.clone().with_field_type(path.clone(), ty)).unwrap();
+    {
+        let c = Collection::build(&rows, cfg).unwrap();
         let facets = c.facets(&FacetRequest::new(path.clone())).unwrap();
         assert_eq!(facets.distinct_total, 4);
         for value in &rows {
