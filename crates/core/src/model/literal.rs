@@ -18,6 +18,14 @@ pub type Value = Literal<'static>;
 /// Format-independent value or query literal. Numeric tokens retain exact decimal precision.
 #[derive(serde::Deserialize, Debug, Clone, Eq, PartialEq)]
 pub enum Literal<'a> {
+    Date(crate::DateKey),
+    Time(crate::TimeKey),
+    Datetime(crate::DatetimeKey),
+    Ip(crate::IpKey),
+    DatePeriod(crate::DatePeriod),
+    TemporalMacro(crate::TemporalMacro),
+    Cidr(crate::CidrRange),
+
     Null,
     Bool(bool),
     Number(Cow<'a, str>),
@@ -37,6 +45,17 @@ pub struct SerializableValue<'a, 'b>(&'a Literal<'b>);
 impl Serialize for SerializableValue<'_, '_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self.0 {
+            Literal::Date(v) => serializer.serialize_str(&v.format()),
+            Literal::Time(v) => serializer.serialize_str(&v.format()),
+            Literal::Datetime(v) => serializer.serialize_str(&v.format()),
+            Literal::Ip(v) => serializer.serialize_str(&v.format()),
+            Literal::DatePeriod(v) => {
+                serializer.serialize_str(&format!("{}/{}", v.start.format(), v.end.format()))
+            }
+            Literal::Cidr(v) => {
+                serializer.serialize_str(&format!("{}/{}", v.net.format(), v.prefix_len))
+            }
+            Literal::TemporalMacro(v) => v.serialize(serializer),
             Literal::Null => serializer.serialize_unit(),
             Literal::Bool(v) => serializer.serialize_bool(*v),
             Literal::Number(n) => {
@@ -75,6 +94,13 @@ impl<'b> Literal<'b> {
 impl Record for Literal<'_> {
     fn read(&self, emit: &mut Visitor<'_>) -> Result<(), Error> {
         match self {
+            Self::Date(v) => emit(Event::Date(*v)).map(|_| ()),
+            Self::Time(v) => emit(Event::Time(*v)).map(|_| ()),
+            Self::Datetime(v) => emit(Event::Datetime(*v)).map(|_| ()),
+            Self::Ip(v) => emit(Event::Ip(*v)).map(|_| ()),
+            Self::DatePeriod(_) | Self::Cidr(_) | Self::TemporalMacro(_) => Err(
+                Error::InvalidPredicate("query expression is not a record value"),
+            ),
             Self::Null => emit(Event::Null).map(|_| ()),
             Self::Bool(value) => emit(Event::Bool(*value)).map(|_| ()),
             Self::String(text) => emit(Event::Text(text)).map(|_| ()),
@@ -116,6 +142,10 @@ impl Literal<'static> {
         let mut result = None;
         record.read(&mut |event| {
             match event {
+                Event::Date(v) => result = Some(Self::Date(v)),
+                Event::Time(v) => result = Some(Self::Time(v)),
+                Event::Datetime(v) => result = Some(Self::Datetime(v)),
+                Event::Ip(v) => result = Some(Self::Ip(v)),
                 Event::Null => result = Some(Self::Null),
                 Event::Bool(b) => result = Some(Self::Bool(b)),
                 Event::Number(n) => result = Some(Self::Number(Cow::Owned(n.to_owned()))),
@@ -178,22 +208,30 @@ impl Literal<'_> {
             Some(Self::Bool(_)) => 0u8,
             Some(Self::Number(_)) => 1,
             Some(Self::String(_)) => 2,
-            _ => 3,
+            Some(Self::Date(_)) => 3,
+            Some(Self::Time(_)) => 4,
+            Some(Self::Datetime(_)) => 5,
+            Some(Self::Ip(_)) => 6,
+            _ => 7,
         };
         let (ra, rb) = (rank(left), rank(right));
-        if ra == 3 && rb == 3 {
+        if ra == 7 && rb == 7 {
             return Ordering::Equal;
         }
-        if ra == 3 {
+        if ra == 7 {
             return Ordering::Greater;
         }
-        if rb == 3 {
+        if rb == 7 {
             return Ordering::Less;
         }
         let ord = if ra != rb {
             ra.cmp(&rb)
         } else {
             match (left.unwrap(), right.unwrap()) {
+                (Self::Date(a), Self::Date(b)) => a.cmp(b),
+                (Self::Time(a), Self::Time(b)) => a.cmp(b),
+                (Self::Datetime(a), Self::Datetime(b)) => a.cmp(b),
+                (Self::Ip(a), Self::Ip(b)) => a.cmp(b),
                 (Self::Bool(a), Self::Bool(b)) => a.cmp(b),
                 (Self::Number(a), Self::Number(b)) => {
                     match (NumberKey::parse(a), NumberKey::parse(b)) {
@@ -251,6 +289,10 @@ impl Literal<'_> {
                     (Self::Null, Event::Null)
                     | (Self::Array(_), Event::Array)
                     | (Self::Object(_), Event::Object) => true,
+                    (Self::Date(a), Event::Date(b)) => *a == b,
+                    (Self::Time(a), Event::Time(b)) => *a == b,
+                    (Self::Datetime(a), Event::Datetime(b)) => *a == b,
+                    (Self::Ip(a), Event::Ip(b)) => *a == b,
                     (Self::Bool(left), Event::Bool(right)) => *left == right,
                     (Self::String(left), Event::Text(right)) => left == right,
                     (Self::Number(left), Event::Number(right)) => {

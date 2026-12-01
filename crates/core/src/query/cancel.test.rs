@@ -20,6 +20,7 @@ fn resident_cancellation_preserves_callback_errors() {
     let col = Collection::build(
         &rows,
         Settings {
+            field_types: Default::default(),
             fields: vec![crate::Path::default()],
             auto_fts: false,
         },

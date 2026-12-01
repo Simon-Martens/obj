@@ -17,6 +17,7 @@ fn skip_one_postings_restrict_candidates_before_literal_verification() {
         json!("abc"),
     ];
     let query = Query {
+        now_utc_ns: None,
         terms: vec![fts("abc", CaseSensitivity::Sensitive)],
         ..Query::default()
     };
@@ -51,6 +52,7 @@ fn exact_scalar_excludes_records_containing_only_its_byte_pairs() {
         json!("unrelated"),
     ];
     let query = Query {
+        now_utc_ns: None,
         terms: vec![fts("中", CaseSensitivity::Sensitive)],
         ..Query::default()
     };
@@ -119,6 +121,7 @@ fn worked_conjunction_verifies_candidates_in_either_term_order() {
     ];
     for auto_fts in [true, false] {
         let settings = Settings {
+            field_types: Default::default(),
             fields: vec![path("year")],
             auto_fts,
         };
@@ -156,7 +159,11 @@ fn generated_records_agree_with_scans_across_coverage_and_page_shapes() {
             for fields in [vec![], vec![path("score"), path("tags"), tags.clone()]] {
                 let corpus = Collection::build_segmented(
                     &records,
-                    Settings { fields, auto_fts },
+                    Settings {
+                        field_types: Default::default(),
+                        fields,
+                        auto_fts,
+                    },
                     size,
                     backend,
                 )
@@ -190,6 +197,7 @@ fn assert_parity(
             ] {
                 for (offset, limit) in [(0, None), (2, Some(7)), (3, Some(0)), (80, Some(7))] {
                     let query = Query {
+                        now_utc_ns: None,
                         terms: terms.clone(),
                         sort: sort.clone().into_iter().collect(),
                         offset,
@@ -248,6 +256,7 @@ fn exact_scalar_and_case_sensitive_intersections_match_scans() {
     let collection = Collection::build(
         &rows,
         Settings {
+            field_types: Default::default(),
             fields: vec![path("year")],
             auto_fts: true,
         },
@@ -275,6 +284,7 @@ fn exact_scalar_and_case_sensitive_intersections_match_scans() {
         (vec![fts("Der", CaseSensitivity::Sensitive)], 2),
     ] {
         let query = Query {
+            now_utc_ns: None,
             terms,
             ..Query::default()
         };

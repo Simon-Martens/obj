@@ -198,7 +198,11 @@ fn review_settings(auto_fts: bool) -> Settings {
         FieldPath(vec![PathStep::Key("helpful_vote".into())]),
     ];
     assert_eq!(fields.len(), 2);
-    Settings { fields, auto_fts }
+    Settings {
+        field_types: Default::default(),
+        fields,
+        auto_fts,
+    }
 }
 
 fn usage() -> Box<dyn std::error::Error> {

@@ -202,6 +202,7 @@ fn file_queries_match_direct_order_counts_and_pages() {
             .collect::<Vec<_>>();
         for indexed in [false, true] {
             let settings = Settings {
+                field_types: Default::default(),
                 fields: if indexed { vec![field("rank")] } else { vec![] },
                 auto_fts: indexed,
             };
@@ -298,6 +299,7 @@ fn interleaved_segments_page_in_logical_path_order() {
             loader.locations.push((path, 0..bytes.len() as u64));
         }
         let settings = Settings {
+            field_types: Default::default(),
             fields: vec![field("indexed")],
             auto_fts: false,
         };
@@ -357,6 +359,7 @@ fn exact_index_and_sort_need_no_source_and_stale_scans_fail() {
         let files = FileCollection::build(
             loader,
             Settings {
+                field_types: Default::default(),
                 auto_fts: true,
                 fields: vec![field("rank")],
             },
@@ -624,6 +627,7 @@ fn compound_filter_and_computed_order_share_one_decode_per_candidate() {
         let files = FileCollection::build(
             fixture(&folder, &ROWS),
             Settings {
+                field_types: Default::default(),
                 fields: vec![field("rank")],
                 auto_fts: false,
             },
@@ -660,6 +664,7 @@ fn computed_sort_opens_proven_matches_only_when_page_needs_them() {
         let files = FileCollection::build(
             fixture(&folder, &ROWS),
             Settings {
+                field_types: Default::default(),
                 fields: vec![field("rank")],
                 auto_fts: false,
             },
@@ -759,6 +764,7 @@ fn file_and_resident_sort_validate_the_same_pages() {
     let lines = [r#"{"id":"a","v":1}"#, r#"{"id":"b","v":[]}"#];
     runtime().block_on(async {
         let settings = Settings {
+            field_types: Default::default(),
             auto_fts: false,
             fields: Vec::new(),
         };
@@ -812,6 +818,7 @@ fn bounded_ranges_agree_with_scans_for_file_and_memory_collections() {
     let lines: Vec<_> = rows.iter().map(Value::to_string).collect();
     let lines = lines.iter().map(String::as_str).collect::<Vec<_>>();
     let settings = Settings {
+        field_types: Default::default(),
         fields: ["group", "value", "values[*]"]
             .map(|path| path.parse().unwrap())
             .to_vec(),
@@ -820,6 +827,7 @@ fn bounded_ranges_agree_with_scans_for_file_and_memory_collections() {
     let oracle = Collection::build(
         &rows,
         Settings {
+            field_types: Default::default(),
             fields: vec![],
             auto_fts: false,
         },
@@ -935,6 +943,7 @@ fn searching_an_oversized_failed_file_detects_truncation() {
 #[test]
 fn file_build_rejects_invalid_segment_limits() {
     let settings = Settings {
+        field_types: Default::default(),
         fields: vec![field("tag")],
         auto_fts: false,
     };
@@ -987,6 +996,7 @@ fn byte_budget_sealing_and_custom_segment_records_preserve_catalog_and_queries()
         .push((path_b.clone(), 0..file_b.len() as u64));
 
     let settings = Settings {
+        field_types: Default::default(),
         fields: vec![field("tag"), field("group")],
         auto_fts: false,
     };
@@ -1036,6 +1046,7 @@ fn file_collection_explain_and_indexes_report_exact_candidate_scan_and_sort_rout
     loader.locations.push((path_a, 0..raw.len() as u64));
 
     let settings = Settings {
+        field_types: Default::default(),
         fields: vec![field("tag")],
         auto_fts: true,
     };
@@ -1092,6 +1103,7 @@ fn string_predicates_open_only_files_with_uncertain_field_matches() {
         loader.locations.push((path, 0..bytes.len() as u64));
     }
     let settings = Settings {
+        field_types: Default::default(),
         fields: vec![field("year")],
         auto_fts: true,
     };
@@ -1141,6 +1153,7 @@ fn indexed_prefix_reads_only_ties_overlapping_the_page() {
         loader.locations.push((path, 0..row.len() as u64));
     }
     let settings = Settings {
+        field_types: Default::default(),
         fields: vec![field("year"), field("number")],
         auto_fts: true,
     };

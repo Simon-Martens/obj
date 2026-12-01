@@ -26,6 +26,11 @@ pub type Visitor<'a> = dyn FnMut(Event<'_>) -> Result<ControlFlow<()>, Error> + 
 /// A scalar value or a borrowed child. Decimal text retains its source spelling.
 #[derive(Clone, Copy)]
 pub enum Event<'a> {
+    Date(crate::DateKey),
+    Time(crate::TimeKey),
+    Datetime(crate::DatetimeKey),
+    Ip(crate::IpKey),
+
     Null,
     Bool(bool),
     Number(&'a str),
@@ -34,6 +39,27 @@ pub enum Event<'a> {
     Object,
     Element(&'a dyn Record),
     Field(&'a str, &'a dyn Record),
+}
+
+impl Event<'_> {
+    pub(crate) fn domain_text(self) -> Option<String> {
+        Some(match self {
+            Self::Date(v) => v.format(),
+            Self::Time(v) => v.format(),
+            Self::Datetime(v) => v.format(),
+            Self::Ip(v) => v.format(),
+            _ => return None,
+        })
+    }
+    pub(crate) fn domain_key(self) -> Option<super::ScalarKey> {
+        Some(match self {
+            Self::Date(v) => super::ScalarKey::Date(v),
+            Self::Time(v) => super::ScalarKey::Time(v),
+            Self::Datetime(v) => super::ScalarKey::Datetime(v),
+            Self::Ip(v) => super::ScalarKey::Ip(v),
+            _ => return None,
+        })
+    }
 }
 
 /// Nested visits can enter caller-provided Serde code. Cap call depth explicitly.
@@ -91,6 +117,7 @@ pub(crate) fn any_span(
     record.read(&mut |event| {
         match event {
             Event::Text(span) | Event::Number(span) => found = visit(span),
+            e if let Some(text) = e.domain_text() => found = visit(&text),
             Event::Field(_, child) | Event::Element(child)
                 if any_span(child, depth + 1, visit)? =>
             {

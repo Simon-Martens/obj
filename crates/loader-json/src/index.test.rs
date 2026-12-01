@@ -174,14 +174,17 @@ fn seed_three_collections(ws: &Workspace) {
 async fn build_three_collection_index(ws: &Workspace) -> JsonIndex {
     let mut idx = JsonIndex::new();
     let agents_settings = Settings {
+        field_types: Default::default(),
         fields: vec![field("name"), field("born")],
         auto_fts: true,
     };
     let entries_settings = Settings {
+        field_types: Default::default(),
         fields: vec![field("year")],
         auto_fts: true,
     };
     let contents_settings = Settings {
+        field_types: Default::default(),
         fields: vec![field("kind"), field("pages")],
         auto_fts: false,
     };
@@ -389,6 +392,7 @@ fn json_index_full_workspace_relocation_refresh_and_resave() {
     set_mtime(&p_a, past);
     set_mtime(&p_b, past);
     let settings = Settings {
+        field_types: Default::default(),
         fields: vec![field("tag"), field("v")],
         auto_fts: true,
     };
@@ -461,6 +465,7 @@ fn json_index_inline_add_and_add_record_persist_and_survive_refresh() {
     );
     let index_dir = ws.path("my.index");
     let settings = Settings {
+        field_types: Default::default(),
         fields: vec![field("group")],
         auto_fts: true,
     };
@@ -569,6 +574,7 @@ fn json_index_open_never_auto_refreshes_or_auto_compacts() {
         ..BuildOptions::default()
     };
     let settings = Settings {
+        field_types: Default::default(),
         fields: vec![field("group"), field("n")],
         auto_fts: true,
     };
@@ -607,6 +613,7 @@ fn json_index_clone_isolates_snapshot_during_refresh() {
     let p0 = ws.write("data/a.json", r#"{"group":"v1","n":1,"body":"alpha"}"#);
     let _p1 = ws.write("data/b.json", r#"{"group":"v1","n":2,"body":"beta"}"#);
     let settings = Settings {
+        field_types: Default::default(),
         fields: vec![field("group"), field("n")],
         auto_fts: true,
     };
@@ -665,6 +672,7 @@ fn json_loader_parent_dir_path_roundtrips_save_open_refresh_and_mutations() {
     let cache_dir = ws.path("cache");
     let index_dir = ws.path("my.index");
     let settings = Settings {
+        field_types: Default::default(),
         fields: vec![field("group"), field("n")],
         auto_fts: true,
     };
@@ -893,6 +901,7 @@ fn collated_pages_match_resident_order_and_retain_winning_bytes() {
     let mut rows = rows;
     rows.push(json!({"title":format!("Ähren{tail}z"),"year":0,"n":10}));
     let settings = Settings {
+        field_types: Default::default(),
         fields: vec![field("title"), field("year")],
         auto_fts: false,
     };

@@ -558,6 +558,7 @@ async fn assert_jsonl_publication(counts: &[usize], segments: &[u32], workers: u
     let session = FileCollection::start(
         JsonLines { batches },
         Settings {
+            field_types: Default::default(),
             fields: vec![],
             auto_fts: true,
         },
@@ -735,6 +736,7 @@ fn prepared_text_survives_byte_boundaries_and_preceding_sealed_slices() {
         let session = FileCollection::start(
             JsonLines { batches },
             Settings {
+                field_types: Default::default(),
                 fields: vec!["tag".parse().unwrap()],
                 auto_fts: true,
             },

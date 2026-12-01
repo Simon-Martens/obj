@@ -11,6 +11,7 @@ fn serial_and_parallel_workers_seal_identical_postings_in_segment_order() {
     let ranges = segmentation::layout(rows.len(), 64).unwrap();
     let records = Records::from(&rows);
     let settings = Settings {
+        field_types: Default::default(),
         fields: vec![
             Path(vec![PathStep::Key("bucket".into())]),
             Path(vec![PathStep::Key("tag".into()), PathStep::Each]),
@@ -113,6 +114,7 @@ fn overlapping_fields_and_text_read_each_value_once() {
         Some(Event::Field("people", &array)),
     );
     let settings = Settings {
+        field_types: Default::default(),
         fields: ["people", "people[*].name", "people[0].name"]
             .into_iter()
             .map(|p| p.parse().unwrap())
@@ -142,6 +144,7 @@ fn restarting_a_failed_segment_discards_all_partial_text_postings() {
     use crate::storage::bigram::query_keys;
 
     let settings = Settings {
+        field_types: Default::default(),
         fields: vec![Path::default()],
         auto_fts: true,
     };
@@ -174,6 +177,7 @@ fn indexing_terminal_arrays_visits_every_element() {
     let counted = CountedRecord::new(&values);
     let row = counted.as_field("places");
     let settings = Settings {
+        field_types: Default::default(),
         fields: vec!["places".parse().unwrap()],
         auto_fts: false,
     };
@@ -194,6 +198,7 @@ fn restarting_a_failed_flat_segment_discards_partial_field_postings() {
     use crate::{Literal, model::ScalarKey};
 
     let settings = Settings {
+        field_types: Default::default(),
         fields: vec![Path::default()],
         auto_fts: false,
     };
@@ -239,6 +244,7 @@ fn collection_backend_matrix_produces_identical_query_results() {
         })
         .collect();
     let settings = Settings {
+        field_types: Default::default(),
         fields: vec![
             "bucket".parse().unwrap(),
             "rank".parse().unwrap(),

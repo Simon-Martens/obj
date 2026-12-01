@@ -270,6 +270,7 @@ fn execute_ordinals(collection: &Collection<'_, serde_json::Value>, query: &Quer
 fn flat_and_btree_backends_agree_on_queries_sorts_and_inventory() {
     let rows = parity_records();
     let settings = Settings {
+        field_types: Default::default(),
         fields: ["group", "rank", "score", "language[*]"]
             .map(|p| p.parse().unwrap())
             .to_vec(),
@@ -337,6 +338,7 @@ fn flat_and_btree_backends_agree_on_queries_sorts_and_inventory() {
 fn custom_segment_records_and_invalid_options_are_enforced() {
     let rows: Vec<_> = (0..130).map(|i| json!({"v": i})).collect();
     let settings = Settings {
+        field_types: Default::default(),
         fields: vec![Path(vec![PathStep::Key("v".into())])],
         auto_fts: false,
     };

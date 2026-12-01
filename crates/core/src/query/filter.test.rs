@@ -24,6 +24,7 @@ fn check(rows: &[Value], cases: &[(&str, &[u64])]) {
     let indexes = Collection::build_segmented(
         rows,
         Settings {
+            field_types: Default::default(),
             fields: fields(),
             auto_fts: true,
         },
@@ -96,6 +97,7 @@ fn boolean_routes_verify_before_complement_and_observe_only_remaining_slots() {
     let collection = Collection::build_segmented(
         &rows,
         Settings {
+            field_types: Default::default(),
             fields: fields(),
             auto_fts: true,
         },
@@ -970,6 +972,7 @@ fn modifiers_preserve_missing_values_shapes_and_unicode_across_index_routes() {
     let indexed = Collection::build(
         &rows,
         Settings {
+            field_types: Default::default(),
             fields: fields(),
             auto_fts: true,
         },

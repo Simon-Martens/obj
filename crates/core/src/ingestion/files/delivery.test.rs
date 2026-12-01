@@ -90,6 +90,7 @@ fn deferred_workers_overlap_after_pending_hits_fill_the_byte_budget() {
             loader.scan_gate = Some(Gate::new());
             loader.deferred_gate = Some((PENDING as u64, Gate::new()));
             let settings = Settings {
+                field_types: Default::default(),
                 auto_fts: false,
                 fields: vec![field("certain")],
             };
@@ -134,6 +135,7 @@ fn packed_records_use_scan_bytes_or_one_delivery_open() {
         for mapped in [false, true] {
             let loader = fixture(&folder, &rows);
             let settings = Settings {
+                field_types: Default::default(),
                 auto_fts: false,
                 fields: vec![field("group")],
             };
@@ -210,6 +212,7 @@ fn top_k_prefers_present_keys_and_unbounded_page_falls_back_within_budget() {
         let files = FileCollection::build(
             loader,
             Settings {
+                field_types: Default::default(),
                 fields: vec![],
                 auto_fts: false,
             },
@@ -276,6 +279,7 @@ fn certain_and_scanned_hits_are_interleaved_in_page_order() {
         let files = FileCollection::build(
             loader,
             Settings {
+                field_types: Default::default(),
                 auto_fts: false,
                 fields: vec![field("rank")],
             },
@@ -391,6 +395,7 @@ fn record_and_bytes_and_record_delivery_and_load_value_work_across_disk_and_inli
     fs::write(&path, &raw).unwrap();
 
     let settings = Settings {
+        field_types: Default::default(),
         fields: vec![field("tag"), field("score")],
         auto_fts: true,
     };

@@ -70,6 +70,7 @@ fn serde_struct_lends_its_original_text_and_returns_the_original_record() {
     for indexed in [false, true] {
         let tags = Path(vec![PathStep::Key("tags".into()), PathStep::Each]);
         let settings = Settings {
+            field_types: Default::default(),
             fields: if indexed {
                 vec![path("label"), path("year"), tags.clone()]
             } else {
@@ -139,6 +140,7 @@ fn custom_loader_keeps_long_sort_keys_and_hits_in_the_source() {
         let collection = Collection::build(
             &rows,
             Settings {
+                field_types: Default::default(),
                 fields,
                 auto_fts: true,
             },
@@ -215,6 +217,7 @@ fn single_threaded_serde_records_can_be_built_and_queried() {
     let (collection, report) = Collection::build_serial_with_diagnostics(
         &rows,
         Settings {
+            field_types: Default::default(),
             fields: vec![Path::default()],
             auto_fts: true,
         },
@@ -253,6 +256,7 @@ fn an_external_buffer_reader_preserves_original_row_handles() {
     let (collection, diagnostics) = Collection::build_with_diagnostics(
         source,
         Settings {
+            field_types: Default::default(),
             fields: vec![path("label")],
             auto_fts: true,
         },

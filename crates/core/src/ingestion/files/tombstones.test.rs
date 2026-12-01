@@ -800,6 +800,7 @@ fn remove_file_early_preserves_metadata_and_delete_by_id_at_collection_tail() {
 
 fn parity_settings() -> Settings {
     Settings {
+        field_types: Default::default(),
         fields: vec![field("group"), field("score"), field("bucket")],
         auto_fts: true,
     }
@@ -993,6 +994,7 @@ fn query_parity_indexed_and_computed_sorts_with_tombstones() {
 fn computed_sort_deferred_path_respects_tombstones() {
     runtime().block_on(async {
         let settings = Settings {
+            field_types: Default::default(),
             fields: vec![field("group")],
             auto_fts: false,
         };

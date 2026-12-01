@@ -5,16 +5,51 @@ use crate::{
 };
 use std::{num::NonZeroUsize, thread};
 
+/// Optional semantic interpretation of text at a configured path.
+#[derive(serde::Deserialize, serde::Serialize, Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
+#[repr(u8)]
+pub enum FieldType {
+    #[default]
+    Auto,
+    Date,
+    Time,
+    Datetime,
+    Ip,
+}
+impl FieldType {
+    pub(crate) fn parse_event(self, text: &str) -> Option<crate::Event<'static>> {
+        Some(match self {
+            Self::Date => crate::Event::Date(crate::DateKey::parse(text)?),
+            Self::Time => crate::Event::Time(crate::TimeKey::parse(text)?),
+            Self::Datetime => crate::Event::Datetime(crate::DatetimeKey::parse(text)?),
+            Self::Ip => crate::Event::Ip(crate::IpKey::parse(text)?),
+            Self::Auto => return None,
+        })
+    }
+}
 /// The fields to index and whether to build a whole-record text index.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Settings {
+    pub field_types: std::collections::BTreeMap<Path, FieldType>,
     pub fields: Vec<Path>,
     pub auto_fts: bool,
+}
+
+impl Settings {
+    pub fn field_type(&self, path: &Path) -> FieldType {
+        self.field_types.get(path).copied().unwrap_or_default()
+    }
+    pub fn with_field_type(mut self, path: Path, ty: FieldType) -> Self {
+        self.field_types.insert(path, ty);
+        self
+    }
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            field_types: Default::default(),
             fields: Vec::new(),
             auto_fts: true,
         }

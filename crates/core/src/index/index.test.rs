@@ -14,6 +14,7 @@ fn segments_share_slots_and_cover_records_even_with_missing_fields() {
         json!({"tag":["ger"]}),
     ];
     let settings = Settings {
+        field_types: Default::default(),
         auto_fts: false,
         fields: vec![tags(), Path::default()],
     };
@@ -55,6 +56,7 @@ fn segments_share_slots_and_cover_records_even_with_missing_fields() {
 #[test]
 fn build_rejects_duplicate_fields_and_out_of_range_numeric_keys() {
     let settings = Settings {
+        field_types: Default::default(),
         auto_fts: false,
         fields: vec![tags(), tags()],
     };
@@ -64,6 +66,7 @@ fn build_rejects_duplicate_fields_and_out_of_range_numeric_keys() {
     let number = "1e9223372036854775808".parse::<Number>().unwrap();
     let records = [json!({"tag": [number]})];
     let settings = Settings {
+        field_types: Default::default(),
         auto_fts: false,
         fields: vec![tags()],
     };
@@ -85,6 +88,7 @@ fn an_uncovered_segment_scans_and_prevents_index_order() {
     let records = [json!({"v":1}), json!({}), json!({"v":1})];
     let path = Path(vec![PathStep::Key("v".into())]);
     let settings = Settings {
+        field_types: Default::default(),
         auto_fts: false,
         fields: vec![path.clone()],
     };
@@ -146,6 +150,7 @@ fn worker_caps_preserve_exact_dictionaries_and_coverage() {
         .collect::<Vec<_>>();
     let bucket = Path(vec![PathStep::Key("bucket".into())]);
     let settings = Settings {
+        field_types: Default::default(),
         fields: vec![
             Path(vec![PathStep::Key("rank".into())]),
             tags(),
@@ -218,6 +223,7 @@ fn parallel_build_reports_the_first_invalid_input_number() {
     let too_long = "9".repeat(4097).parse::<Number>().unwrap();
     let records = [json!(0), json!(too_large), json!(too_long), json!(0)];
     let settings = Settings {
+        field_types: Default::default(),
         fields: vec![Path::default()],
         auto_fts: true,
     };
@@ -238,6 +244,7 @@ fn diagnostics_count_workers_only_for_indexed_segments() {
         Collection::build_with_diagnostics_and_options(
             rows,
             Settings {
+                field_types: Default::default(),
                 fields: vec![],
                 auto_fts,
             },

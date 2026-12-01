@@ -1,5 +1,12 @@
 //! Field selection and keys shared by comparisons and indexes.
 
+mod ip;
+mod temporal;
+pub use ip::{CidrRange, IpKey};
+pub use temporal::{
+    DateKey, DatePeriod, DatetimeKey, ResolvedTemporal, TemporalAnchor, TemporalMacro, TimeKey,
+    parse_duration_ns,
+};
 mod literal;
 mod number;
 mod path;
@@ -28,6 +35,10 @@ pub enum ScalarKey {
     NonEmptyArray,
     EmptyObject,
     NonEmptyObject,
+    Date(crate::DateKey),
+    Time(crate::TimeKey),
+    Datetime(crate::DatetimeKey),
+    Ip(crate::IpKey),
 }
 
 #[cfg(any(feature = "file-ingestion", test))]
@@ -38,6 +49,10 @@ impl ScalarKey {
         let mut key = None;
         value.read(&mut |event| {
             key = Some(match event {
+                Event::Date(v) => Self::Date(v),
+                Event::Time(v) => Self::Time(v),
+                Event::Datetime(v) => Self::Datetime(v),
+                Event::Ip(v) => Self::Ip(v),
                 Event::Null => Self::Null,
                 Event::Bool(v) => Self::Bool(v),
                 Event::Text(s) => Self::String(s.to_owned()),

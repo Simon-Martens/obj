@@ -15,6 +15,7 @@ fn field_indexes_and_ordering_agree_with_scans_on_both_backends() {
 
     for backend in [DictionaryBackend::Memory, DictionaryBackend::Sorted] {
         let settings = Settings {
+            field_types: Default::default(),
             auto_fts: false,
             fields: vec![path("tag"), each.clone(), path("year")],
         };
@@ -80,6 +81,7 @@ fn ranges_are_bounded_to_the_literal_type_and_keep_exact_decimals() {
     let root = Path::default();
     let oracle = scan(&records);
     let settings = Settings {
+        field_types: Default::default(),
         auto_fts: false,
         fields: vec![root.clone()],
     };
@@ -119,6 +121,7 @@ fn scalar_ranges_use_exact_postings_without_terminal_arrays() {
     let indexed = Collection::build(
         &records,
         Settings {
+            field_types: Default::default(),
             auto_fts: false,
             fields: vec![root.clone()],
         },
@@ -146,6 +149,7 @@ fn empty_array_queries_use_exact_field_postings_across_segments() {
     ];
     let fields = [path("places"), path("contributors")];
     let settings = Settings {
+        field_types: Default::default(),
         fields: fields.to_vec(),
         auto_fts: false,
     };
@@ -178,6 +182,7 @@ fn ordered_merge_preserves_ties_and_missing_across_segments() {
         json!({"v":false}),
     ];
     let settings = Settings {
+        field_types: Default::default(),
         auto_fts: false,
         fields: vec![path("v")],
     };
@@ -221,6 +226,7 @@ fn a_container_in_an_excluded_record_allows_computed_order() {
     let indexed = Collection::build(
         &records,
         Settings {
+            field_types: Default::default(),
             auto_fts: false,
             fields: vec![path("v")],
         },
@@ -258,6 +264,7 @@ fn indexed_boolean_ranges_stop_at_boolean_keys() {
     let indexed = Collection::build(
         &records,
         Settings {
+            field_types: Default::default(),
             fields: vec![Path::default()],
             auto_fts: false,
         },
@@ -286,6 +293,7 @@ fn diagnostics_count_the_unrestricted_range_after_a_selective_equality() {
     let indexed = Collection::build(
         &rows,
         Settings {
+            field_types: Default::default(),
             fields: vec![Path::default()],
             auto_fts: false,
         },

@@ -77,6 +77,7 @@ fn only_indexed_execution_prepares_a_text_probe_once_per_term() {
         let collection = Collection::build_segmented(
             &records,
             Settings {
+                field_types: Default::default(),
                 auto_fts,
                 fields: vec![],
             },

@@ -292,6 +292,8 @@ fn deserialize_target<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Target, 
 #[derive(serde::Deserialize, Clone, Debug, Default, Eq, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Query<'a> {
+    #[serde(default)]
+    pub now_utc_ns: Option<i128>,
     pub terms: Vec<Term<'a>>,
     #[serde(default, deserialize_with = "deserialize_sort")]
     pub sort: Vec<Sort>,

@@ -8,6 +8,7 @@ use serde_json::json;
 #[test]
 fn sliced_postings_and_decoded_costs_match_direct_build_for_every_backend() {
     let settings = Settings {
+        field_types: Default::default(),
         fields: ["key", "tags[*]", "shape"]
             .map(|s| s.parse().unwrap())
             .into(),

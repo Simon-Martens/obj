@@ -165,6 +165,7 @@ fn collection_from_config(
         recursive: entry.recursive,
         extensions,
         settings: Settings {
+            field_types: Default::default(),
             fields,
             auto_fts: entry.auto_fts,
         },
@@ -198,6 +199,7 @@ fn adhoc_collection(
         recursive: args.recursive,
         extensions: extensions.to_vec(),
         settings: Settings {
+            field_types: Default::default(),
             fields,
             auto_fts: !args.no_fts,
         },

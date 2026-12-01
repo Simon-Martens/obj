@@ -17,6 +17,7 @@ fn dictionary_counts_match_across_backends_and_segments() {
             let mut col = Collection::build_segmented(
                 &rows,
                 Settings {
+                    field_types: Default::default(),
                     fields: vec![path.clone()],
                     auto_fts: true,
                 },

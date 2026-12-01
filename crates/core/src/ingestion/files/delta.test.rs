@@ -207,6 +207,7 @@ fn field(name: &str) -> crate::Path {
 
 fn delta_settings() -> Settings {
     Settings {
+        field_types: Default::default(),
         fields: vec![field("group"), field("score")],
         auto_fts: true,
     }
@@ -1545,6 +1546,7 @@ fn compaction_repacks_disk_and_inline_tails_with_duplicate_field_memberships() {
     let dir = TestDir::new();
     let cache = TestDir::new();
     let settings = Settings {
+        field_types: Default::default(),
         fields: vec!["tags[*]".parse().unwrap()],
         auto_fts: true,
     };
@@ -1592,6 +1594,7 @@ fn compaction_repacks_disk_and_inline_tails_with_duplicate_field_memberships() {
 fn coalesced_field_flags_keep_array_traversal_and_container_sort_semantics() {
     let dir = TestDir::new();
     let settings = Settings {
+        field_types: Default::default(),
         fields: vec![field("tag"), "nested.name".parse().unwrap()],
         auto_fts: false,
     };
@@ -1636,6 +1639,7 @@ fn compact_preserves_clean_byte_budgeted_segments_before_dirty_suffix() {
         let mut col = FileCollection::build(
             loader,
             Settings {
+                field_types: Default::default(),
                 fields: vec!["tags[*]".parse().unwrap()],
                 auto_fts: false,
             },

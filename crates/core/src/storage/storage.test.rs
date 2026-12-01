@@ -125,6 +125,7 @@ fn projection_flat_bytes_matches_each_staged_delta() {
         storage::{Projector, SegmentBuilder, projection::FieldOp},
     };
     let settings = Settings {
+        field_types: Default::default(),
         fields: ["key", "nested.child", "values[*]"]
             .map(|s| s.parse().unwrap())
             .into(),
@@ -168,6 +169,7 @@ fn projection_flat_bytes_matches_each_staged_delta() {
 #[test]
 fn parallel_finish_without_text_preserves_every_field_dictionary() {
     let settings = crate::Settings {
+        field_types: Default::default(),
         fields: ["bucket", "name", "active", "other"]
             .map(|field| field.parse().unwrap())
             .into(),

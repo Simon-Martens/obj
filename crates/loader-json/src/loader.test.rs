@@ -148,6 +148,7 @@ fn loader_schema_and_search_agree_for_indexed_and_scanned_json() {
         let path: obj_core::Path = r#"books[*]["year"]"#.parse().unwrap();
         for indexed in [true, false] {
             let schema = Settings {
+                field_types: Default::default(),
                 fields: if indexed {
                     vec![path.clone()]
                 } else {
@@ -260,6 +261,7 @@ fn field_restriction_is_local_to_conjunctive_text_evidence() {
                 .loader()
                 .load(
                     Settings {
+                        field_types: Default::default(),
                         fields: if indexed {
                             vec!["group".parse().unwrap()]
                         } else {
@@ -390,6 +392,7 @@ fn json_loader_inline_add_delta_refresh_and_compact_end_to_end() {
     dir.write("a.json", r#"{"group":"alpha","year":2020,"note":"orig_a"}"#);
     dir.write("b.json", r#"{"group":"beta","year":2021,"note":"orig_b"}"#);
     let schema = Settings {
+        field_types: Default::default(),
         fields: vec!["group".parse().unwrap(), "year".parse().unwrap()],
         auto_fts: true,
     };
@@ -439,6 +442,7 @@ fn json_loader_delivers_structured_records_and_loads_values_by_handle() {
         r#"{"title":"Faust","year":1808,"nested":{"ok":true}}"#,
     );
     let schema = Settings {
+        field_types: Default::default(),
         fields: vec!["year".parse().unwrap()],
         auto_fts: true,
     };
@@ -483,6 +487,7 @@ fn malformed_unindexed_subtrees_are_reported_on_ingestion() {
             .loader()
             .load(
                 Settings {
+                    field_types: Default::default(),
                     fields: vec![],
                     auto_fts: false,
                 },
@@ -520,6 +525,7 @@ fn regex_verification_uses_visible_decoded_scalar_spans() {
                 .loader()
                 .load(
                     Settings {
+                        field_types: Default::default(),
                         auto_fts: indexed,
                         ..Default::default()
                     },

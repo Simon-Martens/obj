@@ -68,7 +68,11 @@ mod storage;
 
 pub use index::{IndexInfo, IndexTarget};
 
+pub use collection::FieldType;
 pub use collection::{BuildOptions, Collection, FieldBackend, FtsBackend, Settings};
+pub use model::{
+    CidrRange, DateKey, DatePeriod, DatetimeKey, IpKey, TemporalAnchor, TemporalMacro, TimeKey,
+};
 pub use model::{
     Event, Literal, NumberError, Path, PathStep, Record, SerializableValue, Value, Visitor,
     extract_field,
