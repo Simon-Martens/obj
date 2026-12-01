@@ -69,9 +69,19 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
 
 fn draw_header(frame: &mut Frame<'_>, app: &App, theme: &Theme, area: Rect) {
     frame.render_widget(Block::new().style(Style::new().bg(theme.surface)), area);
+    let compact = area.width < 96;
+    let (dot, label, color) = header_status(app, theme, compact);
+    let right_text = format!("{dot}{label} ");
+    let right_w = if area.width >= 52 {
+        (right_text.width() as u16).min(area.width / 2 + 8)
+    } else {
+        0
+    };
+    let [left_area, right_area] =
+        Layout::horizontal([Constraint::Fill(1), Constraint::Length(right_w)]).areas(area);
+
     let multi = app.slots.len() > 1;
-    let scope_text = app.scope_label();
-    let left = Line::from(vec![
+    let mut left_spans = vec![
         Span::styled(
             " ◆ obj ",
             Style::new()
@@ -81,22 +91,28 @@ fn draw_header(frame: &mut Frame<'_>, app: &App, theme: &Theme, area: Rect) {
         ),
         Span::styled("  ", Style::new().bg(theme.surface)),
         Span::styled(
-            scope_text,
+            app.scope_label(),
             Style::new()
                 .fg(theme.text)
                 .bg(theme.surface)
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(
-            if multi { " ▾ " } else { "  " },
+    ];
+    if multi {
+        left_spans.push(Span::styled(
+            " ▾",
             Style::new().fg(theme.dim).bg(theme.surface),
-        ),
-        Span::styled("Ctrl+O", Style::new().fg(theme.faint).bg(theme.surface)),
-    ]);
-    frame.render_widget(Paragraph::new(left), area);
+        ));
+    }
+    if !compact {
+        left_spans.push(Span::styled(
+            "  Ctrl+O",
+            Style::new().fg(theme.faint).bg(theme.surface),
+        ));
+    }
+    frame.render_widget(Paragraph::new(Line::from(left_spans)), left_area);
 
-    if area.width >= 54 {
-        let (dot, label, color) = header_status(app, theme);
+    if right_w > 0 {
         let right = Line::from(vec![
             Span::styled(dot, Style::new().fg(color).bg(theme.surface)),
             Span::styled(
@@ -107,11 +123,11 @@ fn draw_header(frame: &mut Frame<'_>, app: &App, theme: &Theme, area: Rect) {
                     .add_modifier(Modifier::BOLD),
             ),
         ]);
-        frame.render_widget(Paragraph::new(right).right_aligned(), area);
+        frame.render_widget(Paragraph::new(right).right_aligned(), right_area);
     }
 }
 
-fn header_status(app: &App, theme: &Theme) -> (&'static str, String, Color) {
+fn header_status(app: &App, theme: &Theme, compact: bool) -> (&'static str, String, Color) {
     if app.opening_cache {
         let ms = app.started_at.elapsed().as_millis();
         return ("◐ ", format!("Opening cache… {ms} ms"), theme.amber);
@@ -122,16 +138,21 @@ fn header_status(app: &App, theme: &Theme) -> (&'static str, String, Color) {
     let (files, records, segments, failed) = app.total_progress();
     if app.is_indexing() {
         let ms = app.started_at.elapsed().as_millis();
-        return (
-            "◐ ",
+        let text = if compact {
+            format!("Indexing {} rec", fmt_count(records))
+        } else {
             format!(
                 "Indexing {} files · {} rec · {} ms",
                 fmt_count(files),
                 fmt_count(records),
                 ms
-            ),
-            theme.amber,
-        );
+            )
+        };
+        return ("◐ ", text, theme.amber);
+    }
+    let color = if failed > 0 { theme.amber } else { theme.green };
+    if compact {
+        return ("● ", format!("{} rec", fmt_count(records)), color);
     }
     let fail_suffix = if failed > 0 {
         format!(" · {} failed", fmt_count(failed))
@@ -148,7 +169,7 @@ fn header_status(app: &App, theme: &Theme) -> (&'static str, String, Color) {
             fmt_count(records),
             fmt_count(segments),
         ),
-        if failed > 0 { theme.amber } else { theme.green },
+        color,
     )
 }
 
@@ -190,15 +211,10 @@ fn draw_records_view(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: 
 
     let show_preview = app.show_preview && body.width >= 112 && !app.hits.is_empty();
     if show_preview {
-        let preview_w = (body.width * 2 / 5).clamp(40, 58);
-        let [table_area, sep_area, preview_area] = Layout::horizontal([
-            Constraint::Fill(1),
-            Constraint::Length(1),
-            Constraint::Length(preview_w),
-        ])
-        .areas(body);
+        let preview_w = (body.width * 2 / 5).clamp(40, 56);
+        let [table_area, preview_area] =
+            Layout::horizontal([Constraint::Fill(1), Constraint::Length(preview_w)]).areas(body);
         draw_results_table(frame, app, theme, table_area);
-        draw_vertical_divider(frame, theme, sep_area);
         draw_preview_pane(frame, app, theme, preview_area);
     } else {
         draw_results_table(frame, app, theme, body);
@@ -527,7 +543,13 @@ fn draw_results_table(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area:
         } else {
             theme.bg
         };
-        let snippet = hit_snippet(&hit, parsed.as_ref(), &fts_needle, case_sensitive);
+        let snippet = hit_snippet(
+            &hit,
+            parsed.as_ref(),
+            &fts_needle,
+            case_sensitive,
+            summary_w,
+        );
 
         let mut spans = vec![
             Span::styled(
@@ -599,11 +621,22 @@ fn draw_results_table(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area:
                 .thumb_style(Style::new().fg(theme.accent))
                 .track_style(Style::new().fg(theme.border)),
             Rect {
-                y: area.y + 1,
-                height: area.height.saturating_sub(1),
+                y: area.y,
+                height: area.height,
                 ..area
             },
             &mut sb_state,
+        );
+    } else {
+        draw_vertical_divider(
+            frame,
+            theme,
+            Rect {
+                x: area.right().saturating_sub(1),
+                y: area.y,
+                width: 1,
+                height: area.height,
+            },
         );
     }
 }
@@ -650,11 +683,27 @@ fn draw_preview_pane(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: 
 
     if let Some(parsed) = app.parsed_hit(&hit) {
         let needle = app.search.text.clone();
-        let rows = app.detail.build_rows(&parsed, &needle, app.case_sensitive);
+        let all_rows = app.detail.build_rows(&parsed, &needle, app.case_sensitive);
+        let mut empty_hidden = 0usize;
+        let populated: Vec<_> = all_rows
+            .into_iter()
+            .filter(|r| {
+                let is_empty = r.kind == ValueKind::String && r.value.is_empty();
+                if is_empty {
+                    empty_hidden += 1;
+                }
+                !is_empty
+            })
+            .collect();
         let max_lines = content_area.height as usize;
+        let show_limit = if empty_hidden > 0 {
+            max_lines.saturating_sub(1)
+        } else {
+            max_lines
+        };
         let val_w = area.width.saturating_sub(3) as usize;
         let mut lines = Vec::with_capacity(max_lines);
-        for r in rows.into_iter().take(max_lines) {
+        for r in populated.into_iter().take(show_limit) {
             let indent = "  ".repeat(r.depth.min(4));
             let prefix = format!(" {indent}{}: ", r.label);
             let remaining = val_w.saturating_sub(prefix.width());
@@ -675,6 +724,12 @@ fn draw_preview_pane(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: 
                 ));
             }
             lines.push(Line::from(spans));
+        }
+        if empty_hidden > 0 && lines.len() < max_lines {
+            lines.push(Line::from(Span::styled(
+                format!(" + {empty_hidden} empty fields · Enter for full Detail"),
+                Style::new().fg(theme.faint),
+            )));
         }
         frame.render_widget(Paragraph::new(lines), content_area);
     } else {
@@ -1072,37 +1127,48 @@ fn modal_block<'a>(title: &'a str, theme: &Theme) -> Block<'a> {
 
 fn draw_collections_overlay(frame: &mut Frame<'_>, app: &App, theme: &Theme, area: Rect) {
     let count = app.slots.len() + 1;
-    let rect = centered_modal(area, 64, (count as u16 + 5).min(20));
+    let rect = centered_modal(area, 64, (count as u16 + 2).min(20));
     frame.render_widget(Clear, rect);
-    let block = modal_block("Collections (Enter select · Esc close)", theme);
+    let block = modal_block("Collections · Enter select · Esc close", theme);
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
 
     let mut lines = Vec::with_capacity(count);
     let all_sel = app.collection_picker == 0;
+    let all_bg = if all_sel {
+        theme.selected_bg
+    } else {
+        theme.surface
+    };
     let (_, total_rec, total_segs, _) = app.total_progress();
-    lines.push(Line::from(vec![
-        Span::styled(
-            if all_sel { "▌ " } else { "  " },
-            Style::new().fg(theme.accent),
-        ),
-        Span::styled(
-            format!("{:<20}", "All collections"),
-            Style::new().fg(theme.text).add_modifier(if all_sel {
-                Modifier::BOLD
-            } else {
-                Modifier::empty()
-            }),
-        ),
-        Span::styled(
-            format!(
-                "{} rec · {} segs",
-                fmt_count(total_rec),
-                fmt_count(total_segs)
+    lines.push(
+        Line::from(vec![
+            Span::styled(
+                if all_sel { "▌ " } else { "  " },
+                Style::new().fg(theme.accent).bg(all_bg),
             ),
-            Style::new().fg(theme.dim),
-        ),
-    ]));
+            Span::styled(
+                format!("{:<20}", "All collections"),
+                Style::new()
+                    .fg(theme.text)
+                    .bg(all_bg)
+                    .add_modifier(if all_sel {
+                        Modifier::BOLD
+                    } else {
+                        Modifier::empty()
+                    }),
+            ),
+            Span::styled(
+                format!(
+                    "{} rec · {} segs",
+                    fmt_count(total_rec),
+                    fmt_count(total_segs)
+                ),
+                Style::new().fg(theme.dim).bg(all_bg),
+            ),
+        ])
+        .style(Style::new().bg(all_bg)),
+    );
     for (idx, slot) in app.slots.iter().enumerate() {
         let sel = app.collection_picker == idx + 1;
         let bg = if sel {
@@ -1192,9 +1258,12 @@ fn draw_sort_overlay(frame: &mut Frame<'_>, app: &App, theme: &Theme, area: Rect
 }
 
 fn draw_diagnostics_overlay(frame: &mut Frame<'_>, app: &App, theme: &Theme, area: Rect) {
-    let rect = centered_modal(area, 78, 24);
+    let rect = centered_modal(area, 88, 28);
     frame.render_widget(Clear, rect);
-    let block = modal_block("Query Plan, I/O & Index Diagnostics (Esc close)", theme);
+    let block = modal_block(
+        "Query Plan, I/O & Index Diagnostics · ↑↓ scroll · Esc close",
+        theme,
+    );
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
 
@@ -1238,44 +1307,54 @@ fn draw_diagnostics_overlay(frame: &mut Frame<'_>, app: &App, theme: &Theme, are
             .first_hit_ns
             .map_or_else(|| "—".into(), |ns| format!("{} ms", format_ms(ns)));
         lines.push(Line::from(format!(
-            "  elapsed: {} ms · first hit: {first} · delivery: {:?}",
+            "  elapsed {} ms · first hit {first} · delivery {:?}",
             format_ms(tel.elapsed_ns),
             tel.delivery
         )));
         lines.push(Line::from(format!(
-            "  candidates scanned: {} · scan opens: {} · delivery opens: {}",
+            "  scanned {} · scan opens {} · delivery opens {} · reused {} · read {}",
             fmt_count(tel.io.candidates_scanned as usize),
             fmt_count(tel.io.scan_files_opened as usize),
             fmt_count(tel.io.delivery_files_opened as usize),
-        )));
-        lines.push(Line::from(format!(
-            "  payload bytes reused: {} · read: {}",
             format_bytes(tel.io.payload_bytes_reused),
             format_bytes(tel.io.payload_bytes_read),
         )));
         for (col, exp) in &tel.explanations {
+            let mut has_scan = false;
+            let mut has_cand = false;
             let terms = if exp.terms.is_empty() {
-                "All (match-all)".to_owned()
+                "All".to_owned()
             } else {
                 exp.terms
                     .iter()
                     .map(|t| {
-                        format!(
-                            "t{}:{} ({} segs)",
-                            t.term_index,
-                            format_access_route(t.route),
-                            t.covered_segments
-                        )
+                        let tag = format_access_route(t.route);
+                        if tag.starts_with("Scan") {
+                            has_scan = true;
+                        } else if tag == "Candidates" {
+                            has_cand = true;
+                        }
+                        format!("t{}:{tag}", t.term_index)
                     })
                     .collect::<Vec<_>>()
-                    .join(", ")
+                    .join("  ")
+            };
+            let sort_tag = format_sort_route(exp.sort);
+            let route_color = if has_scan || exp.sort == SortRoute::Computed {
+                theme.red
+            } else if has_cand {
+                theme.amber
+            } else {
+                theme.green
             };
             lines.push(Line::from(vec![
-                Span::styled(format!("  plan[{col}]: "), Style::new().fg(theme.violet)),
                 Span::styled(
-                    format!("{terms}  |  {}", format_sort_route(exp.sort)),
-                    Style::new().fg(theme.text),
+                    format!("  {:<12}", clip_width(col, 11)),
+                    Style::new().fg(theme.violet).add_modifier(Modifier::BOLD),
                 ),
+                Span::styled(format!("{terms:<36}"), Style::new().fg(route_color)),
+                Span::styled(" │ ", Style::new().fg(theme.border)),
+                Span::styled(sort_tag, Style::new().fg(route_color)),
             ]));
         }
         lines.push(Line::from(""));
@@ -1286,38 +1365,44 @@ fn draw_diagnostics_overlay(frame: &mut Frame<'_>, app: &App, theme: &Theme, are
         Style::new().fg(theme.accent).add_modifier(Modifier::BOLD),
     )));
     for slot in &app.slots {
+        let idx_list: Vec<String> = slot
+            .index_infos()
+            .into_iter()
+            .map(|info| format_index_target(&info.target))
+            .collect();
         lines.push(Line::from(vec![
             Span::styled(
-                format!("  {}", slot.spec.name),
+                format!("  {:<12}", clip_width(&slot.spec.name, 11)),
                 Style::new().fg(theme.violet).add_modifier(Modifier::BOLD),
             ),
             Span::styled(
                 format!(
-                    " — {} rec · {} segs · {} tombstones",
+                    "{:>7} rec · {:>3} segs · ",
                     fmt_count(slot.records()),
-                    slot.segments(),
-                    slot.deleted_records()
+                    slot.segments()
                 ),
                 Style::new().fg(theme.dim),
             ),
-        ]));
-        for info in slot.index_infos() {
-            lines.push(Line::from(Span::styled(
-                format!(
-                    "    • {} ({} segs, {} slots)",
-                    format_index_target(&info.target),
-                    info.covered_segments,
-                    fmt_count(info.covered_slots as usize)
+            Span::styled(
+                clip_width(
+                    &idx_list.join(", "),
+                    inner.width.saturating_sub(38) as usize,
                 ),
                 Style::new().fg(theme.text),
-            )));
-        }
+            ),
+        ]));
     }
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
+
+    let total_lines = lines.len();
+    let visible_h = inner.height as usize;
+    let max_scroll = total_lines.saturating_sub(visible_h);
+    let scroll = app.diag_scroll.min(max_scroll);
+    let shown: Vec<Line<'_>> = lines.into_iter().skip(scroll).take(visible_h).collect();
+    frame.render_widget(Paragraph::new(shown), inner);
 }
 
 fn draw_actions_overlay(frame: &mut Frame<'_>, app: &App, theme: &Theme, area: Rect) {
-    let rect = centered_modal(area, 56, PaletteAction::ALL.len() as u16 + 4);
+    let rect = centered_modal(area, 56, PaletteAction::ALL.len() as u16 + 2);
     frame.render_widget(Clear, rect);
     let block = modal_block("Command Palette (Enter run · Esc close)", theme);
     let inner = block.inner(rect);

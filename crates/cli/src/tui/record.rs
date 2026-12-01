@@ -158,7 +158,13 @@ fn walk_value(
             let preview = if items.is_empty() {
                 "[]".to_owned()
             } else if folded {
-                format!("[{} items]  {}", items.len(), compact_scalar(value))
+                let scalar_preview = compact_scalar(value);
+                let generic = format!("[{} items]", items.len());
+                if scalar_preview == generic {
+                    generic
+                } else {
+                    format!("[{}]  {scalar_preview}", items.len())
+                }
             } else {
                 format!("[{} items]", items.len())
             };
@@ -287,12 +293,14 @@ pub fn column_cell(parsed: Option<&Value>, field_label: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Build a single-line summary snippet for `hit`, centering on the matched FTS text when present.
+/// Build a single-line summary snippet for `hit`, centering on the matched FTS text
+/// so the match stays visible within `target_width` terminal columns.
 pub fn hit_snippet(
     hit: &OwnedHit,
     parsed: Option<&Value>,
     fts_needle: &str,
     case_sensitive: bool,
+    target_width: usize,
 ) -> String {
     let Some(val) = parsed else {
         return hit.path.display().to_string();
@@ -302,11 +310,26 @@ pub fn hit_snippet(
             find_matching_string_field(val, fts_needle, case_sensitive)
     {
         let cleaned = text.replace(['\n', '\r', '\t'], " ");
-        let window = center_window(&cleaned, span.0, 26, 64);
-        return if field.is_empty() {
+        let short_field = if field.chars().count() > 14 {
+            let mut s: String = field.chars().take(13).collect();
+            s.push('…');
+            s
+        } else {
+            field
+        };
+        let prefix_len = if short_field.is_empty() {
+            0
+        } else {
+            short_field.chars().count() + 2
+        };
+        let avail = target_width.saturating_sub(prefix_len).max(16);
+        let match_chars = cleaned[span.0..span.1].chars().count();
+        let before = avail.saturating_sub(match_chars) / 3;
+        let window = center_window(&cleaned, span.0, before, avail);
+        return if short_field.is_empty() {
             window
         } else {
-            format!("{field}: {window}")
+            format!("{short_field}: {window}")
         };
     }
     summarize_value(val)

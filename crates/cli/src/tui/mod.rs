@@ -171,6 +171,7 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
             return;
         }
         KeyCode::Char('i') if alt => {
+            app.diag_scroll = 0;
             app.overlay = Some(Overlay::Diagnostics);
             return;
         }
@@ -418,7 +419,10 @@ fn handle_overlay_key(app: &mut App, overlay: Overlay, key: KeyEvent) {
             Overlay::Actions => {
                 app.action_picker = app.action_picker.saturating_sub(1);
             }
-            Overlay::Diagnostics | Overlay::Help => {}
+            Overlay::Diagnostics => {
+                app.diag_scroll = app.diag_scroll.saturating_sub(1);
+            }
+            Overlay::Help => {}
         },
         KeyCode::Down | KeyCode::Char('j') => match overlay {
             Overlay::Collections => {
@@ -431,8 +435,17 @@ fn handle_overlay_key(app: &mut App, overlay: Overlay, key: KeyEvent) {
             Overlay::Actions => {
                 app.action_picker = (app.action_picker + 1).min(PaletteAction::ALL.len() - 1);
             }
-            Overlay::Diagnostics | Overlay::Help => {}
+            Overlay::Diagnostics => {
+                app.diag_scroll += 1;
+            }
+            Overlay::Help => {}
         },
+        KeyCode::PageUp if overlay == Overlay::Diagnostics => {
+            app.diag_scroll = app.diag_scroll.saturating_sub(8);
+        }
+        KeyCode::PageDown if overlay == Overlay::Diagnostics => {
+            app.diag_scroll += 8;
+        }
         KeyCode::Char(' ') if overlay == Overlay::Sort => {
             app.sort_descending = !app.sort_descending;
         }

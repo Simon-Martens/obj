@@ -8,6 +8,10 @@ license = "Unlicense"
 name = "obj"
 path = "src/main.rs"
 
+[[example]]
+name = "preview_tui"
+required-features = ["tui"]
+
 [features]
 default = ["tui"]
 tui = ["dep:ratatui", "dep:unicode-width"]

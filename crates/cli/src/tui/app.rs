@@ -374,6 +374,7 @@ pub struct App {
     pub sort_picker: usize,
     pub sort_descending: bool,
     pub action_picker: usize,
+    pub diag_scroll: usize,
 
     // Async execution plumbing
     generation: u64,
@@ -458,6 +459,7 @@ impl App {
             sort_picker: 0,
             sort_descending: false,
             action_picker: 0,
+            diag_scroll: 0,
             generation: 0,
             debounce_until: None,
             last_provisional_query: None,
@@ -551,6 +553,7 @@ impl App {
             sort_picker: 0,
             sort_descending: false,
             action_picker: 0,
+            diag_scroll: 0,
             generation: 0,
             debounce_until: None,
             last_provisional_query: None,
