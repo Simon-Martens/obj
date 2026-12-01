@@ -275,15 +275,14 @@ impl Publisher {
         } in files
         {
             if let Some(failure) = failure {
+                let failure = *failure;
                 state.files[id]
                     .failure
                     .set(Box::new((revision, failure.clone())))
                     .unwrap();
                 state.failures.push(failure);
             }
-            if let Some(hash) = content_hash {
-                let _ = state.files[id].content_hash.set(hash);
-            }
+            assert!(state.files[id].content_hash.set(content_hash).is_ok());
             assert!(
                 state.files[id]
                     .placed
@@ -373,12 +372,12 @@ impl Publisher {
         ) = {
             let state = self.state.lock().unwrap();
             (
-                Sources {
-                    files: state.files.clone(),
-                    chunks: state.chunks.clone(),
-                    ranges: state.ranges.clone(),
-                    mapped: self.mapped,
-                },
+                Sources::new(
+                    state.files.clone(),
+                    state.chunks.clone(),
+                    state.ranges.clone(),
+                    self.mapped,
+                ),
                 state.revision,
                 state.next_segment_id,
                 state.collection_uid,

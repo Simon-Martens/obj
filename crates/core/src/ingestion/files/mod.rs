@@ -44,6 +44,7 @@ use std::{
 };
 
 /// One opened file with the metadata and bytes shared by all records it emits.
+#[derive(Clone, Copy)]
 pub struct FileInput<'a> {
     pub path: &'a Path,
     pub version: FileVersion,
@@ -343,50 +344,50 @@ impl<L: FileLoader> FileCollection<L> {
         term: &str,
         case: crate::CaseSensitivity,
     ) -> Result<Vec<FailedFile>, Error> {
-        let mut matched = std::collections::HashSet::new();
-        if self.catalog.has_raw_fallback()
-            && self
-                .failures
-                .iter()
-                .any(|f| f.searchable() && f.grams().is_none())
-        {
-            let mut query = crate::Query::parse("@record.raw = true")?;
-            query.terms.push(crate::Term::Fts {
-                needle: term.to_owned().into(),
-                case,
-            });
-            self.execute_with_raw(
-                query,
-                FileDelivery::Bytes,
-                None,
-                RawQueryOptions::default(),
-                |_| Ok::<_, std::convert::Infallible>(()),
-                |result| {
-                    if result.error.is_some() {
-                        matched.insert(result.hit.path.to_owned());
-                    }
-                    Ok(())
-                },
-            )
-            .await
-            .map_err(|err| match err {
-                crate::ExecuteError::Query(e) => e,
-                crate::ExecuteError::Callback(e) => match e {},
-            })?;
+        if term.is_empty() {
+            return Err(Error::EmptyNeedle);
         }
-        let files = self.failures.clone();
-        let term = term.to_owned();
-        tokio::task::spawn_blocking(move || {
-            for found in failure::search(&files, &term, case)? {
-                matched.insert(found.path.to_path_buf());
-            }
-            Ok(files
-                .into_iter()
-                .filter(|f| matched.contains(f.path.as_ref()))
-                .collect())
-        })
+        if !self.options.index_failed_as_raw_text {
+            let files = self.failures.clone();
+            let term = term.to_owned();
+            return tokio::task::spawn_blocking(move || failure::search(&files, &term, case))
+                .await
+                .map_err(|e| Error::Storage(e.to_string()))?;
+        }
+        if !self.failures.iter().any(FailedFile::searchable) {
+            return Ok(Vec::new());
+        }
+        let mut matched = std::collections::HashSet::new();
+        let mut query = crate::Query::parse("@record.raw = true")?;
+        query.terms.push(crate::Term::Fts {
+            needle: term.to_owned(),
+            case,
+        });
+        // Byte delivery also validates versions when a one-codepoint posting proves a match.
+        self.execute_with_raw(
+            query,
+            FileDelivery::Bytes,
+            None,
+            RawQueryOptions::default(),
+            |_| Ok::<_, std::convert::Infallible>(()),
+            |result| {
+                if result.error.is_some() {
+                    matched.insert(result.hit.path.to_owned());
+                }
+                Ok(())
+            },
+        )
         .await
-        .map_err(|e| Error::Storage(e.to_string()))?
+        .map_err(|err| match err {
+            crate::ExecuteError::Query(e) => e,
+            crate::ExecuteError::Callback(e) => match e {},
+        })?;
+        Ok(self
+            .failures
+            .iter()
+            .filter(|f| matched.contains(f.path.as_ref()))
+            .cloned()
+            .collect())
     }
 
     /// Build on the current Tokio runtime, lending whole files from reusable worker buffers.

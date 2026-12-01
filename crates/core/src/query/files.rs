@@ -386,31 +386,14 @@ impl<L: FileLoader> FileCollection<L> {
     ) -> Result<FileQuerySummary, ExecuteError<E>> {
         cancel.check()?;
         let started = Instant::now();
-        if query.now_utc_ns.is_none()
-            && (evidence.is_some() || raw.as_ref().is_some_and(|r| r.evidence.is_some()))
-        {
-            Arc::make_mut(&mut query).now_utc_ns =
-                Some(crate::DatetimeKey::from_system_time(std::time::SystemTime::now()).0);
-        }
+        let raw_opts = raw.as_ref().and_then(|r| r.evidence);
+        freeze_evidence_clock(&mut query, evidence.or(raw_opts));
         let prepare = |opts| {
             super::evidence::PreparedEvidence::new(&query, opts, true, &self.settings().field_types)
         };
         let prepared = evidence.map(prepare).transpose()?;
-        let raw_evidence = raw
-            .as_ref()
-            .and_then(|r| r.evidence)
-            .map(prepare)
-            .transpose()?;
-        let internal =
-            if prepared.as_ref().is_some_and(|p| !p.catalog_only()) && !delivery.needs_record() {
-                if delivery.exposes_bytes() {
-                    FileDelivery::BytesAndRecord
-                } else {
-                    FileDelivery::Record
-                }
-            } else {
-                delivery
-            };
+        let raw_evidence = raw_opts.map(prepare).transpose()?;
+        let internal = evidence_delivery(delivery, prepared.as_ref());
         let (route, filter) = if let Some(p) = prepared.as_ref().or(raw_evidence.as_ref()) {
             self.plan_bound_query(&query, &p.bound, cancel)?
         } else {
@@ -512,20 +495,7 @@ impl<L: FileLoader> FileCollection<L> {
         let has_raw = self.catalog.has_raw_fallback();
         let mut raw_total = 0;
         if has_raw {
-            for (i, h) in hits.iter_mut().enumerate() {
-                if let Some(mask) = self.catalog.raw_slots(i) {
-                    if collect_raw {
-                        raw_hits.extend(
-                            h.slots
-                                .intersected_with(mask)
-                                .iter()
-                                .map(|slot| h.segment.ordinal(slot)),
-                        );
-                    }
-                    raw_total += h.slots.intersect_len(mask);
-                    h.slots.subtract(mask);
-                }
-            }
+            raw_total = self.partition_certain(&mut hits, collect_raw.then_some(&mut raw_hits));
         }
         let certain: u64 = hits.iter().map(|hit| hit.slots.len()).sum();
         let query = &filter.query;
@@ -581,6 +551,27 @@ impl<L: FileLoader> FileCollection<L> {
         summary.raw_total = raw_total;
         summary.raw_emitted = raw_page.len() as u64;
         Ok((page, raw_page, scan, summary))
+    }
+
+    fn partition_certain(
+        &self,
+        hits: &mut [SegmentHits],
+        mut rows: Option<&mut Vec<usize>>,
+    ) -> u64 {
+        let mut total = 0;
+        for (i, h) in hits.iter_mut().enumerate() {
+            if let Some(mask) = self.catalog.raw_slots(i) {
+                if let Some(rows) = rows.as_mut() {
+                    let matched = h.slots.intersected_with(mask);
+                    total += matched.len();
+                    rows.extend(matched.iter().map(|slot| h.segment.ordinal(slot)));
+                } else {
+                    total += h.slots.intersect_len(mask);
+                }
+                h.slots.subtract(mask);
+            }
+        }
+        total
     }
 
     fn raw_page(
@@ -1118,6 +1109,27 @@ fn retain_strategy(
             sorts: compiled.clone(),
         },
         _ => RetainStrategy::Bounded,
+    }
+}
+
+/// Evidence and planning must see one instant even when both result sections request evidence.
+fn freeze_evidence_clock(query: &mut Arc<Query<'static>>, options: Option<crate::EvidenceOptions>) {
+    if query.now_utc_ns.is_none() && options.is_some() {
+        Arc::make_mut(query).now_utc_ns =
+            Some(crate::DatetimeKey::from_system_time(std::time::SystemTime::now()).0);
+    }
+}
+
+fn evidence_delivery(
+    delivery: FileDelivery,
+    prepared: Option<&super::evidence::PreparedEvidence<'_>>,
+) -> FileDelivery {
+    if prepared.is_none_or(|p| p.catalog_only()) || delivery.needs_record() {
+        delivery
+    } else if delivery.exposes_bytes() {
+        FileDelivery::BytesAndRecord
+    } else {
+        FileDelivery::Record
     }
 }
 

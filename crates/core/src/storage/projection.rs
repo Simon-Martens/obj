@@ -43,7 +43,8 @@ pub(crate) struct Projection {
     pub(super) raw: bool,
     pub(super) fields: Vec<FieldOp>,
     pub(super) spans: TextSpans,
-    text_window: Option<(std::sync::Arc<super::ProjectedTextWord>, u8, u8)>,
+    text_word: Option<std::sync::Arc<super::ProjectedTextWord>>,
+    word_range: std::ops::Range<u8>,
 }
 
 impl Projection {
@@ -58,7 +59,7 @@ impl Projection {
         assert!(!records.is_empty());
         assert!(records.len() <= u64::BITS as usize);
         for (slot, (_, row, _)) in records.iter_mut().enumerate() {
-            assert!(row.text_window.is_none());
+            assert!(row.text_word.is_none());
             for span in std::mem::take(&mut row.spans).iter() {
                 scratch.add(slot, span);
             }
@@ -74,10 +75,11 @@ impl Projection {
         end: u8,
     ) {
         assert!(self.spans.is_empty());
-        assert!(self.text_window.is_none());
+        assert!(self.text_word.is_none());
         assert!(start < end);
         assert!(u32::from(end) <= u64::BITS);
-        self.text_window = Some((word.clone(), start, end));
+        self.text_word = Some(word.clone());
+        self.word_range = start..end;
     }
 
     pub(super) fn scalar(
@@ -105,8 +107,8 @@ impl Projection {
         text: &mut Option<BigramBuilder>,
     ) -> Result<(), Error> {
         assert!(field_builders.is_empty() || field_builders.len() == batch.fields.len());
-        assert!(self.text_window.is_none() || text.is_some());
-        assert!(self.text_window.is_none() || self.spans.is_empty());
+        assert!(self.text_word.is_none() || text.is_some());
+        assert!(self.text_word.is_none() || self.spans.is_empty());
         let before_count = batch.count;
         if self.raw {
             std::sync::Arc::make_mut(batch.raw_fallback.get_or_insert_with(Default::default))
@@ -139,8 +141,13 @@ impl Projection {
             }
         }
         if let Some(text) = text {
-            if let Some((word, start, end)) = self.text_window {
-                text.add_word(batch.count, word, start, end);
+            if let Some(word) = self.text_word {
+                text.add_word(
+                    batch.count,
+                    word,
+                    self.word_range.start,
+                    self.word_range.end,
+                );
             }
             for span in self.spans.iter() {
                 text.add_span(batch.count, span)

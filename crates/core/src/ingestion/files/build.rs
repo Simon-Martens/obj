@@ -238,7 +238,7 @@ impl Staging {
                 file: id,
                 count,
                 range_order,
-                content_hash: Some(content_hash),
+                content_hash,
             },
             parts: mem::take(&mut self.parts),
             tail_len,
@@ -346,9 +346,6 @@ async fn parse<L: FileLoader>(
     let (id, content_hash) = file;
     let publisher = worker.publisher;
     let staged = &mut worker.staging;
-    let path = source.path;
-    let version = source.version;
-    let bytes = source.bytes;
     debug_assert!(staged.tail.is_empty());
     debug_assert!(staged.parts.is_empty());
     let seen = worker.projector.seen.checkpoint();
@@ -358,7 +355,7 @@ async fn parse<L: FileLoader>(
             #[cfg(test)]
             let capacity = staged.tail.capacity();
             let result = (|| {
-                if range.start > range.end || range.end > version.len {
+                if range.start > range.end || range.end > source.version.len {
                     Err(Error::InvalidRecordRange)
                 } else {
                     staged.emit(
@@ -399,40 +396,62 @@ async fn parse<L: FileLoader>(
         Err((kind, message)) => {
             worker.projector.seen.rollback(seen);
             staged.clear();
-            if !publisher.options.index_failed_as_raw_text {
-                publisher.failed(
-                    id,
-                    FailedFile::new(path.into(), Some(version), kind, message, Some(bytes)),
-                );
-            } else {
-                let name = loader
-                    .metadata_root()
-                    .and_then(|root| path.strip_prefix(root).ok())
-                    .unwrap_or_else(|| path.file_name().map(Path::new).unwrap_or(path));
-                let row = Row {
-                    id: name.to_string_lossy().as_ref().into(),
-                    loc: Location {
-                        file: id,
-                        start: 0,
-                        end: version.len,
-                    },
-                };
-                let projection = worker
-                    .projector
-                    .project(&crate::helpers::RawTextRecord::fallback(bytes))?;
-                staged.emit(row, projection, &mut worker.sealer, publisher)?;
-                staged.commit(id, content_hash, None, &mut worker.local);
-                worker.local.files.last_mut().unwrap().extent.failure = Some(FailedFile::new(
-                    path.into(),
-                    Some(version),
-                    kind,
-                    message,
-                    None,
-                ));
-            }
+            stage_failure(worker, file, source, loader.metadata_root(), kind, message)?;
             Ok(())
         }
     }
+}
+
+#[cold]
+fn stage_failure(
+    worker: &mut Worker<'_>,
+    (id, content_hash): (usize, u64),
+    source: FileInput<'_>,
+    root: Option<&Path>,
+    kind: FailureKind,
+    message: String,
+) -> Result<(), Error> {
+    let FileInput {
+        path,
+        version,
+        bytes,
+    } = source;
+    let publisher = worker.publisher;
+    if !publisher.options.index_failed_as_raw_text {
+        publisher.failed(
+            id,
+            FailedFile::new(path.into(), Some(version), kind, message, Some(bytes)),
+        );
+    } else {
+        let name = root
+            .and_then(|root| path.strip_prefix(root).ok())
+            .unwrap_or_else(|| path.file_name().map(Path::new).unwrap_or(path));
+        let row = Row {
+            id: name.to_string_lossy().as_ref().into(),
+            loc: Location {
+                file: id,
+                start: 0,
+                end: version.len,
+            },
+        };
+        let projection = worker
+            .projector
+            .project(&crate::helpers::RawTextRecord::fallback(bytes))?;
+        worker
+            .staging
+            .emit(row, projection, &mut worker.sealer, publisher)?;
+        worker
+            .staging
+            .commit(id, content_hash, None, &mut worker.local);
+        worker.local.files.last_mut().unwrap().extent.failure = Some(Box::new(FailedFile::new(
+            path.into(),
+            Some(version),
+            kind,
+            message,
+            None,
+        )));
+    }
+    Ok(())
 }
 
 async fn worker<L: FileLoader>(

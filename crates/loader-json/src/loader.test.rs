@@ -495,7 +495,12 @@ fn malformed_unindexed_subtrees_are_reported_on_ingestion() {
             )
             .await
             .unwrap();
-        assert_eq!(col.catalog().len(), 0);
+        assert_eq!(col.catalog().len(), 2);
+        let stats = col
+            .execute(Query::default(), FileDelivery::Locator, |_| Ok::<_, ()>(()))
+            .await
+            .unwrap();
+        assert_eq!((stats.total, stats.raw_total), (0, 2));
         let failures = col.failed_files();
         assert_eq!(failures.len(), 2);
         for file in failures {

@@ -24,12 +24,12 @@ pub struct RecordHandle {
 
 /// Placement queued alongside the sealed segments, in worker emission order.
 pub(super) struct FileExtent {
-    pub failure: Option<FailedFile>,
+    pub failure: Option<Box<FailedFile>>,
     pub file: usize,
     pub count: usize,
     pub range_order: Option<Box<[usize]>>,
     /// Deterministic 64-bit content fingerprint captured while reading the source bytes.
-    pub content_hash: Option<u64>,
+    pub content_hash: u64,
 }
 
 /// A file's immutable published extent in physical segment order.
@@ -382,8 +382,33 @@ pub(crate) struct Sources {
     pub(super) chunks: Vec<Arc<Segment>>,
     pub(super) ranges: Vec<SegmentRange>,
     pub(super) mapped: bool,
+    has_raw: bool,
 }
 impl Sources {
+    pub(super) fn new(
+        files: FileTable,
+        chunks: Vec<Arc<Segment>>,
+        ranges: Vec<SegmentRange>,
+        mapped: bool,
+    ) -> Self {
+        assert_eq!(chunks.len(), ranges.len());
+        let has_raw = chunks
+            .iter()
+            .any(|chunk| chunk.indexes.raw_fallback.is_some());
+        Self {
+            files,
+            chunks,
+            ranges,
+            mapped,
+            has_raw,
+        }
+    }
+
+    pub(super) fn push_chunk(&mut self, segment: Arc<Segment>) {
+        self.has_raw |= segment.indexes.raw_fallback.is_some();
+        self.chunks.push(segment);
+    }
+
     pub(super) fn source(&self, i: usize) -> &Source {
         &self.files[i]
     }
@@ -437,14 +462,13 @@ impl FileCatalog {
         self.sources.chunks[segment].indexes.raw_fallback.as_deref()
     }
     pub(crate) fn has_raw_fallback(&self) -> bool {
-        self.sources
-            .chunks
-            .iter()
-            .any(|s| s.indexes.raw_fallback.is_some())
+        self.sources.has_raw
     }
     pub(crate) fn is_raw_fallback(&self, handle: RecordHandle) -> bool {
-        self.raw_slots(handle.segment)
-            .is_some_and(|s| s.contains(handle.slot))
+        self.sources.has_raw
+            && self
+                .raw_slots(handle.segment)
+                .is_some_and(|s| s.contains(handle.slot))
     }
     pub(crate) fn raw_failure(&self, ordinal: usize) -> Option<&FailedFile> {
         let file = self.sources.row(ordinal).loc.file;

@@ -577,7 +577,7 @@ fn append_ingested_delta(
         }
         records_added += remapped.rows.len() as u64;
         segmentation::append(&mut catalog.sources.ranges, remapped.indexes.count)?;
-        catalog.sources.chunks.push(remapped);
+        catalog.sources.push_chunk(remapped);
         catalog.tombstones.push_segment();
     }
     failures.extend(delta.failures);
@@ -989,7 +989,7 @@ impl<L: FileLoader> FileCollection<L> {
                 });
             }
             segmentation::append(&mut catalog.sources.ranges, segment.indexes.count)?;
-            catalog.sources.chunks.push(segment);
+            catalog.sources.push_chunk(segment);
             catalog.tombstones.push_segment();
         }
         catalog.routes = routes_arc;

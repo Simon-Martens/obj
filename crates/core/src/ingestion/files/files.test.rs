@@ -1505,3 +1505,41 @@ fn whole_file_diagnostics_and_pages_are_independent() {
         assert_eq!(result.len(), 2);
     });
 }
+
+#[test]
+fn raw_root_predicates_work_with_a_configured_root_dictionary() {
+    runtime().block_on(async {
+        let folder = Folder::new();
+        for whole_file_fallback in [false, true] {
+            let mut loader = fixture(&folder, &[r#"{"id":"good","discarded":1}"#, "broken"]);
+            loader.recover_lines = true;
+            let col = FileCollection::build(
+                loader,
+                Settings {
+                    fields: vec![crate::Path::default()],
+                    ..Default::default()
+                },
+                BuildOptions {
+                    index_failed_as_raw_text: whole_file_fallback,
+                    ..workers(1)
+                },
+            )
+            .await
+            .unwrap();
+            let query = Query::parse(r#"@root = "broken" && @record.raw = true"#).unwrap();
+            let stats = col
+                .execute(query, FileDelivery::Locator, |_| Ok::<_, ()>(()))
+                .await
+                .unwrap();
+            assert_eq!((stats.total, stats.raw_total), (0, 1));
+            assert!(col.failed_files().is_empty());
+        }
+
+        let loader = fixture(&folder, &[r#"{"id":"good","discarded":1}"#, "broken"]);
+        let col = FileCollection::build(loader, Settings::default(), workers(1))
+            .await
+            .unwrap();
+        assert_eq!(col.catalog().len(), 1);
+        assert!(col.known_fields().is_empty());
+    });
+}

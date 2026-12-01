@@ -1348,12 +1348,7 @@ fn assemble_opened_collection<L: FileLoader>(
         failures: manifest.failures,
         catalog: Arc::new(FileCatalog {
             seen_paths: manifest.seen_paths,
-            sources: Sources {
-                files: manifest.files,
-                chunks: mapped.chunks,
-                ranges: mapped.ranges,
-                mapped: false,
-            },
+            sources: Sources::new(manifest.files, mapped.chunks, mapped.ranges, false),
             routes: Arc::new(RwLock::new(mapped.routes)),
             revision: manifest.revision,
             source_revision: manifest.revision,

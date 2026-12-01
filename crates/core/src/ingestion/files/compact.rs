@@ -796,12 +796,7 @@ impl<L: FileLoader> FileCollection<L> {
         self.failures = state.failures;
         self.catalog = Arc::new(FileCatalog {
             seen_paths: self.catalog.seen_paths.clone(),
-            sources: super::catalog::Sources {
-                files: state.files,
-                chunks: state.chunks,
-                ranges: state.ranges,
-                mapped: false,
-            },
+            sources: super::catalog::Sources::new(state.files, state.chunks, state.ranges, false),
             routes: Arc::new(RwLock::new(state.routes)),
             revision: new_revision,
             source_revision: new_revision,
