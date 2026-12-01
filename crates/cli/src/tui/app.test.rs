@@ -70,7 +70,7 @@ fn app_executes_fts_filter_sort_case_toggle_and_files_view() {
         .build()
         .unwrap();
     let ws = rt
-        .block_on(OpenedWorkspace::open_or_build(cfg, false, false))
+        .block_on(OpenedWorkspace::open_or_build(cfg, false, false, false))
         .unwrap();
 
     let mut app = App::from_opened(ws, rt.handle().clone(), false);
@@ -102,4 +102,16 @@ fn app_executes_fts_filter_sort_case_toggle_and_files_view() {
     app.files_failed_only = true;
     let failed_files = app.refresh_file_rows().len();
     assert_eq!(failed_files, 1);
+
+    // Command Palette rebuild resets slots and completes a fresh live build.
+    assert!(PaletteAction::ALL.contains(&PaletteAction::RebuildIndex));
+    app.execute_palette_action(PaletteAction::RebuildIndex);
+    assert!(app.is_indexing());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while app.is_indexing() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        app.tick(std::time::Instant::now());
+    }
+    assert!(!app.is_indexing());
+    assert_eq!(app.slots[0].records(), 2);
 }

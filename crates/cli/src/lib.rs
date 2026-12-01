@@ -58,7 +58,9 @@ pub async fn run_cli<W: Write>(args: &Arguments, cwd: &Path, writer: W) -> ExitC
             return ExitCode::Operation;
         }
     };
-    let ws = match OpenedWorkspace::open_or_build(config, args.refresh, args.compact).await {
+    let ws = match OpenedWorkspace::open_or_build(config, args.refresh, args.rebuild, args.compact)
+        .await
+    {
         Ok(ws) => ws,
         Err(err) => {
             eprintln!("obj: {err}");

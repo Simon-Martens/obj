@@ -31,7 +31,7 @@ fn headless_views_and_svg_snapshots_render_cleanly_at_wide_and_narrow_sizes() {
         .build()
         .unwrap();
     let ws = rt
-        .block_on(OpenedWorkspace::open_or_build(cfg, false, false))
+        .block_on(OpenedWorkspace::open_or_build(cfg, false, false, false))
         .unwrap();
 
     let mut app = App::from_opened(ws, rt.handle().clone(), false);

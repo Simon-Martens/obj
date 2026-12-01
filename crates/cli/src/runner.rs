@@ -239,23 +239,30 @@ pub struct OpenedWorkspace {
 }
 
 impl OpenedWorkspace {
-    /// Open from cache if valid and matching `config`, otherwise build fresh (and save if cached).
+    /// Open from cache if valid and matching `config` (unless `do_rebuild`), otherwise build fresh
+    /// and save if a cache directory is configured.
     pub async fn open_or_build(
         config: WorkspaceConfig,
         do_refresh: bool,
+        do_rebuild: bool,
         do_compact: bool,
     ) -> Result<Self, String> {
         let started = Instant::now();
         let (mut index, startup_mode) = if let Some(cache_dir) = &config.cache_dir {
-            match try_open_matching_cache(&config, cache_dir)? {
+            let opened = if do_rebuild {
+                None
+            } else {
+                try_open_matching_cache(&config, cache_dir)?
+            };
+            match opened {
                 Some(opened) => (opened, StartupMode::OpenedCache),
                 None => {
                     let built = build_index(&config).await?;
                     let had_cache = cache_dir.join("index.bin").exists();
                     built
                         .save(cache_dir)
-                        .map_err(|err| format!("save cache {}: {err}", cache_dir.display()))?;
-                    let mode = if had_cache {
+                        .map_err(|err| format!("save index {}: {err}", cache_dir.display()))?;
+                    let mode = if had_cache || do_rebuild {
                         StartupMode::RebuiltCache
                     } else {
                         StartupMode::BuiltAndSaved

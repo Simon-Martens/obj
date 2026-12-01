@@ -41,6 +41,11 @@ fn arguments_validate_conflicts_and_modes() {
     let refresh_only = Arguments::try_parse_from(["obj", "--refresh"]).unwrap();
     assert!(refresh_only.validate().is_ok());
 
+    let rebuild_only = Arguments::try_parse_from(["obj", "--rebuild"]).unwrap();
+    assert!(rebuild_only.validate().is_ok());
+
+    assert!(Arguments::try_parse_from(["obj", "--refresh", "--rebuild"]).is_err());
+
     let both = Arguments::try_parse_from(["obj", "-c", "obj.json", "-p", "data"]).unwrap();
     assert!(both.validate().is_err());
 

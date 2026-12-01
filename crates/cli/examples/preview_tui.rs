@@ -57,7 +57,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    let ws = rt.block_on(OpenedWorkspace::open_or_build(cfg, false, false))?;
+    let ws = rt.block_on(OpenedWorkspace::open_or_build(cfg, false, false, false))?;
 
     let mut app = App::from_opened(ws, rt.handle().clone(), false);
 

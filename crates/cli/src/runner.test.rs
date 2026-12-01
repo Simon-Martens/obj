@@ -134,7 +134,7 @@ fn multi_collection_open_cache_refresh_and_sorted_merge_work_end_to_end() {
         ])
         .unwrap();
         let cfg = WorkspaceConfig::resolve(&args, &tmp.0).unwrap();
-        let ws1 = OpenedWorkspace::open_or_build(cfg.clone(), false, false)
+        let ws1 = OpenedWorkspace::open_or_build(cfg.clone(), false, false, false)
             .await
             .unwrap();
         assert_eq!(ws1.startup_mode, StartupMode::BuiltAndSaved);
@@ -163,7 +163,7 @@ fn multi_collection_open_cache_refresh_and_sorted_merge_work_end_to_end() {
             r#"{"title":"GOETHE Wahlverwandtschaften","year":1809}"#,
         )
         .unwrap();
-        let ws2 = OpenedWorkspace::open_or_build(cfg, true, false)
+        let ws2 = OpenedWorkspace::open_or_build(cfg.clone(), true, false, false)
             .await
             .unwrap();
         assert_eq!(ws2.startup_mode, StartupMode::OpenedCache);
@@ -174,5 +174,16 @@ fn multi_collection_open_cache_refresh_and_sorted_merge_work_end_to_end() {
         assert_eq!(res2.total, 3);
         let ids2: Vec<&str> = res2.hits.iter().map(|h| h.id.as_str()).collect();
         assert_eq!(ids2, vec!["b2", "a1", "b1"]);
+
+        // Force full rebuild from scratch overwrites saved index cleanly.
+        let ws3 = OpenedWorkspace::open_or_build(cfg, false, true, false)
+            .await
+            .unwrap();
+        assert_eq!(ws3.startup_mode, StartupMode::RebuiltCache);
+        let res3 = ws3
+            .execute(&["a".into(), "b".into()], &q, FileDelivery::Bytes)
+            .await
+            .unwrap();
+        assert_eq!(res3.total, 3);
     });
 }

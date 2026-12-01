@@ -104,8 +104,12 @@ pub struct Arguments {
     pub no_cache: bool,
 
     /// Run `refresh()` after opening from cache (and save delta if cache is active).
-    #[arg(long)]
+    #[arg(long, conflicts_with = "rebuild")]
     pub refresh: bool,
+
+    /// Force a full fresh index rebuild from scratch (ignoring any saved index) and save it.
+    #[arg(long, conflicts_with = "refresh")]
+    pub rebuild: bool,
 
     /// Run `compact()` on all collections (and save if cache is active).
     #[arg(long)]
@@ -178,10 +182,11 @@ impl Arguments {
             && self.fts.is_none()
             && self.query_file.is_none()
             && !self.refresh
+            && !self.rebuild
             && !self.compact
         {
             return Err(
-                "missing query (pass [QUERY], --fts, --query-file, --tui, --refresh, or --compact)"
+                "missing query (pass [QUERY], --fts, --query-file, --tui, --refresh, --rebuild, or --compact)"
                     .into(),
             );
         }

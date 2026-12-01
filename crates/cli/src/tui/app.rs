@@ -80,13 +80,14 @@ pub enum PaletteAction {
     TogglePreview,
     ToggleTheme,
     RefreshFromDisk,
+    RebuildIndex,
     SaveCache,
     CompactSegments,
     Help,
 }
 
 impl PaletteAction {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::SwitchCollection,
         Self::ToggleFilesView,
         Self::ToggleCaseSensitivity,
@@ -96,6 +97,7 @@ impl PaletteAction {
         Self::TogglePreview,
         Self::ToggleTheme,
         Self::RefreshFromDisk,
+        Self::RebuildIndex,
         Self::SaveCache,
         Self::CompactSegments,
         Self::Help,
@@ -112,8 +114,9 @@ impl PaletteAction {
             Self::TogglePreview => ("Toggle side Preview pane", "Ctrl+P"),
             Self::ToggleTheme => ("Switch Dark / Light theme", "Alt+T"),
             Self::RefreshFromDisk => ("Refresh index from disk", "F5 / Ctrl+R"),
-            Self::SaveCache => ("Save index to cache", "Ctrl+S"),
-            Self::CompactSegments => ("Compact tombstones & segments", "Alt+X"),
+            Self::RebuildIndex => ("Rebuild index from scratch", "Alt+B"),
+            Self::SaveCache => ("Save index to disk", "Ctrl+S"),
+            Self::CompactSegments => ("Compact index segments", "Alt+X"),
             Self::Help => ("Keyboard shortcuts help", "F1"),
         }
     }
@@ -288,12 +291,14 @@ pub enum AppEvent {
     },
     CacheMissStartLive,
     BuildProgress {
+        epoch: u64,
         col_idx: usize,
         progress: BuildProgress,
         snapshot: Option<FileCollection<JsonLoader>>,
         elapsed_ms: u128,
     },
     BuildFinished {
+        epoch: u64,
         col_idx: usize,
         result: Result<FileCollection<JsonLoader>, String>,
         elapsed_ms: u128,
@@ -378,6 +383,9 @@ pub struct App {
 
     // Async execution plumbing
     generation: u64,
+    build_epoch: u64,
+    auto_refresh_on_open: bool,
+    auto_save_on_build: bool,
     debounce_until: Option<Instant>,
     last_provisional_query: Option<Instant>,
     loading_more: bool,
@@ -387,8 +395,9 @@ pub struct App {
 }
 
 impl App {
-    /// Launch a live TUI session: tries cache open in the background if configured,
-    /// otherwise immediately begins non-blocking `LiveBuild` indexing per collection.
+    /// Launch a live TUI session: tries cache open in the background if configured
+    /// (unless `force_rebuild`), otherwise immediately begins non-blocking `LiveBuild` indexing.
+    #[allow(clippy::too_many_arguments)]
     pub fn start(
         config: WorkspaceConfig,
         rt: Handle,
@@ -397,6 +406,8 @@ impl App {
         case_sensitive: bool,
         delivery: FileDelivery,
         light_theme: bool,
+        auto_refresh: bool,
+        force_rebuild: bool,
     ) -> Self {
         let (tx, rx) = mpsc::unbounded_channel();
         let scope = if config.collections.len() == 1 {
@@ -410,7 +421,8 @@ impl App {
             .cloned()
             .map(CollectionSlot::new)
             .collect();
-        let opening_cache = config.cache_dir.is_some();
+        let has_cache = config.cache_dir.is_some();
+        let opening_cache = has_cache && !force_rebuild;
         let mut app = Self {
             config,
             rt,
@@ -461,6 +473,9 @@ impl App {
             action_picker: 0,
             diag_scroll: 0,
             generation: 0,
+            build_epoch: 1,
+            auto_refresh_on_open: auto_refresh,
+            auto_save_on_build: has_cache,
             debounce_until: None,
             last_provisional_query: None,
             loading_more: false,
@@ -555,6 +570,9 @@ impl App {
             action_picker: 0,
             diag_scroll: 0,
             generation: 0,
+            build_epoch: 1,
+            auto_refresh_on_open: false,
+            auto_save_on_build: false,
             debounce_until: None,
             last_provisional_query: None,
             loading_more: false,
@@ -621,6 +639,7 @@ impl App {
     fn spawn_live_builds(&mut self) {
         self.opening_cache = false;
         self.started_at = Instant::now();
+        let epoch = self.build_epoch;
         for (col_idx, slot) in self.slots.iter().enumerate() {
             let spec = slot.spec.clone();
             let build_options = self.config.build_options;
@@ -631,6 +650,7 @@ impl App {
                     Ok(l) => l,
                     Err(err) => {
                         let _ = tx.send(AppEvent::BuildFinished {
+                            epoch,
                             col_idx,
                             result: Err(err),
                             elapsed_ms: started.elapsed().as_millis(),
@@ -642,6 +662,7 @@ impl App {
                     Ok(live) => live,
                     Err(err) => {
                         let _ = tx.send(AppEvent::BuildFinished {
+                            epoch,
                             col_idx,
                             result: Err(err.to_string()),
                             elapsed_ms: started.elapsed().as_millis(),
@@ -659,6 +680,7 @@ impl App {
                     if last_sent.elapsed() >= BUILD_POLL_INTERVAL {
                         let snapshot = (progress.records > 0).then(|| live.snapshot());
                         let _ = tx.send(AppEvent::BuildProgress {
+                            epoch,
                             col_idx,
                             progress,
                             snapshot,
@@ -672,6 +694,7 @@ impl App {
                 }
                 let result = live.finish().await.map_err(|err| err.to_string());
                 let _ = tx.send(AppEvent::BuildFinished {
+                    epoch,
                     col_idx,
                     result,
                     elapsed_ms: started.elapsed().as_millis(),
@@ -739,18 +762,27 @@ impl App {
                             slot.collection = Some(col);
                         }
                     }
-                    self.set_toast(format!("Opened cache in {} ms", format_ms(elapsed_ns)));
+                    self.set_toast(format!("Opened index in {} ms", format_ms(elapsed_ns)));
                     self.launch_query(false);
+                    if self.auto_refresh_on_open {
+                        self.auto_refresh_on_open = false;
+                        self.trigger_refresh();
+                    }
                 }
                 AppEvent::CacheMissStartLive => {
+                    self.auto_save_on_build = self.config.cache_dir.is_some();
                     self.spawn_live_builds();
                 }
                 AppEvent::BuildProgress {
+                    epoch,
                     col_idx,
                     progress,
                     snapshot,
                     elapsed_ms,
                 } => {
+                    if epoch != self.build_epoch {
+                        continue;
+                    }
                     if let Some(slot) = self.slots.get_mut(col_idx) {
                         slot.progress = progress;
                         slot.build_elapsed_ms = Some(elapsed_ms);
@@ -761,10 +793,14 @@ impl App {
                     }
                 }
                 AppEvent::BuildFinished {
+                    epoch,
                     col_idx,
                     result,
                     elapsed_ms,
                 } => {
+                    if epoch != self.build_epoch {
+                        continue;
+                    }
                     let mut build_err_toast = None;
                     if let Some(slot) = self.slots.get_mut(col_idx) {
                         slot.build_elapsed_ms = Some(elapsed_ms);
@@ -795,8 +831,20 @@ impl App {
                     }
                     if !self.is_indexing() {
                         build_just_completed = true;
-                        self.startup_mode = Some(StartupMode::BuiltInMemory);
+                        let any_failed = self
+                            .slots
+                            .iter()
+                            .any(|s| matches!(s.progress.state, BuildState::Failed(_)));
+                        self.startup_mode = Some(if self.auto_save_on_build {
+                            StartupMode::RebuiltCache
+                        } else {
+                            StartupMode::BuiltInMemory
+                        });
                         self.startup_ns = Some(self.started_at.elapsed().as_nanos());
+                        if self.auto_save_on_build && !any_failed {
+                            self.auto_save_on_build = false;
+                            self.trigger_save();
+                        }
                     }
                 }
                 AppEvent::QueryFinished {
@@ -850,7 +898,7 @@ impl App {
                     match result {
                         Ok((bytes, elapsed_ns)) => {
                             self.set_toast(format!(
-                                "Saved cache ({}) in {} ms",
+                                "Saved index ({}) in {} ms",
                                 format_bytes(bytes),
                                 format_ms(elapsed_ns)
                             ));
@@ -1353,7 +1401,7 @@ impl App {
                 index.insert_collection(slot.spec.name.clone(), col);
             }
         }
-        self.bg_op = Some("Saving cache…".into());
+        self.bg_op = Some("Saving index…".into());
         let tx = self.tx.clone();
         self.rt.spawn_blocking(move || {
             let started = Instant::now();
@@ -1401,6 +1449,33 @@ impl App {
         });
     }
 
+    /// Trigger a full live index rebuild from scratch (auto-saving when an index dir is configured).
+    pub fn trigger_rebuild(&mut self) {
+        if self.bg_op.is_some() || self.is_indexing() {
+            return;
+        }
+        if let Some(prev) = self.query_task.take() {
+            prev.abort();
+        }
+        self.generation += 1;
+        self.build_epoch += 1;
+        self.searching = false;
+        self.loading_more = false;
+        self.provisional = true;
+        self.hits.clear();
+        self.parsed_cache.clear();
+        self.total = 0;
+        self.selected = 0;
+        self.scroll = 0;
+        self.last_provisional_query = None;
+        self.auto_save_on_build = self.config.cache_dir.is_some();
+        for slot in &mut self.slots {
+            *slot = CollectionSlot::new(slot.spec.clone());
+        }
+        self.set_toast("Rebuilding index from scratch…".into());
+        self.spawn_live_builds();
+    }
+
     /// Execute one command chosen from the `Ctrl+K` Command Palette.
     pub fn execute_palette_action(&mut self, action: PaletteAction) {
         self.overlay = None;
@@ -1419,10 +1494,14 @@ impl App {
                 self.sort_picker = 0;
                 self.overlay = Some(Overlay::Sort);
             }
-            PaletteAction::Diagnostics => self.overlay = Some(Overlay::Diagnostics),
+            PaletteAction::Diagnostics => {
+                self.diag_scroll = 0;
+                self.overlay = Some(Overlay::Diagnostics);
+            }
             PaletteAction::TogglePreview => self.show_preview = !self.show_preview,
             PaletteAction::ToggleTheme => self.light_theme = !self.light_theme,
             PaletteAction::RefreshFromDisk => self.trigger_refresh(),
+            PaletteAction::RebuildIndex => self.trigger_rebuild(),
             PaletteAction::SaveCache => self.trigger_save(),
             PaletteAction::CompactSegments => self.trigger_compact(),
             PaletteAction::Help => self.overlay = Some(Overlay::Help),

@@ -55,6 +55,8 @@ pub fn run_tui(
             args.case_sensitive,
             delivery,
             light,
+            args.refresh,
+            args.rebuild,
         );
         while !app.done {
             app.tick(Instant::now());
@@ -177,6 +179,10 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
         }
         KeyCode::Char('t') if alt => {
             app.light_theme = !app.light_theme;
+            return;
+        }
+        KeyCode::Char('b') if alt => {
+            app.trigger_rebuild();
             return;
         }
         KeyCode::Char('x') if alt => {

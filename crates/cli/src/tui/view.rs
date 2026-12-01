@@ -1434,7 +1434,7 @@ fn draw_actions_overlay(frame: &mut Frame<'_>, app: &App, theme: &Theme, area: R
 }
 
 fn draw_help_overlay(frame: &mut Frame<'_>, theme: &Theme, area: Rect) {
-    let rect = centered_modal(area, 66, 22);
+    let rect = centered_modal(area, 66, 23);
     frame.render_widget(Clear, rect);
     let block = modal_block("Keyboard Shortcuts (Esc close)", theme);
     let inner = block.inner(rect);
@@ -1458,7 +1458,8 @@ fn draw_help_overlay(frame: &mut Frame<'_>, theme: &Theme, area: Rect) {
         ("  Ctrl+P / Alt+T", "Toggle Preview pane / Dark↔Light theme"),
         ("Persistence & Lifecycle", ""),
         ("  F5 / Ctrl+R", "Refresh index from disk (metadata diff)"),
-        ("  Ctrl+S / Alt+X", "Save cache / Compact tombstones"),
+        ("  Alt+B", "Rebuild index from scratch & save"),
+        ("  Ctrl+S / Alt+X", "Save index / Compact index segments"),
         ("  Ctrl+K / Ctrl+Q", "Command Palette / Quit"),
     ];
     let lines: Vec<Line<'_>> = items
