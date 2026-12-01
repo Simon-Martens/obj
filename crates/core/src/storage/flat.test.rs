@@ -79,6 +79,16 @@ fn assert_slots_round_trip(slots: &[u32], expected_tag: u8) {
     encode_slots(slots, &mut wire);
     assert_eq!(wire[0], expected_tag);
 
+    let mask = Slots::all(100);
+    let count = crate::segmentation::SEGMENT_RECORDS_MAX;
+    assert_eq!(
+        count_posting_records(&wire, count, false, None),
+        slots.len() as u64
+    );
+    assert_eq!(
+        count_posting_records(&wire, count, false, Some(&mask)),
+        slots.iter().filter(|&&s| s < 100).count() as u64
+    );
     let decoded = decode_slots(&wire);
     let actual: Vec<u32> = decoded.iter().collect();
     assert_eq!(actual, slots);

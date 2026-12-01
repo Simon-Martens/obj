@@ -2,6 +2,7 @@ use crate::{Path, PathStep};
 
 pub(crate) const SEEN_PATHS_MAX: usize = 4096;
 const SEEN_CHILDREN_MAX: usize = 128;
+const _: () = assert!(SEEN_CHILDREN_MAX > 0 && SEEN_CHILDREN_MAX <= SEEN_PATHS_MAX);
 
 /// Sorted edges amortize allocation across records with the same schema.
 #[derive(Clone, Default)]
@@ -62,15 +63,18 @@ impl SeenPathTrie {
                 self.merge_node(id, other, *next);
             }
         }
-        if other.nodes[i].dynamic {
+        if other.nodes[i].dynamic && !self.nodes[parent].dynamic {
             self.nodes[parent].dynamic = true;
+            self.dynamic_count += 1;
         }
     }
     pub(crate) fn to_paths(&self) -> Vec<Path> {
-        let mut out = Vec::new();
+        let count = self.nodes.len().saturating_sub(1);
+        let mut out = Vec::with_capacity(count);
         if !self.nodes.is_empty() {
             self.collect(0, &mut Path::default(), &mut out);
         }
+        debug_assert_eq!(out.len(), count);
         out
     }
     fn collect(&self, id: usize, path: &mut Path, out: &mut Vec<Path>) {

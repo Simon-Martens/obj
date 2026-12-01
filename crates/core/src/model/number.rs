@@ -45,7 +45,9 @@ impl NumberKey {
             return "0".into();
         }
         let sign = if negative { "-" } else { "" };
-        if !(-6..=20).contains(&exp) {
+        if !(-6..=20).contains(&exp)
+            || digits.len().saturating_add(exp.max(0) as usize) > COEFFICIENT_DIGITS_MAX
+        {
             return format!("{sign}{digits}e{exp}");
         }
         if exp >= 0 {
@@ -247,3 +249,7 @@ fn integer_parts(value: i128, buf: &mut [u8; 40]) -> (bool, i64, &str) {
     assert!(!coeff.starts_with('0') && !coeff.ends_with('0'));
     (negative, exponent, coeff)
 }
+
+#[cfg(test)]
+#[path = "number.test.rs"]
+mod tests;

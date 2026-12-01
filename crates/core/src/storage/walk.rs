@@ -492,7 +492,7 @@ impl VisitSink for ProjectSink<'_> {
         if self.auto_fts
             && let Event::Text(span) | Event::Number(span) = scalar
         {
-            self.out.spans.push(span.to_owned());
+            self.out.spans.push(span);
         }
     }
 
@@ -506,7 +506,7 @@ impl VisitSink for ProjectSink<'_> {
         assert!(depth <= crate::model::record::DEPTH_MAX + 1);
         if self.auto_fts {
             walk_text_and_paths(child, node, depth, self.seen, &mut |span| {
-                self.out.spans.push(span.to_owned());
+                self.out.spans.push(span);
             })?;
         }
         Ok(())

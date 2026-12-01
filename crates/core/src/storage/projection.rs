@@ -12,11 +12,36 @@ pub(super) enum FieldOp {
     Scalar(usize, ScalarKey, bool),
 }
 
+/// Contiguous UTF-8 bytes and span boundaries keep text projection to two growable buffers.
+/// Empty spans cannot contribute a codepoint or bigram.
+#[derive(Default)]
+pub(super) struct TextSpans {
+    text: String,
+    ends: Vec<usize>,
+}
+impl TextSpans {
+    pub(super) fn push(&mut self, span: &str) {
+        if !span.is_empty() {
+            self.text.push_str(span);
+            self.ends.push(self.text.len());
+        }
+    }
+    pub(super) fn is_empty(&self) -> bool {
+        self.ends.is_empty()
+    }
+    fn iter(&self) -> impl Iterator<Item = &str> {
+        self.ends.iter().scan(0, |start, &end| {
+            let span = &self.text[*start..end];
+            *start = end;
+            Some(span)
+        })
+    }
+}
 /// Stages only selected fields and text spans; no parsed document survives the callback.
 #[derive(Default)]
 pub(crate) struct Projection {
     pub(super) fields: Vec<FieldOp>,
-    pub(super) spans: Vec<String>,
+    pub(super) spans: TextSpans,
     text_window: Option<(std::sync::Arc<super::ProjectedTextWord>, u8, u8)>,
 }
 
@@ -33,8 +58,8 @@ impl Projection {
         assert!(records.len() <= u64::BITS as usize);
         for (slot, (_, row, _)) in records.iter_mut().enumerate() {
             assert!(row.text_window.is_none());
-            for span in std::mem::take(&mut row.spans) {
-                scratch.add(slot, &span);
+            for span in std::mem::take(&mut row.spans).iter() {
+                scratch.add(slot, span);
             }
         }
         std::sync::Arc::new(scratch.take_word())
@@ -111,8 +136,8 @@ impl Projection {
             if let Some((word, start, end)) = self.text_window {
                 text.add_word(batch.count, word, start, end);
             }
-            for span in self.spans {
-                text.add_span(batch.count, &span)
+            for span in self.spans.iter() {
+                text.add_span(batch.count, span)
             }
             text.finish_record(batch.count);
         }

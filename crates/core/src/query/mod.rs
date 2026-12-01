@@ -4,6 +4,8 @@ mod cancel;
 pub use cancel::{CancelSource, CancelToken};
 mod error;
 mod execute;
+mod facet;
+pub use facet::{FacetBucket, FacetOrder, FacetPage, FacetRequest, KnownField};
 mod merge;
 mod parser;
 mod plan;
@@ -181,6 +183,67 @@ pub enum Term<'a> {
         needle: String,
         case: CaseSensitivity,
     },
+}
+
+impl Term<'_> {
+    /// Own borrowed literals so the expression can be passed to file workers.
+    pub fn into_owned(self) -> Result<Term<'static>, Error> {
+        self.owned_filter_term(0)
+    }
+
+    pub(super) fn owned_filter_term(&self, depth: usize) -> Result<Term<'static>, Error> {
+        if depth > FILTER_DEPTH_MAX {
+            return Err(Error::DepthLimit);
+        }
+        fn operand(o: &Operand<'_>) -> Result<Operand<'static>, Error> {
+            Ok(match o {
+                Operand::Field(f) => Operand::Field(f.clone()),
+                Operand::Literal(v) => Operand::Literal(crate::Value::from_record(v)?),
+            })
+        }
+        let children = |ts: &[Self]| {
+            ts.iter()
+                .map(|t| t.owned_filter_term(depth + 1))
+                .collect::<Result<Vec<_>, _>>()
+        };
+        Ok(match self {
+            Self::And(ts) => Term::And(children(ts)?),
+            Self::Or(ts) => Term::Or(children(ts)?),
+            Self::Not(t) => Term::Not(Box::new(t.owned_filter_term(depth + 1)?)),
+            Self::Predicate {
+                path,
+                comparison,
+                quantifier,
+                operand: o,
+            } => Term::Predicate {
+                path: path.clone(),
+                comparison: *comparison,
+                quantifier: *quantifier,
+                operand: operand(o)?,
+            },
+            Self::ModifiedPredicate {
+                path,
+                comparison,
+                quantifier,
+                modifier,
+                operand: o,
+            } => Term::ModifiedPredicate {
+                path: path.clone(),
+                comparison: *comparison,
+                quantifier: *quantifier,
+                modifier: *modifier,
+                operand: operand(o)?,
+            },
+            Self::FtsRegex { pattern, flags } => Term::FtsRegex {
+                pattern: pattern.clone(),
+                flags: *flags,
+            },
+            Self::Fts { needle, case } => Term::Fts {
+                needle: needle.clone(),
+                case: *case,
+            },
+        })
+    }
 }
 
 /// Direction of present values. Missing values follow all present values.

@@ -723,3 +723,69 @@ fn json_loader_parent_dir_path_roundtrips_save_open_refresh_and_mutations() {
         assert_eq!(idx_noop.files_updated, 0);
     });
 }
+
+#[test]
+fn facets_follow_live_records_and_seen_paths_survive_cache_lifecycle() {
+    runtime().block_on(async {
+        let ws = Workspace::new("facets");
+        seed_three_collections(&ws);
+        let index = build_three_collection_index(&ws).await;
+        assert!(
+            index
+                .collection("contents")
+                .unwrap()
+                .known_fields()
+                .iter()
+                .all(|f| f.indexed)
+        );
+        index.save(ws.path("cache")).unwrap();
+        for use_mmap in [false, true] {
+            let mut index = JsonIndex::open(
+                ws.path("cache"),
+                BuildOptions::default(),
+                CacheOptions {
+                    use_mmap,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let entries = index.collection_mut("entries").unwrap();
+            let expected = entries.known_fields();
+            assert!(
+                expected
+                    .iter()
+                    .any(|f| f.path == field("title") && !f.indexed)
+            );
+            let mut r = obj_core::FacetRequest::new(field("year"));
+            assert_eq!(entries.facets(&r).await.unwrap().distinct_total, 2);
+            let indexed = Query::parse("year >= 1798").unwrap();
+            r.query = Some(&indexed);
+            let p = entries.facets(&r).await.unwrap();
+            assert_eq!((p.scanned_candidates, p.distinct_total), (0, 1));
+            let residual = Query::parse(r#"title ~ "Almanach""#).unwrap();
+            r.query = Some(&residual);
+            let p = entries.facets(&r).await.unwrap();
+            assert!(p.scanned_candidates > 0);
+            assert_eq!(p.distinct_total, 1);
+            let name = if use_mmap { "extra2" } else { "extra1" };
+            ws.write(
+                &format!("data/entries/{name}.json"),
+                r#"{"year":1810,"new":[{"nested":true}]}"#,
+            );
+            entries.refresh().await.unwrap();
+            assert!(
+                entries
+                    .known_fields()
+                    .iter()
+                    .any(|f| f.path == "new.nested".parse().unwrap())
+            );
+            assert_eq!(entries.delete_by_id("e1"), 1);
+            r.query = None;
+            let p = entries.facets(&r).await.unwrap();
+            assert_eq!((p.scanned_candidates, p.distinct_total), (0, 2));
+            let before = entries.known_fields();
+            entries.compact(CompactPolicy::default()).await.unwrap();
+            assert_eq!(before, entries.known_fields());
+        }
+    });
+}

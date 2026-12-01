@@ -66,8 +66,16 @@ fn bind_query<'a>(query: &'a Query, file: bool) -> Result<Bindings<'a>, Error> {
     if !file && query.sort.iter().any(|s| s.path.metadata().is_some()) {
         return Err(FILE_REQUIRED);
     }
+    bind_terms(&query.terms, file)
+}
+
+/// Compile membership independently of ordering for dictionary scopes.
+pub(super) fn bind_terms<'a>(
+    terms: &'a [super::Term<'_>],
+    file: bool,
+) -> Result<Bindings<'a>, Error> {
     let mut bindings = Bindings::default();
-    for term in &query.terms {
+    for term in terms {
         bindings.compile(term, 0, file)?;
     }
     Ok(bindings)

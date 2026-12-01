@@ -169,7 +169,7 @@ impl<'a, R> Collection<'a, R> {
         Ok(ordinals)
     }
 
-    fn select(
+    pub(super) fn select(
         &self,
         cancel: &crate::CancelToken,
         plan: &Plan<'_>,
