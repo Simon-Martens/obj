@@ -305,29 +305,26 @@ impl<L: FileLoader> FileCollection<L> {
             .catalog
             .placement(file)
             .map(|p| p.first..p.first + p.count);
-        if let Some(range) = placed {
-            let catalog = Arc::make_mut(&mut self.catalog);
-            let newly_deleted = catalog
-                .tombstones
-                .mark_range(&catalog.sources.ranges, range);
-            assert!(catalog.tombstones.mark_file_removed(file));
-            catalog.revision += 1;
-            return Some(newly_deleted);
-        }
         let failed = self.catalog.sources.files[file]
             .failure
             .get()
             .is_some_and(|entry| entry.0 <= self.catalog.source_revision);
-        if !failed {
+        if placed.is_none() && !failed {
             return None;
         }
-        let stored_path = self.catalog.sources.files[file].path.clone();
         let catalog = Arc::make_mut(&mut self.catalog);
+        let newly_deleted = placed.map_or(0, |range| {
+            catalog
+                .tombstones
+                .mark_range(&catalog.sources.ranges, range)
+        });
         assert!(catalog.tombstones.mark_file_removed(file));
         catalog.revision += 1;
-        self.failures.retain(|entry| entry.path != stored_path);
-        assert!(self.failures.iter().all(|entry| entry.path != stored_path));
-        Some(0)
+        if failed {
+            let path = &catalog.sources.files[file].path;
+            self.failures.retain(|entry| &entry.path != path);
+        }
+        Some(newly_deleted)
     }
 
     /// Number of tombstoned (logically deleted) record slots still present in sealed segments.

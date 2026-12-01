@@ -730,9 +730,16 @@ fn remove_file_handles_empty_indexed_and_failed_files() {
     let broken = dir.write("broken.jsonl", b"{not valid json");
     runtime().block_on(async {
         let loader = MultiJsonLoader::new(vec![good.clone(), empty.clone(), broken.clone()], false);
-        let mut col = FileCollection::build(loader, Settings::default(), opts(1, None))
-            .await
-            .unwrap();
+        let mut col = FileCollection::build(
+            loader,
+            Settings::default(),
+            BuildOptions {
+                index_failed_as_raw_text: false,
+                ..opts(1, None)
+            },
+        )
+        .await
+        .unwrap();
         assert!(matches!(
             file_entry(&col, &empty).unwrap().status,
             FileStatus::Indexed(0)
@@ -1071,13 +1078,13 @@ fn cloned_snapshot_is_isolated_from_deletions_and_file_removals() {
         assert!(col.delete_handle(handle_a0));
         assert_eq!(col.delete_by_id("dup"), 2);
         assert_eq!(col.remove_file(&file_a), Some(1));
-        assert_eq!(col.remove_file(&broken), Some(0));
+        assert_eq!(col.remove_file(&broken), Some(1));
         // Original clone sees every record, file, and failure untouched.
         assert_eq!(snap.revision(), snap_rev);
         assert!(col.revision() > snap_rev);
         assert_eq!(snap.deleted_records(), 0);
         assert_eq!(snap.catalog().deleted_len(), 0);
-        assert_eq!(snap.catalog().len(), 5);
+        assert_eq!(snap.catalog().len(), 6);
         assert_eq!(snap.files().count(), 3);
         assert_eq!(snap.failed_files().len(), 1);
         assert_eq!(snap.catalog().metadata("dup").len(), 2);
@@ -1090,7 +1097,7 @@ fn cloned_snapshot_is_isolated_from_deletions_and_file_removals() {
             .execute(Query::default(), FileDelivery::Bytes, |_| Ok::<_, ()>(()))
             .await
             .unwrap();
-        assert_eq!(snap_summary.total, 5);
+        assert_eq!((snap_summary.total, snap_summary.raw_total), (5, 1));
         // Mutated collection sees only b1 and omits removed files.
         assert_eq!(col.catalog().len(), 1);
         assert_eq!(col.files().count(), 1);
@@ -1140,7 +1147,7 @@ fn mutating_mid_build_snapshot_does_not_leak_later_published_files() {
         gates.slow_release.notify_one();
         gates.failed_release.notify_one();
         let finished = session.finish().await.unwrap();
-        assert_eq!(finished.catalog().len(), 66);
+        assert_eq!(finished.catalog().len(), 67);
         assert_eq!(finished.failed_files().len(), 1);
         // Advance partial.revision() strictly past finished.revision() via deletions.
         for id in &fast_ids[..63] {
