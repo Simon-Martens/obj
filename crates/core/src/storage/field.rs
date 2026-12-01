@@ -221,7 +221,7 @@ impl FieldSegment {
 /// Ordered field postings, one dictionary per covered segment.
 #[derive(Clone)]
 pub(crate) struct FieldIndex {
-    domain_flags: u8,
+    pub(crate) domain_flags: u8,
     stores: Vec<FieldSegment>,
     scalar_order: bool,
     is_multivalued: bool,
