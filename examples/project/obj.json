@@ -1,0 +1,23 @@
+{
+  "cache": ".obj-cache",
+  "collections": {
+    "people": {
+      "path": "data/people",
+      "recursive": false,
+      "extensions": ["json"],
+      "auto_fts": true,
+      "fields": [
+        "name",
+        "birthplace",
+        "birthYear",
+        "tags[*]"
+      ],
+      "columns": [
+        "name",
+        "birthYear",
+        "birthplace",
+        "tags"
+      ]
+    }
+  }
+}

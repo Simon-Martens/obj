@@ -1,0 +1,63 @@
+use clap::Parser;
+use obj_core::{Path as FieldPath, PathStep, Sort, SortDirection};
+
+use super::*;
+
+#[test]
+fn parse_sort_flag_handles_directions_and_quoted_colons() {
+    assert_eq!(
+        parse_sort_flag("year").unwrap(),
+        Sort {
+            path: FieldPath(vec![PathStep::Key("year".into())]),
+            direction: SortDirection::Ascending,
+        }
+    );
+    assert_eq!(
+        parse_sort_flag("helpful_vote:desc").unwrap(),
+        Sort {
+            path: FieldPath(vec![PathStep::Key("helpful_vote".into())]),
+            direction: SortDirection::Descending,
+        }
+    );
+    assert_eq!(
+        parse_sort_flag(r#"["a:b"]:ASC"#).unwrap(),
+        Sort {
+            path: FieldPath(vec![PathStep::Key("a:b".into())]),
+            direction: SortDirection::Ascending,
+        }
+    );
+    assert!(parse_sort_flag("").is_err());
+    assert!(parse_sort_flag("year:sideways").is_err());
+}
+
+#[test]
+fn arguments_validate_conflicts_and_modes() {
+    let missing = Arguments::try_parse_from(["obj"]).unwrap();
+    assert!(missing.validate().is_err());
+
+    let tui = Arguments::try_parse_from(["obj", "--tui"]).unwrap();
+    assert!(tui.validate().is_ok());
+
+    let refresh_only = Arguments::try_parse_from(["obj", "--refresh"]).unwrap();
+    assert!(refresh_only.validate().is_ok());
+
+    let both = Arguments::try_parse_from(["obj", "-c", "obj.json", "-p", "data"]).unwrap();
+    assert!(both.validate().is_err());
+
+    let query_file_with_query =
+        Arguments::try_parse_from(["obj", "--query-file", "q.txt", "n = 1"]).unwrap();
+    assert!(query_file_with_query.validate().is_err());
+
+    let zero_workers = Arguments::try_parse_from(["obj", "--workers", "0", "--tui"]).unwrap();
+    assert!(zero_workers.validate().is_err());
+
+    let combined_fts = Arguments::try_parse_from([
+        "obj",
+        "--fts",
+        "headphones",
+        "rating = 5 SORT BY helpful_vote DESC",
+    ])
+    .unwrap();
+    assert!(combined_fts.validate().is_ok());
+    assert!(!combined_fts.case_sensitive);
+}

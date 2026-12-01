@@ -1,0 +1,125 @@
+{
+  "cache": ".obj-cache",
+  "collections": {
+    "agents": {
+      "path": "data/agents",
+      "recursive": false,
+      "extensions": ["json"],
+      "auto_fts": true,
+      "fields": [
+        "corporate_body",
+        "edit_state",
+        "fictional",
+        "musenalm_id",
+        "profession"
+      ],
+      "columns": [
+        "musenalm_id",
+        "biographical_data",
+        "edit_state",
+        "corporate_body"
+      ]
+    },
+    "contents": {
+      "path": "data/contents",
+      "recursive": false,
+      "extensions": ["json"],
+      "auto_fts": true,
+      "fields": [
+        "edit_state",
+        "editor",
+        "entry",
+        "musenalm_id",
+        "numbering",
+        "pseudonym",
+        "year"
+      ],
+      "columns": [
+        "musenalm_id",
+        "numbering",
+        "edit_state",
+        "extent",
+        "annotation"
+      ]
+    },
+    "entries": {
+      "path": "data/entries",
+      "recursive": false,
+      "extensions": ["json"],
+      "auto_fts": true,
+      "fields": [
+        "edit_state",
+        "editor",
+        "musenalm_id",
+        "pseudonym",
+        "year"
+      ],
+      "columns": [
+        "musenalm_id",
+        "edit_state",
+        "language",
+        "carrier_type"
+      ]
+    },
+    "items": {
+      "path": "data/items",
+      "recursive": false,
+      "extensions": ["json"],
+      "auto_fts": true,
+      "fields": [
+        "basis",
+        "condition",
+        "edit_state",
+        "owner",
+        "public"
+      ],
+      "columns": [
+        "edit_state",
+        "owner",
+        "condition",
+        "public"
+      ]
+    },
+    "pages": {
+      "path": "data/pages",
+      "recursive": false,
+      "extensions": ["json"],
+      "auto_fts": true,
+      "fields": [],
+      "columns": []
+    },
+    "places": {
+      "path": "data/places",
+      "recursive": false,
+      "extensions": ["json"],
+      "auto_fts": true,
+      "fields": [
+        "edit_state",
+        "fictional",
+        "musenalm_id"
+      ],
+      "columns": [
+        "musenalm_id",
+        "edit_state",
+        "fictional"
+      ]
+    },
+    "series": {
+      "path": "data/series",
+      "recursive": false,
+      "extensions": ["json"],
+      "auto_fts": true,
+      "fields": [
+        "edit_state",
+        "editor",
+        "frequency",
+        "musenalm_id"
+      ],
+      "columns": [
+        "musenalm_id",
+        "edit_state",
+        "frequency"
+      ]
+    }
+  }
+}

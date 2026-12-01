@@ -1,0 +1,498 @@
+//! CLI output formatters (`ndjson`, `table`, `compact`, `ids`) and diagnostic rendering.
+
+use std::io::{self, Write};
+use std::str::FromStr;
+use std::time::UNIX_EPOCH;
+
+use obj_core::Path as FieldPath;
+use obj_core::diagnostics::{AccessRoute, Explanation, ScanReason, SortRoute};
+use serde_json::{Value, json};
+
+use crate::args::OutputFormat;
+use crate::runner::{ExecutedQuery, OpenedWorkspace, OwnedHit, extract_json_path};
+
+/// Protocol version emitted in `ndjson` event streams.
+pub const PROTOCOL_VERSION: u32 = 1;
+
+/// Format nanoseconds as milliseconds with 3 decimal places (e.g. `4.125`).
+pub fn format_ms(ns: u128) -> String {
+    let whole = ns / 1_000_000;
+    let frac = (ns % 1_000_000) / 1_000;
+    format!("{whole}.{frac:03}")
+}
+
+/// Format an `AccessRoute` as a short human-readable tag.
+pub fn format_access_route(route: AccessRoute) -> &'static str {
+    match route {
+        AccessRoute::Exact { .. } => "Exact",
+        AccessRoute::Candidates { .. } => "Candidates",
+        AccessRoute::Scan(ScanReason::UnindexedPath) => "Scan(Unindexed)",
+        AccessRoute::Scan(ScanReason::UnsupportedComparison) => "Scan(Comparison)",
+        AccessRoute::Scan(ScanReason::UncoveredSegment) => "Scan(Uncovered)",
+        AccessRoute::Scan(ScanReason::TextIndexDisabled) => "Scan(NoFts)",
+        AccessRoute::Scan(ScanReason::ShortNeedle) => "Scan(ShortNeedle)",
+    }
+}
+
+/// Format a `SortRoute` as a short human-readable tag.
+pub fn format_sort_route(route: SortRoute) -> &'static str {
+    match route {
+        SortRoute::InputOrder => "InputOrder",
+        SortRoute::Indexed { .. } => "IndexedSort",
+        SortRoute::Computed => "ComputedSort",
+    }
+}
+
+/// Serialize an `Explanation` into structured JSON for `--diagnostic` NDJSON output.
+pub fn explanation_json(explanation: &Explanation) -> Value {
+    let terms: Vec<Value> = explanation
+        .terms
+        .iter()
+        .map(|t| {
+            json!({
+                "term": t.term_index,
+                "route": format_access_route(t.route),
+                "covered_segments": t.covered_segments,
+            })
+        })
+        .collect();
+    json!({
+        "terms": terms,
+        "sort": format_sort_route(explanation.sort),
+    })
+}
+
+/// Stateful output sink formatting CLI run and query results.
+pub struct OutputWriter<W: Write> {
+    writer: W,
+    format: OutputFormat,
+    diagnostic: bool,
+    sequence: u64,
+}
+
+impl<W: Write> OutputWriter<W> {
+    pub fn new(writer: W, format: OutputFormat, diagnostic: bool) -> Self {
+        Self {
+            writer,
+            format,
+            diagnostic,
+            sequence: 0,
+        }
+    }
+
+    /// Emit the initial `run_start` metadata event (NDJSON mode) or lifecycle status.
+    pub fn write_run_start(&mut self, ws: &OpenedWorkspace, selected: &[String]) -> io::Result<()> {
+        if self.format != OutputFormat::Ndjson {
+            return Ok(());
+        }
+        let cols: Vec<Value> = ws
+            .config
+            .collections
+            .iter()
+            .filter(|c| selected.contains(&c.name))
+            .map(|c| {
+                let rec_count = ws
+                    .index
+                    .collection(&c.name)
+                    .map_or(0, |col| col.catalog().len());
+                json!({
+                    "name": c.name,
+                    "path": c.path,
+                    "records": rec_count,
+                    "auto_fts": c.settings.auto_fts,
+                    "fields": c.field_labels,
+                })
+            })
+            .collect();
+        self.emit_ndjson(json!({
+            "type": "run_start",
+            "workspace": ws.config.label,
+            "config_file": ws.config.config_file,
+            "cache_dir": ws.config.cache_dir,
+            "startup_mode": ws.startup_mode.as_str(),
+            "startup_ms": format_ms(ws.startup_ns),
+            "collections": cols,
+        }))
+    }
+
+    /// Emit all hits and completion summary for one executed query.
+    pub fn write_query_result(
+        &mut self,
+        query_id: u64,
+        query_text: &str,
+        result: &ExecutedQuery,
+        table_columns: &[String],
+    ) -> io::Result<()> {
+        match self.format {
+            OutputFormat::Ndjson => self.write_ndjson_query(query_id, query_text, result),
+            OutputFormat::Table => self.write_table_query(result, table_columns),
+            OutputFormat::Compact => self.write_compact_query(result),
+            OutputFormat::Ids => self.write_ids_query(result),
+        }
+    }
+
+    /// Emit a per-query parse or execution error event.
+    pub fn write_query_error(
+        &mut self,
+        query_id: u64,
+        query_text: &str,
+        error: &str,
+    ) -> io::Result<()> {
+        if self.format == OutputFormat::Ndjson {
+            self.emit_ndjson(json!({
+                "type": "query_error",
+                "query_id": query_id,
+                "query": query_text,
+                "error": error,
+            }))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Emit the terminal `run_done` event (NDJSON mode) and flush.
+    pub fn write_run_done(
+        &mut self,
+        queries_ok: u64,
+        queries_err: u64,
+        total_ns: u128,
+    ) -> io::Result<()> {
+        if self.format == OutputFormat::Ndjson {
+            self.emit_ndjson(json!({
+                "type": "run_done",
+                "queries_ok": queries_ok,
+                "queries_err": queries_err,
+                "total_ms": format_ms(total_ns),
+            }))?;
+        }
+        self.writer.flush()
+    }
+
+    fn emit_ndjson(&mut self, mut value: Value) -> io::Result<()> {
+        self.sequence += 1;
+        let map = value
+            .as_object_mut()
+            .expect("NDJSON event must be a JSON object");
+        map.insert("protocol_version".into(), json!(PROTOCOL_VERSION));
+        map.insert("sequence".into(), json!(self.sequence));
+        serde_json::to_writer(&mut self.writer, &value).map_err(io::Error::other)?;
+        self.writer.write_all(b"\n")
+    }
+
+    fn write_ndjson_query(
+        &mut self,
+        query_id: u64,
+        query_text: &str,
+        result: &ExecutedQuery,
+    ) -> io::Result<()> {
+        for (pos, hit) in result.hits.iter().enumerate() {
+            let modified_ms = hit
+                .version
+                .modified
+                .duration_since(UNIX_EPOCH)
+                .map_or(0u128, |d| d.as_millis());
+            let mut event = json!({
+                "type": "hit",
+                "query_id": query_id,
+                "position": pos,
+                "collection": hit.collection,
+                "id": hit.id,
+                "ordinal": hit.ordinal,
+                "path": hit.path,
+                "byte_start": hit.range.start,
+                "byte_end": hit.range.end,
+                "size": hit.version.len,
+                "modified_ms": modified_ms,
+            });
+            if let Some(bytes) = &hit.payload {
+                if let Ok(parsed) = serde_json::from_slice::<Value>(bytes) {
+                    event.as_object_mut().unwrap().insert("data".into(), parsed);
+                } else {
+                    event
+                        .as_object_mut()
+                        .unwrap()
+                        .insert("raw".into(), json!(String::from_utf8_lossy(bytes)));
+                }
+            }
+            self.emit_ndjson(event)?;
+        }
+        let mut done = json!({
+            "type": "query_done",
+            "query_id": query_id,
+            "query": query_text,
+            "total": result.total,
+            "emitted": result.emitted,
+            "complete": result.complete,
+            "elapsed_ms": format_ms(result.elapsed_ns),
+            "first_hit_ms": result.first_hit_ns.map(format_ms),
+        });
+        if self.diagnostic {
+            let map = done.as_object_mut().unwrap();
+            let plans: Vec<Value> = result
+                .explanations
+                .iter()
+                .map(|(col, exp)| {
+                    json!({
+                        "collection": col,
+                        "plan": explanation_json(exp),
+                    })
+                })
+                .collect();
+            map.insert("plans".into(), Value::Array(plans));
+            map.insert(
+                "io".into(),
+                json!({
+                    "candidates_scanned": result.io.candidates_scanned,
+                    "scan_files_opened": result.io.scan_files_opened,
+                    "delivery_files_opened": result.io.delivery_files_opened,
+                    "payload_bytes_reused": result.io.payload_bytes_reused,
+                    "payload_bytes_read": result.io.payload_bytes_read,
+                }),
+            );
+        }
+        self.emit_ndjson(done)
+    }
+
+    fn write_compact_query(&mut self, result: &ExecutedQuery) -> io::Result<()> {
+        for hit in &result.hits {
+            if let Some(bytes) = &hit.payload {
+                compact_json(bytes, &mut self.writer)?;
+                self.writer.write_all(b"\n")?;
+            } else {
+                writeln!(
+                    self.writer,
+                    "{}",
+                    json!({"collection": hit.collection, "id": hit.id, "path": hit.path})
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn write_ids_query(&mut self, result: &ExecutedQuery) -> io::Result<()> {
+        for hit in &result.hits {
+            writeln!(
+                self.writer,
+                "{}\t{}\t{}",
+                hit.collection,
+                hit.id,
+                hit.path.display()
+            )?;
+        }
+        Ok(())
+    }
+
+    fn write_table_query(
+        &mut self,
+        result: &ExecutedQuery,
+        table_columns: &[String],
+    ) -> io::Result<()> {
+        let parsed_cols: Vec<(String, FieldPath)> = table_columns
+            .iter()
+            .filter_map(|name| FieldPath::from_str(name).ok().map(|p| (name.clone(), p)))
+            .collect();
+        let show_col = result
+            .hits
+            .first()
+            .is_some_and(|first| result.hits.iter().any(|h| h.collection != first.collection));
+        if show_col {
+            write!(self.writer, "{:<14} ", "COLLECTION")?;
+        }
+        write!(self.writer, "{:<22}", "ID")?;
+        for (name, _) in &parsed_cols {
+            write!(self.writer, "  {:<20}", truncate(name, 20))?;
+        }
+        writeln!(self.writer, "  SUMMARY")?;
+        for hit in &result.hits {
+            let parsed = hit
+                .payload
+                .as_deref()
+                .and_then(|b| serde_json::from_slice::<Value>(b).ok());
+            if show_col {
+                write!(self.writer, "{:<14} ", truncate(&hit.collection, 14))?;
+            }
+            write!(self.writer, "{:<22}", truncate(&hit.id, 22))?;
+            for (_, path) in &parsed_cols {
+                let cell = parsed
+                    .as_ref()
+                    .and_then(|v| extract_json_path(v, path))
+                    .map(compact_scalar)
+                    .unwrap_or_default();
+                write!(self.writer, "  {:<20}", truncate(&cell, 20))?;
+            }
+            let summary = parsed
+                .as_ref()
+                .map(summarize_value)
+                .unwrap_or_else(|| hit.path.display().to_string());
+            writeln!(self.writer, "  {}", truncate(&summary, 60))?;
+        }
+        writeln!(
+            self.writer,
+            "-- {} matches ({} shown) in {} ms",
+            result.total,
+            result.emitted,
+            format_ms(result.elapsed_ns),
+        )
+    }
+}
+
+/// Format a concise diagnostic line for stderr (`--diagnostic`).
+pub fn format_diagnostic_line(result: &ExecutedQuery) -> String {
+    let routes = result
+        .explanations
+        .iter()
+        .map(|(col, exp)| {
+            let terms = if exp.terms.is_empty() {
+                "All".to_owned()
+            } else {
+                exp.terms
+                    .iter()
+                    .map(|t| format_access_route(t.route))
+                    .collect::<Vec<_>>()
+                    .join("+")
+            };
+            format!("{col}:[{terms} | {}]", format_sort_route(exp.sort))
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let first = result
+        .first_hit_ns
+        .map_or_else(|| "-".into(), |ns| format!("{}ms", format_ms(ns)));
+    format!(
+        "diag: total={} emitted={} elapsed={}ms first={} scan={} scan_io={} deliv_io={} reused={}B read={}B {}",
+        result.total,
+        result.emitted,
+        format_ms(result.elapsed_ns),
+        first,
+        result.io.candidates_scanned,
+        result.io.scan_files_opened,
+        result.io.delivery_files_opened,
+        result.io.payload_bytes_reused,
+        result.io.payload_bytes_read,
+        routes,
+    )
+}
+
+/// Format a compact one-line preview of a JSON value.
+pub fn summarize_value(value: &Value) -> String {
+    match value {
+        Value::Object(map) => {
+            let mut parts = Vec::new();
+            for (k, v) in map {
+                let text = compact_scalar(v);
+                if text.is_empty() || text == "null" || text == "[]" || text == "{}" {
+                    continue;
+                }
+                parts.push(format!("{k}: {}", truncate(&text, 36)));
+                if parts.len() >= 4 {
+                    break;
+                }
+            }
+            parts.join(" · ")
+        }
+        other => compact_scalar(other),
+    }
+}
+
+/// Format one JSON value as a short single-line cell string.
+pub fn compact_scalar(value: &Value) -> String {
+    match value {
+        Value::Null => "null".into(),
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => s.replace(['\n', '\r', '\t'], " "),
+        Value::Array(items) => {
+            if items.is_empty() {
+                "[]".into()
+            } else if items.iter().all(|v| v.is_string() || v.is_number()) {
+                let joined = items
+                    .iter()
+                    .take(4)
+                    .map(compact_scalar)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if items.len() > 4 {
+                    format!("[{joined}, +{}]", items.len() - 4)
+                } else {
+                    format!("[{joined}]")
+                }
+            } else {
+                format!("[{} items]", items.len())
+            }
+        }
+        Value::Object(map) => format!("{{{} keys}}", map.len()),
+    }
+}
+
+/// Write raw JSON bytes with insignificant ASCII whitespace stripped while preserving string tokens.
+pub fn compact_json<W: Write>(bytes: &[u8], writer: &mut W) -> io::Result<()> {
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut start = 0usize;
+    for (idx, &byte) in bytes.iter().enumerate() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                in_string = false;
+            }
+        } else if byte == b'"' {
+            in_string = true;
+        } else if byte.is_ascii_whitespace() {
+            if start < idx {
+                writer.write_all(&bytes[start..idx])?;
+            }
+            start = idx + 1;
+        }
+    }
+    if start < bytes.len() {
+        writer.write_all(&bytes[start..])?;
+    }
+    Ok(())
+}
+
+/// Truncate a string to at most `max_chars` Unicode scalar values, adding `…` when clipped.
+pub fn truncate(text: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let count = text.chars().count();
+    if count <= max_chars {
+        return text.to_owned();
+    }
+    let mut out: String = text.chars().take(max_chars.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+/// Convenience helper for extracting default table columns from selected collections.
+pub fn default_table_columns(ws: &OpenedWorkspace, selected: &[String]) -> Vec<String> {
+    let mut cols = Vec::new();
+    for spec in &ws.config.collections {
+        if !selected.contains(&spec.name) {
+            continue;
+        }
+        let source = if !spec.columns.is_empty() {
+            &spec.columns
+        } else {
+            &spec.field_labels
+        };
+        for name in source {
+            if !cols.contains(name) && cols.len() < 4 {
+                cols.push(name.clone());
+            }
+        }
+    }
+    cols
+}
+
+/// Suppress unused import warnings when OwnedHit is referenced externally.
+pub fn hit_display_path(hit: &OwnedHit) -> String {
+    hit.path.display().to_string()
+}
+
+#[cfg(test)]
+#[path = "output.test.rs"]
+mod tests;
