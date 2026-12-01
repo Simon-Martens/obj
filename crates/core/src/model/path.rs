@@ -1,9 +1,9 @@
 /// A path is a sequence of literal property names and explicit array steps.
-#[derive(serde::Deserialize, Clone, Debug, Default, Eq, PartialEq)]
+#[derive(serde::Deserialize, Clone, Debug, Default, Eq, PartialEq, Ord, PartialOrd)]
 pub struct Path(pub Vec<PathStep>);
 
 /// A single traversal step. An array step selects immediate elements in order.
-#[derive(serde::Deserialize, Clone, Debug, Eq, PartialEq)]
+#[derive(serde::Deserialize, Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum PathStep {
     Key(String),
     Each,

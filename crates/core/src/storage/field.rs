@@ -22,17 +22,17 @@ pub(super) fn posting_slot(slot: u32, element: bool) -> u32 {
 /// One worker's field dictionary and its observed ordering capability.
 #[derive(Clone)]
 pub(crate) struct FieldSegment {
-    pub(super) store: Arc<Store<ScalarKey>>,
+    pub(crate) store: Arc<Store<ScalarKey>>,
     pub(super) scalar_order: bool,
     pub(crate) present: Option<Arc<Slots>>,
-    pub(super) count: u32,
+    pub(crate) count: u32,
     // Set by traversing an array implicitly, explicitly, or at the field itself.
     is_multivalued: bool,
     // A terminal array alone still contributes just one whole value to :length.
     repeated_targets: bool,
     pub(super) direct_strings: bool,
     // The element plane contains scalar values from terminal arrays.
-    has_terminal_array: bool,
+    pub(crate) has_terminal_array: bool,
 }
 
 impl FieldSegment {
@@ -203,10 +203,16 @@ pub(crate) struct FieldIndex {
     stores: Vec<FieldSegment>,
     scalar_order: bool,
     is_multivalued: bool,
-    has_terminal_array: bool,
+    pub(crate) has_terminal_array: bool,
 }
 
 impl FieldIndex {
+    pub(crate) fn segments(&self) -> &[FieldSegment] {
+        &self.stores
+    }
+    pub(crate) fn is_multivalued(&self) -> bool {
+        self.is_multivalued
+    }
     pub(super) fn new(segment_count: usize) -> Self {
         Self {
             stores: Vec::with_capacity(segment_count),
@@ -477,7 +483,7 @@ fn length_slots(
     Ok(good)
 }
 
-fn selected_slots(field: &FieldSegment, raw: &Slots, elements: bool) -> Slots {
+pub(crate) fn selected_slots(field: &FieldSegment, raw: &Slots, elements: bool) -> Slots {
     assert!(field.count <= ELEMENT_BASE);
     if !field.has_terminal_array {
         return raw.clone();

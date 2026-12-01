@@ -56,6 +56,13 @@ pub(crate) enum Prepared<'a> {
 }
 
 impl Backend {
+    pub(crate) fn as_field(&self) -> Option<&FieldIndex> {
+        if let Self::Field(index) = self {
+            Some(index)
+        } else {
+            None
+        }
+    }
     pub(crate) fn prepare<'a>(
         &'a self,
         term: &'a BoundTerm<'a>,

@@ -165,7 +165,6 @@ pub(super) fn encoded_key_len(key: &ScalarKey) -> usize {
 }
 
 /// Visit every slot in an encoded `FlatFieldStore` posting without allocating `Slots`.
-#[cfg(feature = "file-ingestion")]
 pub(super) fn visit_posting_slots(bytes: &[u8], mut visit: impl FnMut(u32)) {
     assert!(!bytes.is_empty());
     match bytes[0] {
@@ -686,7 +685,55 @@ pub(crate) fn slots_contains(bytes: &[u8], target: u32) -> bool {
     }
 }
 
+pub(crate) fn count_posting_records(
+    bytes: &[u8],
+    count: u32,
+    arrays: bool,
+    mask: Option<&Slots>,
+) -> u64 {
+    use super::field::ELEMENT_BASE;
+    assert!(!bytes.is_empty() && count <= ELEMENT_BASE);
+    if bytes[0] == POSTING_ONE {
+        let slot = u32::from_le_bytes(bytes[1..5].try_into().unwrap()) % ELEMENT_BASE;
+        return u64::from(mask.is_none_or(|m| m.contains(slot)));
+    }
+    if arrays {
+        let slots = decode_slots(bytes);
+        let mut rows = slots.window(0..count, 0);
+        rows.union(&slots.window(ELEMENT_BASE..ELEMENT_BASE + count, 0));
+        return mask.map_or_else(|| rows.len(), |m| rows.intersect_len(m));
+    }
+    if bytes[0] == POSTING_DENSE {
+        match mask {
+            None => return u32::from_le_bytes(bytes[1..5].try_into().unwrap()).into(),
+            Some(Slots::Dense { words, .. }) => {
+                return bytes[5..]
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
+                    .zip(words)
+                    .map(|(a, b)| u64::from((u64::from_le_bytes(*a) & b).count_ones()))
+                    .sum();
+            }
+            _ => {}
+        }
+    }
+    let mut total = 0;
+    visit_posting_slots(bytes, |s| {
+        total += u64::from(mask.is_none_or(|m| m.contains(s)))
+    });
+    total
+}
+
 impl FlatFieldStore {
+    pub(crate) fn raw_range(
+        &self,
+        bounds: KeyBounds<'_, ScalarKey>,
+    ) -> impl Iterator<Item = (&[u8], &[u8])> {
+        let (lo, hi) = self.resolve_bounds(bounds);
+        (lo..hi).map(|i| (self.key_slice(i), self.posting_slice(i)))
+    }
+
     /// Visit every `(encoded_key, encoded_posting)` entry in key order without decoding or
     /// allocating.
     #[cfg(feature = "file-ingestion")]

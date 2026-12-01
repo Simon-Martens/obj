@@ -3,9 +3,10 @@
 mod backend;
 pub(crate) mod bigram;
 mod build;
-mod field;
+pub(crate) mod field;
 pub(crate) mod flat;
 pub(crate) mod packed;
+pub(crate) mod paths;
 #[cfg(feature = "file-ingestion")]
 mod projection;
 #[cfg(feature = "file-ingestion")]

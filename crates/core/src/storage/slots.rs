@@ -50,6 +50,42 @@ pub(super) fn window_words(
 }
 
 impl Slots {
+    /// Count slots present in both sets without allocating a temporary `Slots`.
+    pub(crate) fn intersect_len(&self, other: &Self) -> u64 {
+        match (self, other) {
+            (Self::One(a), b) => u64::from(b.contains(*a)),
+            (a, Self::One(b)) => u64::from(a.contains(*b)),
+            (Self::Sparse(a), Self::Sparse(b)) => {
+                let (mut i, mut j, mut n) = (0, 0, 0);
+                while i < a.len() && j < b.len() {
+                    match a[i].cmp(&b[j]) {
+                        std::cmp::Ordering::Less => i += 1,
+                        std::cmp::Ordering::Greater => j += 1,
+                        std::cmp::Ordering::Equal => {
+                            n += 1;
+                            i += 1;
+                            j += 1;
+                        }
+                    }
+                }
+                n
+            }
+            (Self::Sparse(s), Self::Dense { words, .. })
+            | (Self::Dense { words, .. }, Self::Sparse(s)) => s
+                .iter()
+                .filter(|&&slot| {
+                    words
+                        .get(slot as usize / 64)
+                        .is_some_and(|word| word & (1 << (slot % 64)) != 0)
+                })
+                .count() as u64,
+            (Self::Dense { words: a, .. }, Self::Dense { words: b, .. }) => a
+                .iter()
+                .zip(b.iter())
+                .map(|(x, y)| u64::from((x & y).count_ones()))
+                .sum(),
+        }
+    }
     /// Clip to the source interval and translate its first slot to the destination base.
     pub(super) fn window(&self, range: std::ops::Range<u32>, base: u32) -> Self {
         assert!(range.start < range.end);

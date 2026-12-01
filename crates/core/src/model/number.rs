@@ -39,6 +39,26 @@ impl fmt::Display for NumberError {
 impl Error for NumberError {}
 
 impl NumberKey {
+    pub(crate) fn to_json_string(&self) -> String {
+        let (negative, exp, digits) = self.parts();
+        if digits.is_empty() {
+            return "0".into();
+        }
+        let sign = if negative { "-" } else { "" };
+        if !(-6..=20).contains(&exp) {
+            return format!("{sign}{digits}e{exp}");
+        }
+        if exp >= 0 {
+            return format!("{sign}{digits}{}", "0".repeat(exp as usize));
+        }
+        let places = (-exp) as usize;
+        if places >= digits.len() {
+            return format!("{sign}0.{}{digits}", "0".repeat(places - digits.len()));
+        }
+        let (whole, frac) = digits.split_at(digits.len() - places);
+        format!("{sign}{whole}.{frac}")
+    }
+
     pub(crate) fn payload_bytes(&self) -> u64 {
         9 + self.coefficient.len() as u64
     }

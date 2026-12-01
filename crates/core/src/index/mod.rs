@@ -42,6 +42,10 @@ impl Index {
         Self { info, backend }
     }
 
+    pub(crate) fn field_index(&self) -> Option<&crate::storage::field::FieldIndex> {
+        self.backend.as_field()
+    }
+
     pub(crate) fn can_order(&self, path: &Path, segment_count: usize) -> bool {
         if !self.info.scalar_order {
             return false;
