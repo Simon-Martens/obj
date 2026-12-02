@@ -7,6 +7,7 @@ use crate::{
 use std::{borrow::Cow, sync::Arc};
 
 /// A leaf's posting set in one segment. An absent set requires source verification.
+#[derive(Clone)]
 pub(crate) enum Evidence {
     Scan,
     Exact(Slots),
@@ -134,6 +135,12 @@ impl Expr {
     }
 }
 
+/// Per-leaf segment facts obtained by querying the related collections.
+#[derive(Default)]
+pub(super) struct ResolvedRelations {
+    pub(super) evidence: Vec<Option<Vec<Evidence>>>,
+}
+
 /// Query-wide immutable state owned by the asynchronous scan workers.
 pub(crate) struct FileFilter {
     now: i128,
@@ -147,10 +154,11 @@ pub(crate) struct FileFilter {
     finders: Vec<Option<TextFinder>>,
 }
 impl FileFilter {
-    pub fn new<L: crate::FileLoader>(
+    pub(super) fn new_with_relations<L: crate::FileLoader>(
         mut query: Arc<Query<'static>>,
         plan: &Plan<'_>,
         collection: &crate::FileCollection<L>,
+        relations: &ResolvedRelations,
         cancel: &crate::CancelToken,
     ) -> Result<Self, Error> {
         cancel.check()?;
@@ -194,6 +202,7 @@ impl FileFilter {
                         &metadata,
                         &constants,
                         &ids,
+                        relations,
                     )
                 })
                 .collect::<Result<_, Error>>()?
@@ -358,6 +367,7 @@ fn segment_evidence<L: crate::FileLoader>(
     metadata: &super::metadata::Metadata,
     constants: &[Option<bool>],
     ids: &[Option<std::collections::HashMap<usize, Slots>>],
+    relations: &ResolvedRelations,
 ) -> Result<Vec<Evidence>, Error> {
     assert_eq!(constants.len(), plan.terms.len());
     assert_eq!(ids.len(), plan.terms.len());
@@ -368,6 +378,7 @@ fn segment_evidence<L: crate::FileLoader>(
     for (i, term) in plan.terms.iter().enumerate() {
         cancel.check()?;
         let proof = match &term.access {
+            _ if let Some(Some(segments)) = relations.evidence.get(i) => segments[segment].clone(),
             // Fallback rows have a text root, but deliberately contribute no field postings.
             Ok(_)
                 if collection.catalog.raw_slots(segment).is_some()

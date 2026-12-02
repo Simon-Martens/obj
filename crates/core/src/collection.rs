@@ -192,7 +192,7 @@ impl<R> Collection<'_, R> {
             .find(|i| matches!(&i.info.target, crate::IndexTarget::Field(p) if p == path))
             .and_then(|i| i.field_index())
             .ok_or(Error::InvalidPredicate("field is not indexed"))?;
-        field.relation_rows(collection, ids)
+        field.relation_rows(collection, ids, &crate::CancelToken::none())
     }
 
     /// Indexed field paths that have observed identifier (`Event::Id`) values.

@@ -2,7 +2,7 @@
 use super::{
     execute::SegmentHits,
     facet::SegmentScope,
-    file_filter::{FileFilter, ScanSort},
+    file_filter::{FileFilter, ResolvedRelations, ScanSort},
     merge, plan,
 };
 use crate::{
@@ -61,9 +61,32 @@ impl<L: FileLoader> FileCollection<L> {
             }),
             cancel,
         )?;
-        let (mut hits, pending) = self.collect_segment_bounds(&filter)?;
-        if hits.is_empty() {
-            return super::facet::enumerate_facets(field, std::iter::empty(), req, cancel, 0);
+        let (hits, scan) = self
+            .select_live_ordinals_with_relations(filter, false, cancel)
+            .await?;
+        super::facet::enumerate_facets(
+            field,
+            hits.iter().map(|h| SegmentScope::Mask(&h.slots)),
+            req,
+            cancel,
+            scan.candidates_scanned,
+        )
+    }
+
+    pub(super) async fn select_live_ordinals_with_relations(
+        &self,
+        filter: Arc<FileFilter>,
+        structured_only: bool,
+        cancel: &crate::CancelToken,
+    ) -> Result<(Vec<SegmentHits>, ScanOutput), Error> {
+        let (mut hits, mut pending) = self.collect_segment_bounds(&filter)?;
+        if structured_only && self.catalog.has_raw_fallback() {
+            self.partition_certain(&mut hits, None);
+            pending.retain(|ordinal| {
+                !self
+                    .catalog
+                    .is_raw_fallback(self.catalog.sources.handle(*ordinal))
+            });
         }
         let scan = if pending.is_empty() {
             ScanOutput::default()
@@ -77,18 +100,12 @@ impl<L: FileLoader> FileCollection<L> {
             )
             .await?
         };
-        for (i, (ordinal, _)) in scan.verified.into_iter().enumerate() {
+        for (i, (ordinal, _)) in scan.verified.iter().enumerate() {
             cancel.check_stride(i)?;
-            let handle = self.catalog.sources.handle(ordinal);
+            let handle = self.catalog.sources.handle(*ordinal);
             hits[handle.segment].slots.insert(handle.slot);
         }
-        super::facet::enumerate_facets(
-            field,
-            hits.iter().map(|h| SegmentScope::Mask(&h.slots)),
-            req,
-            cancel,
-            scan.candidates_scanned,
-        )
+        Ok((hits, scan))
     }
 
     fn unscoped_facets(
@@ -383,7 +400,7 @@ impl<L: FileLoader> FileCollection<L> {
         let raw_evidence = raw_opts.map(prepare).transpose()?;
         let internal = evidence_delivery(delivery, prepared.as_ref());
         let (route, filter) = if let Some(p) = prepared.as_ref().or(raw_evidence.as_ref()) {
-            self.plan_bound_query(&query, &p.bound, cancel)?
+            self.plan_bound_query(&query, &p.bound, &ResolvedRelations::default(), cancel)?
         } else {
             self.plan_file_query(query.clone(), cancel)?
         };
@@ -732,18 +749,19 @@ impl<L: FileLoader> FileCollection<L> {
         cancel: &crate::CancelToken,
     ) -> Result<(SortRoute, Arc<FileFilter>), Error> {
         let bindings = plan::bind_file(&query)?;
-        self.plan_bound_query(&query, &bindings, cancel)
+        self.plan_bound_query(&query, &bindings, &ResolvedRelations::default(), cancel)
     }
-    fn plan_bound_query(
+    pub(super) fn plan_bound_query(
         &self,
         query: &Arc<Query<'static>>,
         bindings: &plan::Bindings,
+        relations: &ResolvedRelations,
         cancel: &crate::CancelToken,
     ) -> Result<(SortRoute, Arc<FileFilter>), Error> {
         cancel.check()?;
         let segments = self.segments.len();
         let plan = plan::plan_indexes(&self.indexes, segments, query, bindings)?;
-        let filter = FileFilter::new(query.clone(), &plan, self, cancel)?;
+        let filter = FileFilter::new_with_relations(query.clone(), &plan, self, relations, cancel)?;
 
         assert_eq!(query.sort.is_empty(), plan.sort == SortRoute::InputOrder);
         Ok((plan.sort, Arc::new(filter)))

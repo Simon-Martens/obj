@@ -266,6 +266,7 @@ impl FieldSegment {
 pub(crate) struct FieldIndex {
     pub(crate) domain_flags: u8,
     stores: Vec<FieldSegment>,
+    has_non_empty_object: bool,
     // Sorted, deduplicated target collection names observed across all covered segments.
     relation_targets: Vec<String>,
     scalar_order: bool,
@@ -280,6 +281,11 @@ impl FieldIndex {
     pub(crate) fn is_multivalued(&self) -> bool {
         self.is_multivalued
     }
+    #[allow(dead_code)]
+    pub(crate) fn has_non_empty_object(&self) -> bool {
+        self.has_non_empty_object
+    }
+
     /// Sorted names of target collections observed in this field's relation postings.
     pub(crate) fn relation_targets(&self) -> &[String] {
         &self.relation_targets
@@ -293,6 +299,7 @@ impl FieldIndex {
             domain_flags: 0,
             stores: Vec::with_capacity(segment_count),
             relation_targets: Vec::new(),
+            has_non_empty_object: false,
             scalar_order: true,
             is_multivalued: false,
             has_terminal_array: false,
@@ -309,6 +316,18 @@ impl FieldIndex {
 
     pub(super) fn seal(mut self, path: crate::Path, covered_slots: u64) -> Index {
         if self.domain_flags & DOMAIN_RELATION != 0 {
+            self.has_non_empty_object =
+                self.stores
+                    .iter()
+                    .any(|segment| match segment.store.as_ref() {
+                        Store::Flat(store) => {
+                            store.contains_raw(&[super::flat::TAG_NON_EMPTY_OBJECT])
+                        }
+                        store => store
+                            .get(&ScalarKey::NonEmptyObject)
+                            .expect("sealed field")
+                            .is_some(),
+                    });
             let mut names = Vec::new();
             for seg in &self.stores {
                 if seg.domain_flags & DOMAIN_RELATION == 0 {
@@ -582,30 +601,45 @@ impl FieldIndex {
     }
 
     /// Each segment resolves the collection before probing its local dictionary.
-    pub(crate) fn relation_rows(
+    pub(crate) fn relation_rows<S: AsRef<str>>(
         &self,
         collection: &str,
-        ids: Option<&[&str]>,
+        ids: Option<&[S]>,
+        cancel: &crate::CancelToken,
     ) -> Result<Vec<Slots>, Error> {
+        let mut probe = Vec::new();
         self.stores
             .iter()
             .map(|seg| {
+                cancel.check()?;
                 let Some(target) = seg.relation_targets.lookup(collection) else {
                     return Ok(Slots::default());
                 };
                 let mut rows = Slots::default();
                 if let Some(ids) = ids {
-                    for &id in ids {
-                        if let Some(slots) = seg.store.get(&ScalarKey::Relation {
-                            target,
-                            id: id.into(),
-                        })? {
+                    for (i, id) in ids.iter().enumerate() {
+                        cancel.check_stride(i)?;
+                        let posting = match seg.store.as_ref() {
+                            Store::Flat(store) => {
+                                probe.clear();
+                                probe.push(super::flat::TAG_RELATION);
+                                probe.extend_from_slice(&target.to_be_bytes());
+                                probe.extend_from_slice(id.as_ref().as_bytes());
+                                store.get_raw(&probe).map(Cow::Owned)
+                            }
+                            store => store.get(&ScalarKey::Relation {
+                                target,
+                                id: id.as_ref().into(),
+                            })?,
+                        };
+                        if let Some(slots) = posting {
                             rows.union(&slots);
                         }
                     }
                 } else {
                     let (lo, hi) = relation_bounds(target);
-                    for posting in seg.store.range((lo.as_ref(), hi.as_ref()))? {
+                    for (i, posting) in seg.store.range((lo.as_ref(), hi.as_ref()))?.enumerate() {
+                        cancel.check_stride(i)?;
                         rows.union(&posting?.slots);
                     }
                 }

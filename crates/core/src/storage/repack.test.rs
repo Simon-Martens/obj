@@ -196,13 +196,17 @@ fn repacking_remaps_polymorphic_targets_in_both_backends() {
         let indices = SegmentIndexes::assemble(settings.clone(), vec![result], None);
         let field = indices[0].field_index().unwrap();
         assert_eq!(
-            field.relation_rows("places", None).unwrap()[0]
+            field
+                .relation_rows::<&str>("places", None, &crate::CancelToken::none())
+                .unwrap()[0]
                 .iter()
                 .collect::<Vec<_>>(),
             [1, 2]
         );
         assert_eq!(
-            field.relation_rows("agents", Some(&["同"])).unwrap()[0]
+            field
+                .relation_rows("agents", Some(&["同"]), &crate::CancelToken::none())
+                .unwrap()[0]
                 .iter()
                 .collect::<Vec<_>>(),
             [0, 3]

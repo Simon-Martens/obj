@@ -19,7 +19,7 @@ pub(super) const TAG_STRING: u8 = 3;
 pub(super) const TAG_EMPTY_ARRAY: u8 = 4;
 pub(super) const TAG_NON_EMPTY_ARRAY: u8 = 5;
 const TAG_EMPTY_OBJECT: u8 = 6;
-const TAG_NON_EMPTY_OBJECT: u8 = 7;
+pub(crate) const TAG_NON_EMPTY_OBJECT: u8 = 7;
 const TAG_DATE: u8 = 8;
 const TAG_TIME: u8 = 9;
 const TAG_DATETIME: u8 = 10;
@@ -1107,19 +1107,36 @@ impl FlatFieldStore {
 
     /// Binary search for `target` without allocating; decode only the matched posting.
     pub(crate) fn get(&self, target: &ScalarKey) -> Option<Slots> {
+        let index = self.find_key(|key| cmp_encoded_to_key(key, target))?;
+        Some(self.posting(index))
+    }
+
+    /// Probe with a reusable encoded key shared across relation IDs and segments.
+    pub(crate) fn get_raw(&self, encoded: &[u8]) -> Option<Slots> {
+        let index = self.find_key(|key| cmp_encoded(key, encoded))?;
+        Some(self.posting(index))
+    }
+
+    pub(crate) fn contains_raw(&self, encoded: &[u8]) -> bool {
+        self.find_key(|key| cmp_encoded(key, encoded)).is_some()
+    }
+
+    fn posting(&self, index: usize) -> Slots {
+        let slots = decode_slots(self.posting_slice(index));
+        assert!(!slots.is_empty());
+        slots
+    }
+
+    fn find_key(&self, compare: impl Fn(&[u8]) -> Ordering) -> Option<usize> {
         let count = self.count as usize;
         let mut lo = 0usize;
         let mut hi = count;
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
-            match cmp_encoded_to_key(self.key_slice(mid), target) {
+            match compare(self.key_slice(mid)) {
                 Ordering::Less => lo = mid + 1,
                 Ordering::Greater => hi = mid,
-                Ordering::Equal => {
-                    let slots = decode_slots(self.posting_slice(mid));
-                    assert!(!slots.is_empty());
-                    return Some(slots);
-                }
+                Ordering::Equal => return Some(mid),
             }
         }
         assert!(lo <= count);

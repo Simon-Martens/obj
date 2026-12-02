@@ -228,9 +228,13 @@ impl QueryTelemetry {
         for (_, exp) in &self.explanations {
             for term in &exp.terms {
                 let sev = match term.route {
-                    AccessRoute::Metadata | AccessRoute::Exact { .. } => RouteSeverity::Exact,
-                    AccessRoute::Candidates { .. } => RouteSeverity::Candidates,
-                    AccessRoute::Scan(_) => RouteSeverity::Scan,
+                    AccessRoute::Metadata
+                    | AccessRoute::Exact { .. }
+                    | AccessRoute::RelationExact { .. } => RouteSeverity::Exact,
+                    AccessRoute::Candidates { .. } | AccessRoute::RelationCandidates { .. } => {
+                        RouteSeverity::Candidates
+                    }
+                    AccessRoute::Scan(_) | AccessRoute::RelationScan => RouteSeverity::Scan,
                 };
                 if sev > worst {
                     worst = sev;

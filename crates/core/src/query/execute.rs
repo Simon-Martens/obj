@@ -321,12 +321,16 @@ impl<'a, R> Collection<'a, R> {
         let matched = self.verify(cancel, plan.predicate, hits.segment, &hits.slots, folded)?;
         if let Some(work) = work {
             match route {
-                AccessRoute::Scan(_) => work.records_scanned = hits.slots.len(),
-                AccessRoute::Candidates { .. } => {
+                AccessRoute::Scan(_) | AccessRoute::RelationScan => {
+                    work.records_scanned = hits.slots.len()
+                }
+                AccessRoute::Candidates { .. } | AccessRoute::RelationCandidates { .. } => {
                     work.candidates_checked = hits.slots.len();
                     work.candidates_rejected = work.candidates_checked - matched.len();
                 }
-                AccessRoute::Metadata | AccessRoute::Exact { .. } => {
+                AccessRoute::Metadata
+                | AccessRoute::Exact { .. }
+                | AccessRoute::RelationExact { .. } => {
                     unreachable!("exact lookups skip verification")
                 }
             }

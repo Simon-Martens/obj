@@ -27,6 +27,9 @@ pub fn format_ms(ns: u128) -> String {
 /// Format an `AccessRoute` as a short human-readable tag.
 pub fn format_access_route(route: AccessRoute) -> &'static str {
     match route {
+        AccessRoute::RelationExact { .. } => "RelationExact",
+        AccessRoute::RelationCandidates { .. } => "RelationCandidates",
+        AccessRoute::RelationScan => "RelationScan",
         AccessRoute::Metadata => "Metadata",
         AccessRoute::Exact { .. } => "Exact",
         AccessRoute::Candidates { .. } => "Candidates",

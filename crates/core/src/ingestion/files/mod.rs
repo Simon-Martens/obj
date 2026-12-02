@@ -443,7 +443,17 @@ impl<L: FileLoader> FileCollection<L> {
         collection: &str,
         ids: &[&str],
     ) -> Result<Vec<crate::storage::Slots>, Error> {
-        self.relation_rows(path, collection, Some(ids))
+        self.relation_slots_cancellable(path, collection, ids, &crate::CancelToken::none())
+    }
+
+    pub(crate) fn relation_slots_cancellable<S: AsRef<str>>(
+        &self,
+        path: &crate::Path,
+        collection: &str,
+        ids: &[S],
+        cancel: &crate::CancelToken,
+    ) -> Result<Vec<crate::storage::Slots>, Error> {
+        self.relation_rows(path, collection, Some(ids), cancel)
     }
 
     /// Read live segment-local postings for all references to one collection.
@@ -453,14 +463,15 @@ impl<L: FileLoader> FileCollection<L> {
         path: &crate::Path,
         collection: &str,
     ) -> Result<Vec<crate::storage::Slots>, Error> {
-        self.relation_rows(path, collection, None)
+        self.relation_rows::<&str>(path, collection, None, &crate::CancelToken::none())
     }
 
-    fn relation_rows(
+    fn relation_rows<S: AsRef<str>>(
         &self,
         path: &crate::Path,
         collection: &str,
-        ids: Option<&[&str]>,
+        ids: Option<&[S]>,
+        cancel: &crate::CancelToken,
     ) -> Result<Vec<crate::storage::Slots>, Error> {
         let field = self
             .indexes
@@ -468,7 +479,7 @@ impl<L: FileLoader> FileCollection<L> {
             .find(|i| matches!(&i.info.target, crate::IndexTarget::Field(p) if p == path))
             .and_then(|i| i.field_index())
             .ok_or(Error::InvalidPredicate("field is not indexed"))?;
-        let mut rows = field.relation_rows(collection, ids)?;
+        let mut rows = field.relation_rows(collection, ids, cancel)?;
         for (i, slots) in rows.iter_mut().enumerate() {
             slots.subtract(self.catalog.tombstones.segment(i));
         }

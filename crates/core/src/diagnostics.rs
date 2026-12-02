@@ -37,14 +37,20 @@ pub enum AccessRoute {
     Metadata,
     Exact { index: usize },
     Candidates { index: usize },
+    RelationExact { index: usize },
+    RelationCandidates { index: usize },
+    RelationScan,
     Scan(ScanReason),
 }
 
 impl AccessRoute {
     pub(crate) fn index(self) -> Option<usize> {
         match self {
-            Self::Exact { index } | Self::Candidates { index } => Some(index),
-            Self::Metadata | Self::Scan(_) => None,
+            Self::Exact { index }
+            | Self::Candidates { index }
+            | Self::RelationExact { index }
+            | Self::RelationCandidates { index } => Some(index),
+            Self::Metadata | Self::RelationScan | Self::Scan(_) => None,
         }
     }
 }
