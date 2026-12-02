@@ -141,12 +141,8 @@ pub fn write_record_json_pretty<W: Write>(
 ) -> Result<(), JsonExportError> {
     write_record_json_with(record, writer, &JsonOptions::pretty())
 }
-/// Write a single borrowed record using the selected whitespace and relation encoding.
-pub fn write_record_json_with<W: Write>(
-    record: &dyn Record,
-    writer: &mut W,
-    options: &JsonOptions,
-) -> Result<(), JsonExportError> {
+/// Ensure any pretty indentation string consists solely of RFC 8259 whitespace.
+pub(super) fn validate_options(options: &JsonOptions) -> Result<(), JsonExportError> {
     if options
         .style
         .indent()
@@ -154,6 +150,16 @@ pub fn write_record_json_with<W: Write>(
     {
         return Err(Error::Reader("JSON indentation must be whitespace".into()).into());
     }
+    Ok(())
+}
+
+/// Write a single borrowed record using the selected whitespace and relation encoding.
+pub fn write_record_json_with<W: Write>(
+    record: &dyn Record,
+    writer: &mut W,
+    options: &JsonOptions,
+) -> Result<(), JsonExportError> {
+    validate_options(options)?;
     write_record_at(record, writer, options, 0, 0)
 }
 /// Encode directly to a byte vector.
@@ -245,7 +251,9 @@ fn first(
         Event::Element(_) | Event::Field(..) => {
             return Err(Error::Reader(unexpected_event_msg(&Container::None, event).into()).into());
         }
-        _ => write_json_string(&event.domain_text().expect("domain event"), w)?,
+        Event::Date(_) | Event::Time(_) | Event::Datetime(_) | Event::Ip(_) => {
+            write_json_string(&event.domain_text().expect("domain event"), w)?
+        }
     }
     Ok(Container::Scalar)
 }

@@ -250,3 +250,51 @@ fn collection_export_json_works_with_custom_with_reader_non_record_type() {
         assert_eq!(summary.total, 2);
     }
 }
+
+#[cfg(feature = "file-ingestion")]
+#[test]
+fn single_hit_envelope_writers_reject_non_whitespace_indent() {
+    let hit = crate::ingestion::FileHit {
+        is_raw_fallback: false,
+        id: "a",
+        handle: crate::ingestion::RecordHandle {
+            segment: 0,
+            slot: 0,
+        },
+        ordinal: 0,
+        path: std::path::Path::new("a.json"),
+        range: 0..2,
+        version: crate::ingestion::FileVersion {
+            len: 2,
+            created: None,
+            modified: std::time::UNIX_EPOCH,
+        },
+    };
+    let bad = JsonOptions {
+        style: JsonStyle::Pretty { indent: "bad" },
+        relations: RelationJsonMode::Object,
+    };
+    let file_res = crate::FileResult {
+        hit: hit.clone(),
+        payload: None,
+        record: Some(&crate::Value::Null),
+        evidence: None,
+    };
+    let raw_res = crate::RawFallbackResult {
+        hit,
+        payload: Some(b"{}"),
+        error: Some("bad"),
+        failure_kind: Some(crate::ingestion::FailureKind::Parse),
+        evidence: None,
+    };
+    let mut out = Vec::new();
+    assert!(matches!(
+        write_file_result_json(Some("docs"), &file_res, &mut out, &bad),
+        Err(JsonExportError::Record(crate::Error::Reader(_)))
+    ));
+    assert!(matches!(
+        write_raw_fallback_result_json(Some("docs"), &raw_res, &mut out, &bad),
+        Err(JsonExportError::Record(crate::Error::Reader(_)))
+    ));
+    assert!(out.is_empty());
+}

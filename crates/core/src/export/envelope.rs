@@ -134,6 +134,7 @@ pub fn write_file_result_json(
     writer: &mut impl Write,
     options: &JsonOptions,
 ) -> Result<(), JsonExportError> {
+    super::json::validate_options(options)?;
     file_result_at(collection, result, writer, options, 0)
 }
 /// Write one raw fallback hit including its diagnostic and available source bytes.
@@ -143,5 +144,6 @@ pub fn write_raw_fallback_result_json(
     writer: &mut impl Write,
     options: &JsonOptions,
 ) -> Result<(), JsonExportError> {
+    super::json::validate_options(options)?;
     raw_result_at(collection, result, writer, options, 0)
 }
