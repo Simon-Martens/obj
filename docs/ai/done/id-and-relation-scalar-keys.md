@@ -838,3 +838,10 @@ Per user decision, removed dynamic auto-index discovery and collapsed `IndexTarg
 - `FieldIndex` caches its observed sorted `relation_targets: Vec<String>` directly from its segments' postings at seal time; `Collection`/`FileCollection::relations()`, `id_fields()`, `relation_slots()`, `relation_target_slots()`, `FileIndex::relations()`, and CLI `--fields` `KIND` column all continue to work over normal `IndexTarget::Field(Path)` postings.
 - Verified with `cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-targets --all-features` (`obj-core`: 307, `obj-loader-json`: 38, `obj-cli`: 34), `cargo test -p obj-core --no-default-features` (166 + 2 doctests), `cargo test --workspace --doc --all-features` (6 doctests), and 5 alternating same-fixture release runs of `bench_musenalm_json` (`after_discovery`: `140.7 ms` vs `142.8 ms` on `ff7d41fae7`).
 
+### Observed Unindexed Relation Tracking (`3903f13cd9`)
+
+- Extended `SeenPathTrie` (`crates/core/src/storage/paths.rs`) and `walk.rs` to record observed target collection names per visited path node (bounded per path, deduplicated, merged across workers/deltas, and rolled back atomically on failed files) without creating any dynamic field postings.
+- Persisted `seen_relations` alongside `seen_paths` in `manifest.bin` (format v10) and exposed them through `Collection::relations()`, `FileCollection::relations()`, `FileIndex::relations()`, and CLI `--fields` for unindexed paths (keeping indexed `FieldIndex` targets authoritative for indexed paths).
+- Verified with `cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-targets --all-features` (`obj-core`: 308, `obj-loader-json`: 39, `obj-cli`: 34), `cargo test -p obj-core --no-default-features` (167 + 2 doctests), and `cargo test --workspace --doc --all-features` (6 doctests).
+
+
