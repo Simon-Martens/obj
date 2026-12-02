@@ -1,4 +1,7 @@
-//! Full file-backed run of the prototype's 150 Musenalm requests.
+//! Full file-backed run of the 150 legacy Musenalm requests (`Q001`-`Q150`) plus the
+//! 330-query extended feature suite (`Q151`-`Q480`, 480 total).
+//! Pass `--legacy-only` to run only `Q001`-`Q150` for backwards-comparable timings.
+//! Pass `--extended-only` to run only `Q151`-`Q480`.
 //! Pass `--build-only` to measure discovery and ingestion without running queries.
 //! Pass `--delete-bench` to measure file tombstoning and compare 0% vs 10% tombstoned queries.
 //! Pass `--refresh-bench` to measure no-op refresh, delta updates, and segment compaction.
@@ -9,6 +12,7 @@
 //! Pass `--relocate-check` to copy 3 collections to a temp workspace, save, rename, reopen, refresh, and verify queries.
 //! Compare five scanned pages with `--scan-bytes` (native) and `--scan-client` (client reads).
 
+mod extended;
 #[path = "../musenalm/fixture.rs"]
 mod fixture;
 mod relations;
@@ -850,6 +854,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if options.relations {
         return runtime.block_on(relations::run(options.build));
     }
+    if options.extended_only {
+        let counts = extended::load_extended_counts()?;
+        let expected = (!counts.is_empty()).then_some(&counts);
+        let ext = runtime.block_on(extended::run_extended(options.build, expected))?;
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "extended_build_ms": ext.build_ms,
+                "extended_pass_ms": ext.pass_ms,
+                "extended_count": ext.queries.len(),
+                "extended_by_category": ext.by_category,
+                "extended_queries": ext.queries,
+                "total_ms": ms(started.elapsed()),
+            }))?
+        );
+        if !ext.invalid.is_empty() {
+            return Err(format!(
+                "Extended verification failed for {}",
+                ext.invalid.join(", ")
+            )
+            .into());
+        }
+        return Ok(());
+    }
     let cases = benchmark_cases(options.scan_comparison)?;
     let counts: Value = serde_json::from_str(include_str!("counts.json"))?;
     let setup_ms = ms(started.elapsed());
@@ -969,18 +997,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         runtime.block_on(evidence_bench(&built.collections))?
     };
+    let extended_out = if options.scan_comparison || options.legacy_only {
+        None
+    } else {
+        let ext_counts = extended::load_extended_counts()?;
+        let expected = (!ext_counts.is_empty()).then_some(&ext_counts);
+        Some(runtime.block_on(extended::run_extended(options.build, expected))?)
+    };
     let total_ms = ms(started.elapsed());
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&json!({
-            "setup_ms":setup_ms, "query_pass_ms":query_pass_ms, "total_ms":total_ms,
-            "builds":built.builds, "queries":results, "regex_queries":regex_samples,
-            "modifier_queries": modifiers, "facets": facets,
-            "evidence": evidence, "collation": collation, "domain": domain, "raw_fallback": raw
-        }))?
-    );
-    if !invalid.is_empty() {
-        return Err(format!("Musenalm verification failed for {}", invalid.join(", ")).into());
+    let mut report = json!({
+        "setup_ms": setup_ms,
+        "query_pass_ms": query_pass_ms,
+        "total_ms": total_ms,
+        "builds": built.builds,
+        "queries": results,
+        "regex_queries": regex_samples,
+        "modifier_queries": modifiers,
+        "facets": facets,
+        "evidence": evidence,
+        "collation": collation,
+        "domain": domain,
+        "raw_fallback": raw,
+    });
+    let mut all_invalid = invalid;
+    if let Some(ext) = extended_out {
+        report["extended_build_ms"] = json!(ext.build_ms);
+        report["extended_pass_ms"] = json!(ext.pass_ms);
+        report["extended_count"] = json!(ext.queries.len());
+        report["all_queries_count"] = json!(cases.len() + ext.queries.len());
+        report["extended_by_category"] = ext.by_category;
+        report["extended_queries"] = Value::Array(ext.queries);
+        all_invalid.extend(ext.invalid);
+    }
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    if !all_invalid.is_empty() {
+        return Err(format!(
+            "Musenalm verification failed for {}",
+            all_invalid.join(", ")
+        )
+        .into());
     }
     Ok(())
 }
@@ -2239,6 +2294,8 @@ fn run_relocate_check(
 /// Command-line benchmark mode and index build options.
 struct BenchOptions {
     relations: bool,
+    extended_only: bool,
+    legacy_only: bool,
     build_only: bool,
     delete_bench: bool,
     refresh_bench: bool,
@@ -2251,6 +2308,8 @@ struct BenchOptions {
 fn benchmark_options() -> Result<BenchOptions, Box<dyn std::error::Error>> {
     let mut opts = BenchOptions {
         relations: false,
+        extended_only: false,
+        legacy_only: false,
         build_only: false,
         delete_bench: false,
         refresh_bench: false,
@@ -2263,6 +2322,8 @@ fn benchmark_options() -> Result<BenchOptions, Box<dyn std::error::Error>> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--relations" => opts.relations = true,
+            "--extended-only" => opts.extended_only = true,
+            "--legacy-only" => opts.legacy_only = true,
             "--build-only" => opts.build_only = true,
             "--delete-bench" => opts.delete_bench = true,
             "--refresh-bench" => opts.refresh_bench = true,
@@ -2309,9 +2370,9 @@ fn benchmark_options() -> Result<BenchOptions, Box<dyn std::error::Error>> {
 
 fn usage_error() -> Box<dyn std::error::Error> {
     concat!(
-        "usage: bench_musenalm_json [--relations|--build-only|--delete-bench|--refresh-bench|--scan-client|",
-        "--scan-bytes|--save-cache DIR|--open-cache DIR|--persist-incremental-bench DIR|",
-        "--m5-bench DIR|--relocate-check] ",
+        "usage: bench_musenalm_json [--relations|--extended-only|--legacy-only|--build-only|",
+        "--delete-bench|--refresh-bench|--scan-client|--scan-bytes|--save-cache DIR|",
+        "--open-cache DIR|--persist-incremental-bench DIR|--m5-bench DIR|--relocate-check] ",
         "[--field-backend flat|btree] [--fts-backend packed|btree] ",
         "[--segment-records N] [--segment-bytes N]",
     )
@@ -2349,6 +2410,9 @@ fn parse_path_arg(
 }
 
 fn validate_options(opts: &BenchOptions) -> Result<(), Box<dyn std::error::Error>> {
+    if opts.extended_only && opts.legacy_only {
+        return Err("--extended-only and --legacy-only are mutually exclusive".into());
+    }
     if opts.delete_bench && (opts.build_only || opts.scan_comparison) {
         return Err(
             "--delete-bench cannot be combined with --build-only, --scan-client, or --scan-bytes"

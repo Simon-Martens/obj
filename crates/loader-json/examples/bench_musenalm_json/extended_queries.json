@@ -1,0 +1,2293 @@
+[
+  {
+    "id": "Q151",
+    "category": "fts",
+    "collection": "*",
+    "filter": "\"goethe\":i"
+  },
+  {
+    "id": "Q152",
+    "category": "fts",
+    "collection": "*",
+    "filter": "\"goethe\":insensitive"
+  },
+  {
+    "id": "Q153",
+    "category": "fts",
+    "collection": "*",
+    "filter": "\"schiller\":i"
+  },
+  {
+    "id": "Q154",
+    "category": "fts",
+    "collection": "*",
+    "filter": "\"taschenbuch\":i"
+  },
+  {
+    "id": "Q155",
+    "category": "fts",
+    "collection": "*",
+    "filter": "\"frühling\":i"
+  },
+  {
+    "id": "Q156",
+    "category": "fts",
+    "collection": "*",
+    "filter": "\"müller\":i"
+  },
+  {
+    "id": "Q157",
+    "category": "fts",
+    "collection": "*",
+    "filter": "\"straße\":i"
+  },
+  {
+    "id": "Q158",
+    "category": "fts",
+    "collection": "*",
+    "filter": "\"weiß\":i"
+  },
+  {
+    "id": "Q159",
+    "category": "fts",
+    "collection": "*",
+    "filter": "\"goethe\":i && \"wien\":insensitive"
+  },
+  {
+    "id": "Q160",
+    "category": "fts",
+    "collection": "*",
+    "filter": "\"goethe\":i || \"schiller\":i"
+  },
+  {
+    "id": "Q161",
+    "category": "fts",
+    "collection": "entries",
+    "filter": "\"almanach\":i && !(\"taschenbuch\":i)"
+  },
+  {
+    "id": "Q162",
+    "category": "fts",
+    "collection": "entries",
+    "filter": "\"almanach\":i && year >= 1800 && year <= 1810"
+  },
+  {
+    "id": "Q163",
+    "category": "fts",
+    "collection": "entries",
+    "filter": "\"1805\""
+  },
+  {
+    "id": "Q164",
+    "category": "fts",
+    "collection": "items",
+    "filter": "\"405020\""
+  },
+  {
+    "id": "Q165",
+    "category": "fts",
+    "collection": "agents",
+    "filter": "\"https://\" && \"gnd\":i"
+  },
+  {
+    "id": "Q166",
+    "category": "fts",
+    "collection": "contents",
+    "filter": "\"liebe\":i && \"herz\":i"
+  },
+  {
+    "id": "Q167",
+    "category": "fts",
+    "collection": "contents",
+    "filter": "\"frühling\":i && year >= 1800"
+  },
+  {
+    "id": "Q168",
+    "category": "fts",
+    "collection": "contents",
+    "filter": "\"schiller\":i && contributors.type ?= \"Autor:in\""
+  },
+  {
+    "id": "Q169",
+    "category": "fts",
+    "collection": "series",
+    "filter": "\"taschenbuch\":i && frequency = \"jährlich\""
+  },
+  {
+    "id": "Q170",
+    "category": "fts",
+    "collection": "places",
+    "filter": "\"leipzig\":i || \"berlin\":i || \"wien\":i"
+  },
+  {
+    "id": "Q171",
+    "category": "fts",
+    "collection": "pages",
+    "filter": "\"musenalm\":i"
+  },
+  {
+    "id": "Q172",
+    "category": "fts",
+    "collection": "*",
+    "filter": "\"__definitely_absent_fts_token_99__\":i"
+  },
+  {
+    "id": "Q173",
+    "category": "fts",
+    "collection": "entries",
+    "filter": "\"vergnügen\":i SORT BY year DESC",
+    "limit": 25
+  },
+  {
+    "id": "Q174",
+    "category": "fts",
+    "collection": "entries",
+    "filter": "\"almanach\":i SORT BY year ASC",
+    "limit": 25,
+    "offset": 100
+  },
+  {
+    "id": "Q175",
+    "category": "fts",
+    "collection": "agents",
+    "filter": "\"goethe\":i",
+    "return_mode": "bytes",
+    "limit": 25
+  },
+  {
+    "id": "Q176",
+    "category": "regex",
+    "collection": "*",
+    "filter": "/Goethe/"
+  },
+  {
+    "id": "Q177",
+    "category": "regex",
+    "collection": "*",
+    "filter": "/goethe/i"
+  },
+  {
+    "id": "Q178",
+    "category": "regex",
+    "collection": "*",
+    "filter": "/Goethe|Schiller/"
+  },
+  {
+    "id": "Q179",
+    "category": "regex",
+    "collection": "*",
+    "filter": "/goethe|schiller/i"
+  },
+  {
+    "id": "Q180",
+    "category": "regex",
+    "collection": "*",
+    "filter": "/^Goethe$/"
+  },
+  {
+    "id": "Q181",
+    "category": "regex",
+    "collection": "*",
+    "filter": "/^Wien$/i"
+  },
+  {
+    "id": "Q182",
+    "category": "regex",
+    "collection": "*",
+    "filter": "/180[0-9]/"
+  },
+  {
+    "id": "Q183",
+    "category": "regex",
+    "collection": "*",
+    "filter": "/17[89][0-9]/"
+  },
+  {
+    "id": "Q184",
+    "category": "regex",
+    "collection": "entries",
+    "filter": "/Taschen(buch|kalender)/"
+  },
+  {
+    "id": "Q185",
+    "category": "regex",
+    "collection": "entries",
+    "filter": "/taschen(buch|kalender)/i"
+  },
+  {
+    "id": "Q186",
+    "category": "regex",
+    "collection": "entries",
+    "filter": "/Almanach.*180[0-9]/"
+  },
+  {
+    "id": "Q187",
+    "category": "regex",
+    "collection": "entries",
+    "filter": "/almanach.*wien/is"
+  },
+  {
+    "id": "Q188",
+    "category": "regex",
+    "collection": "entries",
+    "filter": "/^Taschenbuch/m"
+  },
+  {
+    "id": "Q189",
+    "category": "regex",
+    "collection": "entries",
+    "filter": "/^.*1800$/m"
+  },
+  {
+    "id": "Q190",
+    "category": "regex",
+    "collection": "entries",
+    "filter": "/almanach.*180[0-5]/ims"
+  },
+  {
+    "id": "Q191",
+    "category": "regex",
+    "collection": "entries",
+    "filter": "/Früh(ling|jahr)/i"
+  },
+  {
+    "id": "Q192",
+    "category": "regex",
+    "collection": "entries",
+    "filter": "/[A-Z]{4,}/"
+  },
+  {
+    "id": "Q193",
+    "category": "regex",
+    "collection": "entries",
+    "filter": "/Almanach/ && !(/Taschenbuch/)"
+  },
+  {
+    "id": "Q194",
+    "category": "regex",
+    "collection": "entries",
+    "filter": "/Almanach/ && year >= 1800 && year < 1850"
+  },
+  {
+    "id": "Q195",
+    "category": "regex",
+    "collection": "entries",
+    "filter": "/Goethe/i || /Schiller/i"
+  },
+  {
+    "id": "Q196",
+    "category": "regex",
+    "collection": "entries",
+    "filter": "/goethe/i && /wien/i"
+  },
+  {
+    "id": "Q197",
+    "category": "regex",
+    "collection": "agents",
+    "filter": "/Goethe|Schiller|Herder|Wieland/"
+  },
+  {
+    "id": "Q198",
+    "category": "regex",
+    "collection": "agents",
+    "filter": "/^https:\\/\\/d-nb\\.info\\/gnd\\/[0-9]+/"
+  },
+  {
+    "id": "Q199",
+    "category": "regex",
+    "collection": "places",
+    "filter": "/^(Berlin|Wien|Leipzig|Weimar)$/"
+  },
+  {
+    "id": "Q200",
+    "category": "regex",
+    "collection": "series",
+    "filter": "/(Almanach|Kalender|Taschenbuch)/i"
+  },
+  {
+    "id": "Q201",
+    "category": "regex",
+    "collection": "contents",
+    "filter": "/Goethe/ && entry.year >= 1800 && entry.year <= 1810"
+  },
+  {
+    "id": "Q202",
+    "category": "regex",
+    "collection": "contents",
+    "filter": "/Frühling/i && contributors.type ?= \"Autor:in\""
+  },
+  {
+    "id": "Q203",
+    "category": "regex",
+    "collection": "entries",
+    "filter": "/__no_regex_match_xyz__/"
+  },
+  {
+    "id": "Q204",
+    "category": "regex",
+    "collection": "entries",
+    "filter": "/Goethe|Schiller/i SORT BY year DESC",
+    "limit": 25
+  },
+  {
+    "id": "Q205",
+    "category": "regex",
+    "collection": "entries",
+    "filter": "/Goethe|Schiller/i",
+    "evidence": true,
+    "limit": 25
+  },
+  {
+    "id": "Q206",
+    "category": "patterns",
+    "collection": "entries",
+    "filter": "preferred_title ~ \"Almanach\""
+  },
+  {
+    "id": "Q207",
+    "category": "patterns",
+    "collection": "entries",
+    "filter": "preferred_title !~ \"Almanach\""
+  },
+  {
+    "id": "Q208",
+    "category": "patterns",
+    "collection": "entries",
+    "filter": "preferred_title ~i \"almanach\""
+  },
+  {
+    "id": "Q209",
+    "category": "patterns",
+    "collection": "entries",
+    "filter": "preferred_title !~i \"almanach\""
+  },
+  {
+    "id": "Q210",
+    "category": "patterns",
+    "collection": "entries",
+    "filter": "preferred_title ~ \"Taschen%\""
+  },
+  {
+    "id": "Q211",
+    "category": "patterns",
+    "collection": "entries",
+    "filter": "preferred_title ~i \"taschen%\""
+  },
+  {
+    "id": "Q212",
+    "category": "patterns",
+    "collection": "entries",
+    "filter": "preferred_title ~ \"%1800\""
+  },
+  {
+    "id": "Q213",
+    "category": "patterns",
+    "collection": "entries",
+    "filter": "preferred_title ~i \"%musen%\""
+  },
+  {
+    "id": "Q214",
+    "category": "patterns",
+    "collection": "entries",
+    "filter": "preferred_title ~ \"%Taschen%180%\""
+  },
+  {
+    "id": "Q215",
+    "category": "patterns",
+    "collection": "entries",
+    "filter": "preferred_title ~ \"Almanach%180%\""
+  },
+  {
+    "id": "Q216",
+    "category": "patterns",
+    "collection": "places",
+    "filter": "name ~ \"Wie%\""
+  },
+  {
+    "id": "Q217",
+    "category": "patterns",
+    "collection": "places",
+    "filter": "name ~i \"wie%\""
+  },
+  {
+    "id": "Q218",
+    "category": "patterns",
+    "collection": "places",
+    "filter": "name ~ \"Leip%\""
+  },
+  {
+    "id": "Q219",
+    "category": "patterns",
+    "collection": "places",
+    "filter": "name !~i \"%burg%\""
+  },
+  {
+    "id": "Q220",
+    "category": "patterns",
+    "collection": "agents",
+    "filter": "name ~i \"früh%\" || name ~i \"%müller%\""
+  },
+  {
+    "id": "Q221",
+    "category": "patterns",
+    "collection": "agents",
+    "filter": "name ~ \"Goethe%\""
+  },
+  {
+    "id": "Q222",
+    "category": "patterns",
+    "collection": "entries",
+    "filter": "preferred_title ~ \"\""
+  },
+  {
+    "id": "Q223",
+    "category": "patterns",
+    "collection": "entries",
+    "filter": "annotation ~ \"%\\%\""
+  },
+  {
+    "id": "Q224",
+    "category": "patterns",
+    "collection": "entries",
+    "filter": "content_type ?~ \"Bild\""
+  },
+  {
+    "id": "Q225",
+    "category": "patterns",
+    "collection": "entries",
+    "filter": "content_type ?!~ \"Bild\""
+  },
+  {
+    "id": "Q226",
+    "category": "patterns",
+    "collection": "entries",
+    "filter": "content_type ?~i \"bild\""
+  },
+  {
+    "id": "Q227",
+    "category": "patterns",
+    "collection": "entries",
+    "filter": "content_type ?!~i \"bild\""
+  },
+  {
+    "id": "Q228",
+    "category": "patterns",
+    "collection": "contents",
+    "filter": "musenalm_type ?~i \"lied\""
+  },
+  {
+    "id": "Q229",
+    "category": "patterns",
+    "collection": "items",
+    "filter": "identifier ~ \"405%\"",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q230",
+    "category": "patterns",
+    "collection": "items",
+    "filter": "identifier ~i \"405%\"",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q231",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "language:exists = true",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q232",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "language:exists = false",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q233",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "musenalm_deprecated.status:exists = true",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q234",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "musenalm_deprecated.status:exists = false",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q235",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "musenalm_deprecated.status:exists != true",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q236",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "musenalm_deprecated.status:null = true",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q237",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "musenalm_deprecated.status:null = false",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q238",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "musenalm_deprecated.status:null != true",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q239",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "edit_fielddata:null = true"
+  },
+  {
+    "id": "Q240",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "edit_fielddata:null = false"
+  },
+  {
+    "id": "Q241",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "language:length = 0",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q242",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "language:length > 0",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q243",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "language:length >= 2"
+  },
+  {
+    "id": "Q244",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "editor:length = 0",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q245",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "editor:length > 0",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q246",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "edit_state:length = 6",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q247",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "edit_state:length >= 6",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q248",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "edit_state:length < 6",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q249",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "edit_state:length != 6",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q250",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "preferred_title:length >= 30"
+  },
+  {
+    "id": "Q251",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "preferred_title:length < 15"
+  },
+  {
+    "id": "Q252",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "places:length >= 2"
+  },
+  {
+    "id": "Q253",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "agents:length >= 3"
+  },
+  {
+    "id": "Q254",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "content_type:length = 2"
+  },
+  {
+    "id": "Q255",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "preferred_title:lower = 'taschenkalender, frankfurter 1787'"
+  },
+  {
+    "id": "Q256",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "preferred_title:lower ~ 'taschenkalender'"
+  },
+  {
+    "id": "Q257",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "preferred_title:lower !~ 'almanach'"
+  },
+  {
+    "id": "Q258",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "edit_state:lower = 'edited'"
+  },
+  {
+    "id": "Q259",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "edit_state:lower != 'review'"
+  },
+  {
+    "id": "Q260",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "edit_state:lower < 'review'"
+  },
+  {
+    "id": "Q261",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "edit_state:lower >= 'review'"
+  },
+  {
+    "id": "Q262",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "language[*]:length ?= 3"
+  },
+  {
+    "id": "Q263",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "content_type:lower ?= 'text'"
+  },
+  {
+    "id": "Q264",
+    "category": "modifiers",
+    "collection": "agents",
+    "filter": "data.gnd.preferredName:exists = true"
+  },
+  {
+    "id": "Q265",
+    "category": "modifiers",
+    "collection": "entries",
+    "filter": "@file.name:length >= 15 && @file.name:lower ~ '.json'",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q266",
+    "category": "arrays_quantifiers",
+    "collection": "entries",
+    "filter": "language[*] ?= \"ger\""
+  },
+  {
+    "id": "Q267",
+    "category": "arrays_quantifiers",
+    "collection": "entries",
+    "filter": "language[*] = \"ger\""
+  },
+  {
+    "id": "Q268",
+    "category": "arrays_quantifiers",
+    "collection": "entries",
+    "filter": "language[0] = \"ger\""
+  },
+  {
+    "id": "Q269",
+    "category": "arrays_quantifiers",
+    "collection": "entries",
+    "filter": "language[1]:exists = true"
+  },
+  {
+    "id": "Q270",
+    "category": "arrays_quantifiers",
+    "collection": "entries",
+    "filter": "places[0]:exists = true"
+  },
+  {
+    "id": "Q271",
+    "category": "arrays_quantifiers",
+    "collection": "entries",
+    "filter": "places[1]:exists = true"
+  },
+  {
+    "id": "Q272",
+    "category": "arrays_quantifiers",
+    "collection": "entries",
+    "filter": "places[99]:exists = false"
+  },
+  {
+    "id": "Q273",
+    "category": "arrays_quantifiers",
+    "collection": "entries",
+    "filter": "places[0] = \"d7kbujq7399g22j\""
+  },
+  {
+    "id": "Q274",
+    "category": "arrays_quantifiers",
+    "collection": "entries",
+    "filter": "content_type[0] = \"unbewegtes Bild\""
+  },
+  {
+    "id": "Q275",
+    "category": "arrays_quantifiers",
+    "collection": "entries",
+    "filter": "content_type ?= \"Text\" && content_type ?= \"unbewegtes Bild\"",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q276",
+    "category": "arrays_quantifiers",
+    "collection": "entries",
+    "filter": "content_type[1] = \"Text\""
+  },
+  {
+    "id": "Q277",
+    "category": "arrays_quantifiers",
+    "collection": "entries",
+    "filter": "language = []",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q278",
+    "category": "arrays_quantifiers",
+    "collection": "entries",
+    "filter": "language != []"
+  },
+  {
+    "id": "Q279",
+    "category": "arrays_quantifiers",
+    "collection": "entries",
+    "filter": "language = $arr",
+    "params": {
+      "arr": [
+        "ger"
+      ]
+    }
+  },
+  {
+    "id": "Q280",
+    "category": "arrays_quantifiers",
+    "collection": "entries",
+    "filter": "carrier_type = $arr",
+    "params": {
+      "arr": [
+        "Band"
+      ]
+    }
+  },
+  {
+    "id": "Q281",
+    "category": "arrays_quantifiers",
+    "collection": "entries",
+    "filter": "places = []"
+  },
+  {
+    "id": "Q282",
+    "category": "arrays_quantifiers",
+    "collection": "entries",
+    "filter": "items[0].media[0] = \"Original\""
+  },
+  {
+    "id": "Q283",
+    "category": "arrays_quantifiers",
+    "collection": "entries",
+    "filter": "agents[*].type ?= \"Verlag\""
+  },
+  {
+    "id": "Q284",
+    "category": "arrays_quantifiers",
+    "collection": "entries",
+    "filter": "agents[*].type = \"Verlag\""
+  },
+  {
+    "id": "Q285",
+    "category": "arrays_quantifiers",
+    "collection": "entries",
+    "filter": "agents[0].type = \"Verlag\""
+  },
+  {
+    "id": "Q286",
+    "category": "arrays_quantifiers",
+    "collection": "contents",
+    "filter": "contributors[0].type = \"Autor:in\""
+  },
+  {
+    "id": "Q287",
+    "category": "arrays_quantifiers",
+    "collection": "contents",
+    "filter": "contributors[*].type ?= \"Autor:in\""
+  },
+  {
+    "id": "Q288",
+    "category": "arrays_quantifiers",
+    "collection": "agents",
+    "filter": "data.gnd[\"@context\"]:exists = true",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q289",
+    "category": "arrays_quantifiers",
+    "collection": "agents",
+    "filter": "data.gnd.depiction[*].license[*].abbr:exists = true"
+  },
+  {
+    "id": "Q290",
+    "category": "arrays_quantifiers",
+    "collection": "events",
+    "filter": "tags ?= \"nested_a\""
+  },
+  {
+    "id": "Q291",
+    "category": "field_cmp",
+    "collection": "entries",
+    "filter": "created < updated"
+  },
+  {
+    "id": "Q292",
+    "category": "field_cmp",
+    "collection": "entries",
+    "filter": "updated > created"
+  },
+  {
+    "id": "Q293",
+    "category": "field_cmp",
+    "collection": "entries",
+    "filter": "updated != created"
+  },
+  {
+    "id": "Q294",
+    "category": "field_cmp",
+    "collection": "entries",
+    "filter": "title_statement = preferred_title"
+  },
+  {
+    "id": "Q295",
+    "category": "field_cmp",
+    "collection": "entries",
+    "filter": "title_statement != preferred_title"
+  },
+  {
+    "id": "Q296",
+    "category": "field_cmp",
+    "collection": "entries",
+    "filter": "musenalm_id > year"
+  },
+  {
+    "id": "Q297",
+    "category": "field_cmp",
+    "collection": "entries",
+    "filter": "musenalm_id < year"
+  },
+  {
+    "id": "Q298",
+    "category": "field_cmp",
+    "collection": "entries",
+    "filter": "year >= 1800 && year <= 1810 && musenalm_id > year"
+  },
+  {
+    "id": "Q299",
+    "category": "field_cmp",
+    "collection": "entries",
+    "filter": "!(musenalm_id > year)"
+  },
+  {
+    "id": "Q300",
+    "category": "field_cmp",
+    "collection": "entries",
+    "filter": "@record.byte_end > @record.byte_start",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q301",
+    "category": "field_cmp",
+    "collection": "entries",
+    "filter": "@record.byte_length = @file.size",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q302",
+    "category": "field_cmp",
+    "collection": "entries",
+    "filter": "items[*].created = items[*].updated"
+  },
+  {
+    "id": "Q303",
+    "category": "field_cmp",
+    "collection": "entries",
+    "filter": "items[*].created ?= items[*].updated"
+  },
+  {
+    "id": "Q304",
+    "category": "field_cmp",
+    "collection": "entries",
+    "filter": "agents[*].created = agents[*].updated"
+  },
+  {
+    "id": "Q305",
+    "category": "field_cmp",
+    "collection": "agents",
+    "filter": "created = updated"
+  },
+  {
+    "id": "Q306",
+    "category": "field_cmp",
+    "collection": "series",
+    "filter": "created = updated"
+  },
+  {
+    "id": "Q307",
+    "category": "field_cmp",
+    "collection": "places",
+    "filter": "created = updated"
+  },
+  {
+    "id": "Q308",
+    "category": "field_cmp",
+    "collection": "events",
+    "filter": "pub_date < alt_date"
+  },
+  {
+    "id": "Q309",
+    "category": "field_cmp",
+    "collection": "events",
+    "filter": "recorded_at < end_time"
+  },
+  {
+    "id": "Q310",
+    "category": "field_cmp",
+    "collection": "events",
+    "filter": "client_ip = raw_ip"
+  },
+  {
+    "id": "Q311",
+    "category": "metadata_sizes",
+    "collection": "entries",
+    "filter": "@record.id = \"00fx8ln651na0e3\"",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q312",
+    "category": "metadata_sizes",
+    "collection": "entries",
+    "filter": "@record.id != \"00fx8ln651na0e3\"",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q313",
+    "category": "metadata_sizes",
+    "collection": "entries",
+    "filter": "@record.id >= \"00\" && @record.id < \"05\"",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q314",
+    "category": "metadata_sizes",
+    "collection": "entries",
+    "filter": "@record.id ~ \"00fx%\"",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q315",
+    "category": "metadata_sizes",
+    "collection": "entries",
+    "filter": "@record.id ~i \"00FX%\"",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q316",
+    "category": "metadata_sizes",
+    "collection": "entries",
+    "filter": "@record.collection = \"entries\"",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q317",
+    "category": "metadata_sizes",
+    "collection": "entries",
+    "filter": "@record.collection != \"places\"",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q318",
+    "category": "metadata_sizes",
+    "collection": "entries",
+    "filter": "@record.ordinal = 0",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q319",
+    "category": "metadata_sizes",
+    "collection": "entries",
+    "filter": "@record.ordinal >= 100 && @record.ordinal < 200",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q320",
+    "category": "metadata_sizes",
+    "collection": "entries",
+    "filter": "@record.byte_start = 0",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q321",
+    "category": "metadata_sizes",
+    "collection": "entries",
+    "filter": "@record.byte_end > 1KB",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q322",
+    "category": "metadata_sizes",
+    "collection": "entries",
+    "filter": "@record.byte_length >= 500B && @record.byte_length <= 2KB",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q323",
+    "category": "metadata_sizes",
+    "collection": "entries",
+    "filter": "@record.raw = false",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q324",
+    "category": "metadata_sizes",
+    "collection": "entries",
+    "filter": "@file.size >= 1KB",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q325",
+    "category": "metadata_sizes",
+    "collection": "entries",
+    "filter": "@file.size >= 1.5KB && @file.size <= 4KB",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q326",
+    "category": "metadata_sizes",
+    "collection": "entries",
+    "filter": "@file.size >= 1KiB && @file.size < 4KiB",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q327",
+    "category": "metadata_sizes",
+    "collection": "entries",
+    "filter": "@file.size < 0.5MiB",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q328",
+    "category": "metadata_sizes",
+    "collection": "entries",
+    "filter": "@file.size < 1MB",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q329",
+    "category": "metadata_sizes",
+    "collection": "agents",
+    "filter": "@file.size >= 8KiB",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q330",
+    "category": "metadata_sizes",
+    "collection": "entries",
+    "filter": "@file.name ~ \"00%\"",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q331",
+    "category": "metadata_sizes",
+    "collection": "entries",
+    "filter": "@file.path ~ \"data/entries/\"",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q332",
+    "category": "metadata_sizes",
+    "collection": "entries",
+    "filter": "@file.path ~i \"DATA/ENTRIES/\"",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q333",
+    "category": "metadata_sizes",
+    "collection": "entries",
+    "filter": "@file.size >= 1KB SORT BY @file.size DESC",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q334",
+    "category": "metadata_sizes",
+    "collection": "entries",
+    "filter": "year >= 1800 SORT BY @record.id ASC",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q335",
+    "category": "metadata_sizes",
+    "collection": "entries",
+    "filter": "year >= 1800 SORT BY @file.name DESC",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q336",
+    "category": "temporal",
+    "collection": "entries",
+    "filter": "updated >= 2026-06-11T00:00:00Z",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q337",
+    "category": "temporal",
+    "collection": "entries",
+    "filter": "updated < 2026-01-01T00:00:00Z",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q338",
+    "category": "temporal",
+    "collection": "entries",
+    "filter": "updated >= 2026-06-11T12:18:00+02:00",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q339",
+    "category": "temporal",
+    "collection": "entries",
+    "filter": "updated = 2026-06",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q340",
+    "category": "temporal",
+    "collection": "entries",
+    "filter": "updated = 2026-07",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q341",
+    "category": "temporal",
+    "collection": "entries",
+    "filter": "updated = 2026-06-11",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q342",
+    "category": "temporal",
+    "collection": "entries",
+    "filter": "updated != 2026-06-11",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q343",
+    "category": "temporal",
+    "collection": "entries",
+    "filter": "updated >= 2026-01 && updated <= 2026-12",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q344",
+    "category": "temporal",
+    "collection": "entries",
+    "filter": "created = 2026-06-11",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q345",
+    "category": "temporal",
+    "collection": "entries",
+    "filter": "created >= 2026-06-24 && created <= 2026-07-31",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q346",
+    "category": "temporal",
+    "collection": "contents",
+    "filter": "updated >= 2010-01 && updated <= 2010-12",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q347",
+    "category": "temporal",
+    "collection": "contents",
+    "filter": "updated = 2008-03",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q348",
+    "category": "temporal",
+    "collection": "contents",
+    "filter": "updated >= 2000-01-01 && updated <= 2002-12-31",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q349",
+    "category": "temporal",
+    "collection": "contents",
+    "filter": "updated >= 2020-01-01T00:00:00Z",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q350",
+    "category": "temporal",
+    "collection": "agents",
+    "filter": "updated = 2026-06",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q351",
+    "category": "temporal",
+    "collection": "items",
+    "filter": "updated >= 2026-06-12",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q352",
+    "category": "temporal",
+    "collection": "series",
+    "filter": "updated = 2026-06",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q353",
+    "category": "temporal",
+    "collection": "entries",
+    "filter": "updated >= @now - 5d",
+    "now_utc": "2026-06-15T12:00:00Z",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q354",
+    "category": "temporal",
+    "collection": "entries",
+    "filter": "updated < @todayStart",
+    "now_utc": "2026-06-15T12:00:00Z",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q355",
+    "category": "temporal",
+    "collection": "entries",
+    "filter": "updated >= @monthStart && updated <= @monthEnd",
+    "now_utc": "2026-06-15T12:00:00Z",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q356",
+    "category": "temporal",
+    "collection": "entries",
+    "filter": "updated >= @yearStart && updated <= @yearEnd",
+    "now_utc": "2026-06-15T12:00:00Z",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q357",
+    "category": "temporal",
+    "collection": "entries",
+    "filter": "updated = @thisMonth",
+    "now_utc": "2026-06-15T12:00:00Z",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q358",
+    "category": "temporal",
+    "collection": "entries",
+    "filter": "updated = @thisYear",
+    "now_utc": "2026-06-15T12:00:00Z",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q359",
+    "category": "temporal",
+    "collection": "entries",
+    "filter": "updated >= @todayStart - 1w",
+    "now_utc": "2026-06-15T12:00:00Z",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q360",
+    "category": "temporal",
+    "collection": "entries",
+    "filter": "updated <= @todayEnd + 24h",
+    "now_utc": "2026-06-15T12:00:00Z",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q361",
+    "category": "temporal",
+    "collection": "entries",
+    "filter": "@file.modified >= @now - 36500d",
+    "now_utc": "2026-06-15T12:00:00Z",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q362",
+    "category": "temporal",
+    "collection": "events",
+    "filter": "pub_date >= 1800-01 && pub_date <= 1800-12",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q363",
+    "category": "temporal",
+    "collection": "events",
+    "filter": "pub_date = 1805-04",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q364",
+    "category": "temporal",
+    "collection": "events",
+    "filter": "pub_date >= 1800-01-01 && pub_date <= 1810-12-31",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q365",
+    "category": "temporal",
+    "collection": "events",
+    "filter": "alt_date >= 1800-01-01 && alt_date <= 1810-12-31"
+  },
+  {
+    "id": "Q366",
+    "category": "temporal",
+    "collection": "events",
+    "filter": "recorded_at >= 09:00:00 && recorded_at < 12:00:00",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q367",
+    "category": "temporal",
+    "collection": "events",
+    "filter": "recorded_at = 14:14:26",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q368",
+    "category": "temporal",
+    "collection": "events",
+    "filter": "end_time >= 12:00 && end_time <= 18:00"
+  },
+  {
+    "id": "Q369",
+    "category": "temporal",
+    "collection": "events",
+    "filter": "ts = @thisMonth",
+    "now_utc": "2026-06-15T12:00:00Z",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q370",
+    "category": "temporal",
+    "collection": "events",
+    "filter": "pub_date >= 1800-01-01 SORT BY pub_date ASC",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q371",
+    "category": "ip_id",
+    "collection": "events",
+    "filter": "client_ip = 10.0.0.1",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q372",
+    "category": "ip_id",
+    "collection": "events",
+    "filter": "client_ip = 10.0.0.0/8",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q373",
+    "category": "ip_id",
+    "collection": "events",
+    "filter": "client_ip = 192.168.1.0/24",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q374",
+    "category": "ip_id",
+    "collection": "events",
+    "filter": "client_ip != 10.0.0.0/8",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q375",
+    "category": "ip_id",
+    "collection": "events",
+    "filter": "client_ip >= 10.0.0.0 && client_ip < 10.0.2.0",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q376",
+    "category": "ip_id",
+    "collection": "events",
+    "filter": "client_ip = 2001:db8::/32",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q377",
+    "category": "ip_id",
+    "collection": "events",
+    "filter": "client_ip = 2001:db8:2::/48",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q378",
+    "category": "ip_id",
+    "collection": "events",
+    "filter": "client_ip = fe80::/10",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q379",
+    "category": "ip_id",
+    "collection": "events",
+    "filter": "client_ip >= 2001:db8:: && client_ip < 2001:db9::",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q380",
+    "category": "ip_id",
+    "collection": "events",
+    "filter": "client_ip = \"10.0.0.1\"",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q381",
+    "category": "ip_id",
+    "collection": "events",
+    "filter": "raw_ip = 10.0.0.0/8"
+  },
+  {
+    "id": "Q382",
+    "category": "ip_id",
+    "collection": "events",
+    "filter": "raw_ip = 2001:db8::/32"
+  },
+  {
+    "id": "Q383",
+    "category": "ip_id",
+    "collection": "events",
+    "filter": "client_ip = 10.0.0.0/8 SORT BY client_ip ASC",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q384",
+    "category": "ip_id",
+    "collection": "items",
+    "filter": "identifier = \"405020\"",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q385",
+    "category": "ip_id",
+    "collection": "items",
+    "filter": "identifier != \"405020\"",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q386",
+    "category": "ip_id",
+    "collection": "items",
+    "filter": "identifier >= \"405000\" && identifier < \"406000\"",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q387",
+    "category": "ip_id",
+    "collection": "items",
+    "filter": "identifier >= \"405000\" SORT BY identifier ASC",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q388",
+    "category": "ip_id",
+    "collection": "events",
+    "filter": "ext_id = \"EXT-0042\"",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q389",
+    "category": "ip_id",
+    "collection": "events",
+    "filter": "ext_id >= \"EXT-1000\" && ext_id < \"EXT-1500\"",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q390",
+    "category": "ip_id",
+    "collection": "events",
+    "filter": "ext_id ~i \"ext-01%\"",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q391",
+    "category": "relations",
+    "collection": "contents",
+    "filter": "entry.year >= 1800 && entry.year <= 1810",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q392",
+    "category": "relations",
+    "collection": "contents",
+    "filter": "entry.edit_state = \"Edited\"",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q393",
+    "category": "relations",
+    "collection": "contents",
+    "filter": "entry.language ?= \"ger\"",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q394",
+    "category": "relations",
+    "collection": "contents",
+    "filter": "entry.preferred_title ~i \"%musen%\"",
+    "limit": 25
+  },
+  {
+    "id": "Q395",
+    "category": "relations",
+    "collection": "contents",
+    "filter": "entry.preferred_title ~ \"Almanach\"",
+    "limit": 25
+  },
+  {
+    "id": "Q396",
+    "category": "relations",
+    "collection": "contents",
+    "filter": "entry.updated = 2026-06",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q397",
+    "category": "relations",
+    "collection": "contents",
+    "filter": "entry.updated >= 2026-07-01",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q398",
+    "category": "relations",
+    "collection": "entries",
+    "filter": "places.name ?= \"Berlin\"",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q399",
+    "category": "relations",
+    "collection": "entries",
+    "filter": "places[*].name ?= \"Berlin\"",
+    "limit": 25
+  },
+  {
+    "id": "Q400",
+    "category": "relations",
+    "collection": "entries",
+    "filter": "places.name ?= \"Leipzig\" || places.name ?= \"Wien\"",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q401",
+    "category": "relations",
+    "collection": "entries",
+    "filter": "places.fictional = false",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q402",
+    "category": "relations",
+    "collection": "entries",
+    "filter": "places.edit_state = \"Edited\"",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q403",
+    "category": "relations",
+    "collection": "entries",
+    "filter": "places[0].name = \"Berlin\"",
+    "limit": 25
+  },
+  {
+    "id": "Q404",
+    "category": "relations",
+    "collection": "entries",
+    "filter": "agents.agent.name ?= \"Goethe, Johann Wolfgang von\"",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q405",
+    "category": "relations",
+    "collection": "entries",
+    "filter": "agents[*].agent.name ?~ \"Goethe\"",
+    "limit": 25
+  },
+  {
+    "id": "Q406",
+    "category": "relations",
+    "collection": "entries",
+    "filter": "agents.agent.fictional = false",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q407",
+    "category": "relations",
+    "collection": "contents",
+    "filter": "contributors.agents.name ?= \"Goethe, Johann Wolfgang von\"",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q408",
+    "category": "relations",
+    "collection": "contents",
+    "filter": "contributors[*].agents.name ?~ \"Schiller\"",
+    "limit": 25
+  },
+  {
+    "id": "Q409",
+    "category": "relations",
+    "collection": "series",
+    "filter": "entries.year ?= 1800",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q410",
+    "category": "relations",
+    "collection": "series",
+    "filter": "entries.year >= 1800",
+    "limit": 25
+  },
+  {
+    "id": "Q411",
+    "category": "relations",
+    "collection": "series",
+    "filter": "entries[0].year >= 1800",
+    "limit": 25
+  },
+  {
+    "id": "Q412",
+    "category": "relations",
+    "collection": "series",
+    "filter": "related_entries.entry.year >= 1800",
+    "limit": 25
+  },
+  {
+    "id": "Q413",
+    "category": "relations",
+    "collection": "contents",
+    "filter": "entry.places.name ?= \"Berlin\"",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q414",
+    "category": "relations",
+    "collection": "contents",
+    "filter": "entry.places.name ?= \"Leipzig\" && entry.year >= 1800",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q415",
+    "category": "relations",
+    "collection": "contents",
+    "filter": "entry.agents.agent.name ?= \"Goethe, Johann Wolfgang von\"",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q416",
+    "category": "relations",
+    "collection": "series",
+    "filter": "entries.places.name ?= \"Berlin\"",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q417",
+    "category": "relations",
+    "collection": "contents",
+    "filter": "entry.edit_fielddata:null = true",
+    "limit": 25
+  },
+  {
+    "id": "Q418",
+    "category": "relations",
+    "collection": "contents",
+    "filter": "entry.edit_fielddata:null = false",
+    "limit": 25
+  },
+  {
+    "id": "Q419",
+    "category": "relations",
+    "collection": "contents",
+    "filter": "entry.musenalm_deprecated.status:exists = true",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q420",
+    "category": "relations",
+    "collection": "contents",
+    "filter": "entry.musenalm_deprecated.status:exists = false",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q421",
+    "category": "relations",
+    "collection": "contents",
+    "filter": "entry.language:length > 0",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q422",
+    "category": "relations",
+    "collection": "contents",
+    "filter": "!(entry.year >= 1800)",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q423",
+    "category": "relations",
+    "collection": "entries",
+    "filter": "!(places.name ?= \"Berlin\")",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q424",
+    "category": "relations",
+    "collection": "contents",
+    "filter": "entry.year >= 1800 && entry.year <= 1805 && year = entry.year",
+    "limit": 25
+  },
+  {
+    "id": "Q425",
+    "category": "relations",
+    "collection": "contents",
+    "filter": "entry.year >= 1800 && entry.year <= 1810 && edit_state != entry.edit_state",
+    "limit": 25
+  },
+  {
+    "id": "Q426",
+    "category": "relations",
+    "collection": "entries",
+    "filter": "places[0].edit_state = edit_state",
+    "limit": 25
+  },
+  {
+    "id": "Q427",
+    "category": "relations",
+    "collection": "unindexed_contents",
+    "filter": "entry.year >= 1800 && entry.year <= 1810",
+    "limit": 25
+  },
+  {
+    "id": "Q428",
+    "category": "relations",
+    "collection": "events",
+    "filter": "ref_place.name = \"Berlin\"",
+    "limit": 25
+  },
+  {
+    "id": "Q429",
+    "category": "relations",
+    "collection": "events",
+    "filter": "ref_place.name = \"InlinePlace\"",
+    "limit": 25
+  },
+  {
+    "id": "Q430",
+    "category": "relations",
+    "collection": "events",
+    "filter": "parent.parent.ref_place.name = \"Berlin\"",
+    "limit": 25
+  },
+  {
+    "id": "Q431",
+    "category": "sort_collation",
+    "collection": "entries",
+    "filter": "SORT BY year ASC",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q432",
+    "category": "sort_collation",
+    "collection": "entries",
+    "filter": "SORT BY year DESC",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q433",
+    "category": "sort_collation",
+    "collection": "entries",
+    "filter": "year >= 1800 SORT BY year ASC, musenalm_id ASC",
+    "limit": 25
+  },
+  {
+    "id": "Q434",
+    "category": "sort_collation",
+    "collection": "entries",
+    "filter": "year >= 1800 && year <= 1820 SORT BY year ASC, preferred_title ASC",
+    "limit": 25
+  },
+  {
+    "id": "Q435",
+    "category": "sort_collation",
+    "collection": "entries",
+    "filter": "SORT BY preferred_title COLLATE \"de-DE\" ASC",
+    "limit": 25
+  },
+  {
+    "id": "Q436",
+    "category": "sort_collation",
+    "collection": "entries",
+    "filter": "SORT BY preferred_title COLLATE \"de-DE\" DESC",
+    "limit": 25
+  },
+  {
+    "id": "Q437",
+    "category": "sort_collation",
+    "collection": "entries",
+    "filter": "SORT BY preferred_title COLLATE \"de-DE:primary\" ASC",
+    "limit": 25
+  },
+  {
+    "id": "Q438",
+    "category": "sort_collation",
+    "collection": "entries",
+    "filter": "SORT BY preferred_title COLLATE \"de-DE:secondary\" ASC",
+    "limit": 25
+  },
+  {
+    "id": "Q439",
+    "category": "sort_collation",
+    "collection": "entries",
+    "filter": "SORT BY preferred_title COLLATE \"und:numeric\" ASC",
+    "limit": 25
+  },
+  {
+    "id": "Q440",
+    "category": "sort_collation",
+    "collection": "entries",
+    "filter": "SORT BY preferred_title COLLATE \"de-DE:numeric\" ASC",
+    "limit": 25
+  },
+  {
+    "id": "Q441",
+    "category": "sort_collation",
+    "collection": "entries",
+    "filter": "year >= 1800 && year < 1810 SORT BY year ASC, preferred_title COLLATE \"de-DE:primary\" ASC",
+    "limit": 25
+  },
+  {
+    "id": "Q442",
+    "category": "sort_collation",
+    "collection": "agents",
+    "filter": "SORT BY name COLLATE \"de-DE\" ASC",
+    "limit": 25
+  },
+  {
+    "id": "Q443",
+    "category": "sort_collation",
+    "collection": "entries",
+    "filter": "SORT BY updated DESC",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q444",
+    "category": "sort_collation",
+    "collection": "contents",
+    "filter": "SORT BY updated DESC",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q445",
+    "category": "sort_collation",
+    "collection": "events",
+    "filter": "SORT BY recorded_at ASC",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q446",
+    "category": "sort_collation",
+    "collection": "contents",
+    "filter": "entry.year >= 1800 && entry.year <= 1810 SORT BY entry.year DESC",
+    "limit": 25
+  },
+  {
+    "id": "Q447",
+    "category": "sort_collation",
+    "collection": "contents",
+    "filter": "entry.year >= 1800 && entry.year <= 1802 SORT BY entry.preferred_title ASC",
+    "limit": 25
+  },
+  {
+    "id": "Q448",
+    "category": "sort_collation",
+    "collection": "contents",
+    "filter": "entry.year >= 1800 && entry.year <= 1802 SORT BY entry.preferred_title COLLATE \"de-DE\" ASC",
+    "limit": 25
+  },
+  {
+    "id": "Q449",
+    "category": "sort_collation",
+    "collection": "contents",
+    "filter": "entry.year >= 1800 && entry.year <= 1805 SORT BY entry.year DESC, musenalm_id ASC",
+    "limit": 25
+  },
+  {
+    "id": "Q450",
+    "category": "sort_collation",
+    "collection": "contents",
+    "filter": "entry.year >= 1800 SORT BY entry.year DESC",
+    "limit": 25
+  },
+  {
+    "id": "Q451",
+    "category": "sort_collation",
+    "collection": "entries",
+    "filter": "places.name ?= \"Berlin\" SORT BY places[0].name ASC, year DESC",
+    "limit": 25
+  },
+  {
+    "id": "Q452",
+    "category": "sort_collation",
+    "collection": "series",
+    "filter": "entries.year >= 1800 SORT BY entries[0].year DESC",
+    "limit": 25
+  },
+  {
+    "id": "Q453",
+    "category": "sort_collation",
+    "collection": "entries",
+    "filter": "year >= 1800 SORT BY year ASC",
+    "expect_zero_scan": true,
+    "limit": 25,
+    "offset": 500
+  },
+  {
+    "id": "Q454",
+    "category": "sort_collation",
+    "collection": "contents",
+    "filter": "year >= 1800 SORT BY year ASC",
+    "expect_zero_scan": true,
+    "limit": 100,
+    "offset": 5000
+  },
+  {
+    "id": "Q455",
+    "category": "sort_collation",
+    "collection": "contents",
+    "filter": "year >= 1800 && year <= 1810",
+    "expect_zero_scan": true,
+    "limit": 0
+  },
+  {
+    "id": "Q456",
+    "category": "complex_api",
+    "collection": "entries",
+    "filter": "(edit_state = \"Edited\" || edit_state = \"Review\") && !(year < 1800 || year > 1830)",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q457",
+    "category": "complex_api",
+    "collection": "entries",
+    "filter": "!(edit_state != \"Edited\" && edit_state != \"Review\") && year >= 1800"
+  },
+  {
+    "id": "Q458",
+    "category": "complex_api",
+    "collection": "entries",
+    "filter": "year >= 1800 && year < 1800",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q459",
+    "category": "complex_api",
+    "collection": "entries",
+    "filter": "// inline comment\nyear >= 1800 && // second comment\nedit_state = \"Edited\"",
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q460",
+    "category": "complex_api",
+    "collection": "entries",
+    "filter": "year >= $lo && year <= $hi && edit_state = $state",
+    "params": {
+      "lo": 1800,
+      "hi": 1810,
+      "state": "Edited"
+    },
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q461",
+    "category": "complex_api",
+    "collection": "entries",
+    "filter": "preferred_title ~i $needle && year >= $lo",
+    "params": {
+      "needle": "almanach",
+      "lo": 1800
+    }
+  },
+  {
+    "id": "Q462",
+    "category": "complex_api",
+    "collection": "events",
+    "filter": "client_ip = $net && pub_date >= $from",
+    "params": {
+      "net": "10.0.0.0/8",
+      "from": "1800-01-01"
+    }
+  },
+  {
+    "id": "Q463",
+    "category": "complex_api",
+    "collection": "contents",
+    "filter": "entry.year >= $lo && entry.edit_state = $state",
+    "params": {
+      "lo": 1800,
+      "state": "Edited"
+    },
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q464",
+    "category": "complex_api",
+    "collection": "entries",
+    "filter": "year >= 1800 && year <= 1805",
+    "return_mode": "bytes",
+    "limit": 25
+  },
+  {
+    "id": "Q465",
+    "category": "complex_api",
+    "collection": "entries",
+    "filter": "year >= 1800 && year <= 1805",
+    "return_mode": "record",
+    "limit": 25
+  },
+  {
+    "id": "Q466",
+    "category": "complex_api",
+    "collection": "entries",
+    "filter": "year >= 1800 && year <= 1805",
+    "return_mode": "bytes_and_record",
+    "limit": 25
+  },
+  {
+    "id": "Q467",
+    "category": "complex_api",
+    "collection": "entries",
+    "filter": "preferred_title ~i \"taschenkalender\" && year >= 1780",
+    "evidence": true,
+    "limit": 25
+  },
+  {
+    "id": "Q468",
+    "category": "complex_api",
+    "collection": "entries",
+    "filter": "@file.size > 0",
+    "evidence": true,
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q469",
+    "category": "complex_api",
+    "collection": "contents",
+    "filter": "\"Goethe\" && entry.year >= 1800",
+    "evidence": true,
+    "limit": 25
+  },
+  {
+    "id": "Q470",
+    "category": "complex_api",
+    "collection": "contents",
+    "filter": "entry.places.name ?= \"Berlin\" && year >= 1800",
+    "evidence": true,
+    "limit": 25
+  },
+  {
+    "id": "Q471",
+    "category": "complex_api",
+    "collection": "events",
+    "filter": "links[*].target.edit_state ?= links[*].role",
+    "limit": 25
+  },
+  {
+    "id": "Q472",
+    "category": "complex_api",
+    "collection": "events",
+    "filter": "links[*].target.edit_state = links[*].role",
+    "limit": 25
+  },
+  {
+    "id": "Q473",
+    "category": "complex_api",
+    "collection": "events",
+    "filter": "ref_place.name:exists = false",
+    "limit": 25
+  },
+  {
+    "id": "Q474",
+    "category": "complex_api",
+    "collection": "events",
+    "filter": "ref_agent.name = \"Goethe, Johann Wolfgang von\"",
+    "expect_zero_scan": true,
+    "limit": 25
+  },
+  {
+    "id": "Q475",
+    "category": "complex_api",
+    "collection": "entries",
+    "filter": null,
+    "facet": {
+      "path": "edit_state",
+      "order": "count_desc",
+      "limit": 20
+    },
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q476",
+    "category": "complex_api",
+    "collection": "entries",
+    "filter": null,
+    "facet": {
+      "path": "edit_state",
+      "prefix": "ed",
+      "prefix_case": "insensitive",
+      "order": "key_asc",
+      "limit": 20
+    },
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q477",
+    "category": "complex_api",
+    "collection": "entries",
+    "filter": "year >= 1800 && year <= 1820",
+    "facet": {
+      "path": "edit_state",
+      "order": "count_desc",
+      "limit": 20
+    },
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q478",
+    "category": "complex_api",
+    "collection": "contents",
+    "filter": "entry.year >= 1800 && entry.year <= 1810",
+    "facet": {
+      "path": "edit_state",
+      "order": "count_desc",
+      "limit": 20
+    },
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q479",
+    "category": "complex_api",
+    "collection": "contents",
+    "filter": "entry.places.name ?= \"Berlin\"",
+    "facet": {
+      "path": "contributors.type",
+      "order": "count_desc",
+      "limit": 20
+    },
+    "expect_zero_scan": true
+  },
+  {
+    "id": "Q480",
+    "category": "complex_api",
+    "collection": "contents",
+    "filter": "entry.preferred_title ~i \"%musen%\"",
+    "facet": {
+      "path": "edit_state",
+      "order": "count_desc",
+      "limit": 20
+    }
+  }
+]
