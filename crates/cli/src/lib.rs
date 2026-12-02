@@ -65,7 +65,13 @@ pub async fn run_cli_with_cancel<W: Write>(
         }
         return exit;
     }
-    run_pipeline(args, cwd, writer, cancel).await
+    run_pipeline(
+        args,
+        cwd,
+        BufWriter::with_capacity(64 * 1024, writer),
+        cancel,
+    )
+    .await
 }
 async fn run_pipeline<W: Write>(
     args: &Arguments,
@@ -85,7 +91,7 @@ async fn run_pipeline<W: Write>(
         report_startup(&ws, &selected);
     }
     let mut out = OutputWriter::with_options(
-        BufWriter::with_capacity(64 * 1024, writer),
+        writer,
         output::OutputOptions {
             format: args.format,
             diagnostic: args.diagnostic,

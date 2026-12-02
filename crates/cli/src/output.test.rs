@@ -268,4 +268,44 @@ fn json_format_supports_fields_and_facets() {
     let page: JsonValue = serde_json::from_slice(&buf).unwrap();
     assert_eq!(page["buckets"], json!([{"value":true,"count":4}]));
     assert_eq!(page["field"], "name");
+
+    for (relations, expected) in [
+        (
+            obj_core::RelationJsonMode::Object,
+            json!([{"value":{"collection":"entries","id":"e1"},"count":2}]),
+        ),
+        (
+            obj_core::RelationJsonMode::IdString,
+            json!([{"value":"e1","count":2}]),
+        ),
+    ] {
+        buf.clear();
+        let mut out = OutputWriter::with_options(
+            &mut buf,
+            OutputOptions {
+                format: OutputFormat::Json,
+                relations,
+                ..Default::default()
+            },
+        );
+        out.write_facets(
+            1,
+            &path,
+            obj_core::FacetPage {
+                buckets: vec![obj_core::FacetBucket {
+                    value: Value::Relation {
+                        collection: "entries".into(),
+                        id: "e1".into(),
+                    },
+                    count: 2,
+                }],
+                distinct_total: 1,
+                truncated: false,
+                scanned_candidates: 0,
+            },
+        )
+        .unwrap();
+        let page: JsonValue = serde_json::from_slice(&buf).unwrap();
+        assert_eq!(page["buckets"], expected);
+    }
 }

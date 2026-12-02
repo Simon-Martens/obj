@@ -244,7 +244,15 @@ impl<W: Write> OutputWriter<W> {
             let buckets = page
                 .buckets
                 .iter()
-                .map(|b| json!({"value":b.value.as_serializable(),"count":b.count}))
+                .map(|b| {
+                    let value = match (&b.value, self.relations) {
+                        (Value::Relation { id, .. }, obj_core::RelationJsonMode::IdString) => {
+                            json!(id)
+                        }
+                        (v, _) => json!(v.as_serializable()),
+                    };
+                    json!({"value":value,"count":b.count})
+                })
                 .collect::<Vec<_>>();
             return self.json_document(
                 &json!({"field":field,"buckets":buckets,"distinct_total":page.distinct_total,

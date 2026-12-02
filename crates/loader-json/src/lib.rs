@@ -399,14 +399,10 @@ impl FileLoader for JsonLoader {
     ) -> Result<ScanResult, Error> {
         // Field predicates can stop after one shallow lookup. Build offsets only for
         // text queries that visit scalar spans throughout a document.
-        if query.query().terms.iter().any(|term| {
-            matches!(
-                term,
-                obj_core::Term::Fts { .. } | obj_core::Term::FtsRegex { .. }
-            )
-        }) && let Some(row) = scratch
-            .spans
-            .parse(bytes, query.hit().path, self.types.as_deref())
+        if query.query().terms.iter().any(has_text_term)
+            && let Some(row) = scratch
+                .spans
+                .parse(bytes, query.hit().path, self.types.as_deref())
         {
             return query.evaluate_with_text(&row, &mut scratch.fold, |finder, buf| {
                 row.matches(finder, buf)
@@ -421,6 +417,15 @@ impl FileLoader for JsonLoader {
         query.evaluate_with_text(&row, &mut scratch.fold, |finder, buf| {
             scan::matches(finder, &row, buf)
         })
+    }
+}
+
+fn has_text_term(term: &obj_core::Term<'_>) -> bool {
+    match term {
+        obj_core::Term::Fts { .. } | obj_core::Term::FtsRegex { .. } => true,
+        obj_core::Term::Not(inner) => has_text_term(inner),
+        obj_core::Term::And(terms) | obj_core::Term::Or(terms) => terms.iter().any(has_text_term),
+        obj_core::Term::Predicate { .. } | obj_core::Term::ModifiedPredicate { .. } => false,
     }
 }
 
