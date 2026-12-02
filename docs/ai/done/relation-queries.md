@@ -918,3 +918,52 @@ number of disqualifying identities.
 
 The detached benchmark worktree was removed after restoring the fixture and
 verifying it was clean. The integration worktree is retained for merge review.
+
+### Review fixes (`1dd3320363`)
+
+Following code review of `ea9516871b`, commit `1dd3320363` fixed all identified
+correctness, I/O accounting, performance, and style issues:
+
+- **Honest I/O accounting:** Propagated nested target `candidates_scanned` and
+  `files_opened` out of `target_hits`, `RelationPageContext::rank`,
+  `compare_columns`, `facets_cancellable`, and CLI `FieldExtractor` merges.
+- **Indexed universal selection (`FieldIndex::leaf_slots`):** Eliminated a full
+  target collection scan on universal multivalued relation predicates when the
+  target field is indexed (including terminal arrays with `[]` / `[[]]`).
+- **Cross-relation `Operand::Field` correctness & pre-filtering:** Recursively
+  flattened nested terminal arrays in `TargetValueCache::values`, implemented
+  shared `[*]` wildcard scoping in `TargetValueCache::compare`, and pre-filtered
+  `compare_columns` pending rows in parallel on cheaper local/relation terms
+  before loading target records.
+- **Parallel zero-DOM relation `SORT BY`:** Replaced serial full-record `Value`
+  loading in `RelationPageContext::rank` with parallel file-grouped streaming
+  extraction (`map_ordinals_parallel`), parallel unique first-hop target
+  prefetch, and bounded top-k heap selection (`TOPK_HEAP_MAX = 4096`), cutting
+  `Q_REL_5` median latency from `1,528.4 ms` to `113.0 ms` (13.5x faster).
+- **Hot-path hygiene:** Resolved `Hop.targets: Vec<CollectionId>` once in
+  `split`, pre-bound mixed inline-object fallback terms once per worker
+  (`BoundLocal`), skipped redundant `segment_evidence` when `selected` is set,
+  reused a single `FieldExtractor` cache across CLI multi-collection merges,
+  completed `complete_evidence` on raw pages, and short-circuited empty
+  single-target `resolve_literal` disqualification probes.
+- **TUI autocomplete:** Normalized `[*]` / `[i]` and case-folding in
+  `complete_fields` and `value_targets`, fixed 2nd-hop expansion through
+  wildcard relations, and gated `[idx rel->...]` on indexed non-positional hops.
+- **Tiger Style & tests:** Split >70-line functions (`evidence.rs::leaf`,
+  `file_filter.rs::segment_evidence`, `runner.rs::Candidates::collect`), wrapped
+  >100-column lines, and added regression tests in `relation.test.rs`,
+  `runner.test.rs`, and `app.test.rs` (399 workspace tests passing, 167
+  `--no-default-features` tests passing, 0 clippy warnings).
+
+Updated 5-run release medians for `target/release/examples/bench_musenalm_json --relations`
+(same host and fixture; `Q_REL_2` now reports its true FTS-narrowed `entries`
+target verification count):
+
+| Case | Total hits | Candidates scanned | Scan files opened | Median ms |
+| --- | ---: | ---: | ---: | ---: |
+| Q_REL_1, indexed year range | 25,726 | 0 | 0 | 3.102 |
+| Q_REL_2, title match (`~i`) | 24,962 | 423 | 423 | 2.279 |
+| Q_REL_3, entries linked to Berlin | 514 | 0 | 0 | 0.043 |
+| Q_REL_4, two hops to Berlin | 13,662 | 0 | 0 | 3.319 |
+| Q_REL_5, computed year ordering | 95,153 | 96,921 | 96,921 | 113.024 |
+| Q_REL_6, unindexed year range | 25,726 | 133,948 | 133,948 | 77.100 |
