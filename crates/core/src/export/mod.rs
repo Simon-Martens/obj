@@ -51,7 +51,7 @@ pub enum RelationJsonMode {
     IdString,
 }
 
-/// Configuration for direct [`Record`](crate::Record)(crate::Record) JSON encoding.
+/// Configuration for direct [`Record`](crate::Record) JSON encoding.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct JsonOptions {
     pub style: JsonStyle,

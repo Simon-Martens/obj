@@ -59,7 +59,9 @@ fn initial<S: Serializer>(s: S, event: Event<'_>) -> Result<SerState<S>, S::Erro
             map.end()
         }
         Event::Field(..) | Event::Element(_) => return Err(S::Error::custom("unexpected child")),
-        _ => s.serialize_str(&event.domain_text().expect("domain event")),
+        Event::Date(_) | Event::Time(_) | Event::Datetime(_) | Event::Ip(_) => {
+            s.serialize_str(&event.domain_text().expect("domain event"))
+        }
     };
     scalar.map(|ok| SerState::Done(Ok(ok)))
 }
