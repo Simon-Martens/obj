@@ -234,7 +234,8 @@ fn serialize_segment(segment: &Segment, dynamic_paths: &[crate::Path]) -> Result
         segment.indexes.fields_slice()
     } else {
         aligned = segment.indexes.clone();
-        aligned.align_dynamic(dynamic_paths);
+        let backend = aligned.inferred_backend();
+        aligned.align_dynamic(dynamic_paths, backend);
         aligned.fields_slice()
     };
     let field_count =
@@ -1393,7 +1394,8 @@ fn assemble_opened_collection<L: FileLoader>(
         .map(|t| t.field_path().unwrap().clone())
         .collect::<Vec<_>>();
     for seg in &mut aligned {
-        seg.align_dynamic(&paths);
+        let backend = seg.inferred_backend();
+        seg.align_dynamic(&paths, backend);
     }
     let indexes =
         SegmentIndexes::assemble_targets(settings.clone(), &manifest.targets, aligned, None);

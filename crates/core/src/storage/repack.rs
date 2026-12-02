@@ -264,7 +264,8 @@ fn align_parts(
         .collect::<Vec<_>>();
     let mut targets = super::relations::RelationTargets::default();
     for part in parts {
-        part.index.align_dynamic(&paths);
+        let backend = part.index.inferred_backend();
+        part.index.align_dynamic(&paths, backend);
         for name in part.index.relation_targets.names() {
             targets.intern(name)?;
         }

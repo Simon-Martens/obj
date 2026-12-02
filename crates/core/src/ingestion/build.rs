@@ -100,15 +100,18 @@ impl<'a, R: Sync> Collection<'a, R> {
             records,
             settings,
             segment_size,
-            backend,
             report,
             |segments, settings, measure| {
-                ingestion::dispatch(
+                let (mut built, workers) = ingestion::dispatch(
                     segments,
                     options.workers(segments.len()),
                     || SegmentBuilder::new(settings, backend, options.fts_backend),
                     |builder, segment| builder.build(records.range(segment.ordinals()), measure),
-                )
+                )?;
+                SegmentIndexes::complete_resident_fields_parallel(
+                    &mut built, records, segments, backend, workers,
+                )?;
+                Ok((built, workers))
             },
         )
     }
@@ -146,14 +149,16 @@ impl<'a, R> Collection<'a, R> {
             records,
             settings,
             segment_records,
-            backend,
             report,
             |segments, settings, measure| {
                 let mut builder = SegmentBuilder::new(settings, backend, options.fts_backend);
-                let built = segments
+                let mut built = segments
                     .iter()
                     .map(|s| builder.build(records.range(s.ordinals()), measure))
-                    .collect::<Result<_, _>>()?;
+                    .collect::<Result<Vec<_>, _>>()?;
+                SegmentIndexes::complete_resident_fields_serial(
+                    &mut built, records, segments, backend,
+                )?;
                 Ok((built, 1))
             },
         )
@@ -180,7 +185,6 @@ impl<'a, R> Collection<'a, R> {
         records: Records<'a, R>,
         settings: Settings,
         segment_size: u32,
-        backend: DictionaryBackend,
         mut report: Option<&mut BuildDiagnostics>,
         build: impl FnOnce(
             &[SegmentRange],
@@ -191,7 +195,7 @@ impl<'a, R> Collection<'a, R> {
         validate_fields(&settings.fields)?;
         let segments = segmentation::layout(records.rows.len(), segment_size)?;
         let measure = report.is_some();
-        let (mut built, workers) = if !segments.is_empty() {
+        let (built, workers) = if !segments.is_empty() {
             build(&segments, &settings, measure)?
         } else {
             (Vec::new(), 0)
@@ -199,7 +203,6 @@ impl<'a, R> Collection<'a, R> {
         if let Some(report) = report.as_deref_mut() {
             report.workers = workers;
         }
-        SegmentIndexes::complete_resident_fields(&mut built, records, &segments, backend)?;
         let mut seen = crate::storage::paths::SeenPathTrie::default();
         for seg in &built {
             seen.merge(&seg.seen);

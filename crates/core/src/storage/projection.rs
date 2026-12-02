@@ -126,7 +126,8 @@ impl Projection {
         batch: &mut SegmentIndexes,
         field_builders: &mut [FlatFieldBuilder],
         backend: super::DictionaryBackend,
-    ) -> Result<(), Error> {
+    ) -> Result<usize, Error> {
+        let mut added_dynamic = 0usize;
         for op in ops {
             let op = if let FieldOp::Relation(field, collection, id, element) = op {
                 let target =
@@ -148,7 +149,8 @@ impl Projection {
                         collection: c,
                         id: &id,
                     });
-                    batch.dynamic_scalar(path, event, element, repeated, backend)?;
+                    added_dynamic +=
+                        batch.dynamic_scalar(path, event, element, repeated, backend)?;
                 }
                 FieldOp::Relation(..) => unreachable!("target interned above"),
                 FieldOp::Implicit(field) => batch.fields[field].implicit_array(),
@@ -181,7 +183,7 @@ impl Projection {
                 }
             }
         }
-        Ok(())
+        Ok(added_dynamic)
     }
 
     pub(super) fn apply(
@@ -190,7 +192,7 @@ impl Projection {
         field_builders: &mut [FlatFieldBuilder],
         text: &mut Option<BigramBuilder>,
         backend: super::DictionaryBackend,
-    ) -> Result<(), Error> {
+    ) -> Result<usize, Error> {
         assert!(field_builders.is_empty() || field_builders.len() == batch.fields.len());
         assert!(self.text_word.is_none() || text.is_some());
         assert!(self.text_word.is_none() || self.spans.is_empty());
@@ -199,7 +201,7 @@ impl Projection {
             std::sync::Arc::make_mut(batch.raw_fallback.get_or_insert_with(Default::default))
                 .insert(before_count);
         }
-        Self::apply_fields(self.fields, batch, field_builders, backend)?;
+        let added_dynamic = Self::apply_fields(self.fields, batch, field_builders, backend)?;
         if let Some(text) = text {
             if let Some(word) = self.text_word {
                 text.add_word(
@@ -216,7 +218,7 @@ impl Projection {
         }
         batch.count += 1;
         assert_eq!(batch.count, before_count + 1);
-        Ok(())
+        Ok(added_dynamic)
     }
 }
 

@@ -20,6 +20,8 @@ struct Prefix<'a> {
     slots: HashMap<u32, usize>,
     each: Option<usize>,
     target: Option<usize>,
+    // True when `target` is reached strictly by `PathStep::Key` steps (matches `Location::path`).
+    key_only_target: bool,
     through_key: Vec<usize>,
     through_each: Vec<usize>,
 }
@@ -78,6 +80,8 @@ impl<'a> Routes<'a> {
             assert!(node_index < nodes.len());
             debug_assert!(nodes[node_index].target.is_none());
             nodes[node_index].target = Some(field);
+            nodes[node_index].key_only_target =
+                steps.iter().all(|step| matches!(step, PathStep::Key(_)));
         }
         assert!(!nodes.is_empty());
         Self {
@@ -127,6 +131,14 @@ impl<'a> Routes<'a> {
             target
                 .filter(|_| mode != Mode::Keys)
                 .map(|field| (field, mode))
+        })
+    }
+
+    fn has_key_only_target(&self, active: Range<usize>) -> bool {
+        assert!(active.end <= self.active.len());
+        self.active[active].iter().any(|&(node, mode)| {
+            assert!(node < self.nodes.len());
+            mode != Mode::Keys && self.nodes[node].key_only_target
         })
     }
 
@@ -324,7 +336,7 @@ fn visit_record<S: VisitSink>(
             scalar => {
                 if sink.discover()
                     && matches!(scalar, Event::Id(_) | Event::Relation { .. })
-                    && routes.targets(active.clone()).next().is_none()
+                    && !routes.has_key_only_target(active.clone())
                 {
                     sink.dynamic(loc, scalar)?;
                 }
@@ -412,8 +424,14 @@ impl VisitSink for IndexSink<'_> {
         self.discover
     }
     fn dynamic(&mut self, loc: Location<'_>, event: Event<'_>) -> Result<(), Error> {
-        self.batch
-            .dynamic_scalar(loc.path(), event, loc.element, loc.repeated, self.backend)
+        let _ = self.batch.dynamic_scalar(
+            loc.path(),
+            event,
+            loc.element,
+            loc.repeated,
+            self.backend,
+        )?;
+        Ok(())
     }
     fn paths(&mut self) -> &mut SeenPathTrie {
         &mut self.batch.seen

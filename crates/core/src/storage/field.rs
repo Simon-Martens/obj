@@ -103,6 +103,18 @@ impl FieldSegment {
         &self.store
     }
 
+    /// Return the dictionary backend backing this segment.
+    pub(super) fn backend(&self) -> super::DictionaryBackend {
+        match *self.store {
+            Store::Memory(_) => super::DictionaryBackend::Memory,
+            Store::Flat(_) => super::DictionaryBackend::Flat,
+            #[cfg(test)]
+            Store::Sorted(_) => super::DictionaryBackend::Sorted,
+            #[cfg(test)]
+            Store::Failing(_) | Store::Counting { .. } => super::DictionaryBackend::Memory,
+        }
+    }
+
     pub(super) fn new(backend: super::DictionaryBackend) -> Self {
         Self {
             domain_flags: 0,
@@ -290,6 +302,10 @@ impl FieldIndex {
     pub(crate) fn is_multivalued(&self) -> bool {
         self.is_multivalued
     }
+    /// True when any segment only recorded dynamically discovered identifiers at this path.
+    pub(crate) fn has_partial_presence(&self) -> bool {
+        self.stores.iter().any(|seg| seg.partial_presence)
+    }
     pub(super) fn new(segment_count: usize) -> Self {
         Self {
             domain_flags: 0,
@@ -354,7 +370,10 @@ impl FieldIndex {
                     .relation_targets()
                     .is_none_or(|names| names.len() < 2));
         let info = IndexInfo {
-            scalar_order: ordered && self.scalar_order && !path.0.contains(&PathStep::Each),
+            scalar_order: ordered
+                && self.scalar_order
+                && !self.has_partial_presence()
+                && !path.0.contains(&PathStep::Each),
             target,
             equality: true,
             range: true,
@@ -372,6 +391,11 @@ impl FieldIndex {
         let BoundTerm::Predicate(predicate) = term else {
             return Err(ScanReason::UnsupportedComparison);
         };
+        // Dynamically discovered file postings omit plain non-identifier values on the same path,
+        // so general predicates fall back to source verification while relation joins stay exact.
+        if self.has_partial_presence() {
+            return Err(ScanReason::UnsupportedComparison);
+        }
         let value = predicate
             .literal()
             .ok_or(ScanReason::UnsupportedComparison)?;
@@ -380,8 +404,7 @@ impl FieldIndex {
         }
         if let Some(kind) = predicate.modifier {
             use crate::Modifier::*;
-            if self.stores.iter().any(|seg| seg.partial_presence)
-                || (kind == Length && self.domain_flags & (DOMAIN_ID | DOMAIN_RELATION) != 0)
+            if (kind == Length && self.domain_flags & (DOMAIN_ID | DOMAIN_RELATION) != 0)
                 || kind == Lower
                 || (kind == Length && self.has_terminal_array && !array_shape_suffices(predicate))
             {
@@ -885,7 +908,7 @@ fn array_shape_suffices(p: &crate::query::predicate::Predicate<'_>) -> bool {
     one.is_gt() || one.is_eq() && matches!(p.comparison, Comparison::Lt | Comparison::Ge)
 }
 
-fn relation_bounds(target: u32) -> (Bound<ScalarKey>, Bound<ScalarKey>) {
+pub(crate) fn relation_bounds(target: u32) -> (Bound<ScalarKey>, Bound<ScalarKey>) {
     let first = |target| ScalarKey::Relation {
         target,
         id: String::new(),

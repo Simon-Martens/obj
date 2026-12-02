@@ -164,13 +164,32 @@ impl FacetKey {
     }
 }
 
-/// Search bounds and reusable Unicode folding buffer shared by all segments.
-struct Prefix<'a> {
-    lower: ScalarKey,
+/// Reusable prefix matcher and Unicode folding buffers shared across all segments.
+struct PrefixFilter<'a> {
     sensitive: Option<&'a str>,
     folded: Option<String>,
     scratch: String,
+    pair: String,
 }
+
+/// Search bounds and prefix matcher shared by all segments.
+struct Prefix<'a> {
+    lower: ScalarKey,
+    lower_id: ScalarKey,
+    filter: PrefixFilter<'a>,
+}
+
+fn matches_prefixed_sensitive(collection: &str, id: &str, prefix: &str) -> bool {
+    if prefix.len() <= collection.len() {
+        collection.starts_with(prefix)
+    } else {
+        prefix
+            .strip_prefix(collection)
+            .and_then(|rest| rest.strip_prefix(':'))
+            .is_some_and(|rest| id.starts_with(rest))
+    }
+}
+
 impl<'a> Prefix<'a> {
     fn new(req: &'a FacetRequest) -> Self {
         let prefix = req.prefix.as_deref();
@@ -180,18 +199,58 @@ impl<'a> Prefix<'a> {
             fold_into(p, &mut out);
             out
         });
+        let lower_text = sensitive.unwrap_or_default();
         Self {
-            lower: ScalarKey::String(sensitive.unwrap_or_default().into()),
-            sensitive,
-            folded,
-            scratch: String::new(),
+            lower: ScalarKey::String(lower_text.into()),
+            lower_id: ScalarKey::Id(lower_text.into()),
+            filter: PrefixFilter {
+                sensitive,
+                folded,
+                scratch: String::new(),
+                pair: String::new(),
+            },
         }
     }
-    fn matches_fold(s: &str, folded: Option<&str>, scratch: &mut String) -> bool {
-        folded.is_none_or(|p| {
-            fold_into(s, scratch);
-            scratch.starts_with(p)
-        })
+}
+
+impl PrefixFilter<'_> {
+    fn has_prefix(&self) -> bool {
+        self.sensitive.is_some() || self.folded.is_some()
+    }
+
+    fn matches_text(&mut self, text: &str) -> bool {
+        if let Some(p) = self.sensitive {
+            text.starts_with(p)
+        } else if let Some(fp) = &self.folded {
+            fold_into(text, &mut self.scratch);
+            self.scratch.starts_with(fp.as_str())
+        } else {
+            true
+        }
+    }
+
+    /// Match either the bare relation ID or its `collection:id` display form when `:` is present.
+    fn matches_relation(&mut self, collection: &str, id: &str) -> bool {
+        if let Some(p) = self.sensitive {
+            return id.starts_with(p)
+                || (p.contains(':') && matches_prefixed_sensitive(collection, id, p));
+        }
+        let Some(fp) = &self.folded else {
+            return true;
+        };
+        fold_into(id, &mut self.scratch);
+        if self.scratch.starts_with(fp.as_str()) {
+            return true;
+        }
+        if !fp.contains(':') {
+            return false;
+        }
+        self.pair.clear();
+        self.pair.push_str(collection);
+        self.pair.push(':');
+        self.pair.push_str(id);
+        fold_into(&self.pair, &mut self.scratch);
+        self.scratch.starts_with(fp.as_str())
     }
 }
 /// Live record slots eligible to contribute to each dictionary bucket.
@@ -215,56 +274,72 @@ fn segment_counts(
     if seg.count == 0 || mask.is_some_and(Slots::is_empty) {
         return Ok(());
     }
-    let Prefix {
-        lower,
-        sensitive,
-        folded,
-        scratch,
-    } = prefix;
-    let low = if req.prefix.is_some() {
-        Included(&*lower)
-    } else if req.include_null {
+    if req.prefix.is_some() {
+        let string_bounds = (Included(&prefix.lower), Excluded(&ScalarKey::EmptyArray));
+        let lower_id = &prefix.lower_id;
+        let filter = &mut prefix.filter;
+        match seg.store.as_ref() {
+            Store::Flat(store) => {
+                count_flat_range(
+                    store,
+                    seg,
+                    mask,
+                    true,
+                    filter,
+                    string_bounds,
+                    totals,
+                    cancel,
+                )?;
+                count_flat_typed_prefix(store, seg, mask, lower_id, filter, totals, cancel)?;
+            }
+            _ => {
+                count_store_range(seg, mask, true, filter, string_bounds, totals, cancel)?;
+                count_store_typed_prefix(seg, mask, lower_id, filter, totals, cancel)?;
+            }
+        }
+        return Ok(());
+    }
+    let low = if req.include_null {
         Unbounded
     } else {
         Excluded(&ScalarKey::Null)
     };
-    let filter = (*sensitive, folded.as_deref());
-    if req.prefix.is_some()
-        && seg.domain_flags
-            & (crate::storage::field::DOMAIN_ID | crate::storage::field::DOMAIN_RELATION)
-            != 0
-    {
-        count_store_range(
-            seg,
-            mask,
-            filter,
-            scratch,
-            (Included(&ScalarKey::Id(String::new())), Unbounded),
-            totals,
-            cancel,
-        )?;
-    }
-    let domain_range = (Excluded(&ScalarKey::NonEmptyObject), Unbounded);
-    for bounds in std::iter::once((low, Excluded(&ScalarKey::EmptyArray)))
-        .chain(req.prefix.is_none().then_some(domain_range))
-    {
+    let ranges = [
+        (low, Excluded(&ScalarKey::EmptyArray)),
+        (Excluded(&ScalarKey::NonEmptyObject), Unbounded),
+    ];
+    for bounds in ranges {
         if let Store::Flat(store) = seg.store.as_ref() {
             count_flat_range(
                 store,
                 seg,
                 mask,
-                req.prefix.is_some(),
-                filter,
-                scratch,
+                false,
+                &mut prefix.filter,
                 bounds,
                 totals,
                 cancel,
             )?;
         } else {
-            count_store_range(seg, mask, filter, scratch, bounds, totals, cancel)?;
+            count_store_range(seg, mask, false, &mut prefix.filter, bounds, totals, cancel)?;
         }
     }
     Ok(())
+}
+
+fn add_flat_count(
+    key: &[u8],
+    posting: &[u8],
+    seg: &FieldSegment,
+    mask: Option<&Slots>,
+    totals: &mut BTreeMap<FacetKey, u64>,
+) {
+    let count = flat::count_posting_records(posting, seg.count, seg.has_terminal_array, mask);
+    if count > 0 {
+        *totals
+            .entry(FacetKey::resolve(flat::decode_key(key), seg))
+            .or_default() += count;
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -273,8 +348,7 @@ fn count_flat_range(
     seg: &FieldSegment,
     mask: Option<&Slots>,
     has_prefix: bool,
-    (sensitive, folded): (Option<&str>, Option<&str>),
-    scratch: &mut String,
+    filter: &mut PrefixFilter,
     bounds: (std::ops::Bound<&ScalarKey>, std::ops::Bound<&ScalarKey>),
     totals: &mut BTreeMap<FacetKey, u64>,
     cancel: &CancelToken,
@@ -283,19 +357,141 @@ fn count_flat_range(
         cancel.check_stride(i)?;
         if has_prefix {
             let s = std::str::from_utf8(&key[1..]).expect("validated string key");
-            if sensitive.is_some_and(|p| !s.starts_with(p)) {
+            if filter.sensitive.is_some_and(|p| !s.starts_with(p)) {
                 break;
             }
-            if !Prefix::matches_fold(s, folded, scratch) {
+            if !filter.matches_text(s) {
                 continue;
             }
         }
-        let count = flat::count_posting_records(posting, seg.count, seg.has_terminal_array, mask);
-        if count > 0 {
-            *totals
-                .entry(FacetKey::resolve(flat::decode_key(key), seg))
-                .or_default() += count;
+        add_flat_count(key, posting, seg, mask, totals);
+    }
+    Ok(())
+}
+
+/// Zero-copy prefix scan over `TAG_ID` and `TAG_RELATION` keys in a flat dictionary.
+fn count_flat_typed_prefix(
+    store: &flat::FlatFieldStore,
+    seg: &FieldSegment,
+    mask: Option<&Slots>,
+    lower_id: &ScalarKey,
+    filter: &mut PrefixFilter,
+    totals: &mut BTreeMap<FacetKey, u64>,
+    cancel: &CancelToken,
+) -> Result<(), Error> {
+    use crate::storage::field::{DOMAIN_ID, DOMAIN_RELATION, relation_bounds};
+    if seg.domain_flags & DOMAIN_ID != 0 {
+        let hi = ScalarKey::Relation {
+            target: 0,
+            id: String::new(),
+        };
+        let bounds = (Included(lower_id), Excluded(&hi));
+        for (i, (key, posting)) in store.raw_range(bounds).enumerate() {
+            cancel.check_stride(i)?;
+            let s = std::str::from_utf8(&key[1..]).expect("validated id key");
+            if filter.sensitive.is_some_and(|p| !s.starts_with(p)) {
+                break;
+            }
+            if !filter.matches_text(s) {
+                continue;
+            }
+            add_flat_count(key, posting, seg, mask, totals);
         }
+    }
+    if seg.domain_flags & DOMAIN_RELATION == 0 {
+        return Ok(());
+    }
+    if let Some(p) = filter.sensitive
+        && !p.contains(':')
+    {
+        for target_idx in 0..seg.relation_targets.len() {
+            let target = u32::try_from(target_idx).expect("interned target");
+            let lo = ScalarKey::Relation {
+                target,
+                id: p.into(),
+            };
+            let (_, hi) = relation_bounds(target);
+            for (i, (key, posting)) in store.raw_range((Included(&lo), hi.as_ref())).enumerate() {
+                cancel.check_stride(i)?;
+                let id = std::str::from_utf8(&key[5..]).expect("validated relation id");
+                if !id.starts_with(p) {
+                    break;
+                }
+                add_flat_count(key, posting, seg, mask, totals);
+            }
+        }
+        return Ok(());
+    }
+    let start = ScalarKey::Relation {
+        target: 0,
+        id: String::new(),
+    };
+    for (i, (key, posting)) in store.raw_range((Included(&start), Unbounded)).enumerate() {
+        cancel.check_stride(i)?;
+        let target = u32::from_be_bytes(key[1..5].try_into().expect("relation target bytes"));
+        let id = std::str::from_utf8(&key[5..]).expect("validated relation id");
+        if !filter.matches_relation(seg.relation_targets.name(target), id) {
+            continue;
+        }
+        add_flat_count(key, posting, seg, mask, totals);
+    }
+    Ok(())
+}
+
+fn count_store_typed_prefix(
+    seg: &FieldSegment,
+    mask: Option<&Slots>,
+    lower_id: &ScalarKey,
+    filter: &mut PrefixFilter,
+    totals: &mut BTreeMap<FacetKey, u64>,
+    cancel: &CancelToken,
+) -> Result<(), Error> {
+    use crate::storage::field::{DOMAIN_ID, DOMAIN_RELATION, relation_bounds};
+    if seg.domain_flags & DOMAIN_ID != 0 {
+        let hi = ScalarKey::Relation {
+            target: 0,
+            id: String::new(),
+        };
+        let bounds = (Included(lower_id), Excluded(&hi));
+        count_store_range(seg, mask, true, filter, bounds, totals, cancel)?;
+    }
+    if seg.domain_flags & DOMAIN_RELATION == 0 {
+        return Ok(());
+    }
+    if let Some(p) = filter.sensitive
+        && !p.contains(':')
+    {
+        for target_idx in 0..seg.relation_targets.len() {
+            let target = u32::try_from(target_idx).expect("interned target");
+            let lo = ScalarKey::Relation {
+                target,
+                id: p.into(),
+            };
+            let (_, hi) = relation_bounds(target);
+            count_store_range(
+                seg,
+                mask,
+                true,
+                filter,
+                (Included(&lo), hi.as_ref()),
+                totals,
+                cancel,
+            )?;
+        }
+    } else {
+        let start = ScalarKey::Relation {
+            target: 0,
+            id: String::new(),
+        };
+        count_store_range(
+            seg,
+            mask,
+            false,
+            filter,
+            (Included(&start), Unbounded),
+            totals,
+            cancel,
+        )?;
     }
     Ok(())
 }
@@ -304,8 +500,8 @@ fn count_flat_range(
 fn count_store_range(
     seg: &FieldSegment,
     mask: Option<&Slots>,
-    (sensitive, folded): (Option<&str>, Option<&str>),
-    scratch: &mut String,
+    stop_on_mismatch: bool,
+    filter: &mut PrefixFilter,
     bounds: (std::ops::Bound<&ScalarKey>, std::ops::Bound<&ScalarKey>),
     totals: &mut BTreeMap<FacetKey, u64>,
     cancel: &CancelToken,
@@ -313,23 +509,23 @@ fn count_store_range(
     for (i, posting) in seg.store.range(bounds)?.enumerate() {
         cancel.check_stride(i)?;
         let posting = posting?;
-        let prefixed;
-        let text = match posting.key.as_ref() {
-            ScalarKey::String(s) | ScalarKey::Id(s) => Some(s.as_str()),
-            ScalarKey::Relation { target, id }
-                if sensitive.or(folded).is_some_and(|p| p.contains(':')) =>
-            {
-                prefixed = format!("{}:{id}", seg.relation_targets.name(*target));
-                Some(prefixed.as_str())
-            }
-            ScalarKey::Relation { id, .. } => Some(id.as_str()),
-            _ => None,
-        };
-        if let Some(s) = text {
-            if sensitive.is_some_and(|p| !s.starts_with(p)) {
-                continue;
-            }
-            if !Prefix::matches_fold(s, folded, scratch) {
+        if filter.has_prefix() {
+            let matched = match posting.key.as_ref() {
+                ScalarKey::String(s) | ScalarKey::Id(s) => {
+                    if stop_on_mismatch && filter.sensitive.is_some_and(|p| !s.starts_with(p)) {
+                        break;
+                    }
+                    filter.matches_text(s)
+                }
+                ScalarKey::Relation { target, id } => {
+                    if stop_on_mismatch && filter.sensitive.is_some_and(|p| !id.starts_with(p)) {
+                        break;
+                    }
+                    filter.matches_relation(seg.relation_targets.name(*target), id)
+                }
+                _ => true,
+            };
+            if !matched {
                 continue;
             }
         }
@@ -349,6 +545,121 @@ fn count_store_range(
     }
     Ok(())
 }
+#[cfg(feature = "file-ingestion")]
+pub(super) struct FacetScanner<'a> {
+    req: &'a FacetRequest<'a>,
+    filter: PrefixFilter<'a>,
+    totals: BTreeMap<FacetKey, u64>,
+    record_seen: std::collections::BTreeSet<FacetKey>,
+}
+
+#[cfg(feature = "file-ingestion")]
+impl<'a> FacetScanner<'a> {
+    pub(super) fn new(req: &'a FacetRequest<'a>) -> Self {
+        Self {
+            req,
+            filter: Prefix::new(req).filter,
+            totals: BTreeMap::new(),
+            record_seen: std::collections::BTreeSet::new(),
+        }
+    }
+
+    pub(super) fn add_record(&mut self, record: &dyn crate::Record) -> Result<(), Error> {
+        self.record_seen.clear();
+        let steps = self.req.path.0.as_slice();
+        self.visit(steps, record, 0)?;
+        while let Some(key) = self.record_seen.pop_first() {
+            *self.totals.entry(key).or_default() += 1;
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish(self, scanned: u64) -> FacetPage {
+        let result = page(self.totals, self.req, scanned);
+        assert!(result.buckets.len() <= self.req.limit);
+        assert!(result.buckets.len() as u64 <= result.distinct_total);
+        result
+    }
+
+    fn record_scalar(&mut self, event: crate::Event<'_>) -> Result<(), Error> {
+        use crate::{Event, model::NumberKey};
+        if !self.req.include_null && matches!(event, Event::Null) {
+            return Ok(());
+        }
+        if self.filter.has_prefix() {
+            let matched = match event {
+                Event::Text(s) | Event::Id(s) => self.filter.matches_text(s),
+                Event::Relation { collection, id } => self.filter.matches_relation(collection, id),
+                _ => false,
+            };
+            if !matched {
+                return Ok(());
+            }
+        }
+        let key = match event {
+            Event::Relation { collection, id } => FacetKey::Relation {
+                collection: collection.into(),
+                id: id.into(),
+            },
+            Event::Id(s) => FacetKey::Scalar(ScalarKey::Id(s.into())),
+            Event::Text(s) => FacetKey::Scalar(ScalarKey::String(s.into())),
+            Event::Null => FacetKey::Scalar(ScalarKey::Null),
+            Event::Bool(b) => FacetKey::Scalar(ScalarKey::Bool(b)),
+            Event::Number(n) => FacetKey::Scalar(ScalarKey::Number(NumberKey::parse(n)?)),
+            e if let Some(k) = e.domain_key() => FacetKey::Scalar(k),
+            _ => return Ok(()),
+        };
+        self.record_seen.insert(key);
+        Ok(())
+    }
+
+    fn visit(
+        &mut self,
+        steps: &[crate::PathStep],
+        row: &dyn crate::Record,
+        depth: usize,
+    ) -> Result<(), Error> {
+        use crate::{Event, PathStep};
+        use std::ops::ControlFlow::{Break, Continue};
+        if depth > crate::model::record::DEPTH_MAX {
+            return Err(Error::DepthLimit);
+        }
+        let mut position = 0u64;
+        row.read(&mut |event| {
+            let Some((step, rest)) = steps.split_first() else {
+                match event {
+                    Event::Element(child) => self.visit(&[], child, depth + 1)?,
+                    Event::Object | Event::Field(..) | Event::Array => {}
+                    scalar => self.record_scalar(scalar)?,
+                }
+                return Ok(Continue(()));
+            };
+            match (step, event) {
+                (PathStep::Key(name), Event::Field(k, child)) if k == name => {
+                    self.visit(rest, child, depth + 1)?;
+                }
+                (PathStep::Key(_), Event::Element(child)) => {
+                    self.visit(steps, child, depth + 1)?;
+                }
+                (PathStep::Each, Event::Element(child)) => {
+                    self.visit(rest, child, depth + 1)?;
+                }
+                (PathStep::Index(target), Event::Element(child)) => {
+                    let matched = position == u64::from(*target);
+                    position += 1;
+                    if matched {
+                        self.visit(rest, child, depth + 1)?;
+                        return Ok(Break(()));
+                    }
+                }
+                (PathStep::Each | PathStep::Index(_), Event::Object) => return Ok(Break(())),
+                _ => {}
+            }
+            Ok(Continue(()))
+        })
+    }
+}
+
 pub(super) fn enumerate_facets<'a>(
     field: &FieldIndex,
     masks: impl IntoIterator<Item = SegmentScope<'a>>,

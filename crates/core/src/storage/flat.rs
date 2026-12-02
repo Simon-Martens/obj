@@ -842,7 +842,7 @@ impl FlatFieldStore {
     pub(crate) fn raw_range(
         &self,
         bounds: KeyBounds<'_, ScalarKey>,
-    ) -> impl Iterator<Item = (&[u8], &[u8])> {
+    ) -> impl Iterator<Item = (&[u8], &[u8])> + use<'_> {
         let (lo, hi) = self.resolve_bounds(bounds);
         (lo..hi).map(|i| (self.key_slice(i), self.posting_slice(i)))
     }
