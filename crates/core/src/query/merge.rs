@@ -332,10 +332,6 @@ fn select_logical_partition(
         keyed.select_nth_unstable_by_key(end - 1, |&(logical, _)| logical);
         keyed.truncate(end);
     }
-    if end == total {
-        keyed.sort_unstable_by_key(|&(logical, _)| logical);
-        return keyed[start..end].iter().map(|&(_, phys)| phys).collect();
-    }
     if start > 0 {
         keyed.select_nth_unstable_by_key(start, |&(logical, _)| logical);
     }
