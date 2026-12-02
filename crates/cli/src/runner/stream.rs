@@ -100,30 +100,11 @@ pub async fn stream_on_index_with_options<E>(
         for entry in fallbacks {
             cancel.check().map_err(engine_error)?;
             let name = names[entry.collection];
-            let bytes = if delivery != FileDelivery::Locator {
-                let (bytes, opened) = index
-                    .collection(name)
-                    .expect("planned collection")
-                    .load_raw_bytes_with_io(entry.hit.handle)
-                    .await
-                    .map_err(engine_error)?;
-                result.io.delivery_files_opened += u64::from(opened);
-                result.io.payload_bytes_read += bytes.len() as u64;
-                Some(bytes)
-            } else {
-                None
-            };
-            raw(
-                name,
-                RawFallbackResult {
-                    hit: entry.hit,
-                    payload: bytes.as_deref(),
-                    error: entry.error,
-                    failure_kind: entry.kind,
-                    evidence: entry.evidence,
-                },
-            )
-            .map_err(StreamError::Sink)?;
+            let col = index.collection(name).expect("planned collection");
+            let (bytes, opened) =
+                deliver_raw_winner(col, entry, delivery, |r| raw(name, r)).await?;
+            result.io.payload_bytes_read += bytes;
+            result.io.delivery_files_opened += u64::from(opened);
             result.raw_emitted += 1;
             result
                 .first_hit_ns
@@ -256,6 +237,44 @@ fn find_hop(
     })?;
     Ok(result)
 }
+fn rank_structured<'a>(
+    hits: &mut Vec<Ranked<LightHit<'a>>>,
+    pending: &mut Vec<PendingHop>,
+    col: &FileCollection<JsonLoader>,
+    ci: usize,
+    sorts: &[Sort],
+    related: &[bool],
+    r: FileResult<'a, '_>,
+) -> Result<(), String> {
+    let keys = ranked_sort_keys(col, sorts, &r.hit, r.record)?;
+    for (key, sort) in sorts.iter().enumerate() {
+        if related[key]
+            && let (Some(row), Some(path)) = (r.record, sort.path.data())
+            && let Some((relation, offset)) =
+                find_hop(row, &path.0, 0).map_err(|e| e.to_string())?
+        {
+            pending.push(PendingHop {
+                candidate: hits.len(),
+                key,
+                relation,
+                offset,
+            });
+        }
+    }
+    hits.push((
+        keys,
+        ci,
+        r.hit.ordinal,
+        LightHit {
+            collection: ci,
+            hit: r.hit,
+            evidence: r.evidence,
+            error: None,
+            kind: None,
+        },
+    ));
+    Ok(())
+}
 impl<'a> LightCandidates<'a> {
     #[allow(clippy::too_many_arguments)]
     async fn collect(
@@ -285,36 +304,7 @@ impl<'a> LightCandidates<'a> {
                 evidence.structured(),
                 raw,
                 cancel,
-                |r| {
-                    let keys = ranked_sort_keys(col, &q.sort, &r.hit, r.record)?;
-                    for (key, sort) in q.sort.iter().enumerate() {
-                        if related[key]
-                            && let (Some(row), Some(path)) = (r.record, sort.path.data())
-                            && let Some((relation, offset)) =
-                                find_hop(row, &path.0, 0).map_err(|e| e.to_string())?
-                        {
-                            pending.push(PendingHop {
-                                candidate: self.hits.len(),
-                                key,
-                                relation,
-                                offset,
-                            });
-                        }
-                    }
-                    self.hits.push((
-                        keys,
-                        ci,
-                        r.hit.ordinal,
-                        LightHit {
-                            collection: ci,
-                            hit: r.hit,
-                            evidence: r.evidence,
-                            error: None,
-                            kind: None,
-                        },
-                    ));
-                    Ok(())
-                },
+                |r| rank_structured(&mut self.hits, &mut pending, col, ci, &q.sort, &related, r),
                 |r| {
                     let keys = ranked_sort_keys(col, &q.sort, &r.hit, None)?;
                     self.raw.push((
@@ -408,6 +398,32 @@ async fn sorted_pages<'a>(
     }
     Ok((hits, raw))
 }
+async fn deliver_raw_winner<E>(
+    col: &FileCollection<JsonLoader>,
+    entry: LightHit<'_>,
+    delivery: FileDelivery,
+    mut emit: impl FnMut(RawFallbackResult<'_, '_>) -> Result<(), E>,
+) -> Result<(u64, bool), StreamError<E>> {
+    let (bytes, opened) = if delivery == FileDelivery::Locator {
+        (None, false)
+    } else {
+        let (bytes, opened) = col
+            .load_raw_bytes_with_io(entry.hit.handle)
+            .await
+            .map_err(engine_error)?;
+        (Some(bytes), opened)
+    };
+    emit(RawFallbackResult {
+        hit: entry.hit,
+        payload: bytes.as_deref(),
+        error: entry.error,
+        failure_kind: entry.kind,
+        evidence: entry.evidence,
+    })
+    .map_err(StreamError::Sink)?;
+    Ok((bytes.as_ref().map_or(0, |b| b.len() as u64), opened))
+}
+
 pub(crate) async fn deliver_winner<E>(
     col: &FileCollection<JsonLoader>,
     hit: FileHit<'_>,

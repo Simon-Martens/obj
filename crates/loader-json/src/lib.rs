@@ -397,7 +397,14 @@ impl FileLoader for JsonLoader {
         bytes: &[u8],
         scratch: &mut JsonScratch,
     ) -> Result<ScanResult, Error> {
-        if let Some(row) = scratch
+        // Field predicates can stop after one shallow lookup. Build offsets only for
+        // text queries that visit scalar spans throughout a document.
+        if query.query().terms.iter().any(|term| {
+            matches!(
+                term,
+                obj_core::Term::Fts { .. } | obj_core::Term::FtsRegex { .. }
+            )
+        }) && let Some(row) = scratch
             .spans
             .parse(bytes, query.hit().path, self.types.as_deref())
         {
