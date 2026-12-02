@@ -190,8 +190,7 @@ pub async fn run_cli_with_cancel<W: Write>(
                 .push(runner::regex_term(pattern, args.case_sensitive));
         }
         if let Some(request) = args.facet_request(&query) {
-            let targets = selected.iter().map(|n| ws.index.collection(n).unwrap());
-            match runner::collection_facets(targets, &request, cancel).await {
+            match runner::index_facets(&ws.index, &selected, &request, cancel).await {
                 Ok(page) => {
                     if let Err(e) = out.write_facets(query_id, &request.path, page) {
                         return io_exit(e);

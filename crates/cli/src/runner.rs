@@ -500,15 +500,11 @@ impl OpenedWorkspace {
         evidence: SectionEvidence,
         cancel: &obj_core::CancelToken,
     ) -> Result<ExecutedQuery, RunError> {
-        let mut targets = Vec::with_capacity(selected_names.len());
-        for name in selected_names {
-            let col = self
-                .index
-                .collection(name)
-                .ok_or_else(|| format!("unknown collection `{name}`"))?;
-            targets.push((name.as_str(), col));
-        }
-        execute_on_collections_with_options(&targets, query, delivery, evidence, cancel).await
+        let names = selected_names
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        execute_on_index_with_options(&self.index, &names, query, delivery, evidence, cancel).await
     }
 }
 
@@ -623,25 +619,55 @@ pub(crate) async fn execute_on_collections_with_options(
     evidence: SectionEvidence,
     cancel: &obj_core::CancelToken,
 ) -> Result<ExecutedQuery, RunError> {
+    let mut index = JsonIndex::new();
+    for &(name, col) in collections {
+        index.insert_collection(name, col.clone());
+    }
+    let names = collections
+        .iter()
+        .map(|(name, _)| *name)
+        .collect::<Vec<_>>();
+    execute_on_index_with_options(&index, &names, query, delivery, evidence, cancel).await
+}
+
+pub(crate) async fn execute_on_index_with_options(
+    index: &JsonIndex,
+    names: &[&str],
+    query: &Query<'static>,
+    delivery: FileDelivery,
+    evidence: SectionEvidence,
+    cancel: &obj_core::CancelToken,
+) -> Result<ExecutedQuery, RunError> {
+    let collections = names
+        .iter()
+        .map(|&name| {
+            index
+                .collection(name)
+                .map(|col| (name, col))
+                .ok_or_else(|| format!("unknown collection `{name}`"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let collections = collections.as_slice();
     check_query(cancel)?;
     assert!(!collections.is_empty());
     if collections.len() == 1 {
-        let (name, col) = collections[0];
-        return execute_single(cancel, name, col, query, delivery, evidence).await;
+        let (name, _) = collections[0];
+        return execute_single(cancel, name, index, query, delivery, evidence).await;
     }
     let merged = freeze_clock(query);
     let query = &merged;
     let started = Instant::now();
     let mut explanations = Vec::with_capacity(collections.len());
-    for &(name, col) in collections {
+    for &(name, _) in collections {
         check_query(cancel)?;
-        let exp = col
-            .explain(query)
+        let exp = index
+            .explain(name, query)
             .map_err(|err| format!("collection `{name}`: {err}"))?;
         explanations.push((name.to_owned(), exp));
     }
     if !query.sort.is_empty() {
         execute_multi_sorted(
+            index,
             cancel,
             collections,
             query,
@@ -653,6 +679,7 @@ pub(crate) async fn execute_on_collections_with_options(
         .await
     } else {
         execute_multi_unsorted(
+            index,
             cancel,
             collections,
             query,
@@ -668,13 +695,13 @@ pub(crate) async fn execute_on_collections_with_options(
 async fn execute_single(
     cancel: &obj_core::CancelToken,
     name: &str,
-    col: &FileCollection<JsonLoader>,
+    index: &JsonIndex,
     query: &Query<'static>,
     delivery: FileDelivery,
     evidence: SectionEvidence,
 ) -> Result<ExecutedQuery, RunError> {
-    let explanation = col
-        .explain(query)
+    let explanation = index
+        .explain(name, query)
         .map_err(|err| format!("collection `{name}`: {err}"))?;
     let mut hits = Vec::new();
     let shared = Arc::new(query.clone());
@@ -684,8 +711,9 @@ async fn execute_single(
         limit: query.limit,
         evidence: evidence.raw(),
     };
-    let summary = col
+    let summary = index
         .execute_with_raw_cancellable(
+            name,
             shared,
             delivery,
             evidence.structured(),
@@ -719,7 +747,9 @@ async fn execute_single(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn execute_multi_unsorted(
+    workspace: &JsonIndex,
     cancel: &obj_core::CancelToken,
     collections: &[(&str, &FileCollection<JsonLoader>)],
     query: &Query<'static>,
@@ -743,13 +773,14 @@ async fn execute_multi_unsorted(
     let mut first_hit_ns = None;
     let mut io = AggregatedIo::default();
 
-    for &(name, col) in collections {
+    for &(name, _) in collections {
         check_query(cancel)?;
         let mut sub_query = query.clone();
         sub_query.offset = remaining_offset;
         sub_query.limit = remaining_limit;
-        let summary = col
+        let summary = workspace
             .execute_with_raw_cancellable(
+                name,
                 Arc::new(sub_query),
                 delivery,
                 evidence.structured(),
@@ -832,6 +863,8 @@ impl Candidates {
     #[allow(clippy::too_many_arguments)]
     async fn collect(
         &mut self,
+        workspace: &JsonIndex,
+        evidence: SectionEvidence,
         index: usize,
         name: &str,
         col: &FileCollection<JsonLoader>,
@@ -854,48 +887,81 @@ impl Candidates {
         } else {
             FileDelivery::Record
         };
+        let first = self.hits.len();
+        let related = query
+            .sort
+            .iter()
+            .map(|s| match &s.path {
+                obj_core::Target::Data(p) => workspace.is_relation_path(name, p),
+                _ => Ok(false),
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        let related_sort = related.contains(&true);
         let raw_options = obj_core::RawQueryOptions {
+            evidence: evidence.raw(),
             limit: query.limit,
             ..Default::default()
         };
-        col.execute_with_raw_cancellable(
-            query.clone(),
-            fetch,
-            None,
-            raw_options,
-            cancel,
-            |mut res| {
-                let keys = ranked_sort_keys(col, sorts, &res.hit, res.record)?;
+        let summary = workspace
+            .execute_with_raw_cancellable(
+                name,
+                query.clone(),
+                fetch,
+                evidence.structured(),
+                raw_options,
+                cancel,
+                |mut res| {
+                    let keys = ranked_sort_keys(col, sorts, &res.hit, res.record)?;
+                    if !keep_value && !related_sort {
+                        res.record = None;
+                    }
+                    if !keep_bytes {
+                        res.payload = None;
+                    }
+                    self.hits.push((
+                        keys,
+                        index,
+                        res.hit.ordinal,
+                        OwnedHit::from_result(name, res)?,
+                    ));
+                    Ok(())
+                },
+                |mut res| {
+                    let keys = ranked_sort_keys(col, sorts, &res.hit, None)?;
+                    if delivery == FileDelivery::Locator {
+                        res.payload = None;
+                    }
+                    self.raw.push((
+                        keys,
+                        index,
+                        res.hit.ordinal,
+                        OwnedRawHit::from_result(name, res),
+                    ));
+                    Ok(())
+                },
+            )
+            .await
+            .map_err(|e| collection_error(name, e))?;
+        if related_sort {
+            for (keys, _, _, hit) in &mut self.hits[first..] {
+                let row = hit.value.as_ref().expect("data sort delivered record");
+                for (i, s) in sorts.iter().enumerate() {
+                    if related[i]
+                        && let obj_core::Target::Data(p) = &s.path
+                    {
+                        keys[i] = workspace
+                            .extract_field(name, row, p)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                    }
+                }
                 if !keep_value {
-                    res.record = None;
+                    hit.value = None;
                 }
-                if !keep_bytes {
-                    res.payload = None;
-                }
-                self.hits.push((
-                    keys,
-                    index,
-                    res.hit.ordinal,
-                    OwnedHit::from_result(name, res)?,
-                ));
-                Ok(())
-            },
-            |mut res| {
-                let keys = ranked_sort_keys(col, sorts, &res.hit, None)?;
-                if delivery == FileDelivery::Locator {
-                    res.payload = None;
-                }
-                self.raw.push((
-                    keys,
-                    index,
-                    res.hit.ordinal,
-                    OwnedRawHit::from_result(name, res),
-                ));
-                Ok(())
-            },
-        )
-        .await
-        .map_err(|e| collection_error(name, e))
+            }
+        }
+        Ok(summary)
     }
 }
 
@@ -995,11 +1061,11 @@ async fn merge_page_evidence(
     for &(name, col) in collections {
         let winners = hits
             .iter_mut()
-            .filter(|h| h.collection == name)
+            .filter(|h| h.collection == name && h.evidence.is_none())
             .map(|h| (h.handle, &mut h.evidence))
             .chain(
                 raw.iter_mut()
-                    .filter(|h| h.collection == name)
+                    .filter(|h| h.collection == name && h.evidence.is_none())
                     .map(|h| (h.handle, &mut h.evidence)),
             );
         let (handles, mut evidence): (Vec<_>, Vec<_>) = winners.unzip();
@@ -1019,7 +1085,9 @@ async fn merge_page_evidence(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn execute_multi_sorted(
+    workspace: &JsonIndex,
     cancel: &obj_core::CancelToken,
     collections: &[(&str, &FileCollection<JsonLoader>)],
     query: &Query<'static>,
@@ -1052,7 +1120,27 @@ async fn execute_multi_sorted(
     for (index, &(name, col)) in collections.iter().enumerate() {
         check_query(cancel)?;
         let summary = candidates
-            .collect(index, name, col, sub_query.clone(), delivery, cancel)
+            .collect(
+                workspace,
+                if explanations[index].1.terms.iter().any(|term| {
+                    matches!(
+                        term.route,
+                        obj_core::diagnostics::AccessRoute::RelationScan
+                            | obj_core::diagnostics::AccessRoute::RelationCandidates { .. }
+                            | obj_core::diagnostics::AccessRoute::RelationExact { .. }
+                    )
+                }) {
+                    evidence
+                } else {
+                    None.into()
+                },
+                index,
+                name,
+                col,
+                sub_query.clone(),
+                delivery,
+                cancel,
+            )
             .await?;
         total += summary.total;
         raw_total += summary.raw_total;
@@ -1190,28 +1278,26 @@ fn freeze_clock<'a>(query: &Query<'a>) -> Query<'a> {
 }
 
 /// Merge complete local dictionaries before applying the global page.
-pub(crate) async fn collection_facets<'a>(
-    collections: impl IntoIterator<Item = &'a FileCollection<JsonLoader>>,
+pub(crate) async fn index_facets(
+    index: &JsonIndex,
+    names: &[String],
     req: &obj_core::FacetRequest<'_>,
     cancel: &obj_core::CancelToken,
 ) -> Result<obj_core::FacetPage, obj_core::Error> {
-    let mut targets = collections.into_iter().peekable();
+    if let [name] = names {
+        return index.facets_cancellable(name, req, cancel).await;
+    }
+    let scope = req.query.map(freeze_clock);
+    let local = obj_core::FacetRequest {
+        query: scope.as_ref(),
+        offset: 0,
+        limit: usize::MAX,
+        order: obj_core::FacetOrder::KeyAsc,
+        ..req.clone()
+    };
     let mut pages = Vec::new();
-    if let Some(first) = targets.next() {
-        if targets.peek().is_none() {
-            return first.facets_cancellable(req, cancel).await;
-        }
-        let scope = req.query.map(freeze_clock);
-        let local = obj_core::FacetRequest {
-            query: scope.as_ref(),
-            offset: 0,
-            limit: usize::MAX,
-            order: obj_core::FacetOrder::KeyAsc,
-            ..req.clone()
-        };
-        for col in std::iter::once(first).chain(targets) {
-            pages.push(col.facets_cancellable(&local, cancel).await?);
-        }
+    for name in names {
+        pages.push(index.facets_cancellable(name, &local, cancel).await?);
     }
     obj_core::FacetPage::merge(pages, req)
 }

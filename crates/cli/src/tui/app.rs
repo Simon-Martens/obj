@@ -22,7 +22,7 @@ use crate::config::{CollectionSpec, WorkspaceConfig};
 use crate::output::format_ms;
 use crate::runner::{
     AggregatedIo, ExecutedQuery, OpenedWorkspace, OwnedHit, OwnedRawHit, StartupMode, build_query,
-    execute_on_collections_with_options,
+    execute_on_index_with_options,
 };
 use crate::tui::input::Input;
 use crate::tui::record::{RecordDetailState, decode_hit_value, format_bytes};
@@ -635,15 +635,15 @@ impl App {
                 return;
             }
         };
-        let snapshots = self.active_snapshots();
-        if snapshots.is_empty() {
+        let (workspace, names) = self.workspace_index_and_scope();
+        if names.is_empty() {
             return;
         }
         let delivery = self.delivery;
         let res = self.rt.block_on(async {
-            let refs: Vec<(&str, &FileCollection<JsonLoader>)> =
-                snapshots.iter().map(|(n, c)| (n.as_str(), c)).collect();
-            execute_on_collections_with_options(
+            let refs = names.iter().map(String::as_str).collect::<Vec<_>>();
+            execute_on_index_with_options(
+                &workspace,
                 &refs,
                 &query,
                 delivery,
@@ -1101,8 +1101,8 @@ impl App {
                 return;
             }
         };
-        let snapshots = self.active_snapshots();
-        if snapshots.is_empty() {
+        let (workspace, names) = self.workspace_index_and_scope();
+        if names.is_empty() {
             return;
         }
         self.generation += 1;
@@ -1115,9 +1115,9 @@ impl App {
         let token = source.token();
         self.query_cancel = Some(source);
         self.query_task = Some(self.rt.spawn(async move {
-            let refs: Vec<(&str, &FileCollection<JsonLoader>)> =
-                snapshots.iter().map(|(n, c)| (n.as_str(), c)).collect();
-            let result = match crate::runner::execute_on_collections_with_options(
+            let refs = names.iter().map(String::as_str).collect::<Vec<_>>();
+            let result = match crate::runner::execute_on_index_with_options(
+                &workspace,
                 &refs,
                 &query,
                 delivery,
@@ -1187,31 +1187,25 @@ impl App {
     }
 
     pub(super) fn complete_filter(&mut self, explicit: bool) {
-        let targets = self
-            .slots
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| {
-                matches!(self.scope, Scope::All) || matches!(self.scope,Scope::Single(n) if n==*i)
-            })
-            .filter_map(|(_, s)| s.collection.as_ref())
-            .collect::<Vec<_>>();
-        self.rt
-            .block_on(self.autocomplete.update(&self.filter, explicit, &targets));
+        let (index, selected) = self.workspace_index_and_scope();
+        self.rt.block_on(
+            self.autocomplete
+                .update(&self.filter, explicit, &index, &selected),
+        );
     }
-    fn active_snapshots(&self) -> Vec<(String, FileCollection<JsonLoader>)> {
-        match self.scope {
-            Scope::All => self
-                .slots
-                .iter()
-                .filter_map(|s| s.collection.clone().map(|c| (s.spec.name.clone(), c)))
-                .collect(),
-            Scope::Single(idx) => self
-                .slots
-                .get(idx)
-                .and_then(|s| s.collection.clone().map(|c| vec![(s.spec.name.clone(), c)]))
-                .unwrap_or_default(),
+    fn workspace_index_and_scope(&self) -> (JsonIndex, Vec<String>) {
+        let mut index = JsonIndex::new();
+        let mut selected = Vec::new();
+        for (i, slot) in self.slots.iter().enumerate() {
+            if let Some(col) = &slot.collection {
+                index.insert_collection(slot.spec.name.clone(), col.clone());
+                if matches!(self.scope, Scope::All) || matches!(self.scope,Scope::Single(n) if n==i)
+                {
+                    selected.push(slot.spec.name.clone());
+                }
+            }
         }
+        (index, selected)
     }
 
     /// Human-readable active scope name shown in the top bar.

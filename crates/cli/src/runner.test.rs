@@ -728,3 +728,47 @@ fn cli_reports_typed_fields_and_qualified_relation_facets() {
     assert!(facets.contains(r#""id":"456""#));
     assert!(run(&["--format", "table", "--facets", "ref"]).contains("places:456"));
 }
+
+#[test]
+fn relation_filters_and_sort_work_in_selected_and_merged_cli_queries() {
+    let tmp = TempDir::new("relation-cli");
+    for name in ["a", "b", "entries"] {
+        fs::create_dir(tmp.0.join(name)).unwrap();
+    }
+    fs::write(tmp.0.join("a/first.json"), r#"{"entry":"late"}"#).unwrap();
+    fs::write(tmp.0.join("b/second.json"), r#"{"entry":"early"}"#).unwrap();
+    fs::write(tmp.0.join("entries/early.json"), r#"{"year":1801}"#).unwrap();
+    fs::write(tmp.0.join("entries/late.json"), r#"{"year":1900}"#).unwrap();
+    fs::write(
+        tmp.0.join("obj.json"),
+        r#"{"collections":{
+        "a":{"path":"a","fields":["entry"],"relations":{"entry":"entries"}},
+        "b":{"path":"b","fields":["entry"],"relations":{"entry":"entries"}},
+        "entries":{"path":"entries","fields":["year"]}}}"#,
+    )
+    .unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread().build().unwrap();
+    for single in [true, false] {
+        let mut args = vec!["obj", "--diagnostic", "--evidence"];
+        if single {
+            args.extend(["--collection", "a"]);
+        }
+        args.push("entry.year >= 1800 SORT BY entry.year ASC");
+        let args = Arguments::try_parse_from(args).unwrap();
+        let mut out = Vec::new();
+        assert_eq!(
+            rt.block_on(crate::run_cli(&args, &tmp.0, &mut out)),
+            crate::ExitCode::Success
+        );
+        let output = String::from_utf8(out).unwrap();
+        assert!(output.contains("RelationExact"));
+        let hits: Vec<_> = output
+            .lines()
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+            .filter(|e| e["type"] == "hit")
+            .collect();
+        assert_eq!(hits.len(), if single { 1 } else { 2 });
+        assert_eq!(hits[0]["collection"], if single { "a" } else { "b" });
+        assert_eq!(hits[0]["matches"][0]["target"], "entry");
+    }
+}

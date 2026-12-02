@@ -276,3 +276,39 @@ fn raw_matches_open_as_text_with_line_relative_evidence() {
         .collect();
     assert!(highlights.contains("needle"));
 }
+
+#[test]
+fn scoped_completion_and_search_follow_an_unindexed_relation() {
+    let tmp = TempDir::new("relation-completion");
+    for name in ["docs", "entries"] {
+        fs::create_dir(tmp.0.join(name)).unwrap();
+    }
+    fs::write(tmp.0.join("docs/d.json"), r#"{"entry":"a"}"#).unwrap();
+    fs::write(tmp.0.join("entries/a.json"), r#"{"title":"Faust"}"#).unwrap();
+    fs::write(tmp.0.join("obj.json"),r#"{"collections":{"docs":{"path":"docs","relations":{"entry":"entries"}},"entries":{"path":"entries","fields":["title"]}}}"#).unwrap();
+    let args = Arguments::try_parse_from(["obj", "--tui"]).unwrap();
+    let cfg = WorkspaceConfig::resolve(&args, &tmp.0).unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread().build().unwrap();
+    let ws = rt
+        .block_on(OpenedWorkspace::open_or_build(cfg, false, false, false))
+        .unwrap();
+    let mut app = App::from_opened(ws, rt.handle().clone(), false);
+    app.scope = Scope::Single(
+        app.slots
+            .iter()
+            .position(|s| s.spec.name == "docs")
+            .unwrap(),
+    );
+    for (input, expected) in [
+        ("entry.", "entry.title"),
+        (r#"entry.title = "F"#, r#""Faust""#),
+    ] {
+        app.filter.set_text(input);
+        app.complete_filter(true);
+        assert!(app.autocomplete.items.iter().any(|i| i.insert == expected));
+    }
+    app.filter.set_text(r#"entry.title = "Faust""#);
+    app.execute_query_blocking();
+    assert_eq!(app.hits.len(), 1);
+    assert_eq!(app.hits[0].id, "d");
+}

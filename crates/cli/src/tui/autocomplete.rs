@@ -1,7 +1,7 @@
 //! Cursor-local filter completions. All ranges use the input's character offsets.
 use super::input::Input;
 use obj_core::{CaseSensitivity, FacetOrder, FacetRequest, FileCollection, Path, Value};
-use obj_loader_json::JsonLoader;
+use obj_loader_json::{JsonIndex, JsonLoader};
 use std::{collections::BTreeMap, ops::Range};
 use unicode_casefold::UnicodeCaseFold;
 
@@ -166,7 +166,8 @@ impl AutocompleteState {
         &mut self,
         input: &Input,
         explicit: bool,
-        collections: &[&FileCollection<JsonLoader>],
+        index: &JsonIndex,
+        selected: &[String],
     ) {
         let was_open = self.open();
         *self = Self::default();
@@ -176,24 +177,29 @@ impl AutocompleteState {
         self.range = ctx.range;
         match ctx.kind {
             CompletionKind::Field if explicit || was_open => {
-                let mut fields = BTreeMap::<String, bool>::new();
+                let mut fields = BTreeMap::new();
                 let prefix: String = ctx.prefix.case_fold().collect();
-                for col in collections {
-                    for f in col.known_fields() {
-                        let name = crate::runner::format_field_path(&f.path);
-                        if name.case_fold().collect::<String>().starts_with(&prefix) {
-                            *fields.entry(name).or_default() |= f.indexed;
-                        }
+                for name in selected {
+                    if let Some(col) = index.collection(name) {
+                        complete_fields(index, col, "", "", &prefix, 0, &mut fields);
                     }
                 }
                 let mut fields = fields.into_iter().collect::<Vec<_>>();
-                fields.sort_by_key(|(_, indexed)| !*indexed);
+                fields.sort_by_key(|(_, (indexed, _))| !*indexed);
                 self.items = fields
                     .into_iter()
-                    .map(|(name, idx)| Item {
-                        display: name.clone(),
-                        insert: name,
-                        hint: if idx { "[idx]".into() } else { String::new() },
+                    .map(|(name, (indexed, target))| {
+                        let hint = match (indexed, target.is_empty()) {
+                            (true, true) => "[idx]".into(),
+                            (false, true) => String::new(),
+                            (true, false) => format!("[idx rel->{target}]"),
+                            (false, false) => format!("[rel->{target}]"),
+                        };
+                        Item {
+                            display: name.clone(),
+                            insert: name,
+                            hint,
+                        }
                     })
                     .collect();
             }
@@ -204,14 +210,25 @@ impl AutocompleteState {
                 req.prefix_case = CaseSensitivity::Insensitive;
                 req.limit = 12;
                 req.order = FacetOrder::CountDesc;
-                let targets = collections.iter().copied().filter(|col| {
-                    col.indexes()
-                        .any(|i| matches!(&i.target, obj_core::IndexTarget::Field(p) if p == &path))
-                });
-                if let Ok(page) =
-                    crate::runner::collection_facets(targets, &req, &obj_core::CancelToken::none())
+                let mut targets = std::collections::BTreeSet::new();
+                for name in selected {
+                    value_targets(index, name, &path, 0, &mut targets);
+                }
+                let mut pages = Vec::new();
+                for (name, path) in targets {
+                    let local = FacetRequest {
+                        path,
+                        limit: usize::MAX,
+                        ..req.clone()
+                    };
+                    if let Ok(page) = index
+                        .facets_cancellable(&name, &local, &obj_core::CancelToken::none())
                         .await
-                {
+                    {
+                        pages.push(page);
+                    }
+                }
+                if let Ok(page) = obj_core::FacetPage::merge(pages, &req) {
                     self.items = page
                         .buckets
                         .into_iter()
@@ -230,6 +247,72 @@ impl AutocompleteState {
                         })
                         .collect();
                 }
+            }
+        }
+    }
+}
+
+/// Expand only the branch being typed so cyclic schemas cannot flood the menu.
+fn complete_fields(
+    index: &JsonIndex,
+    col: &FileCollection<JsonLoader>,
+    base: &str,
+    target: &str,
+    prefix: &str,
+    depth: usize,
+    fields: &mut BTreeMap<String, (bool, String)>,
+) {
+    for f in col.known_fields() {
+        let name = format!("{base}{}", crate::runner::format_field_path(&f.path));
+        if name.case_fold().collect::<String>().starts_with(prefix) {
+            let entry = fields.entry(name).or_default();
+            entry.0 |= f.indexed;
+            if entry.1.is_empty() {
+                entry.1 = target.to_owned();
+            }
+        }
+    }
+    for (path, names) in col.relations() {
+        let name = format!("{base}{}", crate::runner::format_field_path(path));
+        let next = format!("{name}.");
+        if name.case_fold().collect::<String>().starts_with(prefix) {
+            fields.entry(name).or_default().1 = names.join("|");
+        }
+        if depth < 2 && prefix.starts_with(&next.case_fold().collect::<String>()) {
+            for target in names {
+                if let Some(other) = index.collection(target) {
+                    complete_fields(index, other, &next, target, prefix, depth + 1, fields);
+                }
+            }
+        }
+    }
+}
+
+/// Collect distinct dictionaries so repeated edges never multiply a completion count.
+fn value_targets(
+    index: &JsonIndex,
+    name: &str,
+    path: &Path,
+    depth: usize,
+    out: &mut std::collections::BTreeSet<(String, Path)>,
+) {
+    let Some(col) = index.collection(name) else {
+        return;
+    };
+    if col
+        .indexes()
+        .any(|i| matches!(&i.target,obj_core::IndexTarget::Field(p) if p==path))
+    {
+        out.insert((name.to_owned(), path.clone()));
+    }
+    if depth == 8 {
+        return;
+    }
+    for (rel, names) in col.relations() {
+        if path.0.starts_with(&rel.0) && path.0.len() > rel.0.len() {
+            let tail = Path(path.0[rel.0.len()..].to_vec());
+            for target in names {
+                value_targets(index, target, &tail, depth + 1, out);
             }
         }
     }
