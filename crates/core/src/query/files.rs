@@ -289,8 +289,9 @@ impl<L: FileLoader> FileCollection<L> {
         cancel: &crate::CancelToken,
         emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
     ) -> Result<FileQuerySummary, ExecuteError<E>> {
-        self.execute_sections(
+        self.execute_sections_with_relations(
             query.into(),
+            None,
             delivery,
             Some(options),
             None,
@@ -335,8 +336,9 @@ impl<L: FileLoader> FileCollection<L> {
         emit_structured: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
         emit_raw: impl for<'b> FnMut(crate::RawFallbackResult<'a, 'b>) -> Result<(), E>,
     ) -> Result<FileQuerySummary, ExecuteError<E>> {
-        self.execute_sections(
+        self.execute_sections_with_relations(
             query.into(),
+            None,
             delivery,
             evidence,
             Some(raw_options),
@@ -376,14 +378,24 @@ impl<L: FileLoader> FileCollection<L> {
         cancel: &crate::CancelToken,
         emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
     ) -> Result<FileQuerySummary, ExecuteError<E>> {
-        self.execute_sections(query.into(), delivery, None, None, cancel, emit, |_| Ok(()))
-            .await
+        self.execute_sections_with_relations(
+            query.into(),
+            None,
+            delivery,
+            None,
+            None,
+            cancel,
+            emit,
+            |_| Ok(()),
+        )
+        .await
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn execute_sections<'a, E>(
+    pub(super) async fn execute_sections_with_relations<'a, E>(
         &'a self,
         mut query: Arc<Query<'static>>,
+        relations: Option<&ResolvedRelations>,
         delivery: FileDelivery,
         evidence: Option<crate::EvidenceOptions>,
         raw: Option<crate::RawQueryOptions>,
@@ -398,9 +410,21 @@ impl<L: FileLoader> FileCollection<L> {
         let prepare = |opts| super::evidence::PreparedEvidence::new(&query, opts, true);
         let prepared = evidence.map(prepare).transpose()?;
         let raw_evidence = raw_opts.map(prepare).transpose()?;
-        let internal = evidence_delivery(delivery, prepared.as_ref());
+        let internal = evidence_delivery(
+            delivery,
+            prepared
+                .as_ref()
+                .filter(|p| !relations.is_some_and(|r| p.catalog_with_relations(r))),
+        );
         let (route, filter) = if let Some(p) = prepared.as_ref().or(raw_evidence.as_ref()) {
-            self.plan_bound_query(&query, &p.bound, &ResolvedRelations::default(), cancel)?
+            self.plan_bound_query(
+                &query,
+                &p.bound,
+                relations.unwrap_or(&ResolvedRelations::default()),
+                cancel,
+            )?
+        } else if let Some(rel) = relations {
+            self.plan_bound_query(&query, &plan::bind_file(&query)?, rel, cancel)?
         } else {
             self.plan_file_query(query.clone(), cancel)?
         };
@@ -417,8 +441,12 @@ impl<L: FileLoader> FileCollection<L> {
         self.deliver_page(cancel, &page, scan, internal, &mut summary, |mut result| {
             first.get_or_insert_with(|| started.elapsed().as_nanos());
             if let Some(p) = &prepared {
-                result.evidence =
-                    Some(p.file(result.record.unwrap_or(&Value::Null), &meta, &result.hit)?);
+                result.evidence = Some(p.file_with_relations(
+                    result.record.unwrap_or(&Value::Null),
+                    &meta,
+                    &result.hit,
+                    relations,
+                )?);
                 if !delivery.needs_record() {
                     result.record = None;
                 }
@@ -434,6 +462,7 @@ impl<L: FileLoader> FileCollection<L> {
                 raw_scan,
                 delivery,
                 raw_evidence.as_ref(),
+                relations,
                 &mut summary,
                 |hit| {
                     first.get_or_insert_with(|| started.elapsed().as_nanos());
@@ -456,6 +485,7 @@ impl<L: FileLoader> FileCollection<L> {
         scan: ScanOutput,
         delivery: FileDelivery,
         raw_evidence: Option<&super::evidence::PreparedEvidence<'_>>,
+        relations: Option<&ResolvedRelations>,
         summary: &mut FileQuerySummary,
         mut emit_raw: impl for<'b> FnMut(crate::RawFallbackResult<'a, 'b>) -> Result<(), E>,
     ) -> Result<(), ExecuteError<E>> {
@@ -469,7 +499,7 @@ impl<L: FileLoader> FileCollection<L> {
         self.deliver_page(cancel, page, scan, mode, summary, |res| {
             let record = crate::helpers::RawTextRecord::fallback(res.payload.unwrap_or_default());
             let evidence = raw_evidence
-                .map(|p| p.file(&record, &meta, &res.hit))
+                .map(|p| p.file_with_relations(&record, &meta, &res.hit, relations))
                 .transpose()?;
             let failure = self
                 .catalog

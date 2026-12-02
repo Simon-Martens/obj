@@ -725,7 +725,7 @@ fn compare_fields(
 /// Empty array selections are present, even though they emit no values.
 /// A missing field or out-of-range index is absent.
 #[derive(Default)]
-struct Selection {
+pub(super) struct Selection {
     present: bool,
     multi: bool,
     count: usize,
@@ -735,13 +735,13 @@ type Visit<'a> = dyn FnMut(&dyn Record, Option<Event<'_>>, usize) -> Result<(), 
 
 /// How array elements are flattened while traversing a path for a predicate.
 #[derive(Clone, Copy, PartialEq)]
-enum Flatten {
+pub(super) enum Flatten {
     None,
     One,
     Recursive,
 }
 
-fn select(
+pub(super) fn select(
     row: &dyn Record,
     path: &[PathStep],
     flatten: Flatten,

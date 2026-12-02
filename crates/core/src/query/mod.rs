@@ -19,6 +19,8 @@ pub use parser::{parse_filter, parse_filter_with};
 pub(crate) mod collation;
 #[cfg(feature = "file-ingestion")]
 mod metadata;
+#[cfg(feature = "file-ingestion")]
+mod relation;
 pub use collation::{CollationStrength, CompiledCollation, SortCollation};
 mod sort;
 pub(crate) mod term;

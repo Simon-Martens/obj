@@ -18,6 +18,7 @@ pub use delivery::{
 };
 pub use delta::{DiscoveredFile, FileMutation, RefreshSummary};
 pub use failure::{FailedFile, FailureKind};
+pub(crate) use index_store::CollectionId;
 pub use index_store::{FileIndex, IndexLoader, RelationEdge};
 pub use live::{BuildProgress, BuildState, FileChanges, FileEntry, FileStatus, LiveBuild};
 pub use persist::{CacheOptions, OpenError};

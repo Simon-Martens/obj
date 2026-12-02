@@ -513,7 +513,11 @@ impl FileCatalog {
             .get()
             .filter(|p| p.revision <= self.source_revision)
     }
-    pub(super) fn rows_for_id(&self, id: &str) -> Vec<usize> {
+    pub(crate) fn has_duplicate_ids(&self) -> bool {
+        !self.routes.read().unwrap().additional.is_empty()
+    }
+
+    pub(crate) fn rows_for_id(&self, id: &str) -> Vec<usize> {
         let limit = self.physical_len();
         let routes = self.routes.read().unwrap();
         let Some(&first) = routes.first_by_id.get(id).filter(|&&row| row < limit) else {

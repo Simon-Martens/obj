@@ -1,0 +1,770 @@
+//! Resolve target predicates before probing the source collection's reverse postings.
+use super::{
+    file_filter::{Evidence, ResolvedRelations},
+    plan,
+    predicate::{self, Flatten},
+    term::BoundTerm,
+};
+use crate::{
+    CancelToken, Comparison, Error, Event, FileCollection, FileIndex, IndexLoader, IndexTarget,
+    Literal, Modifier, Operand, Path, PathStep, Quantifier, Query, Record, Target, Term,
+    diagnostics::AccessRoute,
+    ingestion::CollectionId,
+    storage::{Slots, relations::RelationTargets},
+};
+use std::{collections::HashSet, sync::Arc};
+
+pub(super) const RELATION_HOP_MAX: usize = 8;
+const REVERSE_DISQUALIFY_CAP: usize = 1024;
+
+/// The first relation encountered along a traversal; the tail always consumes another key.
+struct Hop<'a> {
+    prefix: &'a [PathStep],
+    tail: &'a [PathStep],
+    names: &'a [String],
+    field: Option<usize>,
+    mixed: bool,
+    positional: bool,
+}
+
+fn keys(steps: &[PathStep]) -> impl Iterator<Item = &str> {
+    steps.iter().filter_map(|s| match s {
+        PathStep::Key(name) => Some(name.as_str()),
+        _ => None,
+    })
+}
+
+fn positional(steps: &[PathStep]) -> bool {
+    steps.iter().any(|s| matches!(s, PathStep::Index(_)))
+}
+
+fn split<'a, L: IndexLoader>(col: &'a FileCollection<L>, path: &'a [PathStep]) -> Option<Hop<'a>> {
+    for n in 1..path.len() {
+        let (prefix, tail) = path.split_at(n);
+        if !matches!(tail[0], PathStep::Key(_)) {
+            continue;
+        }
+        let Some((_, names)) = col.relations().find(|(p, _)| keys(&p.0).eq(keys(prefix))) else {
+            continue;
+        };
+        let field = col.indexes.iter().position(|idx| {
+            idx.info.covered_segments as usize == col.segments.len()
+                && matches!(&idx.info.target, IndexTarget::Field(p)
+                    if keys(&p.0).eq(keys(prefix)) && (!positional(&p.0) || p.0 == prefix))
+        });
+        let mixed = field.map_or_else(
+            || {
+                !col.settings().auto_fts
+                    || col.catalog.seen_paths.len() >= crate::storage::paths::SEEN_PATHS_MAX
+                    || col.catalog.seen_paths.iter().any(|p| {
+                        let mut rest = keys(&p.0);
+                        keys(prefix).all(|key| rest.next() == Some(key)) && rest.next().is_some()
+                    })
+            },
+            |i| col.indexes[i].field_index().unwrap().has_non_empty_object(),
+        );
+        return Some(Hop {
+            prefix,
+            tail,
+            names,
+            field,
+            mixed,
+            positional: positional(prefix),
+        });
+    }
+    None
+}
+
+/// Original leaves in exactly the order used by the bound Boolean expression.
+fn visit_leaves<'a>(
+    terms: &'a [Term<'a>],
+    depth: usize,
+    visit: &mut impl FnMut(&'a Term<'a>) -> Result<(), Error>,
+) -> Result<(), Error> {
+    if depth > super::FILTER_DEPTH_MAX {
+        return Err(Error::DepthLimit);
+    }
+    for term in terms {
+        match term {
+            Term::And(children) | Term::Or(children) => visit_leaves(children, depth + 1, visit)?,
+            Term::Not(inner) => visit_leaves(std::slice::from_ref(inner), depth + 1, visit)?,
+            term => visit(term)?,
+        }
+    }
+    Ok(())
+}
+
+fn operands<'a>(term: &'a Term<'_>) -> (Option<&'a Path>, Option<&'a Path>) {
+    match term {
+        Term::Predicate { path, operand, .. } | Term::ModifiedPredicate { path, operand, .. } => (
+            path.data(),
+            match operand {
+                Operand::Field(t) => t.data(),
+                _ => None,
+            },
+        ),
+        _ => (None, None),
+    }
+}
+
+fn tail_term(
+    term: &Term<'_>,
+    tail: &[PathStep],
+    quant: Quantifier,
+) -> Result<Term<'static>, Error> {
+    let mut term = term.owned_filter_term(0)?;
+    match &mut term {
+        Term::Predicate {
+            path, quantifier, ..
+        }
+        | Term::ModifiedPredicate {
+            path, quantifier, ..
+        } => {
+            *path = Target::Data(Path(tail.to_vec()));
+            *quantifier = quant;
+        }
+        _ => unreachable!("only predicates traverse relations"),
+    }
+    Ok(term)
+}
+
+/// True and disqualifying target identities are separate for universal comparisons.
+#[derive(Default)]
+struct IdMatches {
+    pass: HashSet<Box<str>>,
+    fail: HashSet<Box<str>>,
+}
+
+/// An immutable in-memory predicate used by scan workers and evidence collection.
+pub(super) struct RelationTruthTable {
+    pub(super) path: Path,
+    targets: RelationTargets,
+    matches: Vec<IdMatches>,
+    local: Option<(Term<'static>, Term<'static>, Term<'static>)>,
+    now: i128,
+    quant: Quantifier,
+    presence: Option<bool>,
+}
+
+fn contains_branch(term: &Term) -> bool {
+    match term {
+        Term::Or(_) | Term::Not(_) => true,
+        Term::And(children) => children.iter().any(contains_branch),
+        _ => false,
+    }
+}
+
+fn tail_same_quant(term: &Term, tail: &[PathStep]) -> Result<Term<'static>, Error> {
+    match term {
+        Term::ModifiedPredicate { quantifier, .. } | Term::Predicate { quantifier, .. } => {
+            tail_term(term, tail, *quantifier)
+        }
+        _ => unreachable!("predicate group"),
+    }
+}
+
+impl RelationTruthTable {
+    fn empty(path: &[PathStep], now: i128) -> Self {
+        Self {
+            path: Path(path.to_vec()),
+            targets: Default::default(),
+            matches: Vec::new(),
+            local: None,
+            now,
+            quant: Quantifier::Any,
+            presence: None,
+        }
+    }
+
+    pub(super) fn matches(&self, row: &dyn Record, scratch: &mut String) -> Result<bool, Error> {
+        let mut pass = false;
+        let mut fail = false;
+        predicate::select(
+            row,
+            &self.path.0,
+            Flatten::Recursive,
+            &mut |item, header, _| {
+                match header {
+                    Some(Event::Relation { collection, id }) => {
+                        if let Some(target) = self.targets.lookup(collection) {
+                            let found = &self.matches[target as usize];
+                            pass |= found.pass.contains(id);
+                            fail |= found.fail.contains(id);
+                        }
+                    }
+                    Some(Event::Object) => {
+                        if let Some((any, all, nonempty)) = &self.local {
+                            pass |= BoundTerm::bind_with(any, self.now)?.matches(item, scratch)?;
+                            if self.quant == Quantifier::All && self.presence.is_none() {
+                                let selected = match nonempty {
+                                    Term::Or(terms) => {
+                                        let mut found = false;
+                                        for t in terms {
+                                            found |= BoundTerm::bind_with(t, self.now)?
+                                                .matches(item, scratch)?;
+                                        }
+                                        found
+                                    }
+                                    t => {
+                                        BoundTerm::bind_with(t, self.now)?.matches(item, scratch)?
+                                    }
+                                };
+                                fail |= selected
+                                    && !BoundTerm::bind_with(all, self.now)?
+                                        .matches(item, scratch)?;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                Ok(())
+            },
+        )?;
+        Ok(self
+            .presence
+            .map_or(pass && (self.quant == Quantifier::Any || !fail), |want| {
+                pass == want
+            }))
+    }
+}
+
+/// A selected scalar is either null or unequal to null, including objects and mixed types.
+fn nonempty(path: &[PathStep], whole: bool) -> Term<'static> {
+    let path = Target::Data(Path(path.to_vec()));
+    if whole {
+        return Term::ModifiedPredicate {
+            path,
+            modifier: Modifier::Exists,
+            comparison: Comparison::Eq,
+            quantifier: Quantifier::Any,
+            operand: Operand::Literal(Literal::Bool(true)),
+        };
+    }
+    Term::Or(
+        [Comparison::Eq, Comparison::Ne]
+            .into_iter()
+            .map(|comparison| Term::Predicate {
+                path: path.clone(),
+                comparison,
+                quantifier: Quantifier::Any,
+                operand: Operand::Literal(Literal::Null),
+            })
+            .collect(),
+    )
+}
+
+impl<L: IndexLoader> FileIndex<L> {
+    pub(super) fn named(&self, name: &str) -> Result<&FileCollection<L>, Error> {
+        self.collection(name)
+            .ok_or(Error::InvalidPredicate("collection is not loaded"))
+    }
+
+    fn validate_path(
+        &self,
+        col: &FileCollection<L>,
+        path: &[PathStep],
+        depth: usize,
+    ) -> Result<bool, Error> {
+        let Some(hop) = split(col, path) else {
+            return Ok(false);
+        };
+        if depth >= RELATION_HOP_MAX {
+            return Err(Error::InvalidPredicate(
+                "relation path exceeds maximum hop depth",
+            ));
+        }
+        for name in hop.names {
+            if let Some(target) = self.collection(name) {
+                self.validate_path(target, hop.tail, depth + 1)?;
+            }
+        }
+        Ok(true)
+    }
+
+    pub(super) fn relation_query(
+        &self,
+        col: &FileCollection<L>,
+        query: &Query,
+    ) -> Result<bool, Error> {
+        let mut related = false;
+        visit_leaves(&query.terms, 0, &mut |term| {
+            let (left, right) = operands(term);
+            for p in [left, right].into_iter().flatten() {
+                related |= self.validate_path(col, &p.0, 0)?;
+            }
+            Ok(())
+        })?;
+        for sort in &query.sort {
+            if let Some(p) = sort.path.data() {
+                related |= self.validate_path(col, &p.0, 0)?;
+            }
+        }
+        Ok(related)
+    }
+
+    /// Describe source-side access without opening source or target files.
+    pub fn explain(
+        &self,
+        name: &str,
+        query: &Query,
+    ) -> Result<crate::diagnostics::Explanation, Error> {
+        let col = self.named(name)?;
+        let mut explanation = col.explain(query)?;
+        if !self.relation_query(col, query)? {
+            return Ok(explanation);
+        }
+        let mut terms = explanation.terms.iter_mut();
+        visit_leaves(&query.terms, 0, &mut |term| {
+            let explained = terms.next().expect("one explanation per bound leaf");
+            let (left, right) = operands(term);
+            if let Some(hop) = [left, right]
+                .into_iter()
+                .flatten()
+                .find_map(|p| split(col, &p.0))
+            {
+                let cmp = matches!(
+                    term,
+                    Term::Predicate {
+                        operand: Operand::Field(_),
+                        ..
+                    }
+                );
+                explained.route = match hop.field {
+                    Some(index) if !cmp && !hop.mixed && !hop.positional => {
+                        AccessRoute::RelationExact { index }
+                    }
+                    Some(index) if !cmp && !hop.mixed => AccessRoute::RelationCandidates { index },
+                    _ => AccessRoute::RelationScan,
+                };
+                explained.covered_segments = if explained.route.index().is_some() {
+                    col.segments.len() as u32
+                } else {
+                    0
+                };
+            }
+            Ok(())
+        })?;
+        if query
+            .sort
+            .iter()
+            .any(|s| s.path.data().is_some_and(|p| split(col, &p.0).is_some()))
+        {
+            explanation.sort = crate::diagnostics::SortRoute::Computed;
+        }
+        Ok(explanation)
+    }
+
+    pub(super) async fn resolve(
+        &self,
+        col: &FileCollection<L>,
+        query: &Query<'static>,
+        depth: usize,
+        cancel: &CancelToken,
+    ) -> Result<ResolvedRelations, Error> {
+        let mut leaves = Vec::new();
+        visit_leaves(&query.terms, 0, &mut |t| {
+            leaves.push(t);
+            Ok(())
+        })?;
+        let mut relations = ResolvedRelations {
+            tables: vec![None; leaves.len()],
+            evidence: vec![None; leaves.len()],
+        };
+        let positive = !query.terms.iter().any(contains_branch);
+        for (i, term) in leaves.iter().enumerate() {
+            cancel.check()?;
+            if relations.tables[i].is_some() {
+                continue;
+            }
+            let (left, _) = operands(term);
+            if let Some(hop) = left.and_then(|p| split(col, &p.0)) {
+                if depth >= RELATION_HOP_MAX {
+                    return Err(Error::InvalidPredicate(
+                        "relation path exceeds maximum hop depth",
+                    ));
+                }
+                let group = if positive && self.can_group(col, &hop, term) {
+                    leaves[i + 1..]
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(j, other)| {
+                            let p = operands(other).0?;
+                            let sibling = split(col, &p.0)?;
+                            (sibling.prefix == hop.prefix && self.can_group(col, &sibling, other))
+                                .then_some((i + 1 + j, *other, sibling.tail))
+                        })
+                        .collect::<Vec<_>>()
+                } else {
+                    Vec::new()
+                };
+                let now = plan::clock(query);
+                let (proof, table) = if group.is_empty() {
+                    self.resolve_literal(col, hop, term, now, depth, cancel)
+                        .await?
+                } else {
+                    let mut terms = vec![tail_same_quant(term, hop.tail)?];
+                    for (j, other, tail) in group {
+                        terms.push(tail_same_quant(other, tail)?);
+                        relations.evidence[j] = Some(
+                            col.segments
+                                .iter()
+                                .map(|s| Evidence::Exact(Slots::all(s.count())))
+                                .collect(),
+                        );
+                        relations.tables[j] =
+                            Some(Arc::new(RelationTruthTable::empty(hop.prefix, now)));
+                    }
+                    let mut table = RelationTruthTable::empty(hop.prefix, now);
+                    for name in hop.names {
+                        if let Some(id) = self.collection_id(name) {
+                            let hits = self
+                                .target_hits(id, Term::And(terms.clone()), now, depth, cancel)
+                                .await?;
+                            let pass = hit_ids(self.collection_by_id(id).unwrap(), &hits, cancel)?;
+                            table.targets.intern(name)?;
+                            table.matches.push(IdMatches {
+                                pass,
+                                ..Default::default()
+                            });
+                        }
+                    }
+                    (source_evidence(col, &hop, &table, cancel)?, table)
+                };
+                relations.evidence[i] = Some(proof);
+                relations.tables[i] = Some(Arc::new(table));
+            }
+        }
+        Ok(relations)
+    }
+
+    fn can_group(&self, col: &FileCollection<L>, hop: &Hop, term: &Term) -> bool {
+        let Some(i) = hop.field else { return false };
+        let literal = match term {
+            Term::Predicate {
+                operand: Operand::Literal(_),
+                ..
+            } => true,
+            Term::ModifiedPredicate {
+                operand: Operand::Literal(Literal::Bool(b)),
+                comparison,
+                modifier: Modifier::Null | Modifier::Exists,
+                ..
+            } => *b == (*comparison == Comparison::Eq),
+            Term::ModifiedPredicate {
+                operand: Operand::Literal(_),
+                ..
+            } => true,
+            _ => false,
+        };
+        literal
+            && !hop.mixed
+            && hop.prefix.iter().all(|s| matches!(s, PathStep::Key(_)))
+            && !col.indexes[i].field_index().unwrap().is_multivalued()
+            && hop
+                .names
+                .iter()
+                .filter_map(|n| self.collection(n))
+                .all(|c| !c.catalog.has_duplicate_ids())
+    }
+
+    async fn target_hits(
+        &self,
+        id: CollectionId,
+        term: Term<'static>,
+        now: i128,
+        depth: usize,
+        cancel: &CancelToken,
+    ) -> Result<Vec<super::execute::SegmentHits>, Error> {
+        let col = self.collection_by_id(id).expect("loaded target");
+        let query = Arc::new(Query {
+            terms: vec![term],
+            now_utc_ns: Some(now),
+            ..Default::default()
+        });
+        let relations = Box::pin(self.resolve(col, &query, depth + 1, cancel)).await?;
+        let bound = plan::bind_file(&query)?;
+        let (_, filter) = col.plan_bound_query(&query, &bound, &relations, cancel)?;
+        Ok(col
+            .select_live_ordinals_with_relations(filter, true, cancel)
+            .await?
+            .0)
+    }
+
+    async fn resolve_literal(
+        &self,
+        col: &FileCollection<L>,
+        hop: Hop<'_>,
+        term: &Term<'_>,
+        now: i128,
+        depth: usize,
+        cancel: &CancelToken,
+    ) -> Result<(Vec<Evidence>, RelationTruthTable), Error> {
+        let BoundTerm::Predicate(pred) = BoundTerm::bind_with(term, now)? else {
+            unreachable!()
+        };
+        let presence = match (pred.modifier, pred.literal()) {
+            (Some(Modifier::Exists | Modifier::Null), Some(super::term::BoundValue::Bool(b))) => {
+                Some(*b == (pred.comparison == Comparison::Eq))
+            }
+            _ => None,
+        };
+        let mut any = tail_term(term, hop.tail, Quantifier::Any)?;
+        if presence.is_some()
+            && let Term::ModifiedPredicate {
+                operand,
+                comparison,
+                ..
+            } = &mut any
+        {
+            *operand = Operand::Literal(Literal::Bool(true));
+            *comparison = Comparison::Eq;
+        }
+        let all = tail_term(term, hop.tail, Quantifier::All)?;
+        let whole = pred.modifier == Some(Modifier::Length)
+            || matches!(pred.literal(), Some(super::term::BoundValue::Container(_)));
+        let selected = nonempty(hop.tail, whole);
+        let mut table = RelationTruthTable {
+            path: Path(hop.prefix.to_vec()),
+            targets: Default::default(),
+            matches: Vec::new(),
+            local: None,
+            now,
+            quant: pred.quantifier,
+            presence,
+        };
+        for name in hop.names {
+            let Some(id) = self.collection_id(name) else {
+                continue;
+            };
+            let target = self.collection_by_id(id).expect("loaded target");
+            let single = hop
+                .field
+                .is_some_and(|i| !col.indexes[i].field_index().unwrap().is_multivalued());
+            let universal = pred.quantifier == Quantifier::All && presence.is_none();
+            let disqualify = universal && (!single || target.catalog.has_duplicate_ids());
+            let probe = if universal && !disqualify { &all } else { &any };
+            let pass = self
+                .target_hits(id, probe.clone(), now, depth, cancel)
+                .await?;
+            let mut ids = IdMatches {
+                pass: hit_ids(target, &pass, cancel)?,
+                ..Default::default()
+            };
+            if disqualify {
+                let all = self
+                    .target_hits(id, all.clone(), now, depth, cancel)
+                    .await?;
+                let mut values = self
+                    .target_hits(id, selected.clone(), now, depth, cancel)
+                    .await?;
+                for (n, h) in values.iter_mut().enumerate() {
+                    h.slots.subtract(&all[n].slots);
+                }
+                ids.fail = hit_ids(target, &values, cancel)?;
+            }
+            let slot = table.targets.intern(name)?;
+            assert_eq!(slot as usize, table.matches.len());
+            table.matches.push(ids);
+        }
+        table.local = hop.mixed.then_some((any, all, selected));
+        let proof = source_evidence(col, &hop, &table, cancel)?;
+        Ok((proof, table))
+    }
+}
+
+fn hit_ids<L: IndexLoader>(
+    col: &FileCollection<L>,
+    hits: &[super::execute::SegmentHits],
+    cancel: &CancelToken,
+) -> Result<HashSet<Box<str>>, Error> {
+    let mut ids = HashSet::new();
+    for h in hits {
+        for (i, s) in h.slots.iter().enumerate() {
+            cancel.check_stride(i)?;
+            ids.insert(col.catalog.hit(h.segment.ordinal(s)).id.into());
+        }
+    }
+    Ok(ids)
+}
+
+fn source_evidence<L: IndexLoader>(
+    col: &FileCollection<L>,
+    hop: &Hop,
+    table: &RelationTruthTable,
+    cancel: &CancelToken,
+) -> Result<Vec<Evidence>, Error> {
+    let n = col.segments.len();
+    let exact = |s: Vec<Slots>| s.into_iter().map(Evidence::Exact).collect();
+    let empty = || vec![Slots::default(); n];
+    let Some(index) = hop.field.filter(|_| !hop.mixed) else {
+        return Ok(
+            if !hop.mixed
+                && table.presence != Some(false)
+                && table.matches.iter().all(|m| m.pass.is_empty())
+            {
+                exact(empty())
+            } else {
+                vec![Evidence::Scan; n]
+            },
+        );
+    };
+    let IndexTarget::Field(path) = &col.indexes[index].info.target else {
+        unreachable!()
+    };
+    let fails = table.matches.iter().map(|m| m.fail.len()).sum::<usize>();
+    let candidates = hop.positional || fails > REVERSE_DISQUALIFY_CAP;
+    if candidates && table.presence == Some(false) {
+        return Ok(vec![Evidence::Scan; n]);
+    }
+    let mut pass = empty();
+    let mut fail = empty();
+    for (name, matched) in table.targets.names().iter().zip(&table.matches) {
+        for (ids, out) in [(&matched.pass, &mut pass), (&matched.fail, &mut fail)] {
+            if ids.is_empty() || (candidates && std::ptr::eq(ids, &matched.fail)) {
+                continue;
+            }
+            let ids: Vec<_> = ids.iter().collect();
+            let rows = col.relation_slots_cancellable(path, name, &ids, cancel)?;
+            for (dest, rows) in out.iter_mut().zip(rows) {
+                dest.union(&rows);
+            }
+        }
+    }
+    if candidates {
+        return Ok(pass.into_iter().map(Evidence::Candidates).collect());
+    }
+    for (i, s) in pass.iter_mut().enumerate() {
+        s.subtract(&fail[i]);
+        if table.presence == Some(false) {
+            let mut complement = Slots::all(col.segments[i].count());
+            complement.subtract(s);
+            *s = complement;
+        }
+    }
+    Ok(exact(pass))
+}
+
+use crate::{ExecuteError, FileDelivery, FileQuerySummary, FileResult};
+impl<L: IndexLoader> FileIndex<L> {
+    /// Execute against the named source collection within this index snapshot.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn execute<'a, E>(
+        &'a self,
+        name: &str,
+        query: impl Into<Arc<Query<'static>>>,
+        delivery: FileDelivery,
+        emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
+    ) -> Result<FileQuerySummary, ExecuteError<E>> {
+        self.execute_cancellable(name, query, delivery, &CancelToken::none(), emit)
+            .await
+    }
+    /// Execute against the named source collection within this index snapshot.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn execute_cancellable<'a, E>(
+        &'a self,
+        name: &str,
+        query: impl Into<Arc<Query<'static>>>,
+        delivery: FileDelivery,
+        cancel: &crate::CancelToken,
+        emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
+    ) -> Result<FileQuerySummary, ExecuteError<E>> {
+        cancel.check()?;
+        let col = self.named(name)?;
+        let mut query = query.into();
+        if !self.relation_query(col, &query)? {
+            return col.execute_cancellable(query, delivery, cancel, emit).await;
+        }
+        let now = plan::clock(&query);
+        Arc::make_mut(&mut query).now_utc_ns = Some(now);
+        let relations = self.resolve(col, &query, 0, cancel).await?;
+        col.execute_sections_with_relations(
+            query,
+            Some(&relations),
+            delivery,
+            None,
+            None,
+            cancel,
+            emit,
+            |_| Ok(()),
+        )
+        .await
+    }
+    /// Execute against the named source collection within this index snapshot.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn execute_with_evidence_cancellable<'a, E>(
+        &'a self,
+        name: &str,
+        query: impl Into<Arc<Query<'static>>>,
+        delivery: FileDelivery,
+        options: crate::EvidenceOptions,
+        cancel: &crate::CancelToken,
+        emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
+    ) -> Result<FileQuerySummary, ExecuteError<E>> {
+        cancel.check()?;
+        let col = self.named(name)?;
+        let mut query = query.into();
+        if !self.relation_query(col, &query)? {
+            return col
+                .execute_with_evidence_cancellable(query, delivery, options, cancel, emit)
+                .await;
+        }
+        let now = plan::clock(&query);
+        Arc::make_mut(&mut query).now_utc_ns = Some(now);
+        let relations = self.resolve(col, &query, 0, cancel).await?;
+        col.execute_sections_with_relations(
+            query,
+            Some(&relations),
+            delivery,
+            Some(options),
+            None,
+            cancel,
+            emit,
+            |_| Ok(()),
+        )
+        .await
+    }
+    /// Execute against the named source collection within this index snapshot.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn execute_with_raw_cancellable<'a, E>(
+        &'a self,
+        name: &str,
+        query: impl Into<Arc<Query<'static>>>,
+        delivery: FileDelivery,
+        evidence: Option<crate::EvidenceOptions>,
+        raw_options: crate::RawQueryOptions,
+        cancel: &crate::CancelToken,
+        emit_structured: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
+        emit_raw: impl for<'b> FnMut(crate::RawFallbackResult<'a, 'b>) -> Result<(), E>,
+    ) -> Result<FileQuerySummary, ExecuteError<E>> {
+        cancel.check()?;
+        let col = self.named(name)?;
+        let mut query = query.into();
+        if !self.relation_query(col, &query)? {
+            return col
+                .execute_with_raw_cancellable(
+                    query,
+                    delivery,
+                    evidence,
+                    raw_options,
+                    cancel,
+                    emit_structured,
+                    emit_raw,
+                )
+                .await;
+        }
+        let now = plan::clock(&query);
+        Arc::make_mut(&mut query).now_utc_ns = Some(now);
+        let relations = self.resolve(col, &query, 0, cancel).await?;
+        col.execute_sections_with_relations(
+            query,
+            Some(&relations),
+            delivery,
+            evidence,
+            Some(raw_options),
+            cancel,
+            emit_structured,
+            emit_raw,
+        )
+        .await
+    }
+}

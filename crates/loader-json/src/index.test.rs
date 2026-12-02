@@ -1308,3 +1308,70 @@ fn unindexed_relations_survive_seen_paths_persistence_and_incremental_refresh() 
         }
     });
 }
+
+#[test]
+fn dotted_relations_filter_indexed_and_unindexed_sources() {
+    runtime().block_on(async {
+        let ws = Workspace::new("relation-query");
+        ws.write("docs/song.json", r#"{"entry":"a","text":"Goethe"}"#);
+        ws.write("docs/missing.json", r#"{"entry":"missing"}"#);
+        ws.write("entries/a.json", r#"{"year":1805,"title":"Faust"}"#);
+        for indexed in [true, false] {
+            let mut index = JsonIndex::new();
+            for (name, fields) in [
+                ("entries", vec![field("year"), field("title")]),
+                (
+                    "docs",
+                    if indexed {
+                        vec![field("entry")]
+                    } else {
+                        vec![]
+                    },
+                ),
+            ] {
+                let mut loader = JsonLoader::new(ws.path(name)).unwrap();
+                if name == "docs" {
+                    loader = loader
+                        .with_relation(field("entry"), Some("entries"))
+                        .unwrap();
+                }
+                index
+                    .build_collection(
+                        name,
+                        loader,
+                        Settings {
+                            fields,
+                            auto_fts: true,
+                        },
+                        Default::default(),
+                    )
+                    .await
+                    .unwrap();
+            }
+            for (filter, want) in [
+                ("entry.year >= 1800", "song"),
+                (r#"entry.year >= 1800 && entry.title = "Faust""#, "song"),
+                ("entry.title:exists = false", "missing"),
+                ("!(entry.year >= 1800)", "missing"),
+            ] {
+                let mut ids = Vec::new();
+                let summary = index
+                    .execute(
+                        "docs",
+                        Query::parse(filter).unwrap(),
+                        FileDelivery::Locator,
+                        |r| {
+                            ids.push(r.hit.id.to_owned());
+                            Ok::<_, Infallible>(())
+                        },
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(ids, [want], "{filter}");
+                if indexed {
+                    assert_eq!(summary.candidates_scanned, 0);
+                }
+            }
+        }
+    });
+}

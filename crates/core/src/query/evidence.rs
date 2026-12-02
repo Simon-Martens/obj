@@ -95,6 +95,8 @@ pub(super) struct PreparedEvidence<'a> {
 }
 /// Sources available while a single page winner is borrowed.
 struct Row<'a> {
+    #[cfg(feature = "file-ingestion")]
+    relations: Option<&'a super::file_filter::ResolvedRelations>,
     data: &'a dyn Record,
     #[cfg(feature = "file-ingestion")]
     file: Option<(
@@ -119,6 +121,8 @@ impl PreparedEvidence<'_> {
             data,
             #[cfg(feature = "file-ingestion")]
             file: None,
+            #[cfg(feature = "file-ingestion")]
+            relations: None,
         })
     }
     #[cfg(feature = "file-ingestion")]
@@ -135,8 +139,36 @@ impl PreparedEvidence<'_> {
         meta: &super::metadata::Metadata,
         hit: &crate::ingestion::FileHit,
     ) -> Result<MatchEvidence, Error> {
+        self.file_with_relations(data, meta, hit, None)
+    }
+
+    #[cfg(feature = "file-ingestion")]
+    pub(super) fn catalog_with_relations(
+        &self,
+        relations: &super::file_filter::ResolvedRelations,
+    ) -> bool {
+        self.bound.terms.iter().enumerate().all(|(i, t)| {
+            if let Some(Some(proofs)) = relations.evidence.get(i) {
+                proofs
+                    .iter()
+                    .all(|e| matches!(e, super::file_filter::Evidence::Exact(_)))
+            } else {
+                matches!(t,BoundTerm::Predicate(p) if p.catalog_only())
+            }
+        })
+    }
+
+    #[cfg(feature = "file-ingestion")]
+    pub(super) fn file_with_relations(
+        &self,
+        data: &dyn Record,
+        meta: &super::metadata::Metadata,
+        hit: &crate::ingestion::FileHit,
+        relations: Option<&super::file_filter::ResolvedRelations>,
+    ) -> Result<MatchEvidence, Error> {
         self.collect(Row {
             data,
+            relations,
             file: Some((meta, hit)),
         })
     }
@@ -208,6 +240,32 @@ impl Collector {
         index: usize,
         collect: bool,
     ) -> Result<bool, Error> {
+        #[cfg(feature = "file-ingestion")]
+        if let Some(rel) = row.relations
+            && let Some(Some(table)) = rel.tables.get(index)
+        {
+            let handle = row
+                .file
+                .expect("relation evidence has a file handle")
+                .1
+                .handle;
+            let proofs = rel.evidence[index].as_ref().expect("relation proofs");
+            let matched = match proofs[handle.segment].truth(handle.slot) {
+                Some(b) => b,
+                None => table.matches(row.data, &mut self.scratch)?,
+            };
+            if collect && matched {
+                self.push(
+                    Target::Data(table.path.clone()),
+                    index,
+                    MatchKind::Predicate,
+                    None,
+                    Vec::new(),
+                    false,
+                );
+            }
+            return Ok(matched);
+        }
         if let BoundTerm::Predicate(p) = leaf {
             return self.predicate(p, row, index, collect);
         }

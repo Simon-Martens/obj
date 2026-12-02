@@ -15,7 +15,7 @@ pub(crate) enum Evidence {
 }
 
 impl Evidence {
-    fn truth(&self, slot: u32) -> Option<bool> {
+    pub(super) fn truth(&self, slot: u32) -> Option<bool> {
         match self {
             Self::Scan => None,
             Self::Exact(set) => Some(set.contains(slot)),
@@ -136,13 +136,15 @@ impl Expr {
 }
 
 /// Per-leaf segment facts obtained by querying the related collections.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct ResolvedRelations {
+    pub(super) tables: Vec<Option<Arc<super::relation::RelationTruthTable>>>,
     pub(super) evidence: Vec<Option<Vec<Evidence>>>,
 }
 
 /// Query-wide immutable state owned by the asynchronous scan workers.
 pub(crate) struct FileFilter {
+    pub(super) tables: Vec<Option<Arc<super::relation::RelationTruthTable>>>,
     now: i128,
     pub(super) compiled: Arc<[super::collation::CompiledSort]>,
     pub(crate) cancel: crate::CancelToken,
@@ -210,6 +212,7 @@ impl FileFilter {
         let finders = build_finders(plan)?;
         assert!(collection_excluded || evidence.len() == collection.segments.len());
         Ok(Self {
+            tables: relations.tables.clone(),
             compiled: plan.compiled.clone(),
             now: plan.now,
             cancel: cancel.clone(),
@@ -613,6 +616,9 @@ impl ScanQuery<'_> {
         })
     }
     fn matches(&self, i: usize, row: &dyn Record, scratch: &mut String) -> Result<bool, Error> {
+        if let Some(Some(table)) = self.filter.tables.get(i) {
+            return table.matches(row, scratch);
+        }
         match &self.bindings[i] {
             BoundTerm::Predicate(p) if p.has_metadata() => {
                 self.filter.metadata.matches(p, &self.hit, row, scratch)
