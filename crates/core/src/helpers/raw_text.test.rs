@@ -58,10 +58,11 @@ mod files {
     ) -> Vec<(String, Vec<u8>)> {
         let mut rows = Vec::new();
         let stats = col
-            .execute(q, FileDelivery::Bytes, |r| {
+            .query(q)
+            .delivery(FileDelivery::Bytes)
+            .for_each(|r| {
                 assert!(!r.hit.is_raw_fallback);
                 rows.push((r.hit.id.to_owned(), r.payload.unwrap().to_vec()));
-                Ok::<_, Error>(())
             })
             .await
             .unwrap();
@@ -95,15 +96,18 @@ mod files {
             [("a.log".into(), b"foo \xff".to_vec())]
         );
         let q = Query::parse(r#""foo""#).unwrap();
-        col.execute_with_evidence(q, FileDelivery::Record, Default::default(), |r| {
-            assert_eq!(Value::from_record(r.record.unwrap())?, Value::from("foo �"));
-            let e = &r.evidence.unwrap().matches[0];
-            assert_eq!(e.target, crate::Path::default().into());
-            assert_eq!((e.spans[0].start, e.spans[0].end), (0, 3));
-            Ok::<_, Error>(())
-        })
-        .await
-        .unwrap();
+        col.query(q)
+            .delivery(FileDelivery::Record)
+            .evidence(Default::default())
+            .try_for_each(|r| {
+                assert_eq!(Value::from_record(r.record.unwrap())?, Value::from("foo �"));
+                let e = &r.evidence.unwrap().matches[0];
+                assert_eq!(e.target, crate::Path::default().into());
+                assert_eq!((e.spans[0].start, e.spans[0].end), (0, 3));
+                Ok::<_, Error>(())
+            })
+            .await
+            .unwrap();
         let col = build(loader.skip_binary(false)).await;
         assert_eq!(hits(&col, Query::parse(r#""foo""#).unwrap()).await.len(), 2);
     }
@@ -117,17 +121,19 @@ mod files {
         fs::write(dir.0.join("terminated"), b"x\n").unwrap();
         let col = build(RawTextLoader::new(&dir.0).unwrap().mode(RawTextMode::Lines)).await;
         let mut rows = Vec::new();
-        col.execute(Query::default(), FileDelivery::BytesAndRecord, |r| {
-            rows.push((
-                r.hit.id.to_owned(),
-                r.hit.range,
-                r.payload.unwrap().to_vec(),
-                Value::from_record(r.record.unwrap())?,
-            ));
-            Ok::<_, Error>(())
-        })
-        .await
-        .unwrap();
+        col.query(Query::default())
+            .delivery(FileDelivery::BytesAndRecord)
+            .try_for_each(|r| {
+                rows.push((
+                    r.hit.id.to_owned(),
+                    r.hit.range,
+                    r.payload.unwrap().to_vec(),
+                    Value::from_record(r.record.unwrap())?,
+                ));
+                Ok::<_, Error>(())
+            })
+            .await
+            .unwrap();
         let expected = [
             ("lines:1", 0..2, b"a\r".as_slice(), "a"),
             ("lines:2", 3..3, b"".as_slice(), ""),

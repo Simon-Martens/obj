@@ -273,9 +273,9 @@ fn collection_backend_matrix_produces_identical_query_results() {
             .map(|query| {
                 let mut hits = Vec::new();
                 let summary = collection
-                    .execute(query, |hit| {
+                    .query(query)
+                    .for_each(|hit| {
                         hits.push(hit.ordinal);
-                        Ok::<_, ()>(())
                     })
                     .unwrap();
                 (summary.total, hits)
@@ -362,7 +362,11 @@ fn undeclared_id_and_relation_fields_do_not_auto_create_indexes() {
         AccessRoute::Exact { .. }
     ));
     assert_eq!(
-        indexed.execute(&query, |_| Ok::<_, ()>(())).unwrap().total,
+        indexed
+            .query(&query)
+            .try_for_each(|_| Ok::<_, ()>(()))
+            .unwrap()
+            .total,
         1
     );
 }

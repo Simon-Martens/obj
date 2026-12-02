@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 
 use obj_core::{BuildOptions, CacheOptions, FieldBackend, FtsBackend, Path as FieldPath, Settings};
 use obj_loader_json::JsonLoader;
@@ -129,6 +128,7 @@ impl CollectionSpec {
     pub fn make_loader(&self) -> Result<JsonLoader, String> {
         let loader = JsonLoader::new(&self.path)
             .map_err(|err| format!("collection `{}`: {err}", self.name))?
+            .settings(self.settings.clone())
             .recursive(self.recursive)
             .extensions(&self.extensions)
             .map_err(|err| format!("collection `{}`: {err}", self.name))?;
@@ -180,14 +180,14 @@ fn collection_from_config(
     let fields = parse_field_paths(&name, &entry.fields)?;
     let mut field_types = BTreeMap::new();
     for (name, ty) in entry.field_types {
-        let path = FieldPath::from_str(&name).map_err(|e| e.to_string())?;
+        let path = FieldPath::parse(&name).map_err(|e| e.to_string())?;
         if field_types.insert(path, ty).is_some() {
             return Err(format!("duplicate typed path {name}"));
         }
     }
     let mut relations = BTreeMap::new();
     for (name, target) in entry.relations {
-        let path = FieldPath::from_str(&name).map_err(|e| e.to_string())?;
+        let path = FieldPath::parse(&name).map_err(|e| e.to_string())?;
         if let Some(target) = target.filter(|s| !s.is_empty()) {
             if field_types
                 .get(&path)
@@ -472,7 +472,7 @@ fn resolve_against(base: &Path, path: &Path) -> PathBuf {
 fn parse_field_paths(collection: &str, raw: &[String]) -> Result<Vec<FieldPath>, String> {
     let mut fields = Vec::with_capacity(raw.len());
     for entry in raw {
-        let parsed = FieldPath::from_str(entry)
+        let parsed = FieldPath::parse(entry)
             .map_err(|err| format!("collection `{collection}` invalid field `{entry}`: {err}"))?;
         fields.push(parsed);
     }

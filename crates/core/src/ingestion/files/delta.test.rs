@@ -4,7 +4,6 @@ use crate::{CaseSensitivity, PathStep, Query, Sort, SortDirection, Term};
 use serde_json::Value;
 use std::{
     collections::HashSet,
-    convert::Infallible,
     fs,
     num::NonZeroUsize,
     path::{Path, PathBuf},
@@ -279,9 +278,10 @@ async fn collect_query<L: FileLoader>(
 ) -> (Vec<(String, Option<Vec<u8>>)>, FileQuerySummary) {
     let mut hits = Vec::new();
     let summary = col
-        .execute(query, delivery, |result| {
+        .query(query)
+        .delivery(delivery)
+        .for_each(|result| {
             hits.push((result.hit.id.to_owned(), result.payload.map(|b| b.to_vec())));
-            Ok::<_, Infallible>(())
         })
         .await
         .unwrap();

@@ -288,9 +288,9 @@ fn parity_records() -> Vec<serde_json::Value> {
 fn execute_ordinals(collection: &Collection<'_, serde_json::Value>, query: &Query<'_>) -> Vec<u64> {
     let mut hits = Vec::new();
     collection
-        .execute(query, |hit| {
+        .query(query)
+        .for_each(|hit| {
             hits.push(hit.ordinal);
-            Ok::<_, ()>(())
         })
         .unwrap();
     hits

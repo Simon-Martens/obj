@@ -7,6 +7,7 @@ mod evidence;
 mod evidence_spans;
 mod execute;
 pub use evidence::{EvidenceOptions, FieldMatch, MatchEvidence, MatchKind, MatchSpan};
+pub use execute::{CollectionPage, CollectionQuery};
 mod facet;
 pub use facet::{FacetBucket, FacetOrder, FacetPage, FacetRequest, KnownField};
 mod merge;
@@ -343,6 +344,45 @@ impl Query<'static> {
 }
 
 impl<'a> Query<'a> {
+    /// Set the number of matching records to skip before emitting the page.
+    pub fn offset(mut self, offset: u64) -> Self {
+        self.offset = offset;
+        self
+    }
+
+    /// Cap the number of records emitted in the page.
+    pub fn limit(mut self, limit: u64) -> Self {
+        self.limit = Some(limit);
+        self
+    }
+
+    /// Set or clear the page limit (`None` emits all matches after `offset`).
+    pub fn limit_opt(mut self, limit: Option<u64>) -> Self {
+        self.limit = limit;
+        self
+    }
+
+    /// Pin the UTC nanosecond clock used by relative temporal macros (`@now`, `@today`).
+    pub fn now_utc_ns(mut self, now_utc_ns: i128) -> Self {
+        self.now_utc_ns = Some(now_utc_ns);
+        self
+    }
+
+    /// Append a whole-record FTS term to the conjunction.
+    pub fn with_fts(mut self, needle: impl Into<String>, case: CaseSensitivity) -> Self {
+        self.terms.push(Term::Fts {
+            needle: needle.into(),
+            case,
+        });
+        self
+    }
+
+    /// Append a sort key.
+    pub fn with_sort(mut self, sort: Sort) -> Self {
+        self.sort.push(sort);
+        self
+    }
+
     /// Parse a filter and/or trailing `SORT BY <path> [ASC|DESC], ...` clause with `$name` parameters.
     pub fn parse_with(
         input: &str,
@@ -392,7 +432,9 @@ pub(crate) mod file_filter;
 #[cfg(feature = "file-ingestion")]
 mod files;
 #[cfg(feature = "file-ingestion")]
-pub use files::FieldColumn;
+pub use files::{FieldColumn, FileQuery};
+#[cfg(feature = "file-ingestion")]
+pub use relation::IndexQuery;
 
 #[cfg(test)]
 #[path = "metadata.test.rs"]

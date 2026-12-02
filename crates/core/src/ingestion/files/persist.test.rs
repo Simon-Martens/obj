@@ -427,7 +427,9 @@ async fn run_query<L: FileLoader>(
 ) -> (Vec<OwnedHit>, FileQuerySummary) {
     let mut hits = Vec::new();
     let summary = col
-        .execute(query, delivery, |res| {
+        .query(query)
+        .delivery(delivery)
+        .for_each(|res| {
             hits.push(OwnedHit {
                 ordinal: res.hit.ordinal,
                 handle: res.hit.handle,
@@ -437,7 +439,6 @@ async fn run_query<L: FileLoader>(
                 version: res.hit.version,
                 payload: res.payload.map(|b| b.to_vec()),
             });
-            Ok::<_, Infallible>(())
         })
         .await
         .unwrap();
@@ -2013,11 +2014,11 @@ async fn assert_raw_cache_hits(col: &FileCollection<PersistJsonLoader>, names: &
     let query = Query::parse("@record.raw = true").unwrap();
     let mut ids = Vec::new();
     let summary = col
-        .execute_with_raw(
-            query,
-            FileDelivery::Locator,
-            None,
-            Default::default(),
+        .query(query)
+        .delivery(FileDelivery::Locator)
+        .evidence_opt(None)
+        .raw(Default::default())
+        .try_for_each_with_raw(
             |_| -> Result<(), Infallible> { panic!("structured row for raw-only filter") },
             |raw| {
                 assert!(raw.hit.is_raw_fallback);
@@ -2258,11 +2259,9 @@ fn late_file_relation_on_declared_field_preserves_earlier_plain_string_membershi
             .unwrap();
         assert_eq!(facets.distinct_total, 2);
         let summary = col
-            .execute(
-                Query::parse(r#"ref = "before""#).unwrap(),
-                crate::FileDelivery::Locator,
-                |_| Ok::<_, Infallible>(()),
-            )
+            .query(Query::parse(r#"ref = "before""#).unwrap())
+            .delivery(crate::FileDelivery::Locator)
+            .for_each(|_| {})
             .await
             .unwrap();
         assert_eq!(summary.total, 1);

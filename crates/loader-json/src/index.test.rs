@@ -6,7 +6,6 @@ use obj_core::{
 };
 use serde_json::{Value, json};
 use std::{
-    convert::Infallible,
     fs,
     num::NonZeroUsize,
     path::{Path, PathBuf},
@@ -97,13 +96,14 @@ async fn run_bytes(
 ) -> (Vec<HitSnapshot>, FileQuerySummary) {
     let mut hits = Vec::new();
     let summary = col
-        .execute(query, FileDelivery::Bytes, |res| {
+        .query(query)
+        .delivery(FileDelivery::Bytes)
+        .for_each(|res| {
             hits.push(HitSnapshot {
                 id: res.hit.id.to_owned(),
                 path: res.hit.path.to_path_buf(),
                 payload: res.payload.unwrap().to_vec(),
             });
-            Ok::<_, Infallible>(())
         })
         .await
         .unwrap();
@@ -115,9 +115,10 @@ async fn run_bytes(
 async fn run_locator_ids(col: &FileCollection<JsonLoader>, query: Query<'static>) -> Vec<String> {
     let mut ids = Vec::new();
     let summary = col
-        .execute(query, FileDelivery::Locator, |res| {
+        .query(query)
+        .delivery(FileDelivery::Locator)
+        .for_each(|res| {
             ids.push(res.hit.id.to_owned());
-            Ok::<_, Infallible>(())
         })
         .await
         .unwrap();
@@ -809,7 +810,10 @@ fn evidence_respects_delivery_page_handles_and_metadata_only_io() {
         ] {
             let mut rows = Vec::new();
             let summary = entries
-                .execute_with_evidence(query.clone(), delivery, Default::default(), |hit| {
+                .query(query.clone())
+                .delivery(delivery)
+                .evidence(Default::default())
+                .for_each(|hit| {
                     assert_eq!(
                         hit.record.is_some(),
                         matches!(
@@ -822,7 +826,6 @@ fn evidence_respects_delivery_page_handles_and_metadata_only_io() {
                         matches!(delivery, FileDelivery::Bytes | FileDelivery::BytesAndRecord)
                     );
                     rows.push((hit.hit.handle, hit.evidence.unwrap()));
-                    Ok::<_, Infallible>(())
                 })
                 .await
                 .unwrap();
@@ -843,18 +846,15 @@ fn evidence_respects_delivery_page_handles_and_metadata_only_io() {
         fs::remove_file(ws.path("data/entries/e1.json")).unwrap();
         let mut winner = None;
         let s = entries
-            .execute_with_evidence(
-                query.clone(),
-                FileDelivery::Locator,
-                Default::default(),
-                |hit| {
-                    winner = Some(hit.hit.handle);
-                    let m = hit.evidence.unwrap().matches.remove(0);
-                    assert_eq!(m.target.to_string(), "@file.name");
-                    assert_eq!(m.spans[0], obj_core::MatchSpan { start: 0, end: 2 });
-                    Ok::<_, Infallible>(())
-                },
-            )
+            .query(query.clone())
+            .delivery(FileDelivery::Locator)
+            .evidence(Default::default())
+            .for_each(|hit| {
+                winner = Some(hit.hit.handle);
+                let m = hit.evidence.unwrap().matches.remove(0);
+                assert_eq!(m.target.to_string(), "@file.name");
+                assert_eq!(m.spans[0], obj_core::MatchSpan { start: 0, end: 2 });
+            })
             .await
             .unwrap();
         assert_eq!(
@@ -923,35 +923,37 @@ fn collated_pages_match_resident_order_and_retain_winning_bytes() {
             ));
             let mut expected = Vec::new();
             resident
-                .execute(&query, |hit| {
+                .query(&query)
+                .for_each(|hit| {
                     expected.push(hit.record["n"].as_u64().unwrap());
-                    Ok::<_, Infallible>(())
                 })
                 .unwrap();
             for delivery in [FileDelivery::Bytes, FileDelivery::Locator] {
                 let mut actual = Vec::new();
-                col.execute(query.clone(), delivery, |r| {
-                    let n = r.hit.path.file_stem().unwrap().to_str().unwrap()[3..]
-                        .parse::<u64>()
-                        .unwrap();
-                    if delivery == FileDelivery::Bytes {
-                        let value: Value = serde_json::from_slice(r.payload.unwrap()).unwrap();
-                        assert_eq!(value["n"], n);
-                    }
-                    actual.push(n);
-                    Ok::<_, Infallible>(())
-                })
-                .await
-                .unwrap();
+                col.query(query.clone())
+                    .delivery(delivery)
+                    .for_each(|r| {
+                        let n = r.hit.path.file_stem().unwrap().to_str().unwrap()[3..]
+                            .parse::<u64>()
+                            .unwrap();
+                        if delivery == FileDelivery::Bytes {
+                            let value: Value = serde_json::from_slice(r.payload.unwrap()).unwrap();
+                            assert_eq!(value["n"], n);
+                        }
+                        actual.push(n);
+                    })
+                    .await
+                    .unwrap();
                 assert_eq!(actual, expected);
             }
         }
         let query = Query::parse(r#"SORT BY @file.name COLLATE "de-DE:numeric""#).unwrap();
         let mut names = vec![];
         let stats = col
-            .execute(query, FileDelivery::Locator, |r| {
+            .query(query)
+            .delivery(FileDelivery::Locator)
+            .for_each(|r| {
                 names.push(r.hit.path.file_name().unwrap().to_owned());
-                Ok::<_, Infallible>(())
             })
             .await
             .unwrap();
@@ -1029,11 +1031,9 @@ fn typed_schema_and_facets_survive_reopen_refresh_and_compaction() {
             assert_eq!(col.loader().configured_field_types(), &schema);
             assert!(col.known_fields().iter().any(|f| f.path == field("seen")));
             let summary = col
-                .execute(
-                    Query::parse(r#"day >= "1900-01-02""#).unwrap(),
-                    FileDelivery::Locator,
-                    |_| Ok::<_, Infallible>(()),
-                )
+                .query(Query::parse(r#"day >= "1900-01-02""#).unwrap())
+                .delivery(FileDelivery::Locator)
+                .for_each(|_| {})
                 .await
                 .unwrap();
             assert_eq!(summary.total, 1);
@@ -1091,7 +1091,9 @@ fn metadata_temporal_filters_use_only_the_file_catalog() {
             let mut query = Query::parse(filter).unwrap();
             query.now_utc_ns = Some(now);
             let stats = col
-                .execute(query, FileDelivery::Locator, |_| Ok::<_, Infallible>(()))
+                .query(query)
+                .delivery(FileDelivery::Locator)
+                .for_each(|_| {})
                 .await
                 .unwrap();
             assert_eq!(stats.total, 1, "{filter}");
@@ -1205,11 +1207,9 @@ fn declared_identifier_postings_and_relation_edges_survive_cache_and_changes() {
                 ["a"]
             );
             let summary = col
-                .execute(
-                    Query::parse(r#"ref = "123""#).unwrap(),
-                    FileDelivery::Locator,
-                    |_| Ok::<_, Infallible>(()),
-                )
+                .query(Query::parse(r#"ref = "123""#).unwrap())
+                .delivery(FileDelivery::Locator)
+                .for_each(|_| {})
                 .await
                 .unwrap();
             assert_eq!(summary.total, 1);
@@ -1316,9 +1316,10 @@ async fn relation_page(
 ) -> (Vec<String>, FileQuerySummary) {
     let mut ids = Vec::new();
     let summary = index
-        .execute(name, query, FileDelivery::Locator, |r| {
+        .query(name, query)
+        .delivery(FileDelivery::Locator)
+        .for_each(|r| {
             ids.push(r.hit.id.to_owned());
-            Ok::<_, Infallible>(())
         })
         .await
         .unwrap();
@@ -1615,4 +1616,82 @@ async fn export_index(ws: &Workspace) -> JsonIndex {
             .unwrap();
     }
     index
+}
+
+#[test]
+fn json_loader_unified_schema_build_open_and_build_into() {
+    runtime().block_on(async {
+        let ws = Workspace::new("builder-schema");
+        ws.write(
+            "docs/a.json",
+            r#"{"year":1801,"rating":3,"published":"1801-01-02","code":"a","entry":"e"}"#,
+        );
+        let schema = || {
+            JsonLoader::new(ws.path("docs"))
+                .unwrap()
+                .index_fields(["year", "rating"])
+                .unwrap()
+                .index_typed_field("published", FieldType::Date)
+                .unwrap()
+                .index_id_field("code")
+                .unwrap()
+                .index_relation("entry", "entries")
+                .unwrap()
+                .index_field("year")
+                .unwrap()
+                .auto_fts(false)
+        };
+        let build = BuildOptions::default();
+        let col = schema().build(build).await.unwrap();
+        assert_unified_schema(&col).await;
+        let cache = ws.path("cache");
+        col.save(&cache).unwrap();
+        drop(col);
+        let reopened = schema()
+            .open(build, &cache, CacheOptions::default())
+            .unwrap();
+        assert_unified_schema(&reopened).await;
+        let mut index = JsonIndex::new();
+        schema()
+            .build_into(&mut index, "docs", build)
+            .await
+            .unwrap();
+        assert_unified_schema(index.collection("docs").unwrap()).await;
+    });
+}
+
+async fn assert_unified_schema(col: &FileCollection<JsonLoader>) {
+    let paths = ["year", "rating", "published", "code", "entry"].map(field);
+    assert_eq!(col.settings().fields, paths);
+    assert!(!col.settings().auto_fts);
+    for path in paths {
+        assert!(
+            col.indexes()
+                .any(|i| i.target == obj_core::IndexTarget::Field(path.clone())
+                    && i.covered_slots == 1
+                    && i.equality)
+        );
+    }
+    let page = col.query(Query::default()).collect().await.unwrap();
+    let handle = page.hits[0].hit.handle;
+    for (name, value) in [
+        (
+            "published",
+            obj_core::Value::Date(obj_core::DateKey::parse("1801-01-02").unwrap()),
+        ),
+        ("code", obj_core::Value::Id("a".into())),
+        (
+            "entry",
+            obj_core::Value::Relation {
+                collection: "entries".into(),
+                id: "e".into(),
+            },
+        ),
+    ] {
+        let stored = col
+            .indexed_field_value(handle, &field(name))
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.as_scalar(), Some(&value));
+    }
 }

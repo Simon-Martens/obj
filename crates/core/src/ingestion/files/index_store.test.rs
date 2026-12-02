@@ -11,7 +11,6 @@ use crate::{
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
-    convert::Infallible,
     fs,
     num::NonZeroUsize,
     path::{Path, PathBuf},
@@ -225,9 +224,10 @@ async fn query_ids_and_bytes(
 ) -> Vec<(String, Vec<u8>)> {
     let mut out = Vec::new();
     let summary = col
-        .execute(query, FileDelivery::Bytes, |res| {
+        .query(query)
+        .delivery(FileDelivery::Bytes)
+        .for_each(|res| {
             out.push((res.hit.id.to_owned(), res.payload.unwrap().to_vec()));
-            Ok::<_, Infallible>(())
         })
         .await
         .unwrap();

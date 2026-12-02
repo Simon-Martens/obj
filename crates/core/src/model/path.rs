@@ -11,6 +11,48 @@ pub enum PathStep {
 }
 
 impl Path {
+    /// Empty path selecting the record root (`@root`).
+    pub fn root() -> Self {
+        Self(Vec::new())
+    }
+
+    /// Single top-level literal property key (does not parse dots or brackets).
+    pub fn field(name: impl Into<String>) -> Self {
+        Self(vec![PathStep::Key(name.into())])
+    }
+
+    /// Sequence of literal property keys (e.g. `Path::from_keys(["contributors", "type"])`).
+    pub fn from_keys<I, S>(keys: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self(keys.into_iter().map(|k| PathStep::Key(k.into())).collect())
+    }
+
+    /// Parse query path syntax such as `"contributors[*].type"` or `"data[\"@context\"]"`.
+    pub fn parse(input: &str) -> Result<Self, crate::Error> {
+        input.parse()
+    }
+
+    /// Append a literal property key step.
+    pub fn key(mut self, name: impl Into<String>) -> Self {
+        self.0.push(PathStep::Key(name.into()));
+        self
+    }
+
+    /// Append a wildcard array element step (`[*]`).
+    pub fn each(mut self) -> Self {
+        self.0.push(PathStep::Each);
+        self
+    }
+
+    /// Append a fixed array index step (`[index]`).
+    pub fn index(mut self, index: u32) -> Self {
+        self.0.push(PathStep::Index(index));
+        self
+    }
+
     /// Visit matching values in source order. An empty path selects the root.
     pub fn visit(
         &self,

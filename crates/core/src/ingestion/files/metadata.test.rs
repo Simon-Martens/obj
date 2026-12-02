@@ -12,9 +12,10 @@ async fn page(
     query.limit = Some(limit);
     let mut hits = Vec::new();
     let summary = files
-        .execute(query, FileDelivery::Locator, |r| {
+        .query(query)
+        .delivery(FileDelivery::Locator)
+        .for_each(|r| {
             hits.push(r.hit.ordinal);
-            Ok::<_, Error>(())
         })
         .await
         .unwrap();

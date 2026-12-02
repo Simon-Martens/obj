@@ -114,7 +114,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         let query = case.query()?;
         let run = || {
             collection
-                .execute(black_box(&query), |_| Ok::<_, ()>(()))
+                .query(black_box(&query))
+                .for_each(|_| {})
                 .unwrap()
                 .total
         };

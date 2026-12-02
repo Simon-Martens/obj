@@ -4,7 +4,7 @@ use crate::{
     Term,
 };
 use serde::Serialize;
-use std::{cell::Cell, convert::Infallible, ptr};
+use std::{cell::Cell, ptr};
 
 #[derive(Serialize)]
 struct Entry<'a> {
@@ -98,9 +98,9 @@ fn serde_struct_lends_its_original_text_and_returns_the_original_record() {
             },
         ]);
         let result = collection
-            .execute(&query, |hit| {
+            .query(&query)
+            .for_each(|hit| {
                 assert!(ptr::eq(hit.record, &rows[0]));
-                Ok::<_, Infallible>(())
             })
             .unwrap();
         assert_eq!(result.emitted, 1);
@@ -146,10 +146,10 @@ fn custom_loader_keeps_long_sort_keys_and_hits_in_the_source() {
         .unwrap();
         let mut ordinals = Vec::new();
         collection
-            .execute(&query, |hit| {
+            .query(&query)
+            .for_each(|hit| {
                 assert!(ptr::eq(hit.record, &rows[hit.ordinal as usize]));
                 ordinals.push(hit.ordinal);
-                Ok::<_, ()>(())
             })
             .unwrap();
         assert_eq!(ordinals, [1, 0, 2]);
@@ -231,9 +231,9 @@ fn single_threaded_serde_records_can_be_built_and_queried() {
     };
     assert_eq!(report.workers, 1);
     let summary = collection
-        .execute(&query, |hit| {
+        .query(&query)
+        .for_each(|hit| {
             assert!(ptr::eq(hit.record, &rows[0]));
-            Ok::<_, ()>(())
         })
         .unwrap();
     assert_eq!(summary.total, 1);
@@ -259,9 +259,9 @@ fn an_external_buffer_reader_preserves_original_row_handles() {
     )
     .unwrap();
     let result = collection
-        .execute(&query_label("Schiller"), |hit| {
+        .query(&query_label("Schiller"))
+        .for_each(|hit| {
             assert!(std::ptr::eq(hit.record, &offsets[1]));
-            Ok::<_, ()>(())
         })
         .unwrap();
     assert_eq!(result.total, 1);

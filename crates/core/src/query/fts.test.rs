@@ -26,9 +26,9 @@ fn skip_one_postings_restrict_candidates_before_literal_verification() {
             Collection::build_segmented(&records, Settings::default(), 1, backend).unwrap();
         let mut ordinals = Vec::new();
         let report = collection
-            .execute_with_diagnostics(&query, |hit| {
+            .query(&query)
+            .diagnostics(|hit| {
                 ordinals.push(hit.ordinal);
-                Ok::<_, std::convert::Infallible>(())
             })
             .unwrap();
         let candidates: Vec<_> = report
@@ -59,9 +59,9 @@ fn exact_scalar_excludes_records_containing_only_its_byte_pairs() {
     let indexed = Collection::build(&records, Settings::default()).unwrap();
     let mut ordinals = Vec::new();
     let trace = indexed
-        .execute_with_diagnostics(&query, |hit| {
+        .query(&query)
+        .diagnostics(|hit| {
             ordinals.push(hit.ordinal);
-            Ok::<_, std::convert::Infallible>(())
         })
         .unwrap();
     assert_eq!(trace.work_by_term[0].candidates_checked, 0);
@@ -282,9 +282,7 @@ fn exact_scalar_and_case_sensitive_intersections_match_scans() {
             terms,
             ..Query::default()
         };
-        let trace = collection
-            .execute_with_diagnostics(&query, |_| Ok::<_, ()>(()))
-            .unwrap();
+        let trace = collection.query(&query).diagnostics(|_| {}).unwrap();
         assert_eq!(run(&collection, &query), run(&oracle, &query));
         assert_eq!(trace.work_by_term[0].records_scanned, 0);
         assert_eq!(trace.work_by_term[0].candidates_checked, checked);

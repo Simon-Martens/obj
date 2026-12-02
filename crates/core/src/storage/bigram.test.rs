@@ -87,7 +87,7 @@ fn only_indexed_execution_prepares_a_text_probe_once_per_term() {
         PREPARATIONS.set(0);
         collection.explain(&query).unwrap();
         assert_eq!(PREPARATIONS.get(), 0);
-        let summary = collection.execute(&query, |_| Ok::<_, ()>(())).unwrap();
+        let summary = collection.query(&query).for_each(|_| {}).unwrap();
         assert_eq!(summary.total, 5);
         assert_eq!(PREPARATIONS.get(), usize::from(auto_fts));
     }

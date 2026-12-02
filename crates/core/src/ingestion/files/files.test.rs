@@ -262,17 +262,18 @@ fn file_queries_match_direct_order_counts_and_pages() {
                         query.limit = Some(2);
                         let mut expected = Vec::new();
                         let summary = direct
-                            .execute(&query, |h| {
+                            .query(&query)
+                            .for_each(|h| {
                                 expected.push(h.ordinal);
-                                Ok::<_, ()>(())
                             })
                             .unwrap();
                         let mut actual = Vec::new();
                         let file_summary = files
-                            .execute(query.clone(), FileDelivery::Locator, |h| {
+                            .query(query.clone())
+                            .delivery(FileDelivery::Locator)
+                            .for_each(|h| {
                                 assert!(h.payload.is_none());
                                 actual.push(h.hit.ordinal);
-                                Ok::<_, ()>(())
                             })
                             .await
                             .unwrap();
@@ -346,9 +347,10 @@ fn interleaved_segments_page_in_logical_path_order() {
                 };
                 let mut page = Vec::new();
                 let summary = files
-                    .execute(query, FileDelivery::Locator, |h| {
+                    .query(query)
+                    .delivery(FileDelivery::Locator)
+                    .for_each(|h| {
                         page.push((h.hit.id, h.hit.ordinal, h.hit.handle));
-                        Ok::<_, ()>(())
                     })
                     .await
                     .unwrap();
@@ -384,7 +386,9 @@ fn exact_index_and_sort_need_no_source_and_stale_scans_fail() {
         }];
         assert_eq!(
             files
-                .execute(exact.clone(), FileDelivery::Locator, |_| Ok::<_, ()>(()))
+                .query(exact.clone())
+                .delivery(FileDelivery::Locator)
+                .try_for_each(|_| Ok::<_, ()>(()))
                 .await
                 .unwrap()
                 .total,
@@ -392,17 +396,17 @@ fn exact_index_and_sort_need_no_source_and_stale_scans_fail() {
         );
         assert!(matches!(
             files
-                .execute(exact, FileDelivery::Bytes, |_| Ok::<_, ()>(()))
+                .query(exact)
+                .delivery(FileDelivery::Bytes)
+                .try_for_each(|_| Ok::<_, ()>(()))
                 .await,
             Err(ExecuteError::Query(Error::StaleSource(_)))
         ));
         assert!(matches!(
             files
-                .execute(
-                    Query::parse(r#""Faust""#).unwrap(),
-                    FileDelivery::Locator,
-                    |_| Ok::<_, ()>(())
-                )
+                .query(Query::parse(r#""Faust""#).unwrap())
+                .delivery(FileDelivery::Locator)
+                .try_for_each(|_| Ok::<_, ()>(()))
                 .await,
             Err(ExecuteError::Query(Error::StaleSource(_)))
         ));
@@ -431,7 +435,9 @@ fn invalid_sources_are_quarantined_without_partial_records() {
             assert_eq!(collection.failed_files().len(), 1);
             assert_eq!(collection.catalog().len(), 1);
             let summary = collection
-                .execute(Query::default(), FileDelivery::Locator, |_| Ok::<_, ()>(()))
+                .query(Query::default())
+                .delivery(FileDelivery::Locator)
+                .for_each(|_| {})
                 .await
                 .unwrap();
             assert_eq!((summary.total, summary.raw_total), (0, 1));
@@ -443,17 +449,17 @@ fn invalid_sources_are_quarantined_without_partial_records() {
             .unwrap();
         assert!(matches!(
             files
-                .execute(
-                    Query::parse(r#""Faust""#).unwrap(),
-                    FileDelivery::Locator,
-                    |_| Ok::<_, ()>(())
-                )
+                .query(Query::parse(r#""Faust""#).unwrap())
+                .delivery(FileDelivery::Locator)
+                .try_for_each(|_| Ok::<_, ()>(()))
                 .await,
             Err(ExecuteError::Query(Error::Reader(_)))
         ));
         assert_eq!(
             files
-                .execute(Query::default(), FileDelivery::Locator, |_| Err("stop"))
+                .query(Query::default())
+                .delivery(FileDelivery::Locator)
+                .try_for_each(|_| Err("stop"))
                 .await,
             Err(ExecuteError::Callback("stop"))
         );
@@ -516,14 +522,11 @@ fn unequal_file_groups_open_once_and_keep_absolute_ordinals() {
         }
         let mut hits = Vec::new();
         files
-            .execute(
-                Query::parse("flag = true").unwrap(),
-                FileDelivery::Locator,
-                |h| {
-                    hits.push(h.hit.ordinal);
-                    Ok::<_, ()>(())
-                },
-            )
+            .query(Query::parse("flag = true").unwrap())
+            .delivery(FileDelivery::Locator)
+            .for_each(|h| {
+                hits.push(h.hit.ordinal);
+            })
             .await
             .unwrap();
         assert_eq!(hits, [0, 2, u64::from(RECORDS_PER_SEGMENT) + 3]);
@@ -550,14 +553,15 @@ fn parallel_callbacks_borrow_the_same_mapping_and_keep_discovery_order() {
             fn send<T: Send>(future: T) -> T {
                 future
             }
-            send(files.execute(
-                Query::parse(r#""a""#).unwrap(),
-                FileDelivery::Locator,
-                |h| {
-                    ids.push(h.hit.id.to_owned());
-                    Ok::<_, ()>(())
-                },
-            ))
+            send(
+                files
+                    .query(Query::parse(r#""a""#).unwrap())
+                    .delivery(FileDelivery::Locator)
+                    .try_for_each(|h| {
+                        ids.push(h.hit.id.to_owned());
+                        Ok::<_, ()>(())
+                    }),
+            )
             .await
             .unwrap();
             assert_eq!(ids, ["a", "b"]);
@@ -617,14 +621,11 @@ fn reordered_ranges_oversized_records_and_bigram_false_positives() {
             .unwrap();
             let mut hits = Vec::new();
             files
-                .execute(
-                    Query::parse(r#"!("abc")"#).unwrap(),
-                    FileDelivery::Locator,
-                    |hit| {
-                        hits.push(hit.hit.id);
-                        Ok::<_, ()>(())
-                    },
-                )
+                .query(Query::parse(r#"!("abc")"#).unwrap())
+                .delivery(FileDelivery::Locator)
+                .for_each(|hit| {
+                    hits.push(hit.hit.id);
+                })
                 .await
                 .unwrap();
             assert_eq!(hits, ["large", "false"]);
@@ -656,9 +657,10 @@ fn compound_filter_and_computed_order_share_one_decode_per_candidate() {
         }];
         let mut ids = Vec::new();
         files
-            .execute(query, FileDelivery::Locator, |hit| {
+            .query(query)
+            .delivery(FileDelivery::Locator)
+            .for_each(|hit| {
                 ids.push(hit.hit.id);
-                Ok::<_, ()>(())
             })
             .await
             .unwrap();
@@ -693,11 +695,12 @@ fn computed_sort_opens_proven_matches_only_when_page_needs_them() {
             query.offset = offset;
             let mut emitted_bytes = 0;
             let summary = files
-                .execute(query.clone(), FileDelivery::Bytes, |result| {
+                .query(query.clone())
+                .delivery(FileDelivery::Bytes)
+                .for_each(|result| {
                     let expected = ROWS[result.hit.ordinal as usize].as_bytes();
                     assert_eq!(result.payload, Some(expected));
                     emitted_bytes += expected.len() as u64;
-                    Ok::<_, ()>(())
                 })
                 .await
                 .unwrap();
@@ -795,12 +798,13 @@ fn file_and_resident_sort_validate_the_same_pages() {
                 ..Query::default()
             };
             let resident = direct
-                .execute::<()>(&query, |_| panic!("unexpected resident hit"))
+                .query(&query)
+                .try_for_each::<()>(|_| panic!("unexpected resident hit"))
                 .map(|summary| (summary.total, summary.emitted));
             let file = files
-                .execute::<()>(query, FileDelivery::Locator, |_| {
-                    panic!("unexpected file hit")
-                })
+                .query(query)
+                .delivery(FileDelivery::Locator)
+                .try_for_each::<()>(|_| panic!("unexpected file hit"))
                 .await
                 .map(|summary| (summary.total, summary.emitted));
             assert_eq!(resident, file);
@@ -862,9 +866,10 @@ fn bounded_ranges_agree_with_scans_for_file_and_memory_collections() {
                     let memory_hits = resident_ordinals(&indexed, &query);
                     let mut file_hits = Vec::new();
                     files
-                        .execute(query, FileDelivery::Locator, |result| {
+                        .query(query)
+                        .delivery(FileDelivery::Locator)
+                        .for_each(|result| {
                             file_hits.push(result.hit.ordinal);
-                            Ok::<_, ()>(())
                         })
                         .await
                         .unwrap();
@@ -879,9 +884,9 @@ fn bounded_ranges_agree_with_scans_for_file_and_memory_collections() {
 fn resident_ordinals(collection: &Collection<'_, Value>, query: &Query) -> Vec<u64> {
     let mut ordinals = Vec::new();
     collection
-        .execute(query, |hit| {
+        .query(query)
+        .for_each(|hit| {
             ordinals.push(hit.ordinal);
-            Ok::<_, ()>(())
         })
         .unwrap();
     ordinals
@@ -1026,9 +1031,10 @@ fn byte_budget_sealing_and_custom_segment_records_preserve_catalog_and_queries()
         let query = Query::parse(&format!(r#"tag = "{pad}-00" && group = 0"#)).unwrap();
         let mut hits = Vec::new();
         let summary = files
-            .execute(query, FileDelivery::Locator, |result| {
+            .query(query)
+            .delivery(FileDelivery::Locator)
+            .for_each(|result| {
                 hits.push(result.hit.ordinal);
-                Ok::<_, ()>(())
             })
             .await
             .unwrap();
@@ -1128,9 +1134,10 @@ fn string_predicates_open_only_files_with_uncertain_field_matches() {
         ] {
             let mut ids = Vec::new();
             let summary = files
-                .execute(Query::parse(filter).unwrap(), FileDelivery::Locator, |r| {
+                .query(Query::parse(filter).unwrap())
+                .delivery(FileDelivery::Locator)
+                .for_each(|r| {
                     ids.push(r.hit.id.to_owned());
-                    Ok::<_, ()>(())
                 })
                 .await
                 .unwrap();
@@ -1211,9 +1218,10 @@ fn indexed_prefix_reads_only_ties_overlapping_the_page() {
             query.limit = Some(limit);
             let mut ids = Vec::new();
             let summary = files
-                .execute(query, delivery, |row| {
+                .query(query)
+                .delivery(delivery)
+                .for_each(|row| {
                     ids.push(row.hit.id.parse::<u32>().unwrap());
-                    Ok::<_, ()>(())
                 })
                 .await
                 .unwrap();
@@ -1228,7 +1236,9 @@ fn indexed_prefix_reads_only_ties_overlapping_the_page() {
         let query = Query::parse("SORT BY year, container").unwrap();
         assert!(matches!(
             files
-                .execute(query, FileDelivery::Locator, |_| Ok::<_, ()>(()))
+                .query(query)
+                .delivery(FileDelivery::Locator)
+                .try_for_each(|_| Ok::<_, ()>(()))
                 .await,
             Err(ExecuteError::Query(Error::ContainerSortKey { .. }))
         ));
@@ -1260,12 +1270,10 @@ fn cancel_file_scans_and_decoded_delivery() {
         pre.cancel();
         for token in [pre.token(), source.token()] {
             let result = files
-                .execute_cancellable(
-                    scan(),
-                    FileDelivery::Locator,
-                    &token,
-                    |_| -> Result<(), ()> { panic!("no matches") },
-                )
+                .query(scan())
+                .delivery(FileDelivery::Locator)
+                .cancel(&token)
+                .try_for_each(|_| -> Result<(), ()> { panic!("no matches") })
                 .await;
             assert!(matches!(
                 result,
@@ -1286,7 +1294,10 @@ fn cancel_file_scans_and_decoded_delivery() {
                 let source = crate::CancelSource::new();
                 let mut hits = 0;
                 let result = files
-                    .execute_cancellable(Query::default(), delivery, &source.token(), |_| {
+                    .query(Query::default())
+                    .delivery(delivery)
+                    .cancel(&source.token())
+                    .try_for_each(|_| {
                         hits += 1;
                         source.cancel();
                         if fail { Err(17) } else { Ok(()) }
@@ -1363,9 +1374,10 @@ fn broken_line_has_independent_results_and_core_decoding() {
         ] {
             let q = Query::parse(f).unwrap();
             let summary = col
-                .execute(q, FileDelivery::Locator, |r| {
+                .query(q)
+                .delivery(FileDelivery::Locator)
+                .for_each(|r| {
                     assert!(!r.hit.is_raw_fallback);
-                    Ok::<_, ()>(())
                 })
                 .await
                 .unwrap();
@@ -1387,21 +1399,19 @@ fn broken_line_has_independent_results_and_core_decoding() {
         };
         let mut handle = None;
         let stats = col
-            .execute_with_raw(
-                query.clone(),
-                FileDelivery::BytesAndRecord,
-                Some(Default::default()),
-                opts,
+            .query(query.clone())
+            .delivery(FileDelivery::BytesAndRecord)
+            .evidence_opt(Some(Default::default()))
+            .raw(opts)
+            .for_each_with_raw(
                 |r| {
                     assert!(r.record.is_some() && r.evidence.is_some());
-                    Ok::<_, ()>(())
                 },
                 |r| {
                     assert!(r.error.is_none() && r.failure_kind.is_none());
                     assert_eq!(r.payload, Some(broken.as_bytes()));
                     assert_eq!(r.evidence.unwrap().matches[0].spans[0].start, 1);
                     handle = Some(r.hit.handle);
-                    Ok(())
                 },
             )
             .await
@@ -1459,11 +1469,11 @@ fn whole_file_diagnostics_and_pages_are_independent() {
             evidence: Some(Default::default()),
         };
         let stats = col
-            .execute_with_raw(
-                query,
-                FileDelivery::Bytes,
-                None,
-                options,
+            .query(query)
+            .delivery(FileDelivery::Bytes)
+            .evidence_opt(None)
+            .raw(options)
+            .try_for_each_with_raw(
                 |_| panic!("structured page empty"),
                 |raw| {
                     assert_eq!(raw.hit.id, "b");
@@ -1515,7 +1525,9 @@ fn raw_root_predicates_work_with_a_configured_root_dictionary() {
             .unwrap();
             let query = Query::parse(r#"@root = "broken" && @record.raw = true"#).unwrap();
             let stats = col
-                .execute(query, FileDelivery::Locator, |_| Ok::<_, ()>(()))
+                .query(query)
+                .delivery(FileDelivery::Locator)
+                .for_each(|_| {})
                 .await
                 .unwrap();
             assert_eq!((stats.total, stats.raw_total), (0, 1));
@@ -1599,12 +1611,13 @@ async fn assert_file_page(
     query.limit = limit.map(|n| n as u64);
     let mut page = Vec::new();
     let summary = files
-        .execute(query, FileDelivery::Locator, |row| {
+        .query(query)
+        .delivery(FileDelivery::Locator)
+        .for_each(|row| {
             page.push((
                 row.hit.ordinal as usize,
                 row.hit.id.parse::<usize>().unwrap(),
             ));
-            Ok::<_, ()>(())
         })
         .await
         .unwrap();
@@ -1780,32 +1793,30 @@ fn file_result_and_evidence_envelope_match_serde_schema() {
         let doc: Value = serde_json::from_slice(&bytes).unwrap();
         let mut handles = vec![];
         let mut raw_handle = None;
-        col.execute_with_raw(
-            q,
-            FileDelivery::BytesAndRecord,
-            opts.evidence,
-            Default::default(),
-            |r| {
-                handles.push(r.hit.handle);
-                let ev = r.evidence.unwrap();
-                assert!(ev.matches.iter().any(|m| m.value_start > 0));
-                assert_eq!(
-                    doc[0]["matches"],
-                    serde_json::to_value(&ev.matches).unwrap()
-                );
-                let matches: Vec<crate::FieldMatch> =
-                    serde_json::from_value(doc[0]["matches"].clone()).unwrap();
-                assert_eq!(matches, ev.matches);
-                Ok::<_, ()>(())
-            },
-            |raw| {
-                raw_handle = Some(raw.hit.handle);
-                check_raw_envelope(raw, broken);
-                Ok(())
-            },
-        )
-        .await
-        .unwrap();
+        col.query(q)
+            .delivery(FileDelivery::BytesAndRecord)
+            .evidence_opt(opts.evidence)
+            .raw(Default::default())
+            .for_each_with_raw(
+                |r| {
+                    handles.push(r.hit.handle);
+                    let ev = r.evidence.unwrap();
+                    assert!(ev.matches.iter().any(|m| m.value_start > 0));
+                    assert_eq!(
+                        doc[0]["matches"],
+                        serde_json::to_value(&ev.matches).unwrap()
+                    );
+                    let matches: Vec<crate::FieldMatch> =
+                        serde_json::from_value(doc[0]["matches"].clone()).unwrap();
+                    assert_eq!(matches, ev.matches);
+                },
+                |raw| {
+                    raw_handle = Some(raw.hit.handle);
+                    check_raw_envelope(raw, broken);
+                },
+            )
+            .await
+            .unwrap();
         for (h, expected) in [
             (handles[0], serde_json::from_str(&row).unwrap()),
             (raw_handle.unwrap(), Value::from(broken)),
@@ -1843,9 +1854,10 @@ async fn forward_test_page(
     q.limit = Some(20);
     let mut ids = Vec::new();
     let summary = col
-        .execute(q, delivery, |row| {
+        .query(q)
+        .delivery(delivery)
+        .for_each(|row| {
             ids.push(row.hit.id.to_owned());
-            Ok(())
         })
         .await?;
     Ok((ids, summary))
@@ -1929,20 +1941,19 @@ fn forward_sort_preserves_container_errors_and_implicit_array_fallback() {
             .unwrap();
             let bad = Query::parse("SORT BY group, rank").unwrap();
             assert!(matches!(
-                col.execute(bad, FileDelivery::Locator, |_| Ok::<_, ()>(()))
+                col.query(bad)
+                    .delivery(FileDelivery::Locator)
+                    .try_for_each(|_| Ok::<_, ()>(()))
                     .await,
                 Err(ExecuteError::Query(Error::ContainerSortKey { ordinal: 0 }))
             ));
             let mut ids = Vec::new();
             let s = col
-                .execute(
-                    Query::parse("SORT BY items.val").unwrap(),
-                    FileDelivery::Locator,
-                    |r| {
-                        ids.push(r.hit.id.to_owned());
-                        Ok::<_, ()>(())
-                    },
-                )
+                .query(Query::parse("SORT BY items.val").unwrap())
+                .delivery(FileDelivery::Locator)
+                .for_each(|r| {
+                    ids.push(r.hit.id.to_owned());
+                })
                 .await
                 .unwrap();
             assert_eq!(ids, ["a", "b"]);
@@ -1970,9 +1981,10 @@ fn scanned_filter_retains_bytes_while_collation_uses_indexed_keys() {
         query.limit = Some(1);
         let mut ids = Vec::new();
         let summary = col
-            .execute(query, FileDelivery::Bytes, |row| {
+            .query(query)
+            .delivery(FileDelivery::Bytes)
+            .for_each(|row| {
                 ids.push(row.hit.id.to_owned());
-                Ok::<_, ()>(())
             })
             .await
             .unwrap();
@@ -2044,18 +2056,80 @@ fn duplicate_object_key_falls_back_from_forward_sort() {
         );
         let mut ids = Vec::new();
         let summary = col
-            .execute(
-                Query::parse("SORT BY group ASC, rank DESC").unwrap(),
-                FileDelivery::Locator,
-                |r| {
-                    ids.push(r.hit.id.to_owned());
-                    Ok::<_, ()>(())
-                },
-            )
+            .query(Query::parse("SORT BY group ASC, rank DESC").unwrap())
+            .delivery(FileDelivery::Locator)
+            .for_each(|r| {
+                ids.push(r.hit.id.to_owned());
+            })
             .await
             .unwrap();
         assert_eq!(ids, ["dup", "seed"]);
         assert_eq!(summary.total, 2);
         assert!(summary.candidates_scanned > 0);
+    });
+}
+
+#[test]
+fn file_query_builder_collect_count_raw_and_cancel() {
+    runtime().block_on(async {
+        let folder = Folder::new();
+        let good = r#"{"id":"ok","title":"needle"}"#;
+        let broken = "{needle!!";
+        let mut loader = fixture(&folder, &[good, broken, good, good]);
+        loader.recover_lines = true;
+        let col = FileCollection::build(loader, Settings::new(), workers(1))
+            .await
+            .unwrap();
+        let query = || col.parse_query("/needle/").unwrap();
+        let page = query()
+            .delivery(FileDelivery::BytesAndRecord)
+            .offset(1)
+            .limit(3)
+            .evidence(Default::default())
+            .raw(Default::default())
+            .collect()
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                page.summary.total,
+                page.summary.emitted,
+                page.summary.raw_emitted
+            ),
+            (3, 2, 1)
+        );
+        for result in page.hits {
+            assert_eq!(result.hit.id, "ok");
+            assert_eq!(result.payload.as_deref(), Some(good.as_bytes()));
+            assert!(result.record.is_some() && result.evidence.is_some());
+        }
+        assert!(page.raw[0].hit.is_raw_fallback);
+        assert_eq!(page.raw[0].payload.as_deref(), Some(broken.as_bytes()));
+        assert_eq!(query().count().await.unwrap(), 3);
+        assert_eq!(
+            query()
+                .for_each(|r| assert_eq!(r.hit.id, "ok"))
+                .await
+                .unwrap()
+                .emitted,
+            3
+        );
+        let mut raw = 0;
+        query()
+            .raw(Default::default())
+            .for_each_with_raw(|_| {}, |_| raw += 1)
+            .await
+            .unwrap();
+        assert_eq!(raw, 1);
+        assert!(matches!(
+            query().try_for_each(|_| Err("stop")).await,
+            Err(crate::ExecuteError::Callback("stop"))
+        ));
+        let source = crate::CancelSource::new();
+        source.cancel();
+        assert!(matches!(
+            query().cancel(&source.token()).for_each(|_| panic!()).await,
+            Err(Error::Cancelled)
+        ));
     });
 }

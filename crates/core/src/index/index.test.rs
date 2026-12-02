@@ -75,8 +75,6 @@ fn build_rejects_duplicate_fields_and_out_of_range_numeric_keys() {
 
 #[test]
 fn an_uncovered_segment_scans_and_prevents_index_order() {
-    use std::convert::Infallible;
-
     use crate::{
         Comparison, Query, Sort, SortDirection, Term,
         diagnostics::{AccessRoute, ScanReason, SortRoute},
@@ -111,9 +109,9 @@ fn an_uncovered_segment_scans_and_prevents_index_order() {
     };
     let mut hits = Vec::new();
     let report = collection
-        .execute_with_diagnostics(&query, |hit| {
+        .query(&query)
+        .diagnostics(|hit| {
             hits.push(hit.ordinal);
-            Ok::<_, Infallible>(())
         })
         .unwrap();
     assert_eq!(hits, [0, 2]);
@@ -201,9 +199,9 @@ fn worker_caps_preserve_exact_dictionaries_and_coverage() {
                 ..Default::default()
             };
             let result = collection
-                .execute(&query, |hit| {
+                .query(&query)
+                .for_each(|hit| {
                     hits.push(hit.ordinal);
-                    Ok::<_, std::convert::Infallible>(())
                 })
                 .unwrap();
             assert_eq!(result.total, 131);
@@ -300,9 +298,9 @@ fn whole_record_backends_choose_their_own_queries_and_verification() {
         };
         let mut ordinals = Vec::new();
         let report = collection
-            .execute_with_diagnostics(&query, |hit| {
+            .query(&query)
+            .diagnostics(|hit| {
                 ordinals.push(hit.ordinal);
-                Ok::<_, ()>(())
             })
             .unwrap();
         (ordinals, report)

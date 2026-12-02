@@ -14,38 +14,43 @@ async fn check_page(
     fn send<T: Send>(future: T) -> T {
         future
     }
-    let summary = send(files.execute(query, delivery, |result| {
-        let ordinal = ordinals[count];
-        let expected = rows[ordinal].as_bytes();
-        assert_eq!(result.hit.ordinal as usize, ordinal);
-        assert_eq!(
-            result.hit.range.end - result.hit.range.start,
-            expected.len() as u64
-        );
-        match delivery {
-            FileDelivery::Locator => {
-                assert!(result.payload.is_none());
-                assert!(result.record.is_none());
-            }
-            FileDelivery::Bytes => {
-                assert_eq!(result.payload.unwrap(), expected);
-                assert!(result.record.is_none());
-                bytes += expected.len() as u64;
-            }
-            FileDelivery::Record => {
-                assert!(result.payload.is_none());
-                assert!(result.record.is_some());
-                bytes += expected.len() as u64;
-            }
-            FileDelivery::BytesAndRecord => {
-                assert_eq!(result.payload.unwrap(), expected);
-                assert!(result.record.is_some());
-                bytes += expected.len() as u64;
-            }
-        }
-        count += 1;
-        Ok::<_, ()>(())
-    }))
+    let summary = send(
+        files
+            .query(query)
+            .delivery(delivery)
+            .try_for_each(|result| {
+                let ordinal = ordinals[count];
+                let expected = rows[ordinal].as_bytes();
+                assert_eq!(result.hit.ordinal as usize, ordinal);
+                assert_eq!(
+                    result.hit.range.end - result.hit.range.start,
+                    expected.len() as u64
+                );
+                match delivery {
+                    FileDelivery::Locator => {
+                        assert!(result.payload.is_none());
+                        assert!(result.record.is_none());
+                    }
+                    FileDelivery::Bytes => {
+                        assert_eq!(result.payload.unwrap(), expected);
+                        assert!(result.record.is_none());
+                        bytes += expected.len() as u64;
+                    }
+                    FileDelivery::Record => {
+                        assert!(result.payload.is_none());
+                        assert!(result.record.is_some());
+                        bytes += expected.len() as u64;
+                    }
+                    FileDelivery::BytesAndRecord => {
+                        assert_eq!(result.payload.unwrap(), expected);
+                        assert!(result.record.is_some());
+                        bytes += expected.len() as u64;
+                    }
+                }
+                count += 1;
+                Ok::<_, ()>(())
+            }),
+    )
     .await
     .unwrap();
     assert_eq!(count, ordinals.len());
@@ -320,7 +325,9 @@ fn oversized_records_use_fallback_and_callback_error_prevents_next_window() {
         fs::write(second, "changed").unwrap();
         let mut calls = 0;
         let result = files
-            .execute(Query::default(), FileDelivery::Bytes, |result| {
+            .query(Query::default())
+            .delivery(FileDelivery::Bytes)
+            .try_for_each(|result| {
                 calls += 1;
                 assert_eq!(result.hit.id, "large");
                 assert_eq!(result.payload, Some(big.as_bytes()));
@@ -346,7 +353,9 @@ fn bounded_packed_scan_delivers_exact_slices_from_one_arena() {
         let query = Query::parse(r#""needle""#).unwrap();
         let mut next_address = None;
         let summary = files
-            .execute(query, FileDelivery::Bytes, |hit| {
+            .query(query)
+            .delivery(FileDelivery::Bytes)
+            .for_each(|hit| {
                 let bytes = hit.payload.unwrap();
                 assert_eq!(bytes, rows[hit.hit.ordinal as usize].as_bytes());
                 // Append-only retention packs slices across successive reader windows.
@@ -355,7 +364,6 @@ fn bounded_packed_scan_delivers_exact_slices_from_one_arena() {
                     assert_eq!(address, next);
                 }
                 next_address = Some(address + bytes.len());
-                Ok::<_, ()>(())
             })
             .await
             .unwrap();
@@ -410,7 +418,9 @@ fn record_and_bytes_and_record_delivery_and_load_value_work_across_disk_and_inli
         let mut decoded = Vec::new();
         let mut handles = Vec::new();
         let summary = files
-            .execute(query.clone(), FileDelivery::Record, |res| {
+            .query(query.clone())
+            .delivery(FileDelivery::Record)
+            .for_each(|res| {
                 assert!(res.payload.is_none());
                 let rec = res
                     .record
@@ -420,7 +430,6 @@ fn record_and_bytes_and_record_delivery_and_load_value_work_across_disk_and_inli
                 assert_eq!(score.as_ref(), val.get(&field("score")));
                 decoded.push((res.hit.id.to_owned(), val));
                 handles.push(res.hit.handle);
-                Ok::<_, ()>(())
             })
             .await
             .unwrap();
@@ -434,11 +443,12 @@ fn record_and_bytes_and_record_delivery_and_load_value_work_across_disk_and_inli
         // 2. FileDelivery::BytesAndRecord exposes both raw slice and structured record.
         let mut both_count = 0usize;
         files
-            .execute(query.clone(), FileDelivery::BytesAndRecord, |res| {
+            .query(query.clone())
+            .delivery(FileDelivery::BytesAndRecord)
+            .for_each(|res| {
                 assert!(res.payload.is_some());
                 assert!(res.record.is_some());
                 both_count += 1;
-                Ok::<_, ()>(())
             })
             .await
             .unwrap();
@@ -446,7 +456,9 @@ fn record_and_bytes_and_record_delivery_and_load_value_work_across_disk_and_inli
 
         // 3. Callback error propagation short-circuits cleanly.
         let err = files
-            .execute(query, FileDelivery::Record, |_| Err::<(), &str>("stop"))
+            .query(query)
+            .delivery(FileDelivery::Record)
+            .try_for_each(|_| Err::<(), &str>("stop"))
             .await
             .unwrap_err();
         assert!(matches!(err, ExecuteError::Callback("stop")));
@@ -518,7 +530,7 @@ fn decode_rejects_multiple_emits_in_execute_and_load_value() {
             .await.unwrap();
         for delivery in [FileDelivery::Record, FileDelivery::BytesAndRecord] {
             let mut count = 0;
-            let result = files.execute(Query::default(), delivery, |_| {
+            let result = files.query(Query::default()).delivery(delivery).try_for_each(|_| {
                 count += 1;
                 Ok::<_, ()>(())
             }).await;
@@ -526,10 +538,7 @@ fn decode_rejects_multiple_emits_in_execute_and_load_value() {
             assert_eq!(count, 1);
         }
         let mut handle = None;
-        files.execute(Query::default(), FileDelivery::Locator, |res| {
-            handle = Some(res.hit.handle);
-            Ok::<_, ()>(())
-        }).await.unwrap();
+        files.query(Query::default()).delivery(FileDelivery::Locator).for_each(|res| handle = Some(res.hit.handle)).await.unwrap();
         assert!(matches!(files.load_value(handle.unwrap()).await, Err(Error::Reader(msg)) if msg == "loader decode emitted multiple records"));
     });
 }

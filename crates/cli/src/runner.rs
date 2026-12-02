@@ -42,7 +42,7 @@ impl StartupMode {
     }
 }
 
-/// Owned search hit collected from one `FileCollection::execute` call.
+/// Owned search hit collected from one `FileQuery` call.
 #[derive(Clone, Debug)]
 pub struct OwnedHit {
     pub evidence: Option<obj_core::MatchEvidence>,
@@ -457,58 +457,68 @@ impl OpenedWorkspace {
         })
     }
 
-    /// Execute a query across `selected_names` using the requested delivery mode.
-    pub async fn execute(
-        &self,
-        selected_names: &[String],
-        query: &Query<'static>,
-        delivery: FileDelivery,
-    ) -> Result<ExecutedQuery, String> {
-        self.execute_cancellable(
-            selected_names,
+    /// Start a query across the selected collections.
+    pub fn query<'ws, 'sel, 'q>(
+        &'ws self,
+        selected: &'sel [String],
+        query: &'q Query<'static>,
+    ) -> WorkspaceQuery<'ws, 'sel, 'q> {
+        WorkspaceQuery {
+            workspace: self,
+            selected,
             query,
-            delivery,
-            &obj_core::CancelToken::none(),
+            delivery: FileDelivery::Locator,
+            evidence: None.into(),
+            cancel: obj_core::CancelToken::none(),
+        }
+    }
+}
+
+/// Fluent query runner bound to an [`OpenedWorkspace`].
+pub struct WorkspaceQuery<'ws, 'sel, 'q> {
+    workspace: &'ws OpenedWorkspace,
+    selected: &'sel [String],
+    query: &'q Query<'static>,
+    delivery: FileDelivery,
+    evidence: SectionEvidence,
+    cancel: obj_core::CancelToken,
+}
+
+impl WorkspaceQuery<'_, '_, '_> {
+    /// Select which payloads to deliver.
+    pub fn delivery(mut self, delivery: FileDelivery) -> Self {
+        self.delivery = delivery;
+        self
+    }
+
+    /// Configure match evidence for both result sections.
+    pub fn evidence(self, options: Option<obj_core::EvidenceOptions>) -> Self {
+        self.section_evidence(options.into())
+    }
+
+    pub(crate) fn section_evidence(mut self, evidence: SectionEvidence) -> Self {
+        self.evidence = evidence;
+        self
+    }
+
+    /// Attach a cooperative cancellation token.
+    pub fn cancel(mut self, cancel: &obj_core::CancelToken) -> Self {
+        self.cancel = cancel.clone();
+        self
+    }
+
+    /// Execute against the selected collections.
+    pub async fn run(self) -> Result<ExecutedQuery, RunError> {
+        let names = self.selected.iter().map(String::as_str).collect::<Vec<_>>();
+        execute_on_index_with_options(
+            &self.workspace.index,
+            &names,
+            self.query,
+            self.delivery,
+            self.evidence,
+            &self.cancel,
         )
         .await
-        .map_err(|err| err.to_string())
-    }
-
-    pub async fn execute_cancellable(
-        &self,
-        selected_names: &[String],
-        query: &Query<'static>,
-        delivery: FileDelivery,
-        cancel: &obj_core::CancelToken,
-    ) -> Result<ExecutedQuery, RunError> {
-        self.execute_with_options(selected_names, query, delivery, None, cancel)
-            .await
-    }
-    pub async fn execute_with_options(
-        &self,
-        selected_names: &[String],
-        query: &Query<'static>,
-        delivery: FileDelivery,
-        evidence: Option<obj_core::EvidenceOptions>,
-        cancel: &obj_core::CancelToken,
-    ) -> Result<ExecutedQuery, RunError> {
-        self.execute_sections(selected_names, query, delivery, evidence.into(), cancel)
-            .await
-    }
-
-    pub(crate) async fn execute_sections(
-        &self,
-        selected_names: &[String],
-        query: &Query<'static>,
-        delivery: FileDelivery,
-        evidence: SectionEvidence,
-        cancel: &obj_core::CancelToken,
-    ) -> Result<ExecutedQuery, RunError> {
-        let names = selected_names
-            .iter()
-            .map(String::as_str)
-            .collect::<Vec<_>>();
-        execute_on_index_with_options(&self.index, &names, query, delivery, evidence, cancel).await
     }
 }
 
@@ -548,14 +558,8 @@ fn try_open_matching_cache(
 async fn build_index(config: &WorkspaceConfig) -> Result<JsonIndex, String> {
     let mut index = JsonIndex::new();
     for spec in &config.collections {
-        let loader = spec.make_loader()?;
-        index
-            .build_collection(
-                spec.name.clone(),
-                loader,
-                spec.settings.clone(),
-                config.build_options,
-            )
+        spec.make_loader()?
+            .build_into(&mut index, spec.name.clone(), config.build_options)
             .await
             .map_err(|err| format!("build collection `{}`: {err}", spec.name))?;
     }
@@ -709,13 +713,12 @@ async fn collect_sections(
     raw_hits: &mut Vec<OwnedRawHit>,
 ) -> Result<FileQuerySummary, RunError> {
     index
-        .execute_with_raw_cancellable(
-            name,
-            query,
-            delivery,
-            evidence.structured(),
-            raw,
-            cancel,
+        .query(name, query)
+        .delivery(delivery)
+        .evidence_opt(evidence.structured())
+        .raw(raw)
+        .cancel(cancel)
+        .try_for_each_with_raw(
             |res| {
                 hits.push(OwnedHit::from_result(name, res)?);
                 Ok(())
@@ -1013,13 +1016,12 @@ impl Candidates {
             ..Default::default()
         };
         let summary = workspace
-            .execute_with_raw_cancellable(
-                name,
-                query.clone(),
-                fetch,
-                evidence.structured(),
-                raw_options,
-                cancel,
+            .query(name, query.clone())
+            .delivery(fetch)
+            .evidence_opt(evidence.structured())
+            .raw(raw_options)
+            .cancel(cancel)
+            .try_for_each_with_raw(
                 |res| {
                     self.hits.push(rank_structured(
                         col,

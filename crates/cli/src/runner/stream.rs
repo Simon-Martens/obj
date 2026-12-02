@@ -149,16 +149,12 @@ async fn stream_in_order<E>(
     for &name in names {
         let before = started.elapsed().as_nanos();
         let s = index
-            .execute_with_raw_cancellable(
-                name,
-                Arc::new(q.clone()),
-                delivery,
-                evidence.structured(),
-                raw_page.clone(),
-                cancel,
-                |r| structured(name, r),
-                |r| raw(name, r),
-            )
+            .query(name, Arc::new(q.clone()))
+            .delivery(delivery)
+            .evidence_opt(evidence.structured())
+            .raw(raw_page.clone())
+            .cancel(cancel)
+            .try_for_each_with_raw(|r| structured(name, r), |r| raw(name, r))
             .await
             .map_err(|e| match e {
                 obj_core::ExecuteError::Query(e) => engine_error(e),
@@ -280,7 +276,7 @@ impl<'a> LightCandidates<'a> {
     async fn collect(
         &mut self,
         index: &'a JsonIndex,
-        name: &str,
+        name: &'a str,
         ci: usize,
         q: Arc<Query<'static>>,
         evidence: SectionEvidence,
@@ -297,13 +293,12 @@ impl<'a> LightCandidates<'a> {
             ..Default::default()
         };
         let s = index
-            .execute_with_raw_cancellable(
-                name,
-                q.clone(),
-                delivery,
-                evidence.structured(),
-                raw,
-                cancel,
+            .query(name, q.clone())
+            .delivery(delivery)
+            .evidence_opt(evidence.structured())
+            .raw(raw)
+            .cancel(cancel)
+            .try_for_each_with_raw(
                 |r| rank_structured(&mut self.hits, &mut pending, col, ci, &q.sort, &related, r),
                 |r| {
                     let keys = ranked_sort_keys(col, &q.sort, &r.hit, None)?;
@@ -342,7 +337,7 @@ impl<'a> LightCandidates<'a> {
 }
 async fn sorted_pages<'a>(
     index: &'a JsonIndex,
-    names: &[&str],
+    names: &[&'a str],
     q: &Query<'static>,
     evidence: SectionEvidence,
     cancel: &obj_core::CancelToken,

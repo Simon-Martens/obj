@@ -148,9 +148,10 @@ async fn measure(
             let start = Instant::now();
             let allocations = ALLOCATIONS.load(Relaxed);
             let summary = collection
-                .execute(query, delivery, |r| {
+                .query(query)
+                .delivery(delivery)
+                .for_each(|r| {
                     std::hint::black_box(r.payload);
-                    Ok::<_, std::convert::Infallible>(())
                 })
                 .await?;
             let query_us = start.elapsed().as_micros();
@@ -213,9 +214,9 @@ async fn measure_raw_loader(dir: &Path) -> Result<(), Box<dyn std::error::Error>
         for filter in [r#""needle""#, r"/needle [0-9]+/"] {
             let start = Instant::now();
             let summary = col
-                .execute(Query::parse(filter)?, FileDelivery::Locator, |_| {
-                    Ok::<_, Error>(())
-                })
+                .query(Query::parse(filter)?)
+                .delivery(FileDelivery::Locator)
+                .for_each(|_| {})
                 .await?;
             assert_eq!(summary.total, expected);
             assert_eq!(summary.raw_total, 0);

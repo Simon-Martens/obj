@@ -14,7 +14,8 @@ mod persist_codec;
 mod relpath;
 pub use compact::{CompactPolicy, CompactSummary};
 pub use delivery::{
-    FileDelivery, FileQuerySummary, FileResult, RawFallbackResult, RawQueryOptions,
+    FileDelivery, FilePage, FileQuerySummary, FileResult, OwnedFileHit, OwnedFileResult,
+    OwnedRawFallbackResult, RawFallbackResult, RawQueryOptions,
 };
 pub use delta::{DiscoveredFile, FileMutation, RefreshSummary};
 pub use failure::{FailedFile, FailureKind};
@@ -368,24 +369,18 @@ impl<L: FileLoader> FileCollection<L> {
             case,
         });
         // Byte delivery also validates versions when a one-codepoint posting proves a match.
-        self.execute_with_raw(
-            query,
-            FileDelivery::Bytes,
-            None,
-            RawQueryOptions::default(),
-            |_| Ok::<_, std::convert::Infallible>(()),
-            |result| {
-                if result.error.is_some() {
-                    matched.insert(result.hit.path.to_owned());
-                }
-                Ok(())
-            },
-        )
-        .await
-        .map_err(|err| match err {
-            crate::ExecuteError::Query(e) => e,
-            crate::ExecuteError::Callback(e) => match e {},
-        })?;
+        self.query(query)
+            .delivery(FileDelivery::Bytes)
+            .raw(RawQueryOptions::default())
+            .for_each_with_raw(
+                |_| {},
+                |result| {
+                    if result.error.is_some() {
+                        matched.insert(result.hit.path.to_owned());
+                    }
+                },
+            )
+            .await?;
         Ok(self
             .failures
             .iter()

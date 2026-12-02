@@ -39,9 +39,9 @@ fn check(rows: &[Value], cases: &[(&str, &[u64])]) {
             assert_eq!(summary.total, expected.len() as u64);
             let mut traced = Vec::new();
             let diag = collection
-                .execute_with_diagnostics(&query, |hit| {
+                .query(&query)
+                .diagnostics(|hit| {
                     traced.push(hit.ordinal);
-                    Ok::<_, Infallible>(())
                 })
                 .unwrap();
             assert_eq!(diag.summary, summary);
@@ -108,9 +108,9 @@ fn boolean_routes_verify_before_complement_and_observe_only_remaining_slots() {
     query.limit = Some(1);
     let mut hits = Vec::new();
     let diag = collection
-        .execute_with_diagnostics(&query, |h| {
+        .query(&query)
+        .diagnostics(|h| {
             hits.push(h.ordinal);
-            Ok::<_, Infallible>(())
         })
         .unwrap();
     assert_eq!(diag.summary.total, 3);
@@ -245,7 +245,8 @@ fn shared_array_fields_pair_with_the_same_element_only() {
         let rows = [row];
         assert!(
             scan(&rows)
-                .execute(&Query::parse(source).unwrap(), |_| Ok::<_, Infallible>(()))
+                .query(&Query::parse(source).unwrap())
+                .try_for_each(|_| Ok::<_, Infallible>(()))
                 .is_err()
         );
     }
@@ -563,7 +564,9 @@ fn independently_multivalued_fields_are_ambiguous_even_with_one_inner_array() {
             for operator in ["=", "!="] {
                 let source = format!("{first} {operator} {second}");
                 let query = Query::parse(&source).unwrap();
-                let result = collection.execute(&query, |_| Ok::<_, Infallible>(()));
+                let result = collection
+                    .query(&query)
+                    .try_for_each(|_| Ok::<_, Infallible>(()));
                 assert!(
                     matches!(
                         result,
@@ -1048,9 +1051,9 @@ fn check_domain_queries(rows: &[Literal<'static>], cases: &[(&str, &[u64], bool)
             for collection in [&scan, &indexed] {
                 let mut hits = Vec::new();
                 collection
-                    .execute(&query, |hit| {
+                    .query(&query)
+                    .for_each(|hit| {
                         hits.push(hit.ordinal);
-                        Ok::<_, Infallible>(())
                     })
                     .unwrap();
                 assert_eq!(hits, expected, "{filter} ({backend:?})");
@@ -1241,9 +1244,7 @@ fn indexed_relations_resolve_target_names_for_queries_and_facets() {
         assert_eq!(facets.buckets[0].count, 2);
         for (filter, count) in [(r#"ref = "123""#, 3), (r#"ref >= "2""#, 1), ("ref = id", 4)] {
             let query = Query::parse(filter).unwrap();
-            let diag = c
-                .execute_with_diagnostics(&query, |_| Ok::<_, Infallible>(()))
-                .unwrap();
+            let diag = c.query(&query).diagnostics(|_| {}).unwrap();
             assert_eq!(diag.summary.total, count, "{filter}");
         }
     }
@@ -1294,14 +1295,16 @@ fn identifier_comparisons_and_long_search_spans_preserve_collection_identity() {
         (r#"list ~ "long%tail""#, 1),
     ] {
         let diag = col
-            .execute_with_diagnostics(&Query::parse(q).unwrap(), |_| Ok::<_, Infallible>(()))
+            .query(&Query::parse(q).unwrap())
+            .diagnostics(|_| {})
             .unwrap();
         assert_eq!(diag.summary.total, expected, "{q}");
     }
     for op in ["=", "?="] {
         let source = format!("list {op} \"{id}\"");
         let diag = col
-            .execute_with_diagnostics(&Query::parse(&source).unwrap(), |_| Ok::<_, Infallible>(()))
+            .query(&Query::parse(&source).unwrap())
+            .diagnostics(|_| {})
             .unwrap();
         assert_eq!(diag.summary.total, 1);
         assert!(matches!(
@@ -1348,14 +1351,14 @@ fn declared_field_indexes_mixed_plain_id_and_relation_values() {
         ("ref:exists = true", 5),
     ] {
         let diag = c
-            .execute_with_diagnostics(&Query::parse(q).unwrap(), |_| Ok::<_, Infallible>(()))
+            .query(&Query::parse(q).unwrap())
+            .diagnostics(|_| {})
             .unwrap();
         assert_eq!(diag.summary.total, count, "{q}");
     }
     let diag = c
-        .execute_with_diagnostics(&Query::parse("SORT BY ref").unwrap(), |_| {
-            Ok::<_, Infallible>(())
-        })
+        .query(&Query::parse("SORT BY ref").unwrap())
+        .diagnostics(|_| {})
         .unwrap();
     assert_eq!(diag.explanation.sort, SortRoute::Computed);
 }

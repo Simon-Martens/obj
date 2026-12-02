@@ -5,7 +5,7 @@ use super::{FileCatalog, FileHit, read, workers};
 use crate::{Error, ExecuteError, Record};
 use read::{RetainedEntry, WorkerRetained};
 
-/// Payload delivery mode for [`FileCollection::execute`](crate::FileCollection::execute).
+/// Payload delivery mode for [`FileQuery`](crate::FileQuery).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum FileDelivery {
     /// Emit only record locators and file metadata (`FileHit`), performing zero delivery I/O.
@@ -36,7 +36,7 @@ impl FileDelivery {
     }
 }
 
-/// One page hit yielded by [`FileCollection::execute`](crate::FileCollection::execute).
+/// One page hit yielded by [`FileQuery`](crate::FileQuery).
 ///
 /// `hit` borrows immutable catalog metadata for the collection lifetime `'a` so callers may
 /// collect `FileHit<'a>` values across the callback. `payload` borrows the exact `hit.range`
@@ -71,6 +71,86 @@ pub struct RawFallbackResult<'a, 'b> {
     pub evidence: Option<crate::MatchEvidence>,
 }
 
+/// Owned record metadata independent of snapshot borrows.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OwnedFileHit {
+    pub is_raw_fallback: bool,
+    pub ordinal: u64,
+    pub handle: super::RecordHandle,
+    pub id: String,
+    pub path: std::path::PathBuf,
+    pub range: std::ops::Range<u64>,
+    pub version: super::FileVersion,
+}
+
+impl From<&FileHit<'_>> for OwnedFileHit {
+    fn from(hit: &FileHit<'_>) -> Self {
+        Self {
+            is_raw_fallback: hit.is_raw_fallback,
+            ordinal: hit.ordinal,
+            handle: hit.handle,
+            id: hit.id.to_owned(),
+            path: hit.path.to_path_buf(),
+            range: hit.range.clone(),
+            version: hit.version,
+        }
+    }
+}
+
+/// Owned structured hit returned by [`crate::FileQuery::collect`]
+/// and [`crate::IndexQuery::collect`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OwnedFileResult {
+    pub hit: OwnedFileHit,
+    pub payload: Option<Vec<u8>>,
+    pub record: Option<crate::Value>,
+    pub evidence: Option<crate::MatchEvidence>,
+}
+
+impl OwnedFileResult {
+    /// Clone borrowed hit metadata, bytes, and decoded record into an owned result.
+    pub fn from_borrowed(result: FileResult<'_, '_>) -> Result<Self, Error> {
+        Ok(Self {
+            hit: OwnedFileHit::from(&result.hit),
+            payload: result.payload.map(<[u8]>::to_vec),
+            record: result.record.map(crate::Value::from_record).transpose()?,
+            evidence: result.evidence,
+        })
+    }
+}
+
+/// Owned raw fallback hit returned by [`crate::FileQuery::collect`]
+/// and [`crate::IndexQuery::collect`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OwnedRawFallbackResult {
+    pub hit: OwnedFileHit,
+    pub payload: Option<Vec<u8>>,
+    pub error: Option<String>,
+    pub failure_kind: Option<super::FailureKind>,
+    pub evidence: Option<crate::MatchEvidence>,
+}
+
+impl OwnedRawFallbackResult {
+    /// Clone borrowed raw fallback metadata and bytes into an owned result.
+    pub fn from_borrowed(result: RawFallbackResult<'_, '_>) -> Self {
+        Self {
+            hit: OwnedFileHit::from(&result.hit),
+            payload: result.payload.map(<[u8]>::to_vec),
+            error: result.error.map(str::to_owned),
+            failure_kind: result.failure_kind,
+            evidence: result.evidence,
+        }
+    }
+}
+
+/// Owned structured and raw result pages paired with the execution summary.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FilePage {
+    pub summary: FileQuerySummary,
+    pub hits: Vec<OwnedFileResult>,
+    pub raw: Vec<OwnedRawFallbackResult>,
+}
+
 /// Independent pagination and evidence settings for raw fallback records.
 #[derive(Clone, Debug, Default)]
 pub struct RawQueryOptions {
@@ -79,7 +159,7 @@ pub struct RawQueryOptions {
     pub evidence: Option<crate::EvidenceOptions>,
 }
 
-/// Counts, timings, and file I/O for one completed [query](crate::FileCollection::execute).
+/// Counts, timings, and file I/O for one completed [query](crate::FileQuery).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FileQuerySummary {
     /// Exact number of matching fallback records before raw pagination.

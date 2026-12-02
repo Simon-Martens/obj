@@ -293,9 +293,7 @@ fn diagnostics_count_the_unrestricted_range_after_a_selective_equality() {
     .unwrap();
     let query = Query::parse("@root = 2 && @root > 0").unwrap();
     assert_eq!(run(&indexed, &query), run(&scan(&rows), &query));
-    let diagnostics = indexed
-        .execute_with_diagnostics(&query, |_| Ok::<_, std::convert::Infallible>(()))
-        .unwrap();
+    let diagnostics = indexed.query(&query).diagnostics(|_| {}).unwrap();
     let range = &diagnostics.work_by_term[1];
     assert_eq!(
         (range.input_slots, range.index_hits, range.output_slots),

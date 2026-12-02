@@ -1,15 +1,12 @@
 //! Load one JSON value per file into an obj collection.
 //!
 //! ```no_run
-//! use obj_core::{BuildOptions, Path, PathStep, Settings};
+//! use obj_core::BuildOptions;
 //! use obj_loader_json::JsonLoader;
 //! # async fn run() -> Result<(), obj_core::Error> {
-//! let schema = Settings {
-//!     fields: vec![Path(vec![PathStep::Key("year".into())])],
-//!     auto_fts: true,
-//! };
 //! let collection = JsonLoader::new("records")?.recursive(true)
-//!     .extensions(["json", "*.record"])?.load(schema, BuildOptions::default()).await?;
+//!     .extensions(["json", "*.record"])?
+//!     .index_field("year")?.build(BuildOptions::default()).await?;
 //! # Ok(()) }
 //! ```
 mod discovery;
@@ -40,6 +37,7 @@ use std::{
 /// Files with the same stem and different accepted extensions share an ID and are indexed
 /// separately.
 pub struct JsonLoader {
+    settings: Settings,
     relations: BTreeMap<FieldPath, String>,
     field_types: BTreeMap<FieldPath, FieldType>,
     types: Option<Arc<types::TypeTrie>>,
@@ -49,11 +47,104 @@ pub struct JsonLoader {
 }
 
 impl JsonLoader {
+    /// Replace the collection index settings carried by this loader.
+    pub fn settings(mut self, settings: Settings) -> Self {
+        self.settings = settings;
+        self
+    }
+
+    /// Borrow the collection index settings carried by this loader.
+    pub fn configured_settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// Enable or disable whole-record automatic FTS indexing on this loader's settings.
+    pub fn auto_fts(mut self, enabled: bool) -> Self {
+        self.settings.auto_fts = enabled;
+        self
+    }
+
+    /// Parse `path` and add it to the indexed field list (deduplicated).
+    pub fn index_field(mut self, path: &str) -> Result<Self, Error> {
+        self.settings = self.settings.parse_field(path)?;
+        Ok(self)
+    }
+
+    /// Parse and add multiple field paths to the indexed field list.
+    pub fn index_fields<I, S>(mut self, paths: I) -> Result<Self, Error>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        self.settings = self.settings.parse_fields(paths)?;
+        Ok(self)
+    }
+
+    /// Declare a semantic field type on `path` AND index `path` in one call.
+    pub fn index_typed_field(self, path: &str, ty: FieldType) -> Result<Self, Error> {
+        let parsed = FieldPath::parse(path)?;
+        let loader = self.with_field_type(parsed.clone(), ty)?;
+        Ok(loader.add_indexed_path(parsed))
+    }
+
+    /// Declare `path` as an identifier field (`FieldType::Id`) AND index it in one call.
+    pub fn index_id_field(self, path: &str) -> Result<Self, Error> {
+        self.index_typed_field(path, FieldType::Id)
+    }
+
+    /// Declare `path` as a relation to `target` AND index `path` in one call.
+    pub fn index_relation(self, path: &str, target: impl Into<String>) -> Result<Self, Error> {
+        let target = target.into();
+        if target.is_empty() {
+            return Err(Error::InvalidPredicate("relation target cannot be empty"));
+        }
+        let parsed = FieldPath::parse(path)?;
+        let loader = self.with_relation(parsed.clone(), Some(target))?;
+        Ok(loader.add_indexed_path(parsed))
+    }
+
+    fn add_indexed_path(mut self, path: FieldPath) -> Self {
+        self.settings = self.settings.field(path);
+        self
+    }
+
+    /// Build a [`FileCollection`] using the `Settings` configured on this loader.
+    pub async fn build(self, options: BuildOptions) -> Result<FileCollection<Self>, Error> {
+        let settings = self.settings.clone();
+        FileCollection::build(self, settings, options).await
+    }
+
+    /// Open a persisted [`FileCollection`] cache using the `Settings` configured on this loader.
+    pub fn open(
+        self,
+        options: BuildOptions,
+        cache_dir: impl AsRef<Path>,
+        cache_options: obj_core::CacheOptions,
+    ) -> Result<FileCollection<Self>, obj_core::OpenError> {
+        let settings = self.settings.clone();
+        FileCollection::open(self, settings, options, cache_dir, cache_options)
+    }
+
+    /// Build this loader as a named collection inside `index` using its configured `Settings`.
+    pub async fn build_into(
+        self,
+        index: &mut JsonIndex,
+        name: impl Into<String>,
+        options: BuildOptions,
+    ) -> Result<(), Error> {
+        let settings = self.settings.clone();
+        index
+            .build_collection(name, self, settings, options)
+            .await?;
+        Ok(())
+    }
+
     /// Discover immediate children with the case-sensitive extension `.json`.
     pub fn new(directory: impl AsRef<Path>) -> Result<Self, Error> {
         let directory = normalize_lexical(&std::path::absolute(directory)?);
         assert!(directory.is_absolute());
         Ok(Self {
+            settings: Settings::default(),
             directory,
             field_types: BTreeMap::new(),
             relations: BTreeMap::new(),

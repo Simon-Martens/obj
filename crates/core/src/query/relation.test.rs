@@ -370,9 +370,10 @@ async fn relation_execution_agrees_with_decoded_oracle() {
                 let expected = model.page("docs", &query);
                 let mut ids = Vec::new();
                 let summary = index
-                    .execute("docs", query, FileDelivery::Locator, |r| {
+                    .query("docs", query)
+                    .delivery(FileDelivery::Locator)
+                    .for_each(|r| {
                         ids.push(r.hit.id.to_owned());
-                        Ok::<_, Infallible>(())
                     })
                     .await
                     .unwrap();
@@ -425,7 +426,9 @@ async fn ids(
 ) -> Result<(Vec<String>, FileQuerySummary), Error> {
     let mut ids = Vec::new();
     let result = index
-        .execute(name, query, FileDelivery::Locator, |r| {
+        .query(name, query)
+        .delivery(FileDelivery::Locator)
+        .try_for_each(|r| {
             ids.push(r.hit.id.to_owned());
             Ok::<_, Infallible>(())
         })
@@ -443,17 +446,13 @@ async fn relation_guards_evidence_and_scoped_facets() {
     let q = Query::parse(r#""x" && places.name ?= "Berlin""#).unwrap();
     let mut matches = Vec::new();
     index
-        .execute_with_evidence_cancellable(
-            "docs",
-            q,
-            FileDelivery::Locator,
-            Default::default(),
-            &CancelToken::none(),
-            |r| {
-                matches.extend(r.evidence.unwrap().matches);
-                Ok::<_, Infallible>(())
-            },
-        )
+        .query("docs", q)
+        .delivery(FileDelivery::Locator)
+        .evidence(Default::default())
+        .cancel(&CancelToken::none())
+        .for_each(|r| {
+            matches.extend(r.evidence.unwrap().matches);
+        })
         .await
         .unwrap();
     assert!(
@@ -635,17 +634,13 @@ async fn certain_or_winners_verify_field_comparisons_only_for_delivered_evidence
     q.limit = Some(1);
     let mut matches = Vec::new();
     let summary = index
-        .execute_with_evidence_cancellable(
-            "docs",
-            q.clone(),
-            FileDelivery::Locator,
-            Default::default(),
-            &CancelToken::none(),
-            |r| {
-                matches.extend(r.evidence.unwrap().matches);
-                Ok::<_, Infallible>(())
-            },
-        )
+        .query("docs", q.clone())
+        .delivery(FileDelivery::Locator)
+        .evidence(Default::default())
+        .cancel(&CancelToken::none())
+        .for_each(|r| {
+            matches.extend(r.evidence.unwrap().matches);
+        })
         .await
         .unwrap();
     assert_eq!(summary.total, 7);
@@ -658,14 +653,11 @@ async fn certain_or_winners_verify_field_comparisons_only_for_delivered_evidence
     );
     q.limit = Some(0);
     let summary = index
-        .execute_with_evidence_cancellable(
-            "docs",
-            q,
-            FileDelivery::Locator,
-            Default::default(),
-            &CancelToken::none(),
-            |_| Ok::<_, Infallible>(()),
-        )
+        .query("docs", q)
+        .delivery(FileDelivery::Locator)
+        .evidence(Default::default())
+        .cancel(&CancelToken::none())
+        .for_each(|_| {})
         .await
         .unwrap();
     assert_eq!(summary.candidates_scanned, 0);
@@ -989,4 +981,28 @@ async fn forward_relation_mixed_inline_objects_use_decoded_fallback() {
     let (page, s) = ids(&index, "docs", q).await.unwrap();
     assert_eq!(page, want);
     assert!(s.candidates_scanned >= 2);
+}
+
+#[tokio::test]
+async fn index_query_builder_collect_count_and_relations() {
+    let mut index = fixture(true, FieldBackend::Flat).await;
+    collection(
+        &mut index,
+        "contents",
+        &["entry"],
+        &[json!({"id":"source","entry":"@entries/e"})],
+        FieldBackend::Flat,
+    )
+    .await;
+    let query = || index.parse_query("contents", "entry.year >= 1800").unwrap();
+    let page = query()
+        .limit(5)
+        .delivery(FileDelivery::Record)
+        .collect()
+        .await
+        .unwrap();
+    assert_eq!(page.hits.len(), 1);
+    assert_eq!(page.hits[0].hit.id, "source");
+    assert!(page.hits[0].record.is_some());
+    assert_eq!(query().count().await.unwrap(), 1);
 }

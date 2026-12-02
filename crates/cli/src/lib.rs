@@ -331,7 +331,11 @@ impl QueryRun<'_> {
         } else {
             let result = self
                 .ws
-                .execute_sections(self.selected, &query, delivery, evidence, self.cancel)
+                .query(self.selected, &query)
+                .delivery(delivery)
+                .section_evidence(evidence)
+                .cancel(self.cancel)
+                .run()
                 .await?;
             if args.diagnostic {
                 eprintln!("obj: {}", format_diagnostic_line(&result));

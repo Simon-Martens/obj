@@ -13,6 +13,160 @@ use super::{
     sort,
 };
 
+/// Page of borrowed resident hits paired with its exact query summary.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CollectionPage<'a, R> {
+    pub summary: QuerySummary,
+    pub hits: Vec<Hit<'a, R>>,
+}
+
+/// Fluent query runner bound to a resident [`Collection`].
+pub struct CollectionQuery<'col, 'rec, 'q, R> {
+    collection: &'col Collection<'rec, R>,
+    query: std::borrow::Cow<'q, Query<'q>>,
+    evidence: Option<crate::EvidenceOptions>,
+    cancel: crate::CancelToken,
+}
+
+impl<'rec, R> Collection<'rec, R> {
+    /// Start a fluent query execution against this resident collection.
+    pub fn query<'col, 'q>(&'col self, query: &'q Query<'q>) -> CollectionQuery<'col, 'rec, 'q, R> {
+        CollectionQuery {
+            collection: self,
+            query: std::borrow::Cow::Borrowed(query),
+            evidence: None,
+            cancel: crate::CancelToken::none(),
+        }
+    }
+
+    /// Parse a query string and start a fluent query execution against this collection.
+    pub fn parse_query<'col>(
+        &'col self,
+        input: &str,
+    ) -> Result<CollectionQuery<'col, 'rec, 'static, R>, Error> {
+        Ok(CollectionQuery {
+            collection: self,
+            query: std::borrow::Cow::Owned(Query::parse(input)?),
+            evidence: None,
+            cancel: crate::CancelToken::none(),
+        })
+    }
+}
+
+impl<'col, 'rec, 'q, R> CollectionQuery<'col, 'rec, 'q, R> {
+    /// Set the number of matching records to skip.
+    pub fn offset(mut self, offset: u64) -> Self {
+        self.query.to_mut().offset = offset;
+        self
+    }
+
+    /// Cap the number of records emitted in the page.
+    pub fn limit(mut self, limit: u64) -> Self {
+        self.query.to_mut().limit = Some(limit);
+        self
+    }
+
+    /// Set or clear the page limit.
+    pub fn limit_opt(mut self, limit: Option<u64>) -> Self {
+        self.query.to_mut().limit = limit;
+        self
+    }
+
+    /// Attach bounded match evidence to each emitted hit.
+    pub fn evidence(mut self, options: crate::EvidenceOptions) -> Self {
+        self.evidence = Some(options);
+        self
+    }
+
+    /// Optionally attach match evidence to each emitted hit.
+    pub fn evidence_opt(mut self, options: Option<crate::EvidenceOptions>) -> Self {
+        self.evidence = options;
+        self
+    }
+
+    /// Attach a cooperative cancellation token.
+    pub fn cancel(mut self, cancel: &crate::CancelToken) -> Self {
+        self.cancel = cancel.clone();
+        self
+    }
+
+    /// Execute and stream hits to a fallible callback.
+    pub fn try_for_each<E>(
+        self,
+        emit: impl FnMut(Hit<'rec, R>) -> Result<(), E>,
+    ) -> Result<QuerySummary, ExecuteError<E>> {
+        let query = self.query.as_ref();
+        match self.evidence {
+            Some(options) => {
+                self.collection
+                    .execute_with_evidence_inner(query, options, &self.cancel, emit)
+            }
+            None => self.collection.execute_inner(query, &self.cancel, emit),
+        }
+    }
+
+    /// Execute and stream hits to an infallible callback.
+    pub fn for_each(self, mut emit: impl FnMut(Hit<'rec, R>)) -> Result<QuerySummary, Error> {
+        match self.try_for_each(|hit| {
+            emit(hit);
+            Ok::<_, std::convert::Infallible>(())
+        }) {
+            Ok(summary) => Ok(summary),
+            Err(ExecuteError::Query(err)) => Err(err),
+            Err(ExecuteError::Callback(never)) => match never {},
+        }
+    }
+
+    /// Execute and collect the page of borrowed hits plus exact summary.
+    pub fn collect(self) -> Result<CollectionPage<'rec, R>, Error> {
+        let mut hits = Vec::new();
+        let summary = self.for_each(|hit| hits.push(hit))?;
+        assert_eq!(hits.len() as u64, summary.emitted);
+        Ok(CollectionPage { summary, hits })
+    }
+
+    /// Count all matching records without emitting any page hits.
+    pub fn count(self) -> Result<u64, Error> {
+        let summary = self.limit(0).for_each(|_| {})?;
+        assert_eq!(summary.emitted, 0);
+        Ok(summary.total)
+    }
+
+    /// Execute with full diagnostics and stream hits to a fallible callback.
+    ///
+    /// # Panics
+    /// Panics if match evidence is enabled.
+    pub fn try_diagnostics<E>(
+        self,
+        emit: impl FnMut(Hit<'rec, R>) -> Result<(), E>,
+    ) -> Result<QueryDiagnostics, ExecuteError<E>> {
+        assert!(
+            self.evidence.is_none(),
+            "diagnostics cannot be combined with evidence"
+        );
+        self.collection
+            .execute_with_diagnostics_inner(self.query.as_ref(), &self.cancel, emit)
+    }
+
+    /// Execute with full diagnostics and stream hits to an infallible callback.
+    ///
+    /// # Panics
+    /// Panics if match evidence is enabled.
+    pub fn diagnostics(
+        self,
+        mut emit: impl FnMut(Hit<'rec, R>),
+    ) -> Result<QueryDiagnostics, Error> {
+        match self.try_diagnostics(|hit| {
+            emit(hit);
+            Ok::<_, std::convert::Infallible>(())
+        }) {
+            Ok(diag) => Ok(diag),
+            Err(ExecuteError::Query(err)) => Err(err),
+            Err(ExecuteError::Callback(never)) => match never {},
+        }
+    }
+}
+
 /// The exact surviving slots of one segment, in its original coordinates.
 pub(super) struct SegmentHits {
     pub(super) segment: SegmentRange,
@@ -20,17 +174,8 @@ pub(super) struct SegmentHits {
 }
 
 impl<'a, R> Collection<'a, R> {
-    /// Evaluate the conjunction and deliver borrowed records in page order.
-    pub fn execute<E>(
-        &self,
-        query: &Query,
-        emit: impl FnMut(Hit<'a, R>) -> Result<(), E>,
-    ) -> Result<QuerySummary, ExecuteError<E>> {
-        self.execute_cancellable(query, &crate::CancelToken::none(), emit)
-    }
-
     /// Execute with request-scoped cooperative cancellation.
-    pub fn execute_cancellable<E>(
+    fn execute_inner<E>(
         &self,
         query: &Query,
         cancel: &crate::CancelToken,
@@ -56,18 +201,9 @@ impl<'a, R> Collection<'a, R> {
         super::evidence::PreparedEvidence::new(query, *options, false)?
             .resident(&self.records.view(ordinal as usize))
     }
-    /// Attach bounded evidence to the emitted page.
-    pub fn execute_with_evidence<E>(
-        &self,
-        query: &Query,
-        options: crate::EvidenceOptions,
-        emit: impl FnMut(Hit<'a, R>) -> Result<(), E>,
-    ) -> Result<QuerySummary, ExecuteError<E>> {
-        self.execute_with_evidence_cancellable(query, options, &crate::CancelToken::none(), emit)
-    }
 
     /// Attach evidence with request-scoped cooperative cancellation.
-    pub fn execute_with_evidence_cancellable<E>(
+    fn execute_with_evidence_inner<E>(
         &self,
         query: &Query,
         options: crate::EvidenceOptions,
@@ -93,17 +229,8 @@ impl<'a, R> Collection<'a, R> {
         })
     }
 
-    /// Execute through the same access routes and record the actual work.
-    pub fn execute_with_diagnostics<E>(
-        &self,
-        query: &Query,
-        emit: impl FnMut(Hit<'a, R>) -> Result<(), E>,
-    ) -> Result<QueryDiagnostics, ExecuteError<E>> {
-        self.execute_with_diagnostics_cancellable(query, &crate::CancelToken::none(), emit)
-    }
-
     /// Execute with request-scoped cooperative cancellation.
-    pub fn execute_with_diagnostics_cancellable<E>(
+    fn execute_with_diagnostics_inner<E>(
         &self,
         query: &Query,
         cancel: &crate::CancelToken,

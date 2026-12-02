@@ -312,3 +312,29 @@ fn serializable_numbers_use_native_serde_numbers_or_string_fallback() {
         "1e500"
     );
 }
+
+#[test]
+fn path_and_settings_ergonomic_builders() {
+    let literal = Path(vec![PathStep::Key("@context".into())]);
+    assert_eq!(Path::root(), Path(vec![]));
+    assert_eq!(Path::field("@context"), literal);
+    let nested = Path(vec![PathStep::Key("a".into()), PathStep::Key("b".into())]);
+    assert_eq!(Path::from_keys(["a", "b"]), nested);
+    let array = Path(vec![
+        PathStep::Key("a".into()),
+        PathStep::Each,
+        PathStep::Key("b".into()),
+        PathStep::Index(0),
+    ]);
+    assert_eq!(Path::parse("a[*].b[0]").unwrap(), array);
+    assert_eq!(Path::root().key("a").each().key("b").index(0), array);
+    let settings = crate::Settings::new()
+        .field(literal.clone())
+        .parse_field("a.b")
+        .unwrap()
+        .parse_fields(["a.b", "a[*].b[0]"])
+        .unwrap()
+        .auto_fts(false);
+    assert_eq!(settings.fields, [literal, nested, array]);
+    assert!(!settings.auto_fts);
+}

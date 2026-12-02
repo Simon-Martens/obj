@@ -46,9 +46,9 @@ pub(super) fn run(
 ) -> (QuerySummary, Vec<u64>) {
     let mut hits = Vec::new();
     let summary = collection
-        .execute(query, |hit| {
+        .query(query)
+        .for_each(|hit| {
             hits.push(hit.ordinal);
-            Ok::<_, Infallible>(())
         })
         .unwrap();
     (summary, hits)
@@ -298,7 +298,7 @@ fn validates_every_term_and_sort_before_delivering_a_page() {
     let reject_emission =
         |_: Hit<'_, serde_json::Value>| -> Result<(), Infallible> { panic!("unexpected emission") };
     assert_eq!(
-        collection.execute(&query, reject_emission),
+        collection.query(&query).try_for_each(reject_emission),
         Err(ExecuteError::Query(Error::ContainerSortKey { ordinal: 1 })),
     );
     query.terms = vec![compare(path("a"), Comparison::Eq, json!(2))];
@@ -308,12 +308,12 @@ fn validates_every_term_and_sort_before_delivering_a_page() {
         compare(path("a"), Comparison::Ge, json!(null)),
     ];
     assert_eq!(
-        collection.execute(&query, reject_emission),
+        collection.query(&query).try_for_each(reject_emission),
         Err(ExecuteError::Query(Error::InvalidRangeLiteral)),
     );
     query.terms = vec![fts("", CaseSensitivity::Sensitive)];
     assert_eq!(
-        scan(&[]).execute(&query, reject_emission),
+        scan(&[]).query(&query).try_for_each(reject_emission),
         Err(ExecuteError::Query(Error::EmptyNeedle)),
     );
     query.terms.clear();
@@ -322,7 +322,7 @@ fn validates_every_term_and_sort_before_delivering_a_page() {
     };
     path.0.push(PathStep::Each);
     assert_eq!(
-        collection.execute(&query, reject_emission),
+        collection.query(&query).try_for_each(reject_emission),
         Err(ExecuteError::Query(Error::WildcardSort)),
     );
 }
@@ -355,7 +355,7 @@ fn pages_keep_exact_totals_and_propagate_callback_failure() {
     }
 
     let mut delivered = Vec::new();
-    let result = collection.execute(&Query::default(), |hit| {
+    let result = collection.query(&Query::default()).try_for_each(|hit| {
         assert!(std::ptr::eq(hit.record, &records[hit.ordinal as usize]));
         delivered.push(hit.ordinal);
         if hit.ordinal == 1 {
@@ -388,7 +388,9 @@ fn out_of_range_resident_number_can_be_compared_to_other_types() {
         ..Query::default()
     };
     assert_eq!(
-        collection.execute(&numeric_query, |_| Ok::<_, Infallible>(())),
+        collection
+            .query(&numeric_query)
+            .try_for_each(|_| Ok::<_, Infallible>(())),
         Err(ExecuteError::Query(Error::Number(
             crate::NumberError::ExponentOutOfRange
         )))
@@ -465,7 +467,9 @@ fn limited_sort_validates_late_keys_before_delivering_any_hit() {
             }],
             ..Query::default()
         };
-        let result = collection.execute::<()>(&query, |_| panic!("unexpected hit"));
+        let result = collection
+            .query(&query)
+            .try_for_each::<()>(|_| panic!("unexpected hit"));
         if (offset, limit) == (0, 1) {
             assert_eq!(
                 result,
@@ -514,10 +518,10 @@ fn large_computed_pages_extract_each_numeric_key_once() {
     };
     let mut next = 0;
     collection
-        .execute(&query, |hit| {
+        .query(&query)
+        .for_each(|hit| {
             assert_eq!(hit.ordinal, next);
             next += 1;
-            Ok::<_, Infallible>(())
         })
         .unwrap();
     assert_eq!(next, reads.len() as u64);
@@ -598,7 +602,9 @@ fn indexed_prefix_reads_container_suffix_only_for_overlapping_ties() {
     assert_eq!(run(&collection, &query).1, [0]);
     query.offset = 1;
     assert_eq!(
-        collection.execute::<()>(&query, |_| panic!("unexpected hit")),
+        collection
+            .query(&query)
+            .try_for_each::<()>(|_| panic!("unexpected hit")),
         Err(ExecuteError::Query(Error::ContainerSortKey { ordinal: 1 }))
     );
 }
@@ -774,11 +780,11 @@ fn indexed_sort_bounds_on_typed_fields() {
             });
             let hits = |c: &Collection<'_, Literal<'_>>| {
                 let mut hits = vec![];
-                c.execute(&query, |h| {
-                    hits.push(h.ordinal);
-                    Ok::<_, ()>(())
-                })
-                .unwrap();
+                c.query(&query)
+                    .for_each(|h| {
+                        hits.push(h.ordinal);
+                    })
+                    .unwrap();
                 hits
             };
             let expected = hits(&oracle);
@@ -901,4 +907,49 @@ fn forward_values_preserve_typed_domains_and_implicit_arrays() {
             );
         }
     }
+}
+
+#[test]
+fn collection_query_builder_collect_for_each_count_and_diagnostics() {
+    let rows = worked_records();
+    let col = scan(&rows);
+    let text = "year >= 1800 SORT BY year ASC";
+    let page = col
+        .parse_query(text)
+        .unwrap()
+        .offset(1)
+        .limit(2)
+        .collect()
+        .unwrap();
+    assert_eq!(
+        page.summary,
+        QuerySummary {
+            total: 3,
+            emitted: 2
+        }
+    );
+    assert_eq!(
+        page.hits.iter().map(|h| h.ordinal).collect::<Vec<_>>(),
+        [1, 2]
+    );
+    assert!(std::ptr::eq(page.hits[0].record, &rows[1]));
+    let q = Query::parse(text).unwrap();
+    let mut ids = Vec::new();
+    col.query(&q).for_each(|h| ids.push(h.ordinal)).unwrap();
+    assert_eq!(ids, [0, 1, 2]);
+    assert_eq!(col.query(&q).offset(9).count().unwrap(), 3);
+    let evidence = col
+        .query(&q)
+        .evidence(Default::default())
+        .collect()
+        .unwrap();
+    assert!(evidence.hits.iter().all(|h| h.evidence.is_some()));
+    let diag = col.query(&q).diagnostics(|_| {}).unwrap();
+    assert_eq!(diag.summary, evidence.summary);
+    let source = crate::CancelSource::new();
+    source.cancel();
+    assert!(matches!(
+        col.query(&q).cancel(&source.token()).for_each(|_| panic!()),
+        Err(Error::Cancelled)
+    ));
 }

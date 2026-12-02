@@ -59,6 +59,53 @@ impl Default for Settings {
     }
 }
 
+impl Settings {
+    /// Default settings (no indexed field paths, `auto_fts: true`).
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Create settings indexing `fields` with `auto_fts: true`.
+    pub fn with_fields(fields: impl IntoIterator<Item = Path>) -> Self {
+        let mut settings = Self::new();
+        for path in fields {
+            settings = settings.field(path);
+        }
+        settings
+    }
+
+    /// Add one field path to index (deduplicated, preserving insertion order).
+    pub fn field(mut self, path: Path) -> Self {
+        if !self.fields.contains(&path) {
+            self.fields.push(path);
+        }
+        self
+    }
+
+    /// Parse and add one field path to index.
+    pub fn parse_field(self, path: &str) -> Result<Self, Error> {
+        Ok(self.field(Path::parse(path)?))
+    }
+
+    /// Parse and add multiple field paths to index.
+    pub fn parse_fields<I, S>(mut self, paths: I) -> Result<Self, Error>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        for path in paths {
+            self = self.parse_field(path.as_ref())?;
+        }
+        Ok(self)
+    }
+
+    /// Enable or disable whole-record automatic full-text indexing.
+    pub fn auto_fts(mut self, enabled: bool) -> Self {
+        self.auto_fts = enabled;
+        self
+    }
+}
+
 /// Physical per-segment dictionary representation for field indexes.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum FieldBackend {

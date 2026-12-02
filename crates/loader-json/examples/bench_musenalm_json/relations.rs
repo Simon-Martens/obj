@@ -56,9 +56,9 @@ pub(super) async fn run(build: BuildOptions) -> Result<(), Box<dyn std::error::E
         query.limit = Some(25);
         let start = Instant::now();
         let summary = index
-            .execute(collection, query, FileDelivery::Locator, |_| {
-                Ok::<_, Error>(())
-            })
+            .query(collection, query)
+            .delivery(FileDelivery::Locator)
+            .for_each(|_| {})
             .await?;
         if matches!(i, 0 | 2 | 3) {
             assert_eq!(summary.candidates_scanned, 0);

@@ -138,7 +138,9 @@ fn multi_collection_open_cache_refresh_and_sorted_merge_work_end_to_end() {
         assert!(cache.join("index.bin").is_file());
         let meta = Query::parse("SORT BY @record.collection DESC, @file.path ASC").unwrap();
         let locators = ws1
-            .execute(&["a".into(), "b".into()], &meta, FileDelivery::Locator)
+            .query(&["a".into(), "b".into()], &meta)
+            .delivery(FileDelivery::Locator)
+            .run()
             .await
             .unwrap();
         assert_eq!(
@@ -155,7 +157,9 @@ fn multi_collection_open_cache_refresh_and_sorted_merge_work_end_to_end() {
         );
         let path = Query::parse("@file.path = 'b/b1.json'").unwrap();
         assert_eq!(
-            ws1.execute(&["a".into(), "b".into()], &path, FileDelivery::Locator)
+            ws1.query(&["a".into(), "b".into()], &path)
+                .delivery(FileDelivery::Locator)
+                .run()
                 .await
                 .unwrap()
                 .total,
@@ -172,7 +176,9 @@ fn multi_collection_open_cache_refresh_and_sorted_merge_work_end_to_end() {
         )
         .unwrap();
         let res = ws1
-            .execute(&["a".into(), "b".into()], &q, FileDelivery::Record)
+            .query(&["a".into(), "b".into()], &q)
+            .delivery(FileDelivery::Record)
+            .run()
             .await
             .unwrap();
         assert_eq!(res.total, 2);
@@ -194,7 +200,9 @@ fn multi_collection_open_cache_refresh_and_sorted_merge_work_end_to_end() {
         )
         .unwrap();
         let sorted = ws1
-            .execute(&["a".into(), "b".into()], &compound, FileDelivery::Locator)
+            .query(&["a".into(), "b".into()], &compound)
+            .delivery(FileDelivery::Locator)
+            .run()
             .await
             .unwrap();
         assert_eq!(
@@ -208,23 +216,25 @@ fn multi_collection_open_cache_refresh_and_sorted_merge_work_end_to_end() {
 
         let nulls = Query::parse("SORT BY absent, nullable DESC").unwrap();
         let sorted = ws1
-            .execute(&["a".into(), "b".into()], &nulls, FileDelivery::Record)
+            .query(&["a".into(), "b".into()], &nulls)
+            .delivery(FileDelivery::Record)
+            .run()
             .await
             .unwrap();
         assert_eq!(sorted.hits[0].id, "b1");
         let containers = Query::parse("SORT BY group, suffix").unwrap();
         assert!(
-            ws1.execute(
-                &["a".into(), "b".into()],
-                &containers,
-                FileDelivery::Locator
-            )
-            .await
-            .is_err()
+            ws1.query(&["a".into(), "b".into()], &containers)
+                .delivery(FileDelivery::Locator)
+                .run()
+                .await
+                .is_err()
         );
 
         let res_both = ws1
-            .execute(&["a".into(), "b".into()], &q, FileDelivery::BytesAndRecord)
+            .query(&["a".into(), "b".into()], &q)
+            .delivery(FileDelivery::BytesAndRecord)
+            .run()
             .await
             .unwrap();
         assert!(
@@ -245,7 +255,9 @@ fn multi_collection_open_cache_refresh_and_sorted_merge_work_end_to_end() {
             .unwrap();
         assert_eq!(ws2.startup_mode, StartupMode::OpenedCache);
         let res2 = ws2
-            .execute(&["a".into(), "b".into()], &q, FileDelivery::Bytes)
+            .query(&["a".into(), "b".into()], &q)
+            .delivery(FileDelivery::Bytes)
+            .run()
             .await
             .unwrap();
         assert_eq!(res2.total, 3);
@@ -258,7 +270,9 @@ fn multi_collection_open_cache_refresh_and_sorted_merge_work_end_to_end() {
             .unwrap();
         assert_eq!(ws3.startup_mode, StartupMode::RebuiltCache);
         let res3 = ws3
-            .execute(&["a".into(), "b".into()], &q, FileDelivery::Bytes)
+            .query(&["a".into(), "b".into()], &q)
+            .delivery(FileDelivery::Bytes)
+            .run()
             .await
             .unwrap();
         assert_eq!(res3.total, 3);
@@ -266,11 +280,9 @@ fn multi_collection_open_cache_refresh_and_sorted_merge_work_end_to_end() {
         // Unsorted multi-collection parallel path (offset=0) preserves deterministic collection order and limit.
         let unsorted_all = build_query(None, Some("goethe"), false, vec![], 0, None).unwrap();
         let all_res = ws3
-            .execute(
-                &["a".into(), "b".into()],
-                &unsorted_all,
-                FileDelivery::Record,
-            )
+            .query(&["a".into(), "b".into()], &unsorted_all)
+            .delivery(FileDelivery::Record)
+            .run()
             .await
             .unwrap();
         let all_ids: Vec<&str> = all_res.hits.iter().map(|h| h.id.as_str()).collect();
@@ -279,11 +291,9 @@ fn multi_collection_open_cache_refresh_and_sorted_merge_work_end_to_end() {
 
         let unsorted_lim = build_query(None, Some("goethe"), false, vec![], 0, Some(2)).unwrap();
         let lim_res = ws3
-            .execute(
-                &["a".into(), "b".into()],
-                &unsorted_lim,
-                FileDelivery::Record,
-            )
+            .query(&["a".into(), "b".into()], &unsorted_lim)
+            .delivery(FileDelivery::Record)
+            .run()
             .await
             .unwrap();
         let lim_ids: Vec<&str> = lim_res.hits.iter().map(|h| h.id.as_str()).collect();
@@ -294,11 +304,9 @@ fn multi_collection_open_cache_refresh_and_sorted_merge_work_end_to_end() {
         // Paged multi-collection path (offset > 0) matches the exact tail slice.
         let unsorted_page = build_query(None, Some("goethe"), false, vec![], 1, Some(2)).unwrap();
         let page_res = ws3
-            .execute(
-                &["a".into(), "b".into()],
-                &unsorted_page,
-                FileDelivery::Record,
-            )
+            .query(&["a".into(), "b".into()], &unsorted_page)
+            .delivery(FileDelivery::Record)
+            .run()
             .await
             .unwrap();
         let page_ids: Vec<&str> = page_res.hits.iter().map(|h| h.id.as_str()).collect();
@@ -597,11 +605,9 @@ fn changing_only_loader_types_rebuilds_the_workspace_cache() {
                 .unwrap();
             assert_eq!(ws.startup_mode, mode);
             let result = ws
-                .execute(
-                    &["docs".into()],
-                    &Query::parse("date = 2026-03").unwrap(),
-                    FileDelivery::Locator,
-                )
+                .query(&["docs".into()], &Query::parse("date = 2026-03").unwrap())
+                .delivery(FileDelivery::Locator)
+                .run()
                 .await
                 .unwrap();
             assert_eq!(result.total, count);
@@ -804,7 +810,11 @@ fn merged_relation_sort_reuses_extractor_cache_and_reports_io() {
         .unwrap();
     let query = Query::parse("SORT BY entry.year ASC, entry.title ASC").unwrap();
     let res = rt
-        .block_on(ws.execute(&["a".into(), "b".into()], &query, FileDelivery::Locator))
+        .block_on(
+            ws.query(&["a".into(), "b".into()], &query)
+                .delivery(FileDelivery::Locator)
+                .run(),
+        )
         .unwrap();
     assert_eq!(res.total, 8);
     assert_eq!(res.hits.len(), 8);
@@ -817,7 +827,11 @@ fn merged_relation_sort_reuses_extractor_cache_and_reports_io() {
     // Unindexed target predicate on real disk files also propagates target scan_files_opened.
     let unindexed = Query::parse(r#"entry.title:lower = "almanach""#).unwrap();
     let target_scan = rt
-        .block_on(ws.execute(&["a".into()], &unindexed, FileDelivery::Locator))
+        .block_on(
+            ws.query(&["a".into()], &unindexed)
+                .delivery(FileDelivery::Locator)
+                .run(),
+        )
         .unwrap();
     assert_eq!(target_scan.total, 4);
     assert!(target_scan.io.candidates_scanned > 0);

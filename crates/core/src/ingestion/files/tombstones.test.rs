@@ -472,14 +472,15 @@ async fn assert_query_parity(
     let mut actual_ids = Vec::new();
     let mut actual_bytes = Vec::new();
     let summary = col
-        .execute(query, delivery, |result| {
+        .query(query)
+        .delivery(delivery)
+        .for_each(|result| {
             actual_ids.push(result.hit.id.to_owned());
             if let Some(payload) = result.payload {
                 actual_bytes.push(payload.to_vec());
             } else {
                 assert_eq!(delivery, FileDelivery::Locator);
             }
-            Ok::<_, ()>(())
         })
         .await
         .unwrap();
@@ -1092,7 +1093,9 @@ fn cloned_snapshot_is_isolated_from_deletions_and_file_removals() {
             Some("a0")
         );
         let snap_summary = snap
-            .execute(Query::default(), FileDelivery::Bytes, |_| Ok::<_, ()>(()))
+            .query(Query::default())
+            .delivery(FileDelivery::Bytes)
+            .for_each(|_| {})
             .await
             .unwrap();
         assert_eq!((snap_summary.total, snap_summary.raw_total), (5, 1));
@@ -1101,9 +1104,10 @@ fn cloned_snapshot_is_isolated_from_deletions_and_file_removals() {
         assert_eq!(col.files().count(), 1);
         assert!(col.failed_files().is_empty());
         let col_summary = col
-            .execute(Query::default(), FileDelivery::Bytes, |hit| {
+            .query(Query::default())
+            .delivery(FileDelivery::Bytes)
+            .for_each(|hit| {
                 assert_eq!(hit.hit.id, "b1");
-                Ok::<_, ()>(())
             })
             .await
             .unwrap();
@@ -1173,9 +1177,10 @@ fn mutating_mid_build_snapshot_does_not_leak_later_published_files() {
         // Lazily initializing FileOrder on partial must still fence on source_revision.
         let mut seen = Vec::new();
         let summary = partial
-            .execute(Query::default(), FileDelivery::Bytes, |hit| {
+            .query(Query::default())
+            .delivery(FileDelivery::Bytes)
+            .for_each(|hit| {
                 seen.push(hit.hit.id.to_owned());
-                Ok::<_, ()>(())
             })
             .await
             .unwrap();
@@ -1270,9 +1275,9 @@ fn deleting_all_records_empties_collection_and_zeroes_all_query_routes() {
                     query.offset = offset;
                     query.limit = limit;
                     let summary = col
-                        .execute::<()>(query, delivery, |_| {
-                            panic!("unexpected hit on empty collection")
-                        })
+                        .query(query)
+                        .delivery(delivery)
+                        .try_for_each::<()>(|_| panic!("unexpected hit on empty collection"))
                         .await
                         .unwrap();
                     assert_eq!(summary.total, 0);

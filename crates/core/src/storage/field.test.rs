@@ -36,9 +36,11 @@ fn a_covered_storage_read_error_is_propagated() {
         }],
         ..Query::default()
     };
-    let result = collection.execute(&query, |_| -> Result<(), Infallible> {
-        panic!("the reader failed before delivery")
-    });
+    let result = collection
+        .query(&query)
+        .try_for_each(|_| -> Result<(), Infallible> {
+            panic!("the reader failed before delivery")
+        });
     assert_eq!(
         result,
         Err(ExecuteError::Query(Error::Storage(

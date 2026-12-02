@@ -9,21 +9,18 @@
 //! The `bench_file_ingestion` example implements the three callbacks for plain text.
 //!
 //! ```
-//! use obj_core::{Collection, Path, PathStep, Query, Settings};
+//! use obj_core::{Collection, Path, Query, Settings};
 //! use serde::Serialize;
 //!
 //! #[derive(Serialize)]
 //! struct Entry<'a> { title: &'a str, year: u16 }
 //!
 //! let rows = [Entry { title: "Faust", year: 1808 }];
-//! let year = Path(vec![PathStep::Key("year".into())]);
-//! let catalog = Collection::build(&rows, Settings {
-//!     fields: vec![year], ..Settings::default()
-//! })?;
+//! let year = Path::field("year");
+//! let catalog = Collection::build(&rows, Settings::new().field(year))?;
 //! let query = Query::parse(r#"year = 1808 && ("Faust" || "Goethe")"#)?;
-//! catalog.execute(&query, |hit| {
+//! catalog.query(&query).for_each(|hit| {
 //!     assert!(std::ptr::eq(hit.record, &rows[0]));
-//!     Ok::<_, std::convert::Infallible>(())
 //! })?;
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
@@ -81,19 +78,20 @@ pub use model::{
     SerializableValue, Value, Visitor, extract_field,
 };
 pub use query::{
-    CancelSource, CancelToken, CaseSensitivity, CollationStrength, Comparison, CompiledCollation,
-    Error, EvidenceOptions, ExecuteError, FacetBucket, FacetOrder, FacetPage, FacetRequest,
-    FieldMatch, Hit, KnownField, MatchEvidence, MatchKind, MatchSpan, MetadataField, Modifier,
-    Operand, Quantifier, Query, QuerySummary, RegexFlags, Sort, SortCollation, SortDirection,
-    Target, Term, parse_filter, parse_filter_with,
+    CancelSource, CancelToken, CaseSensitivity, CollationStrength, CollectionPage, CollectionQuery,
+    Comparison, CompiledCollation, Error, EvidenceOptions, ExecuteError, FacetBucket, FacetOrder,
+    FacetPage, FacetRequest, FieldMatch, Hit, KnownField, MatchEvidence, MatchKind, MatchSpan,
+    MetadataField, Modifier, Operand, Quantifier, Query, QuerySummary, RegexFlags, Sort,
+    SortCollation, SortDirection, Target, Term, parse_filter, parse_filter_with,
 };
 
 pub use ingestion::Records;
 #[cfg(feature = "file-ingestion")]
 pub use ingestion::{
     CacheOptions, CompactPolicy, CompactSummary, DiscoveredFile, FileCatalog, FileCollection,
-    FileDelivery, FileIndex, FileLoader, FileMutation, FileQuerySummary, FileResult, IndexLoader,
-    OpenError, RawFallbackResult, RawQueryOptions, RefreshSummary, RelationEdge,
+    FileDelivery, FileIndex, FileLoader, FileMutation, FilePage, FileQuerySummary, FileResult,
+    IndexLoader, OpenError, OwnedFileHit, OwnedFileResult, OwnedRawFallbackResult,
+    RawFallbackResult, RawQueryOptions, RefreshSummary, RelationEdge,
 };
 #[cfg(feature = "file-ingestion")]
-pub use query::{FieldColumn, FieldExtractor};
+pub use query::{FieldColumn, FieldExtractor, FileQuery, IndexQuery};

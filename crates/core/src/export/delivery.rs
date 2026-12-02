@@ -27,9 +27,9 @@ pub struct JsonExportOptions {
 }
 /// Stateful streaming writer emitting a sequence of structured records or file hits as JSON.
 ///
-/// Designed to be driven directly inside [`Collection::execute`](crate::Collection::execute),
-/// [`FileCollection::execute`](crate::FileCollection::execute), or
-/// [`FileIndex::execute`](crate::FileIndex::execute) callbacks without buffering hits or
+/// Designed to be driven directly inside [`CollectionQuery`](crate::CollectionQuery),
+/// [`FileQuery`](crate::FileQuery), or
+/// [`IndexQuery`](crate::IndexQuery) callbacks without buffering hits or
 /// converting records into [`Value`](crate::Value).
 pub struct JsonStreamWriter<W: io::Write> {
     writer: W,
@@ -59,7 +59,7 @@ impl<'a, R> crate::Collection<'a, R> {
         writer: &mut W,
     ) -> Result<crate::QuerySummary, crate::ExecuteError<JsonExportError>> {
         let mut stream = JsonStreamWriter::new(writer, options.format, options.relations);
-        let summary = self.execute_cancellable(query, cancel, |hit| {
+        let summary = self.query(query).cancel(cancel).try_for_each(|hit| {
             let row = self.records.view(hit.ordinal as usize);
             stream.write_record(&row)
         })?;

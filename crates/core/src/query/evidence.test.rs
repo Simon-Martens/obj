@@ -135,12 +135,7 @@ fn native_domain_values_share_fts_facets_sorting_and_evidence() {
             c.explain(&q).unwrap().terms[0].route,
             AccessRoute::Exact { .. }
         ));
-        assert_eq!(
-            c.execute(&q, |_| Ok::<_, std::convert::Infallible>(()))
-                .unwrap()
-                .total,
-            n
-        );
+        assert_eq!(c.query(&q).count().unwrap(), n);
     }
     let sorted = Query::parse("SORT BY @root").unwrap();
     assert!(matches!(
@@ -153,12 +148,13 @@ fn native_domain_values_share_fts_facets_sorting_and_evidence() {
     ] {
         let q = Query::parse(f).unwrap();
         let summary = c
-            .execute_with_evidence(&q, Default::default(), |hit| {
+            .query(&q)
+            .evidence(Default::default())
+            .for_each(|hit| {
                 let evidence = hit.evidence.unwrap();
                 let m = &evidence.matches[0];
                 let span = m.spans[0];
                 assert_eq!(&m.value.as_ref().unwrap()[span.start..span.end], frag);
-                Ok::<_, std::convert::Infallible>(())
             })
             .unwrap();
         assert_eq!(summary.total, n);
@@ -170,10 +166,5 @@ fn native_domain_values_share_fts_facets_sorting_and_evidence() {
         c.explain(&q).unwrap().terms[0].route,
         AccessRoute::Exact { .. }
     ));
-    assert_eq!(
-        c.execute(&q, |_| Ok::<_, std::convert::Infallible>(()))
-            .unwrap()
-            .total,
-        1
-    );
+    assert_eq!(c.query(&q).count().unwrap(), 1);
 }

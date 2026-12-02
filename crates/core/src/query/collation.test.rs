@@ -52,11 +52,11 @@ fn resident_collation_and_default_byte_order() {
     ] {
         let q = crate::Query::parse(&format!("SORT BY t{tail}")).unwrap();
         let mut ids = Vec::new();
-        col.execute(&q, |hit| {
-            ids.push(hit.ordinal);
-            Ok::<_, std::convert::Infallible>(())
-        })
-        .unwrap();
+        col.query(&q)
+            .for_each(|hit| {
+                ids.push(hit.ordinal);
+            })
+            .unwrap();
         assert_eq!(ids, expected);
     }
 }

@@ -10,8 +10,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     let runtime = tokio::runtime::Builder::new_multi_thread().build()?;
     let mut total = 0;
     for (name, path, settings) in fixture::schemas()? {
-        let collection =
-            runtime.block_on(JsonLoader::new(path)?.load(settings, BuildOptions::default()))?;
+        let collection = runtime.block_on(
+            JsonLoader::new(path)?
+                .settings(settings)
+                .build(BuildOptions::default()),
+        )?;
         let count = collection.catalog().len();
         println!(
             "{}: {count} records, {} indexes",

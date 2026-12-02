@@ -1,5 +1,3 @@
-use std::convert::Infallible;
-
 use serde_json::json;
 
 use crate::{
@@ -33,9 +31,9 @@ fn trace_counts_exact_work_in_caller_order() {
 
     let mut ordinals = vec![];
     let observed = indexed
-        .execute_with_diagnostics(&query, |hit| {
+        .query(&query)
+        .diagnostics(|hit| {
             ordinals.push(hit.ordinal);
-            Ok::<_, Infallible>(())
         })
         .unwrap();
     assert_eq!((observed.summary, ordinals), run(&indexed, &query));
@@ -99,9 +97,7 @@ fn reversed_work_and_empty_delivery_are_reported() {
     let mut query = worked_query();
     query.terms.reverse();
     query.limit = Some(0);
-    let reversed = indexed
-        .execute_with_diagnostics(&query, |_| Ok::<_, Infallible>(()))
-        .unwrap();
+    let reversed = indexed.query(&query).diagnostics(|_| {}).unwrap();
     assert_eq!(
         reversed.work_by_term,
         [
@@ -147,9 +143,7 @@ fn scan_reasons_and_sort_route_are_explained() {
         }],
         ..Query::default()
     };
-    let trace = collection
-        .execute_with_diagnostics(&query, |_| Ok::<_, Infallible>(()))
-        .unwrap();
+    let trace = collection.query(&query).diagnostics(|_| {}).unwrap();
     assert_eq!(
         trace.explanation.terms[0].route,
         AccessRoute::Scan(ScanReason::UnsupportedComparison)
@@ -161,9 +155,7 @@ fn scan_reasons_and_sort_route_are_explained() {
 
     query.terms = vec![compare(path("tag"), Comparison::Eq, json!(null))];
     query.sort[0].path = path("title").into();
-    let trace = collection
-        .execute_with_diagnostics(&query, |_| Ok::<_, Infallible>(()))
-        .unwrap();
+    let trace = collection.query(&query).diagnostics(|_| {}).unwrap();
     assert_eq!(
         trace.explanation.terms[0].route,
         AccessRoute::Scan(ScanReason::UnindexedPath)
@@ -300,9 +292,7 @@ fn whole_record_candidates_require_field_verification() {
         (r#"!(name ?= "Goethe")"#, vec![1, 2, 3, 4], 3),
     ] {
         let query = Query::parse(filter).unwrap();
-        let trace = collection
-            .execute_with_diagnostics(&query, |_| Ok::<_, ()>(()))
-            .unwrap();
+        let trace = collection.query(&query).diagnostics(|_| {}).unwrap();
         assert_eq!(
             trace.explanation.terms[0].route,
             AccessRoute::Candidates { index: 1 },

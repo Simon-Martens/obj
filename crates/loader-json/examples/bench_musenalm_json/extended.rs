@@ -389,28 +389,26 @@ async fn run_single_case(
         }
         let summary = if case.evidence {
             index
-                .execute_with_evidence_cancellable(
-                    name,
-                    q,
-                    delivery,
-                    EvidenceOptions::default(),
-                    cancel,
-                    |r| {
-                        evidence_ok &= r.evidence.is_some_and(|e| !e.matches.is_empty());
-                        black_box(r.hit.ordinal);
-                        Ok::<_, Error>(())
-                    },
-                )
+                .query(name, q)
+                .delivery(delivery)
+                .evidence(EvidenceOptions::default())
+                .cancel(cancel)
+                .for_each(|r| {
+                    evidence_ok &= r.evidence.is_some_and(|e| !e.matches.is_empty());
+                    black_box(r.hit.ordinal);
+                })
                 .await?
         } else {
             index
-                .execute_cancellable(name, q, delivery, cancel, |r| {
+                .query(name, q)
+                .delivery(delivery)
+                .cancel(cancel)
+                .for_each(|r| {
                     black_box((
                         r.hit.ordinal,
                         r.payload.map(<[u8]>::len),
                         r.record.is_some(),
                     ));
-                    Ok::<_, Error>(())
                 })
                 .await?
         };

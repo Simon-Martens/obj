@@ -255,7 +255,9 @@ impl Page<'_> {
         };
         let executing = self.started.elapsed();
         let summary = col
-            .execute(query, delivery, |r| {
+            .query(query)
+            .delivery(delivery)
+            .try_for_each(|r| {
                 deliver(self.case, &r.hit, r.payload, self.client_read)?;
                 if self.client_read || self.case.return_mode == "logical" {
                     self.first.get_or_insert_with(|| ms(self.started.elapsed()));
@@ -401,19 +403,17 @@ async fn fallback_bench() -> Result<Value, Box<dyn std::error::Error>> {
         .await?;
     let query = Query::parse(r#""needle" && /need.e/"#)?;
     let summary = col
-        .execute_with_raw(
-            query,
-            FileDelivery::Bytes,
-            None,
-            Default::default(),
+        .query(query)
+        .delivery(FileDelivery::Bytes)
+        .evidence_opt(None)
+        .raw(Default::default())
+        .for_each_with_raw(
             |r| {
                 assert!(!r.hit.is_raw_fallback);
-                Ok::<_, Error>(())
             },
             |r| {
                 assert_eq!(r.payload, Some(malformed.as_slice()));
                 assert!(r.error.is_some());
-                Ok(())
             },
         )
         .await?;
@@ -443,7 +443,9 @@ async fn domain_bench(collections: &Collections) -> Result<Vec<Value>, Box<dyn s
         let mut query = Query::parse(filter)?;
         query.limit = Some(25);
         let s = collections["entries"]
-            .execute(query, FileDelivery::Locator, |_| Ok::<_, Error>(()))
+            .query(query)
+            .delivery(FileDelivery::Locator)
+            .for_each(|_| {})
             .await?;
         assert_eq!(
             s.candidates_scanned + s.scan_files_opened + s.delivery_files_opened,
@@ -477,7 +479,9 @@ async fn domain_bench(collections: &Collections) -> Result<Vec<Value>, Box<dyn s
             obj_core::diagnostics::AccessRoute::Exact { .. }
         ));
         let s = col
-            .execute(query, FileDelivery::Locator, |_| Ok::<_, Error>(()))
+            .query(query)
+            .delivery(FileDelivery::Locator)
+            .for_each(|_| {})
             .await?;
         assert_eq!(
             s.candidates_scanned + s.scan_files_opened + s.delivery_files_opened,
@@ -519,7 +523,9 @@ async fn collation_bench(
     let entries = &collections["entries"];
     let mut reference = Vec::new();
     entries
-        .execute(Query::default(), FileDelivery::Bytes, |r| {
+        .query(Query::default())
+        .delivery(FileDelivery::Bytes)
+        .try_for_each(|r| {
             let doc: Value = serde_json::from_slice(r.payload.unwrap())?;
             reference.push((
                 r.hit.ordinal,
@@ -558,8 +564,7 @@ async fn collation_bench(
             year.then_with(|| cmp.compare(&a.2, &b.2))
                 .then_with(|| a.0.cmp(&b.0))
         });
-        let mut query = Query::parse(filter)?;
-        query.limit = Some(25);
+        let query = Query::parse(filter)?.limit(25);
         let route = entries.explain(&query)?.sort;
         assert!(matches!(
             (secondary, route),
@@ -568,10 +573,8 @@ async fn collation_bench(
         let mut page = Vec::new();
         let started = Instant::now();
         let summary = entries
-            .execute(query, FileDelivery::Locator, |r| {
-                page.push(r.hit.ordinal);
-                Ok::<_, Error>(())
-            })
+            .query(query)
+            .for_each(|r| page.push(r.hit.ordinal))
             .await?;
         assert_eq!(summary.total as usize, expected.len());
         assert_eq!(page, expected[..25].iter().map(|r| r.0).collect::<Vec<_>>());
@@ -600,7 +603,10 @@ async fn evidence_bench(
         query.limit = Some(25);
         let started = Instant::now();
         let summary = collections["entries"]
-            .execute_with_evidence(query, FileDelivery::Locator, Default::default(), |r| {
+            .query(query)
+            .delivery(FileDelivery::Locator)
+            .evidence(Default::default())
+            .for_each(|r| {
                 assert!(r.record.is_none() && r.payload.is_none());
                 let matches = r.evidence.unwrap().matches;
                 assert!(!matches.is_empty());
@@ -625,7 +631,6 @@ async fn evidence_bench(
                     }
                     _ => assert_eq!(matches[0].target.to_string(), "@file.size"),
                 }
-                Ok::<_, Error>(())
             })
             .await?;
         assert_eq!(summary.emitted, 25);
@@ -779,9 +784,9 @@ async fn modifier_bench(
         let mut query = Query::parse(filter)?;
         query.limit = Some(0);
         let summary = entries
-            .execute(Arc::new(query), FileDelivery::Locator, |_| {
-                Ok::<_, Error>(())
-            })
+            .query(Arc::new(query))
+            .delivery(FileDelivery::Locator)
+            .for_each(|_| {})
             .await?;
         if summary.total != expected
             || !scans.contains(&summary.candidates_scanned)
@@ -827,7 +832,9 @@ async fn regex_bench(collections: &Collections) -> Result<Vec<Value>, Box<dyn st
             }
             records += col.catalog().len() as u64;
             let summary = col
-                .execute(query.clone(), FileDelivery::Locator, |_| Ok::<_, Error>(()))
+                .query(query.clone())
+                .delivery(FileDelivery::Locator)
+                .for_each(|_| {})
                 .await?;
             scanned += summary.candidates_scanned;
             matched += summary.total;
@@ -911,16 +918,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let query = Query::parse("preferred_title:length > 7")?;
     let token = source.token();
     let started_cancel = Instant::now();
-    let result = runtime.block_on(built.collections["entries"].execute_cancellable(
-        query,
-        FileDelivery::Locator,
-        &token,
-        |_| Ok::<_, Error>(()),
-    ));
-    assert!(matches!(
-        result,
-        Err(obj_core::ExecuteError::Query(Error::Cancelled))
-    ));
+    let result = runtime.block_on(
+        built.collections["entries"]
+            .query(query)
+            .delivery(FileDelivery::Locator)
+            .cancel(&token)
+            .for_each(|_| {}),
+    );
+    assert!(matches!(result, Err(Error::Cancelled)));
     assert!(started_cancel.elapsed() < std::time::Duration::from_millis(1));
     let query_start = Instant::now();
     let cols = collection_refs(&built.collections);

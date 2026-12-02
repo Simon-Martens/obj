@@ -1,7 +1,6 @@
 use super::*;
 use obj_core::{CaseSensitivity, FileDelivery, IndexTarget, Query, Term};
 use std::{
-    convert::Infallible,
     fs,
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -39,9 +38,10 @@ async fn ids<'a>(
 ) -> Vec<&'a str> {
     let mut ids = Vec::new();
     let summary = collection
-        .execute(query, FileDelivery::Locator, |result| {
+        .query(query)
+        .delivery(FileDelivery::Locator)
+        .for_each(|result| {
             ids.push(result.hit.id);
-            Ok::<_, Infallible>(())
         })
         .await
         .unwrap();
@@ -70,9 +70,10 @@ fn json_discovery_batches_fill_segments_across_worker_boundaries() {
             .unwrap();
         let mut counts = std::collections::BTreeMap::new();
         collection
-            .execute(Query::default(), FileDelivery::Locator, |r| {
+            .query(Query::default())
+            .delivery(FileDelivery::Locator)
+            .for_each(|r| {
                 *counts.entry(r.hit.handle.segment).or_insert(0) += 1;
-                Ok::<_, Infallible>(())
             })
             .await
             .unwrap();
@@ -324,14 +325,12 @@ fn scanned_payloads_decode_into_matching_documents_without_reopening() {
             .unwrap();
         let mut values = Vec::<serde_json::Value>::new();
         let summary = files
-            .execute(
-                Query::parse(r#""needle""#).unwrap(),
-                FileDelivery::Bytes,
-                |result| {
-                    values.push(serde_json::from_slice(result.payload.unwrap())?);
-                    Ok::<_, serde_json::Error>(())
-                },
-            )
+            .query(Query::parse(r#""needle""#).unwrap())
+            .delivery(FileDelivery::Bytes)
+            .try_for_each(|result| {
+                values.push(serde_json::from_slice(result.payload.unwrap())?);
+                Ok::<_, serde_json::Error>(())
+            })
             .await
             .unwrap();
         assert_eq!(values, expected);
@@ -351,9 +350,10 @@ async fn assert_inline_payload(
 ) {
     let mut payloads = Vec::new();
     let sum = col
-        .execute(Query::parse(query).unwrap(), FileDelivery::Bytes, |r| {
+        .query(Query::parse(query).unwrap())
+        .delivery(FileDelivery::Bytes)
+        .for_each(|r| {
             payloads.push((r.hit.id.to_owned(), r.payload.unwrap().to_vec()));
-            Ok::<_, Infallible>(())
         })
         .await
         .unwrap();
@@ -450,19 +450,16 @@ fn json_loader_delivers_structured_records_and_loads_values_by_handle() {
             .unwrap();
         let mut got = Vec::new();
         let mut handle = None;
-        col.execute(
-            Query::parse("year = 1808").unwrap(),
-            FileDelivery::Record,
-            |res| {
+        col.query(Query::parse("year = 1808").unwrap())
+            .delivery(FileDelivery::Record)
+            .for_each(|res| {
                 assert!(res.payload.is_none());
                 let val = Value::from_record(res.record.unwrap()).unwrap();
                 got.push(val);
                 handle = Some(res.hit.handle);
-                Ok::<_, ()>(())
-            },
-        )
-        .await
-        .unwrap();
+            })
+            .await
+            .unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(
             got[0].get(&"nested.ok".parse::<Path>().unwrap()),
@@ -492,7 +489,9 @@ fn malformed_unindexed_subtrees_are_reported_on_ingestion() {
             .unwrap();
         assert_eq!(col.catalog().len(), 2);
         let stats = col
-            .execute(Query::default(), FileDelivery::Locator, |_| Ok::<_, ()>(()))
+            .query(Query::default())
+            .delivery(FileDelivery::Locator)
+            .for_each(|_| {})
             .await
             .unwrap();
         assert_eq!((stats.total, stats.raw_total), (0, 2));
@@ -582,11 +581,10 @@ fn loader_fts_and_decode_share_canonical_domain_strings() {
                 r#"meta.ts = "2026-03-01 00:00:00""#,
             ] {
                 let mut handles = Vec::new();
-                col.execute_with_evidence(
-                    Query::parse(filter).unwrap(),
-                    FileDelivery::Record,
-                    Default::default(),
-                    |r| {
+                col.query(Query::parse(filter).unwrap())
+                    .delivery(FileDelivery::Record)
+                    .evidence(Default::default())
+                    .try_for_each(|r| {
                         let path = "meta.ts".parse().unwrap();
                         assert_eq!(
                             obj_core::extract_field(r.record.unwrap(), &path)?,
@@ -601,10 +599,9 @@ fn loader_fts_and_decode_share_canonical_domain_strings() {
                         );
                         handles.push(r.hit.handle);
                         Ok::<_, Error>(())
-                    },
-                )
-                .await
-                .unwrap();
+                    })
+                    .await
+                    .unwrap();
                 assert_eq!(handles.len(), 1, "{filter}");
                 let row = col.load_value(handles[0]).await.unwrap();
                 assert_eq!(
@@ -677,4 +674,13 @@ fn conflicting_field_type_after_relation_returns_error() {
             .is_err()
     );
     assert!(base().with_field_type(path, FieldType::Auto).is_ok());
+}
+
+#[test]
+fn json_loader_rejects_empty_index_relation_target() {
+    let dir = Directory::new();
+    assert!(matches!(
+        dir.loader().index_relation("entry", ""),
+        Err(Error::InvalidPredicate("relation target cannot be empty"))
+    ));
 }

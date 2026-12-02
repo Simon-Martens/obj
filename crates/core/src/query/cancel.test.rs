@@ -29,15 +29,19 @@ fn resident_cancellation_preserves_callback_errors() {
         let source = CancelSource::new();
         source.cancel();
         let q = Query::parse(filter).unwrap();
-        let result =
-            col.execute_cancellable(&q, &source.token(), |_| -> Result<(), ()> { panic!() });
+        let result = col
+            .query(&q)
+            .cancel(&source.token())
+            .try_for_each(|_| -> Result<(), ()> { panic!() });
         assert!(matches!(result, Err(ExecuteError::Query(Error::Cancelled))));
     }
     for fail in [true, false] {
         let source = CancelSource::new();
         let mut hits = 0;
-        let result =
-            col.execute_with_diagnostics_cancellable(&Query::default(), &source.token(), |_| {
+        let result = col
+            .query(&Query::default())
+            .cancel(&source.token())
+            .try_diagnostics(|_| {
                 hits += 1;
                 source.cancel();
                 if fail { Err(42) } else { Ok(()) }

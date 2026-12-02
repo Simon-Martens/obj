@@ -5,14 +5,13 @@
 //! 10-file incremental update + delta `save()`, `remove_file`, and `compact()`.
 use obj_core::{
     BuildOptions, CacheOptions, CaseSensitivity, CompactPolicy, Error, FileCollection,
-    FileDelivery, FileLoader, FileMutation, Path as FieldPath, PathStep, Query, Record, Settings,
-    Sort, SortDirection, Term,
+    FileDelivery, FileLoader, FileMutation, Path as FieldPath, Query, Record, Settings, Sort,
+    SortDirection, Term,
     ingestion::{DiscoveredFile, Discovery, FileInput, FileStatus, ScanQuery, ScanResult},
 };
 use obj_loader_json::JsonLoader;
 use serde_json::{Value, json};
 use std::{
-    convert::Infallible,
     fs,
     ops::Range,
     path::{Path, PathBuf},
@@ -193,10 +192,7 @@ fn default_data_dir() -> PathBuf {
 }
 
 fn review_settings(auto_fts: bool) -> Settings {
-    let fields = vec![
-        FieldPath(vec![PathStep::Key("rating".into())]),
-        FieldPath(vec![PathStep::Key("helpful_vote".into())]),
-    ];
+    let fields = vec![FieldPath::field("rating"), FieldPath::field("helpful_vote")];
     assert_eq!(fields.len(), 2);
     Settings { fields, auto_fts }
 }
@@ -316,7 +312,7 @@ fn build_queries(auto_fts: bool) -> Result<Vec<(&'static str, Query<'static>)>, 
                 "rating = 5",
                 Some(Sort {
                     collation: None,
-                    path: FieldPath(vec![PathStep::Key("helpful_vote".into())]).into(),
+                    path: FieldPath::field("helpful_vote").into(),
                     direction: SortDirection::Descending,
                 }),
             )?,
@@ -367,8 +363,11 @@ fn run_queries(
     let mut rows = Vec::with_capacity(queries.len());
     for (name, query) in queries {
         let started = Instant::now();
-        let summary =
-            rt.block_on(col.execute(query, FileDelivery::Locator, |_| Ok::<_, Infallible>(())))?;
+        let summary = rt.block_on(
+            col.query(query)
+                .delivery(FileDelivery::Locator)
+                .for_each(|_| {}),
+        )?;
         let elapsed_ms = ms(started.elapsed());
         assert!(summary.emitted <= PAGE_LIMIT);
         rows.push(json!({

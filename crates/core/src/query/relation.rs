@@ -314,6 +314,198 @@ fn nonempty(path: &[PathStep], whole: bool) -> Term<'static> {
     )
 }
 
+/// Fluent query runner bound to one named collection inside a [`FileIndex`].
+pub struct IndexQuery<'idx, L: IndexLoader> {
+    index: &'idx FileIndex<L>,
+    collection: &'idx str,
+    query: Arc<Query<'static>>,
+    delivery: FileDelivery,
+    evidence: Option<crate::EvidenceOptions>,
+    raw: Option<crate::RawQueryOptions>,
+    cancel: CancelToken,
+}
+
+impl<L: IndexLoader> FileIndex<L> {
+    /// Start a fluent query execution against this file-backed collection.
+    /// Defaults to [`FileDelivery::Locator`].
+    pub fn query<'a>(
+        &'a self,
+        collection: &'a str,
+        query: impl Into<Arc<Query<'static>>>,
+    ) -> IndexQuery<'a, L> {
+        IndexQuery {
+            index: self,
+            collection,
+            query: query.into(),
+            delivery: FileDelivery::Locator,
+            evidence: None,
+            raw: None,
+            cancel: crate::CancelToken::none(),
+        }
+    }
+
+    /// Parse a query string and start a fluent query execution against this collection.
+    pub fn parse_query<'a>(
+        &'a self,
+        collection: &'a str,
+        input: &str,
+    ) -> Result<IndexQuery<'a, L>, Error> {
+        Ok(self.query(collection, Query::parse(input)?))
+    }
+}
+
+impl<'idx, L: IndexLoader> IndexQuery<'idx, L> {
+    /// Set the number of matching records to skip.
+    pub fn offset(mut self, offset: u64) -> Self {
+        Arc::make_mut(&mut self.query).offset = offset;
+        self
+    }
+
+    /// Cap the number of records emitted in the page.
+    pub fn limit(mut self, limit: u64) -> Self {
+        Arc::make_mut(&mut self.query).limit = Some(limit);
+        self
+    }
+
+    /// Set or clear the page limit.
+    pub fn limit_opt(mut self, limit: Option<u64>) -> Self {
+        Arc::make_mut(&mut self.query).limit = limit;
+        self
+    }
+
+    /// Attach bounded match evidence to each emitted hit.
+    pub fn evidence(mut self, options: crate::EvidenceOptions) -> Self {
+        self.evidence = Some(options);
+        self
+    }
+
+    /// Optionally attach match evidence to each emitted hit.
+    pub fn evidence_opt(mut self, options: Option<crate::EvidenceOptions>) -> Self {
+        self.evidence = options;
+        self
+    }
+
+    /// Attach a cooperative cancellation token.
+    pub fn cancel(mut self, cancel: &crate::CancelToken) -> Self {
+        self.cancel = cancel.clone();
+        self
+    }
+
+    /// Select which payloads to deliver.
+    pub fn delivery(mut self, delivery: FileDelivery) -> Self {
+        self.delivery = delivery;
+        self
+    }
+
+    /// Include a separately paginated raw fallback section.
+    pub fn raw(self, options: crate::RawQueryOptions) -> Self {
+        self.raw_opt(Some(options))
+    }
+
+    /// Set or disable raw fallback delivery.
+    pub fn raw_opt(mut self, options: Option<crate::RawQueryOptions>) -> Self {
+        self.raw = options;
+        self
+    }
+
+    /// Stream structured and raw hits to fallible callbacks.
+    pub async fn try_for_each_with_raw<E>(
+        self,
+        emit: impl for<'b> FnMut(FileResult<'idx, 'b>) -> Result<(), E>,
+        emit_raw: impl for<'b> FnMut(crate::RawFallbackResult<'idx, 'b>) -> Result<(), E>,
+    ) -> Result<FileQuerySummary, ExecuteError<E>> {
+        self.index
+            .execute_sections_inner(
+                self.collection,
+                self.query,
+                self.delivery,
+                self.evidence,
+                self.raw,
+                &self.cancel,
+                emit,
+                emit_raw,
+            )
+            .await
+    }
+
+    /// Stream structured hits to fallible callbacks.
+    pub async fn try_for_each<E>(
+        self,
+        emit: impl for<'b> FnMut(FileResult<'idx, 'b>) -> Result<(), E>,
+    ) -> Result<FileQuerySummary, ExecuteError<E>> {
+        self.try_for_each_with_raw(emit, |_| Ok(())).await
+    }
+
+    /// Stream structured and raw hits to infallible callbacks.
+    pub async fn for_each_with_raw(
+        self,
+        mut emit: impl for<'b> FnMut(FileResult<'idx, 'b>),
+        mut emit_raw: impl for<'b> FnMut(crate::RawFallbackResult<'idx, 'b>),
+    ) -> Result<FileQuerySummary, Error> {
+        match self
+            .try_for_each_with_raw(
+                |hit| {
+                    emit(hit);
+                    Ok::<_, std::convert::Infallible>(())
+                },
+                |hit| {
+                    emit_raw(hit);
+                    Ok(())
+                },
+            )
+            .await
+        {
+            Ok(summary) => Ok(summary),
+            Err(ExecuteError::Query(error)) => Err(error),
+            Err(ExecuteError::Callback(never)) => match never {},
+        }
+    }
+
+    /// Stream structured hits to infallible callbacks.
+    pub async fn for_each(
+        self,
+        emit: impl for<'b> FnMut(FileResult<'idx, 'b>),
+    ) -> Result<FileQuerySummary, Error> {
+        self.for_each_with_raw(emit, |_| {}).await
+    }
+
+    /// Collect the requested page with owned payloads.
+    pub async fn collect(self) -> Result<crate::FilePage, Error> {
+        let mut hits = Vec::new();
+        let mut raw = Vec::new();
+        let summary = self
+            .try_for_each_with_raw(
+                |res| {
+                    hits.push(crate::OwnedFileResult::from_borrowed(res)?);
+                    Ok(())
+                },
+                |res| {
+                    raw.push(crate::OwnedRawFallbackResult::from_borrowed(res));
+                    Ok(())
+                },
+            )
+            .await
+            .map_err(|err| match err {
+                ExecuteError::Query(e) | ExecuteError::Callback(e) => e,
+            })?;
+        assert_eq!(hits.len() as u64, summary.emitted);
+        assert_eq!(raw.len() as u64, summary.raw_emitted);
+        Ok(crate::FilePage { summary, hits, raw })
+    }
+
+    /// Count all structured matches.
+    pub async fn count(self) -> Result<u64, Error> {
+        let summary = self
+            .delivery(FileDelivery::Locator)
+            .limit(0)
+            .raw_opt(None)
+            .for_each(|_| {})
+            .await?;
+        assert_eq!(summary.emitted, 0);
+        Ok(summary.total)
+    }
+}
+
 impl<L: IndexLoader> FileIndex<L> {
     /// Execute `query` on collection `name` with `FileDelivery::Record` and stream results
     /// directly to JSON (supporting relation queries and optional match evidence).
@@ -328,16 +520,11 @@ impl<L: IndexLoader> FileIndex<L> {
         let include_meta = options.include_metadata || options.evidence.is_some();
         let mut stream = crate::JsonStreamWriter::new(writer, options.format, options.relations);
         let summary = self
-            .execute_sections(
-                name,
-                query.into(),
-                crate::FileDelivery::Record,
-                options.evidence,
-                None,
-                cancel,
-                |res| stream.write_file_result(Some(name), &res, include_meta),
-                |_| Ok(()),
-            )
+            .query(name, query)
+            .delivery(crate::FileDelivery::Record)
+            .evidence_opt(options.evidence)
+            .cancel(cancel)
+            .try_for_each(|res| stream.write_file_result(Some(name), &res, include_meta))
             .await?;
         stream.finish().map_err(crate::ExecuteError::Callback)?;
         Ok(summary)
@@ -937,91 +1124,8 @@ fn union_references<L: IndexLoader>(
 
 use crate::{ExecuteError, FileDelivery, FileQuerySummary, FileResult};
 impl<L: IndexLoader> FileIndex<L> {
-    /// Execute against the named source collection within this index snapshot.
     #[allow(clippy::too_many_arguments)]
-    pub async fn execute<'a, E>(
-        &'a self,
-        name: &str,
-        query: impl Into<Arc<Query<'static>>>,
-        delivery: FileDelivery,
-        emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
-    ) -> Result<FileQuerySummary, ExecuteError<E>> {
-        self.execute_cancellable(name, query, delivery, &CancelToken::none(), emit)
-            .await
-    }
-    /// Execute against the named source collection within this index snapshot.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn execute_cancellable<'a, E>(
-        &'a self,
-        name: &str,
-        query: impl Into<Arc<Query<'static>>>,
-        delivery: FileDelivery,
-        cancel: &crate::CancelToken,
-        emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
-    ) -> Result<FileQuerySummary, ExecuteError<E>> {
-        self.execute_sections(
-            name,
-            query.into(),
-            delivery,
-            None,
-            None,
-            cancel,
-            emit,
-            |_| Ok(()),
-        )
-        .await
-    }
-    /// Execute against the named source collection within this index snapshot.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn execute_with_evidence_cancellable<'a, E>(
-        &'a self,
-        name: &str,
-        query: impl Into<Arc<Query<'static>>>,
-        delivery: FileDelivery,
-        options: crate::EvidenceOptions,
-        cancel: &crate::CancelToken,
-        emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
-    ) -> Result<FileQuerySummary, ExecuteError<E>> {
-        self.execute_sections(
-            name,
-            query.into(),
-            delivery,
-            Some(options),
-            None,
-            cancel,
-            emit,
-            |_| Ok(()),
-        )
-        .await
-    }
-    /// Execute against the named source collection within this index snapshot.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn execute_with_raw_cancellable<'a, E>(
-        &'a self,
-        name: &str,
-        query: impl Into<Arc<Query<'static>>>,
-        delivery: FileDelivery,
-        evidence: Option<crate::EvidenceOptions>,
-        raw_options: crate::RawQueryOptions,
-        cancel: &crate::CancelToken,
-        emit_structured: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
-        emit_raw: impl for<'b> FnMut(crate::RawFallbackResult<'a, 'b>) -> Result<(), E>,
-    ) -> Result<FileQuerySummary, ExecuteError<E>> {
-        self.execute_sections(
-            name,
-            query.into(),
-            delivery,
-            evidence,
-            Some(raw_options),
-            cancel,
-            emit_structured,
-            emit_raw,
-        )
-        .await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    async fn execute_sections<'a, E>(
+    async fn execute_sections_inner<'a, E>(
         &'a self,
         name: &str,
         mut query: Arc<Query<'static>>,

@@ -168,11 +168,12 @@ fn metadata_then_search_while_an_earlier_file_and_discovery_are_blocked() {
         let [hit]: [_; 1] = partial.catalog().metadata("fast").try_into().unwrap();
         assert_eq!(hit.version.created, created(&fast));
         let summary = partial
-            .execute(Query::default(), FileDelivery::Locator, |result| {
+            .query(Query::default())
+            .delivery(FileDelivery::Locator)
+            .for_each(|result| {
                 if result.hit.id == "fast" {
                     assert_eq!(result.hit.handle, hit.handle);
                 }
-                Ok::<_, ()>(())
             })
             .await
             .unwrap();
@@ -205,7 +206,9 @@ fn metadata_then_search_while_an_earlier_file_and_discovery_are_blocked() {
         let finished = session.finish().await.unwrap();
         assert_eq!(finished.state(), &BuildState::Complete);
         let summary = finished
-            .execute(Query::default(), FileDelivery::Locator, |_| Ok::<_, ()>(()))
+            .query(Query::default())
+            .delivery(FileDelivery::Locator)
+            .for_each(|_| {})
             .await
             .unwrap();
         assert!(summary.complete);
@@ -368,7 +371,9 @@ fn fatal_duplicate_source_preserves_already_published_segment() {
         assert_eq!(snapshot.catalog().record_id(&path, 0..2), Some("good"));
         assert_eq!(
             snapshot
-                .execute(Query::default(), FileDelivery::Locator, |_| Ok::<_, ()>(()))
+                .query(Query::default())
+                .delivery(FileDelivery::Locator)
+                .try_for_each(|_| Ok::<_, ()>(()))
                 .await
                 .unwrap()
                 .total,
@@ -428,9 +433,10 @@ fn single_worker_discards_rejected_rows_and_parts_before_its_next_file() {
                 .unwrap();
             let mut ids = Vec::new();
             collection
-                .execute(Query::default(), FileDelivery::Locator, |hit| {
+                .query(Query::default())
+                .delivery(FileDelivery::Locator)
+                .for_each(|hit| {
                     ids.push(hit.hit.id);
-                    Ok::<_, ()>(())
                 })
                 .await
                 .unwrap();
@@ -477,10 +483,11 @@ fn zero_length_record_delivers_a_present_empty_slice() {
             }
             .unwrap();
             let summary = files
-                .execute(Query::default(), FileDelivery::Bytes, |result| {
+                .query(Query::default())
+                .delivery(FileDelivery::Bytes)
+                .for_each(|result| {
                     assert_eq!(result.hit.range, 0..0);
                     assert_eq!(result.payload, Some([].as_slice()));
-                    Ok::<_, ()>(())
                 })
                 .await
                 .unwrap();
@@ -604,14 +611,11 @@ async fn assert_jsonl_publication(counts: &[usize], segments: &[u32], workers: u
     for (literal, wanted) in [(r#""needle""#, expected), (r#""Ω燕""#, marked)] {
         let mut ids = BTreeSet::new();
         let summary = final_snapshot
-            .execute(
-                Query::parse(literal).unwrap(),
-                FileDelivery::Locator,
-                |result| {
-                    assert!(ids.insert(result.hit.id.to_owned()));
-                    Ok::<_, ()>(())
-                },
-            )
+            .query(Query::parse(literal).unwrap())
+            .delivery(FileDelivery::Locator)
+            .for_each(|result| {
+                assert!(ids.insert(result.hit.id.to_owned()));
+            })
             .await
             .unwrap();
         assert_eq!(summary.total, wanted.len() as u64);
@@ -765,9 +769,10 @@ fn prepared_text_survives_byte_boundaries_and_preceding_sealed_slices() {
             };
             let mut ids = BTreeSet::new();
             let summary = col
-                .execute(query, FileDelivery::Locator, |r| {
+                .query(query)
+                .delivery(FileDelivery::Locator)
+                .for_each(|r| {
                     assert!(ids.insert(r.hit.id.to_owned()));
-                    Ok::<_, ()>(())
                 })
                 .await
                 .unwrap();
@@ -817,7 +822,9 @@ fn consuming_session_releases_change_history_and_preserves_catalog() {
         assert_eq!(collection.catalog().record_id(&path, 0..2), Some("fast"));
         assert_eq!(
             collection
-                .execute(Query::default(), FileDelivery::Locator, |_| Ok::<_, ()>(()))
+                .query(Query::default())
+                .delivery(FileDelivery::Locator)
+                .try_for_each(|_| Ok::<_, ()>(()))
                 .await
                 .unwrap()
                 .total,
