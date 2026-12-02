@@ -138,6 +138,8 @@ impl Expr {
 /// Per-leaf segment facts obtained by querying the related collections.
 #[derive(Default, Clone)]
 pub(super) struct ResolvedRelations {
+    pub(super) scanned: u64,
+    pub(super) opened: u64,
     pub(super) tables: Vec<Option<Arc<super::relation::RelationTruthTable>>>,
     pub(super) evidence: Vec<Option<Vec<Evidence>>>,
 }

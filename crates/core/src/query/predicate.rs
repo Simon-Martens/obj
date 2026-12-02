@@ -682,7 +682,7 @@ fn event_matches(
     Ok(!comparison.is_contains() && comparison.matches_order(order))
 }
 
-fn compare_fields(
+pub(super) fn compare_fields(
     left: &dyn Record,
     left_header: Event<'_>,
     right: &dyn Record,

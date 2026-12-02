@@ -21,6 +21,8 @@ pub(crate) mod collation;
 mod metadata;
 #[cfg(feature = "file-ingestion")]
 mod relation;
+#[cfg(feature = "file-ingestion")]
+mod relation_cache;
 pub use collation::{CollationStrength, CompiledCollation, SortCollation};
 mod sort;
 pub(crate) mod term;

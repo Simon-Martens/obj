@@ -292,6 +292,7 @@ impl<L: FileLoader> FileCollection<L> {
         self.execute_sections_with_relations(
             query.into(),
             None,
+            None,
             delivery,
             Some(options),
             None,
@@ -339,6 +340,7 @@ impl<L: FileLoader> FileCollection<L> {
         self.execute_sections_with_relations(
             query.into(),
             None,
+            None,
             delivery,
             evidence,
             Some(raw_options),
@@ -381,6 +383,7 @@ impl<L: FileLoader> FileCollection<L> {
         self.execute_sections_with_relations(
             query.into(),
             None,
+            None,
             delivery,
             None,
             None,
@@ -396,6 +399,7 @@ impl<L: FileLoader> FileCollection<L> {
         &'a self,
         mut query: Arc<Query<'static>>,
         relations: Option<&ResolvedRelations>,
+        order: Option<&dyn super::relation_cache::OrderPage>,
         delivery: FileDelivery,
         evidence: Option<crate::EvidenceOptions>,
         raw: Option<crate::RawQueryOptions>,
@@ -429,8 +433,12 @@ impl<L: FileLoader> FileCollection<L> {
             self.plan_file_query(query.clone(), cancel)?
         };
         let (page, raw_page, mut scan, mut summary) = self
-            .select_sections(route, filter, internal, raw.as_ref())
+            .select_sections(route, filter, internal, raw.as_ref(), order)
             .await?;
+        if let Some(rel) = relations {
+            summary.scan_files_opened += rel.opened;
+            summary.candidates_scanned += rel.scanned;
+        }
         let meta = self.metadata_context();
         let mut first = None;
         let raw_scan = if page.is_empty() {
@@ -523,6 +531,7 @@ impl<L: FileLoader> FileCollection<L> {
         filter: Arc<FileFilter>,
         delivery: FileDelivery,
         raw: Option<&crate::RawQueryOptions>,
+        order: Option<&dyn super::relation_cache::OrderPage>,
     ) -> Result<(Vec<usize>, Vec<usize>, ScanOutput, FileQuerySummary), Error> {
         let (mut hits, mut pending) = self.collect_segment_bounds(&filter)?;
         let mut raw_hits = Vec::new();
@@ -535,7 +544,7 @@ impl<L: FileLoader> FileCollection<L> {
         let certain: u64 = hits.iter().map(|hit| hit.slots.len()).sum();
         let query = &filter.query;
         let page_possible = query.limit != Some(0) && certain + pending.len() as u64 > query.offset;
-        let sort = if route == SortRoute::Computed && page_possible {
+        let sort = if order.is_none() && route == SortRoute::Computed && page_possible {
             ScanSort::All
         } else {
             ScanSort::None
@@ -548,7 +557,11 @@ impl<L: FileLoader> FileCollection<L> {
         } else if sort == ScanSort::All {
             deferred.extend(super::execute::input_order(&hits));
         }
-        let strategy = retain_strategy(query, route, delivery, &filter.compiled);
+        let strategy = if order.is_some() {
+            RetainStrategy::None
+        } else {
+            retain_strategy(query, route, delivery, &filter.compiled)
+        };
         let mut scan = self
             .scan_files(
                 filter.clone(),
@@ -579,9 +592,16 @@ impl<L: FileLoader> FileCollection<L> {
             Some(options) if !raw_hits.is_empty() => self.raw_page(raw_hits, &filter, options)?,
             _ => Vec::new(),
         };
-        let (total, page) = self
-            .select_page(filter, route, hits, deferred, strategy, &mut scan)
-            .await?;
+        let (total, page) = if let Some(order) = order {
+            for (ordinal, _) in &scan.verified {
+                let handle = self.catalog.sources.handle(*ordinal);
+                hits[handle.segment].slots.insert(handle.slot);
+            }
+            order.page(&filter, &hits, &mut scan).await?
+        } else {
+            self.select_page(filter, route, hits, deferred, strategy, &mut scan)
+                .await?
+        };
         let mut summary = self.file_summary(total, page.len(), &scan);
         summary.raw_total = raw_total;
         summary.raw_emitted = raw_page.len() as u64;
@@ -797,7 +817,7 @@ impl<L: FileLoader> FileCollection<L> {
         Ok((plan.sort, Arc::new(filter)))
     }
 
-    fn collect_segment_bounds(
+    pub(super) fn collect_segment_bounds(
         &self,
         filter: &FileFilter,
     ) -> Result<(Vec<SegmentHits>, Vec<usize>), Error> {

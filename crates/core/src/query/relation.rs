@@ -259,7 +259,7 @@ impl<L: IndexLoader> FileIndex<L> {
             .ok_or(Error::InvalidPredicate("collection is not loaded"))
     }
 
-    fn validate_path(
+    pub(super) fn validate_path(
         &self,
         col: &FileCollection<L>,
         path: &[PathStep],
@@ -279,6 +279,11 @@ impl<L: IndexLoader> FileIndex<L> {
             }
         }
         Ok(true)
+    }
+
+    /// Whether a data path traverses a known relation in this snapshot.
+    pub fn is_relation_path(&self, name: &str, path: &Path) -> Result<bool, Error> {
+        self.validate_path(self.named(name)?, &path.0, 0)
     }
 
     pub(super) fn relation_query(
@@ -359,6 +364,7 @@ impl<L: IndexLoader> FileIndex<L> {
         col: &FileCollection<L>,
         query: &Query<'static>,
         depth: usize,
+        evidence: bool,
         cancel: &CancelToken,
     ) -> Result<ResolvedRelations, Error> {
         let mut leaves = Vec::new();
@@ -367,16 +373,38 @@ impl<L: IndexLoader> FileIndex<L> {
             Ok(())
         })?;
         let mut relations = ResolvedRelations {
+            scanned: 0,
+            opened: 0,
             tables: vec![None; leaves.len()],
             evidence: vec![None; leaves.len()],
         };
+        let mut columns = Vec::new();
         let positive = !query.terms.iter().any(contains_branch);
         for (i, term) in leaves.iter().enumerate() {
             cancel.check()?;
             if relations.tables[i].is_some() {
                 continue;
             }
-            let (left, _) = operands(term);
+            let (left, right) = operands(term);
+            if matches!(
+                term,
+                Term::Predicate {
+                    operand: Operand::Field(_),
+                    ..
+                }
+            ) && let Some(hop) = [left, right]
+                .into_iter()
+                .flatten()
+                .find_map(|p| split(col, &p.0))
+            {
+                relations.evidence[i] = Some(vec![Evidence::Scan; col.segments.len()]);
+                relations.tables[i] = Some(Arc::new(RelationTruthTable::empty(
+                    hop.prefix,
+                    plan::clock(query),
+                )));
+                columns.push((i, *term));
+                continue;
+            }
             if let Some(hop) = left.and_then(|p| split(col, &p.0)) {
                 if depth >= RELATION_HOP_MAX {
                     return Err(Error::InvalidPredicate(
@@ -434,6 +462,10 @@ impl<L: IndexLoader> FileIndex<L> {
                 relations.tables[i] = Some(Arc::new(table));
             }
         }
+        if !columns.is_empty() {
+            self.compare_columns(col, query, &mut relations, &columns, evidence, cancel)
+                .await?;
+        }
         Ok(relations)
     }
 
@@ -481,7 +513,7 @@ impl<L: IndexLoader> FileIndex<L> {
             now_utc_ns: Some(now),
             ..Default::default()
         });
-        let relations = Box::pin(self.resolve(col, &query, depth + 1, cancel)).await?;
+        let relations = Box::pin(self.resolve(col, &query, depth + 1, false, cancel)).await?;
         let bound = plan::bind_file(&query)?;
         let (_, filter) = col.plan_bound_query(&query, &bound, &relations, cancel)?;
         Ok(col
@@ -676,10 +708,19 @@ impl<L: IndexLoader> FileIndex<L> {
         }
         let now = plan::clock(&query);
         Arc::make_mut(&mut query).now_utc_ns = Some(now);
-        let relations = self.resolve(col, &query, 0, cancel).await?;
+        let relations = self.resolve(col, &query, 0, false, cancel).await?;
+        let order = super::relation_cache::RelationOrder {
+            index: self,
+            source: col,
+        };
+        let related_sort = query
+            .sort
+            .iter()
+            .any(|s| s.path.data().is_some_and(|p| split(col, &p.0).is_some()));
         col.execute_sections_with_relations(
             query,
             Some(&relations),
+            related_sort.then_some(&order),
             delivery,
             None,
             None,
@@ -710,10 +751,19 @@ impl<L: IndexLoader> FileIndex<L> {
         }
         let now = plan::clock(&query);
         Arc::make_mut(&mut query).now_utc_ns = Some(now);
-        let relations = self.resolve(col, &query, 0, cancel).await?;
+        let relations = self.resolve(col, &query, 0, true, cancel).await?;
+        let order = super::relation_cache::RelationOrder {
+            index: self,
+            source: col,
+        };
+        let related_sort = query
+            .sort
+            .iter()
+            .any(|s| s.path.data().is_some_and(|p| split(col, &p.0).is_some()));
         col.execute_sections_with_relations(
             query,
             Some(&relations),
+            related_sort.then_some(&order),
             delivery,
             Some(options),
             None,
@@ -754,10 +804,27 @@ impl<L: IndexLoader> FileIndex<L> {
         }
         let now = plan::clock(&query);
         Arc::make_mut(&mut query).now_utc_ns = Some(now);
-        let relations = self.resolve(col, &query, 0, cancel).await?;
+        let relations = self
+            .resolve(
+                col,
+                &query,
+                0,
+                evidence.is_some() || raw_options.evidence.is_some(),
+                cancel,
+            )
+            .await?;
+        let order = super::relation_cache::RelationOrder {
+            index: self,
+            source: col,
+        };
+        let related_sort = query
+            .sort
+            .iter()
+            .any(|s| s.path.data().is_some_and(|p| split(col, &p.0).is_some()));
         col.execute_sections_with_relations(
             query,
             Some(&relations),
+            related_sort.then_some(&order),
             delivery,
             evidence,
             Some(raw_options),
@@ -766,5 +833,47 @@ impl<L: IndexLoader> FileIndex<L> {
             emit_raw,
         )
         .await
+    }
+}
+
+impl<L: IndexLoader> FileIndex<L> {
+    /// Count source facet buckets within a relation-aware filter.
+    pub async fn facets_cancellable(
+        &self,
+        name: &str,
+        req: &crate::FacetRequest<'_>,
+        cancel: &CancelToken,
+    ) -> Result<crate::FacetPage, Error> {
+        cancel.check()?;
+        let col = self.named(name)?;
+        let Some(query) = req.query else {
+            return col.facets_cancellable(req, cancel).await;
+        };
+        if !self.relation_query(col, query)? {
+            return col.facets_cancellable(req, cancel).await;
+        }
+        let field = super::facet::resolve(&col.indexes, col.segments.len(), &req.path)?;
+        let q = Arc::new(Query {
+            terms: query
+                .terms
+                .iter()
+                .map(|t| t.owned_filter_term(0))
+                .collect::<Result<_, _>>()?,
+            now_utc_ns: Some(plan::clock(query)),
+            ..Default::default()
+        });
+        let rel = self.resolve(col, &q, 0, false, cancel).await?;
+        let (_, filter) = col.plan_bound_query(&q, &plan::bind_file(&q)?, &rel, cancel)?;
+        let (hits, scan) = col
+            .select_live_ordinals_with_relations(filter, true, cancel)
+            .await?;
+        super::facet::enumerate_facets(
+            field,
+            hits.iter()
+                .map(|h| super::facet::SegmentScope::Mask(&h.slots)),
+            req,
+            cancel,
+            scan.candidates_scanned + rel.scanned,
+        )
     }
 }

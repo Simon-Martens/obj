@@ -513,6 +513,10 @@ impl FileCatalog {
             .get()
             .filter(|p| p.revision <= self.source_revision)
     }
+    pub(crate) fn is_inline_ordinal(&self, ordinal: usize) -> bool {
+        self.sources.files[self.sources.row(ordinal).loc.file].is_inline()
+    }
+
     pub(crate) fn has_duplicate_ids(&self) -> bool {
         !self.routes.read().unwrap().additional.is_empty()
     }
