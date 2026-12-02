@@ -1,8 +1,11 @@
-//! Direct zero-DOM JSON export for borrowed [`Record`](crate::Record)s and structured query deliveries.
-//!
-//! Writes RFC 8259 JSON directly from [`Record::read`](crate::Record::read) callbacks without materializing an
-//! intermediate [`Value`](crate::Value).
+//! JSON export for borrowed records and structured query deliveries.
 
+mod delivery;
+pub use delivery::{JsonExportOptions, JsonStreamFormat, JsonStreamWriter};
+#[cfg(feature = "file-ingestion")]
+mod envelope;
+#[cfg(feature = "file-ingestion")]
+pub use envelope::{write_file_result_json, write_raw_fallback_result_json};
 mod json;
 mod serde;
 
@@ -41,7 +44,7 @@ impl JsonStyle {
 /// How [`Event::Relation`](crate::Event::Relation) scalars are encoded in JSON.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum RelationJsonMode {
-    /// Emit `{"collection":"...","id":"..."}` (matches [`SerializableValue`](crate::SerializableValue)).
+    /// Emit `{"collection":"...","id":"..."}`.
     #[default]
     Object,
     /// Emit only the target identifier as a JSON string `"..."`.

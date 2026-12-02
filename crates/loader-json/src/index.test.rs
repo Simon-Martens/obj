@@ -1523,3 +1523,96 @@ async fn reopen_relation_fixture(ws: &Workspace, build: BuildOptions) -> JsonInd
     )
     .unwrap()
 }
+
+#[test]
+fn file_index_export_json_streams_typed_and_relation_queries() {
+    use obj_core::{CancelToken, JsonStreamFormat::*, RelationJsonMode::*};
+    runtime().block_on(async {
+        let ws = Workspace::new("export");
+        let index = export_index(&ws).await;
+        let query = Query::parse(r#"entry.title = "Faust""#).unwrap();
+        for format in [JsonArray, JsonArrayPretty, Ndjson] {
+            for relations in [Object, IdString] {
+                let options = obj_core::JsonExportOptions {
+                    format,
+                    relations,
+                    include_metadata: true,
+                    evidence: Some(Default::default()),
+                };
+                let mut out = Vec::new();
+                index
+                    .export_json(
+                        "docs",
+                        query.clone(),
+                        &options,
+                        &CancelToken::none(),
+                        &mut out,
+                    )
+                    .await
+                    .unwrap();
+                let doc: Value = serde_json::from_slice(&out).unwrap();
+                let row = if format == Ndjson { &doc } else { &doc[0] };
+                assert_eq!(row["collection"], "docs");
+                assert!(row["matches"].is_array());
+                assert!(row["matches_truncated"].is_boolean());
+                assert_eq!(row["data"]["ip"], "2001:db8::1");
+                assert_eq!(row["data"]["created"], "2024-02-29T00:00:00Z");
+                assert_eq!(
+                    row["data"]["entry"],
+                    if relations == Object {
+                        json!({"collection":"entries","id":"a"})
+                    } else {
+                        json!("a")
+                    }
+                );
+            }
+        }
+        let source = obj_core::CancelSource::new();
+        source.cancel();
+        let mut out = Vec::new();
+        let err = index
+            .export_json(
+                "docs",
+                query,
+                &Default::default(),
+                &source.token(),
+                &mut out,
+            )
+            .await;
+        assert!(matches!(
+            err,
+            Err(obj_core::ExecuteError::Query(Error::Cancelled))
+        ));
+        assert!(out.is_empty());
+    });
+}
+
+async fn export_index(ws: &Workspace) -> JsonIndex {
+    use obj_core::FieldType;
+    ws.write(
+        "docs/song.json",
+        r#"{"id":"s","entry":"a","created":"2024-02-29T01:00:00+01:00","ip":"2001:0db8::1"}"#,
+    );
+    ws.write("entries/a.json", r#"{"title":"Faust"}"#);
+    let mut index = JsonIndex::new();
+    for name in ["entries", "docs"] {
+        let mut loader = JsonLoader::new(ws.path(name)).unwrap();
+        if name == "docs" {
+            loader = loader
+                .with_relation(field("entry"), Some("entries"))
+                .unwrap();
+            for (p, t) in [
+                ("created", FieldType::Datetime),
+                ("ip", FieldType::Ip),
+                ("id", FieldType::Id),
+            ] {
+                loader = loader.with_field_type(field(p), t).unwrap();
+            }
+        }
+        index
+            .build_collection(name, loader, Settings::default(), Default::default())
+            .await
+            .unwrap();
+    }
+    index
+}

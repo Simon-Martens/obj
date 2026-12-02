@@ -179,3 +179,74 @@ fn record_json_preserves_broken_pipe_and_stops_early() {
         Err(JsonExportError::Io(e)) if e.kind()==io::ErrorKind::BrokenPipe));
     assert_eq!(rec.0.get(), 0);
 }
+
+#[test]
+fn json_stream_writer_frames_arrays_pretty_arrays_ndjson_and_empty_streams() {
+    use JsonStreamFormat::*;
+    for format in [JsonArray, JsonArrayPretty, Ndjson] {
+        for n in 0..=3 {
+            let rows = vec![serde_json::json!({"n":[1]}); n];
+            let mut stream = JsonStreamWriter::new(Vec::new(), format, Default::default());
+            for row in &rows {
+                stream.write_record(row).unwrap();
+            }
+            assert_eq!(stream.count(), n as u64);
+            let expected = match format {
+                JsonArray => serde_json::to_string(&rows).unwrap(),
+                JsonArrayPretty => serde_json::to_string_pretty(&rows).unwrap() + "\n",
+                Ndjson => "{\"n\":[1]}\n".repeat(n),
+            };
+            assert_eq!(stream.finish().unwrap(), expected.as_bytes());
+        }
+    }
+}
+
+#[test]
+fn collection_export_json_works_with_custom_with_reader_non_record_type() {
+    /// Foreign storage rows use a reader supplied at collection construction.
+    struct ForeignRow(u32, &'static str);
+    let rows = [ForeignRow(1, "a"), ForeignRow(2, "b")];
+    let reader = |row: &ForeignRow, emit: &mut Visitor<'_>| {
+        if emit(Event::Object)?.is_continue() && emit(Event::Field("n", &row.0))?.is_continue() {
+            let _ = emit(Event::Field("name", &row.1))?;
+        }
+        Ok(())
+    };
+    let c = crate::Collection::build(
+        crate::Records::with_reader(&rows, &reader),
+        Default::default(),
+    )
+    .unwrap();
+    let items = [
+        serde_json::json!({"n":1,"name":"a"}),
+        serde_json::json!({"n":2,"name":"b"}),
+    ];
+    for (format, expected) in [
+        (
+            JsonStreamFormat::JsonArray,
+            serde_json::to_string(&items).unwrap(),
+        ),
+        (
+            JsonStreamFormat::JsonArrayPretty,
+            serde_json::to_string_pretty(&items).unwrap() + "\n",
+        ),
+        (
+            JsonStreamFormat::Ndjson,
+            items.iter().map(|v| format!("{v}\n")).collect(),
+        ),
+    ] {
+        let mut bytes = Vec::new();
+        let summary = c
+            .export_json(
+                &crate::Query::default(),
+                &JsonExportOptions {
+                    format,
+                    ..Default::default()
+                },
+                &mut bytes,
+            )
+            .unwrap();
+        assert_eq!(bytes, expected.as_bytes());
+        assert_eq!(summary.total, 2);
+    }
+}

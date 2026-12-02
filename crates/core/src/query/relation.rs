@@ -315,6 +315,34 @@ fn nonempty(path: &[PathStep], whole: bool) -> Term<'static> {
 }
 
 impl<L: IndexLoader> FileIndex<L> {
+    /// Execute `query` on collection `name` with `FileDelivery::Record` and stream results
+    /// directly to JSON (supporting relation queries and optional match evidence).
+    pub async fn export_json<W: std::io::Write>(
+        &self,
+        name: &str,
+        query: impl Into<Arc<Query<'static>>>,
+        options: &crate::JsonExportOptions,
+        cancel: &crate::CancelToken,
+        writer: &mut W,
+    ) -> Result<crate::FileQuerySummary, crate::ExecuteError<crate::JsonExportError>> {
+        let include_meta = options.include_metadata || options.evidence.is_some();
+        let mut stream = crate::JsonStreamWriter::new(writer, options.format, options.relations);
+        let summary = self
+            .execute_sections(
+                name,
+                query.into(),
+                crate::FileDelivery::Record,
+                options.evidence,
+                None,
+                cancel,
+                |res| stream.write_file_result(Some(name), &res, include_meta),
+                |_| Ok(()),
+            )
+            .await?;
+        stream.finish().map_err(crate::ExecuteError::Callback)?;
+        Ok(summary)
+    }
+
     pub(super) fn validate_path(
         &self,
         col: &FileCollection<L>,

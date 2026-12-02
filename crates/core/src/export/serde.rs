@@ -6,7 +6,7 @@ use serde::ser::{Error as SerError, Serialize, SerializeMap, SerializeSeq, Seria
 
 use crate::{Error, Event, Record, model};
 
-/// Borrowed `serde::Serialize` adapter streaming a [`Record`] without materializing a [`Value`](crate::Value).
+/// Borrowed Serde adapter that streams a [`Record`] directly.
 ///
 /// Mirrors [`SerializableValue`](crate::SerializableValue) scalar and relation encoding while
 /// preserving source field order and avoiding intermediate DOM allocations.

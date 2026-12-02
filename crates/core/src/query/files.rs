@@ -184,6 +184,97 @@ impl<L: FileLoader> FileCollection<L> {
             })?;
         value.ok_or_else(|| Error::Reader("loader decode emitted no record".into()))
     }
+    /// Read and decode one live record by [`RecordHandle`] and stream it directly to JSON
+    /// without materializing a [`Value`].
+    ///
+    /// Enforces `FileVersion` stability for on-disk files and handles raw fallback records.
+    pub async fn write_handle_json<W: std::io::Write>(
+        &self,
+        handle: RecordHandle,
+        writer: &mut W,
+        options: &crate::JsonOptions,
+    ) -> Result<(), crate::JsonExportError> {
+        let (ordinal, bytes) = self.catalog.read_handle_bytes(handle).await?;
+        let hit = self.catalog.hit(ordinal);
+        if hit.is_raw_fallback {
+            return crate::write_record_json_with(
+                &crate::helpers::RawTextRecord::fallback(&bytes),
+                writer,
+                options,
+            );
+        }
+        let mut scratch = L::Scratch::default();
+        let mut emitted = false;
+        let mut write_err: Option<crate::JsonExportError> = None;
+        let decode_res = self
+            .loader
+            .decode(hit, &bytes, &mut scratch, &mut |record| {
+                if emitted {
+                    return Err(Error::Reader(
+                        "loader decode emitted multiple records".into(),
+                    ));
+                }
+                emitted = true;
+                if let Err(err) = crate::write_record_json_with(record, writer, options) {
+                    write_err = Some(err);
+                    return Err(Error::Reader("json export failed".into()));
+                }
+                Ok(())
+            });
+        if let Some(err) = write_err {
+            return Err(err);
+        }
+        decode_res?;
+        if !emitted {
+            return Err(Error::Reader("loader decode emitted no record".into()).into());
+        }
+        Ok(())
+    }
+
+    /// Read and decode one live record by [`RecordHandle`] directly into a JSON `String`.
+    pub async fn load_json_string(
+        &self,
+        handle: RecordHandle,
+        options: &crate::JsonOptions,
+    ) -> Result<String, Error> {
+        let mut bytes = Vec::new();
+        self.write_handle_json(handle, &mut bytes, options)
+            .await
+            .map_err(|err| match err {
+                crate::JsonExportError::Record(e) => e,
+                crate::JsonExportError::Io(e) => Error::from(e),
+            })?;
+        Ok(String::from_utf8(bytes).expect("JSON encoder emits valid UTF-8"))
+    }
+
+    /// Execute `query` with `FileDelivery::Record` and stream matching results directly to JSON.
+    pub async fn export_json<W: std::io::Write>(
+        &self,
+        query: impl Into<Arc<Query<'static>>>,
+        options: &crate::JsonExportOptions,
+        cancel: &crate::CancelToken,
+        writer: &mut W,
+    ) -> Result<FileQuerySummary, ExecuteError<crate::JsonExportError>> {
+        let include_meta = options.include_metadata || options.evidence.is_some();
+        let col_name = self.name.as_deref();
+        let mut stream = crate::JsonStreamWriter::new(writer, options.format, options.relations);
+        let summary = self
+            .execute_sections_with_relations(
+                query.into(),
+                None,
+                None,
+                FileDelivery::Record,
+                options.evidence,
+                None,
+                cancel,
+                |res| stream.write_file_result(col_name, &res, include_meta),
+                |_| Ok(()),
+            )
+            .await?;
+        stream.finish().map_err(ExecuteError::Callback)?;
+        Ok(summary)
+    }
+
     /// Compute evidence for one live handle on this snapshot.
     pub async fn collect_evidence(
         &self,

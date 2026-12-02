@@ -290,3 +290,30 @@ impl FileCatalog {
 #[cfg(test)]
 #[path = "page_retained.test.rs"]
 mod tests;
+
+impl<'a, 'b> FileResult<'a, 'b> {
+    /// Stream this hit's decoded [`Record`] directly as RFC 8259 JSON without allocating a [`Value`](crate::Value).
+    pub fn write_record_json<W: std::io::Write>(
+        &self,
+        writer: &mut W,
+        options: &crate::JsonOptions,
+    ) -> Result<(), crate::JsonExportError> {
+        let record = self
+            .record
+            .ok_or_else(|| Error::Reader("file result has no decoded record".into()))?;
+        crate::write_record_json_with(record, writer, options)
+    }
+
+    /// Encode this hit's decoded [`Record`] directly to a JSON `String`.
+    pub fn record_to_json_string(&self, options: &crate::JsonOptions) -> Result<String, Error> {
+        let record = self
+            .record
+            .ok_or_else(|| Error::Reader("file result has no decoded record".into()))?;
+        crate::record_to_json_string_with(record, options)
+    }
+
+    /// Borrow this hit's decoded [`Record`] as a zero-DOM `serde::Serialize` adapter.
+    pub fn serializable_record(&self) -> Option<crate::SerializableRecord<'b>> {
+        self.record.map(crate::SerializableRecord)
+    }
+}

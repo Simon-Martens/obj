@@ -1746,3 +1746,88 @@ fn indexed_sort_range_seek_on_file_collection() {
         }
     });
 }
+
+#[test]
+fn file_result_and_evidence_envelope_match_serde_schema() {
+    runtime().block_on(async {
+        let dir = Folder::new();
+        let row = format!(
+            r#"{{"id":"ok","text":"{} needle thread"}}"#,
+            "padding ".repeat(120)
+        );
+        let broken = "{needle thread";
+        let mut loader = fixture(&dir, &[&row, broken]);
+        loader.recover_lines = true;
+        let col = FileCollection::build(
+            loader,
+            Settings {
+                auto_fts: true,
+                ..Default::default()
+            },
+            workers(1),
+        )
+        .await
+        .unwrap();
+        let q = Query::parse(r#""needle" && "thread""#).unwrap();
+        let opts = crate::JsonExportOptions {
+            evidence: Some(Default::default()),
+            ..Default::default()
+        };
+        let mut bytes = Vec::new();
+        col.export_json(q.clone(), &opts, &crate::CancelToken::none(), &mut bytes)
+            .await
+            .unwrap();
+        let doc: Value = serde_json::from_slice(&bytes).unwrap();
+        let mut handles = vec![];
+        let mut raw_handle = None;
+        col.execute_with_raw(
+            q,
+            FileDelivery::BytesAndRecord,
+            opts.evidence,
+            Default::default(),
+            |r| {
+                handles.push(r.hit.handle);
+                let ev = r.evidence.unwrap();
+                assert!(ev.matches.iter().any(|m| m.value_start > 0));
+                assert_eq!(
+                    doc[0]["matches"],
+                    serde_json::to_value(&ev.matches).unwrap()
+                );
+                let matches: Vec<crate::FieldMatch> =
+                    serde_json::from_value(doc[0]["matches"].clone()).unwrap();
+                assert_eq!(matches, ev.matches);
+                Ok::<_, ()>(())
+            },
+            |raw| {
+                raw_handle = Some(raw.hit.handle);
+                check_raw_envelope(raw, broken);
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+        for (h, expected) in [
+            (handles[0], serde_json::from_str(&row).unwrap()),
+            (raw_handle.unwrap(), Value::from(broken)),
+        ] {
+            let text = col.load_json_string(h, &Default::default()).await.unwrap();
+            let mut bytes = Vec::new();
+            col.write_handle_json(h, &mut bytes, &Default::default())
+                .await
+                .unwrap();
+            assert_eq!(text.as_bytes(), bytes);
+            assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), expected);
+        }
+    });
+}
+
+fn check_raw_envelope(mut raw: RawFallbackResult, broken: &str) {
+    raw.failure_kind = Some(FailureKind::Parse);
+    raw.error = Some("broken line");
+    let mut s = crate::JsonStreamWriter::new(Vec::new(), Default::default(), Default::default());
+    s.write_raw_fallback_result(None, &raw).unwrap();
+    let arr: Value = serde_json::from_slice(&s.finish().unwrap()).unwrap();
+    assert_eq!(arr[0]["failure_kind"], "parse");
+    assert_eq!(arr[0]["error"], "broken line");
+    assert_eq!(arr[0]["raw"], broken);
+}
