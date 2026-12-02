@@ -291,3 +291,56 @@ fn collection_backend_matrix_produces_identical_query_results() {
         }
     }
 }
+
+#[test]
+fn fixed_index_static_field_does_not_drop_dynamic_relation_element_zero() {
+    use crate::{Collection, Query, Value, diagnostics::AccessRoute};
+    let rows = vec![Value::Object(
+        [(
+            "items".into(),
+            Value::Array(vec![
+                Value::Object(
+                    [(
+                        "ref".into(),
+                        Value::Relation {
+                            collection: "books".into(),
+                            id: "b0".into(),
+                        },
+                    )]
+                    .into(),
+                ),
+                Value::Object(
+                    [(
+                        "ref".into(),
+                        Value::Relation {
+                            collection: "books".into(),
+                            id: "b1".into(),
+                        },
+                    )]
+                    .into(),
+                ),
+            ]),
+        )]
+        .into(),
+    )];
+    let settings = Settings {
+        fields: vec!["items[0].ref".parse().unwrap()],
+        auto_fts: false,
+    };
+    let col = Collection::build(Records::from(&rows), settings).unwrap();
+    for id in ["b0", "b1"] {
+        let query = Query::parse(&format!(r#"items.ref ?= "{id}""#)).unwrap();
+        assert!(matches!(
+            col.explain(&query).unwrap().terms[0].route,
+            AccessRoute::Exact { .. }
+        ));
+        let summary = col.execute(&query, |_| Ok::<_, ()>(())).unwrap();
+        assert_eq!(summary.total, 1, "missing {id}");
+        // Universal equality must see both elements so neither matches alone.
+        let universal = Query::parse(&format!(r#"items.ref = "{id}""#)).unwrap();
+        assert_eq!(
+            col.execute(&universal, |_| Ok::<_, ()>(())).unwrap().total,
+            0
+        );
+    }
+}

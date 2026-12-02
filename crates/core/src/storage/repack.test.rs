@@ -209,3 +209,63 @@ fn repacking_remaps_polymorphic_targets_in_both_backends() {
         );
     }
 }
+
+#[test]
+fn repacking_clears_element_strings_and_terminal_array_flags_after_deletion() {
+    use crate::Value;
+    let settings = Settings {
+        fields: vec!["ref".parse().unwrap()],
+        auto_fts: false,
+    };
+    let rows = [
+        Value::Object(
+            [(
+                "ref".into(),
+                Value::Array(vec![
+                    Value::Relation {
+                        collection: "places".into(),
+                        id: "1".into(),
+                    },
+                    Value::String("dirty".into()),
+                ]),
+            )]
+            .into(),
+        ),
+        Value::Object(
+            [(
+                "ref".into(),
+                Value::Relation {
+                    collection: "places".into(),
+                    id: "2".into(),
+                },
+            )]
+            .into(),
+        ),
+    ];
+    for (dict, field_backend) in [
+        (DictionaryBackend::Flat, FieldBackend::Flat),
+        (DictionaryBackend::Memory, FieldBackend::BTree),
+    ] {
+        let mut builder = SegmentBuilder::new(&settings, dict, FtsBackend::Packed);
+        let seg = builder.build(Records::from(&rows), false).unwrap();
+        assert!(seg.fields[0].element_strings);
+        assert!(seg.fields[0].has_terminal_array);
+        let options = BuildOptions {
+            field_backend,
+            ..Default::default()
+        };
+        let repacked = repack(
+            vec![IndexSlice {
+                index: seg,
+                range: 1..2,
+            }],
+            1,
+            options,
+            1,
+        )
+        .unwrap();
+        assert!(!repacked.fields[0].element_strings);
+        assert!(!repacked.fields[0].has_terminal_array);
+        assert!(!repacked.fields[0].direct_strings);
+    }
+}

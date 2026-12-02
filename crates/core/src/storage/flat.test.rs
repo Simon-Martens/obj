@@ -447,3 +447,27 @@ fn relation_wire_order_matches_native_key_order() {
         }
     }
 }
+
+#[cfg(feature = "file-ingestion")]
+#[test]
+fn validate_typed_keys_rejects_out_of_bounds_relation_targets() {
+    use crate::model::ScalarKey;
+    use crate::storage::relations::RelationTargets;
+    let mut builder = super::FlatFieldBuilder::default();
+    builder.push_key(
+        0,
+        &ScalarKey::Relation {
+            target: 2,
+            id: "123".into(),
+        },
+    );
+    let store = builder.finish();
+    let empty = RelationTargets::default();
+    assert!(store.validate_typed_keys(&empty).is_err());
+
+    let mut targets = RelationTargets::default();
+    targets.intern("a").unwrap();
+    targets.intern("b").unwrap();
+    targets.intern("c").unwrap();
+    assert!(store.validate_typed_keys(&targets).is_ok());
+}

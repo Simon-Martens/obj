@@ -653,3 +653,28 @@ fn json_loader_config_v3_round_trips_literal_steps_and_detects_truncation() {
     encoded[0] = 1;
     assert!(JsonLoader::decode_config(dir.0.clone(), &encoded).is_err());
 }
+
+#[test]
+fn conflicting_field_type_after_relation_returns_error() {
+    let dir = Directory::new();
+    let path: FieldPath = "ref".parse().unwrap();
+    let base = || {
+        dir.loader()
+            .with_relation(path.clone(), Some("places"))
+            .unwrap()
+    };
+    assert!(
+        base()
+            .with_field_type(path.clone(), FieldType::Date)
+            .is_err()
+    );
+    assert!(
+        base()
+            .field_types(std::collections::BTreeMap::from([(
+                path.clone(),
+                FieldType::Id
+            )]))
+            .is_err()
+    );
+    assert!(base().with_field_type(path, FieldType::Auto).is_ok());
+}

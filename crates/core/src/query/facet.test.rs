@@ -72,3 +72,55 @@ fn dictionary_counts_match_across_backends_and_segments() {
         }
     }
 }
+
+#[test]
+fn relation_prefix_matches_colon_ids_and_qualified_names() {
+    use crate::storage::DictionaryBackend;
+    let rows = [
+        Value::Object(
+            [(
+                "ref".into(),
+                Value::Relation {
+                    collection: "books".into(),
+                    id: "urn:isbn:123".into(),
+                },
+            )]
+            .into(),
+        ),
+        Value::Object(
+            [(
+                "ref".into(),
+                Value::Relation {
+                    collection: "agents".into(),
+                    id: "urn:org:99".into(),
+                },
+            )]
+            .into(),
+        ),
+        Value::Object([("ref".into(), Value::Id("urn:doc:7".into()))].into()),
+        Value::Object([("ref".into(), Value::String("urn:plain".into()))].into()),
+    ];
+    let settings = Settings {
+        fields: vec!["ref".parse().unwrap()],
+        auto_fts: false,
+    };
+    for backend in [DictionaryBackend::Flat, DictionaryBackend::Memory] {
+        let col = Collection::build_segmented(&rows, settings.clone(), 2, backend).unwrap();
+        for (prefix, case, expected) in [
+            ("urn:", CaseSensitivity::Sensitive, 4),
+            ("URN:", CaseSensitivity::Insensitive, 4),
+            ("books:urn:", CaseSensitivity::Sensitive, 1),
+            ("BOOKS:URN:", CaseSensitivity::Insensitive, 1),
+            ("urn:isbn", CaseSensitivity::Sensitive, 1),
+        ] {
+            let mut req = FacetRequest::new("ref".parse().unwrap());
+            req.prefix = Some(prefix.into());
+            req.prefix_case = case;
+            assert_eq!(
+                col.facets(&req).unwrap().distinct_total,
+                expected,
+                "prefix={prefix} case={case:?} backend={backend:?}"
+            );
+        }
+    }
+}
