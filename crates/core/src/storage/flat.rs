@@ -25,6 +25,10 @@ const TAG_TIME: u8 = 9;
 const TAG_DATETIME: u8 = 10;
 const TAG_IP_V4: u8 = 11;
 const TAG_IP_V6: u8 = 12;
+pub(crate) const TAG_ID: u8 = 13;
+pub(crate) const TAG_RELATION: u8 = 14;
+pub(crate) const RELATION_HEADER_BYTES: usize = 1 + size_of::<u32>();
+const _: () = assert!(TAG_IP_V6 < TAG_ID && TAG_ID < TAG_RELATION && RELATION_HEADER_BYTES == 5);
 
 const NUMBER_HEADER_BYTES: usize = 1 + 1 + size_of::<i64>();
 
@@ -139,12 +143,16 @@ pub(super) fn domain_flag(tag: u8) -> u8 {
         TAG_TIME => DOMAIN_TIME,
         TAG_DATETIME => DOMAIN_DATETIME,
         TAG_IP_V4 | TAG_IP_V6 => DOMAIN_IP,
+        TAG_ID => super::field::DOMAIN_ID,
+        TAG_RELATION => super::field::DOMAIN_RELATION,
         _ => 0,
     }
 }
 
 pub(super) fn key_tag(key: &ScalarKey) -> u8 {
     let tag = match key {
+        ScalarKey::Id(_) => TAG_ID,
+        ScalarKey::Relation { .. } => TAG_RELATION,
         ScalarKey::Null => TAG_NULL,
         ScalarKey::Bool(_) => TAG_BOOL,
         ScalarKey::Number(_) => TAG_NUMBER,
@@ -159,7 +167,7 @@ pub(super) fn key_tag(key: &ScalarKey) -> u8 {
         ScalarKey::Ip(crate::IpKey::V4(_)) => TAG_IP_V4,
         ScalarKey::Ip(crate::IpKey::V6(_)) => TAG_IP_V6,
     };
-    assert!(tag <= TAG_IP_V6);
+    assert!(tag <= TAG_RELATION);
     assert_eq!(tag == TAG_NULL, matches!(key, ScalarKey::Null));
     tag
 }
@@ -186,7 +194,8 @@ pub(super) fn encoded_key_len(key: &ScalarKey) -> usize {
         | ScalarKey::NonEmptyObject => 1,
         ScalarKey::Bool(_) => 2,
         ScalarKey::Number(number) => NUMBER_HEADER_BYTES + number.parts().2.len(),
-        ScalarKey::String(text) => 1 + text.len(),
+        ScalarKey::String(text) | ScalarKey::Id(text) => 1 + text.len(),
+        ScalarKey::Relation { id, .. } => RELATION_HEADER_BYTES + id.len(),
         ScalarKey::Date(_) => 1 + size_of::<i32>(),
         ScalarKey::Time(_) => 1 + size_of::<u64>(),
         ScalarKey::Datetime(_) => 1 + size_of::<i128>(),
@@ -302,8 +311,13 @@ pub(crate) fn encode_key(key: &ScalarKey, out: &mut Vec<u8>) {
             out.push(u8::from(*value));
         }
         ScalarKey::Number(number) => encode_number(number, out),
-        ScalarKey::String(text) => {
-            out.push(TAG_STRING);
+        ScalarKey::Relation { target, id } => {
+            out.push(TAG_RELATION);
+            out.extend_from_slice(&target.to_be_bytes());
+            out.extend_from_slice(id.as_bytes());
+        }
+        ScalarKey::String(text) | ScalarKey::Id(text) => {
+            out.push(key_tag(key));
             out.extend_from_slice(text.as_bytes());
         }
         ScalarKey::EmptyArray => out.push(TAG_EMPTY_ARRAY),
@@ -348,15 +362,19 @@ pub(crate) fn encode_event(event: Event<'_>, out: &mut Vec<u8>) -> Result<(), Er
             let number = NumberKey::parse(token)?;
             encode_number(&number, out);
         }
-        Event::Text(text) => {
-            out.push(TAG_STRING);
+        Event::Text(text) | Event::Id(text) => {
+            out.push(if matches!(event, Event::Id(_)) {
+                TAG_ID
+            } else {
+                TAG_STRING
+            });
             out.extend_from_slice(text.as_bytes());
         }
         v if let Some(key) = v.domain_key() => encode_key(&key, out),
         _ => unreachable!("expected scalar event"),
     }
     assert!(out.len() > start);
-    assert!(out[start] <= TAG_STRING || (TAG_DATE..=TAG_IP_V6).contains(&out[start]));
+    assert!(out[start] <= TAG_STRING || (TAG_DATE..=TAG_RELATION).contains(&out[start]));
     Ok(())
 }
 
@@ -395,7 +413,7 @@ pub(crate) fn cmp_encoded(a: &[u8], b: &[u8]) -> Ordering {
             a[1].cmp(&b[1])
         }
         TAG_NUMBER => NumberKey::cmp_parts(decode_number_parts(a), decode_number_parts(b)),
-        TAG_STRING | TAG_DATE..=TAG_IP_V6 => a[1..].cmp(&b[1..]),
+        TAG_STRING | TAG_DATE..=TAG_RELATION => a[1..].cmp(&b[1..]),
         _ => unreachable!("invalid encoded ScalarKey tag"),
     }
 }
@@ -403,7 +421,7 @@ pub(crate) fn cmp_encoded(a: &[u8], b: &[u8]) -> Ordering {
 /// Compare an encoded `ScalarKey` slice against a decoded target key without allocating.
 pub(crate) fn cmp_encoded_to_key(encoded: &[u8], target: &ScalarKey) -> Ordering {
     assert!(!encoded.is_empty());
-    assert!(encoded[0] <= TAG_IP_V6);
+    assert!(encoded[0] <= TAG_RELATION);
     let tag_order = encoded[0].cmp(&key_tag(target));
     if tag_order.is_ne() {
         return tag_order;
@@ -425,7 +443,10 @@ pub(crate) fn cmp_encoded_to_key(encoded: &[u8], target: &ScalarKey) -> Ordering
         ScalarKey::Number(number) => {
             NumberKey::cmp_parts(decode_number_parts(encoded), number.parts())
         }
-        ScalarKey::String(text) => encoded[1..].cmp(text.as_bytes()),
+        ScalarKey::String(text) | ScalarKey::Id(text) => encoded[1..].cmp(text.as_bytes()),
+        ScalarKey::Relation { target, id } => encoded[1..RELATION_HEADER_BYTES]
+            .cmp(&target.to_be_bytes())
+            .then_with(|| encoded[RELATION_HEADER_BYTES..].cmp(id.as_bytes())),
         ScalarKey::Date(v) => encoded[1..].cmp(&(v.0 ^ i32::MIN).to_be_bytes()),
         ScalarKey::Time(v) => encoded[1..].cmp(&(v.0).to_be_bytes()),
         ScalarKey::Datetime(v) => encoded[1..].cmp(&(v.0 ^ i128::MIN).to_be_bytes()),
@@ -437,7 +458,7 @@ pub(crate) fn cmp_encoded_to_key(encoded: &[u8], target: &ScalarKey) -> Ordering
 /// Decode an encoded `ScalarKey` slice back into an owned `ScalarKey`.
 pub(crate) fn decode_key(encoded: &[u8]) -> ScalarKey {
     assert!(!encoded.is_empty());
-    assert!(encoded[0] <= TAG_IP_V6);
+    assert!(encoded[0] <= TAG_RELATION);
     match encoded[0] {
         TAG_NULL => {
             assert_eq!(encoded.len(), 1);
@@ -472,6 +493,13 @@ pub(crate) fn decode_key(encoded: &[u8]) -> ScalarKey {
         TAG_IP_V6 => ScalarKey::Ip(crate::IpKey::V6(u128::from_be_bytes(
             encoded[1..].try_into().expect("fixed domain key width"),
         ))),
+        TAG_ID => ScalarKey::Id(std::str::from_utf8(&encoded[1..]).expect("valid ID").into()),
+        TAG_RELATION => ScalarKey::Relation {
+            target: u32::from_be_bytes(encoded[1..RELATION_HEADER_BYTES].try_into().unwrap()),
+            id: std::str::from_utf8(&encoded[RELATION_HEADER_BYTES..])
+                .expect("valid ID")
+                .into(),
+        },
         TAG_STRING => ScalarKey::String(
             std::str::from_utf8(&encoded[1..])
                 .expect("encoded string key is valid UTF-8")
@@ -924,6 +952,37 @@ impl FlatFieldStore {
             posting_ends_start,
             posting_data_start,
         })
+    }
+
+    /// Check persisted typed payloads before range probes can decode their segment-local IDs.
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn validate_typed_keys(&self, targets: &super::relations::RelationTargets, flags: u8) -> Result<(), Error> {
+        if flags & (super::field::DOMAIN_ID | super::field::DOMAIN_RELATION) == 0 { return Ok(()); }
+        let bytes = self.bytes.as_slice();
+        let data = &bytes[self.key_data_start..self.posting_ends_start];
+        let mut start = 0;
+        for i in 0..self.count as usize {
+            let end = Self::u32_at(bytes, i * 4);
+            let key = data.get(start..end).filter(|s| !s.is_empty())
+                .ok_or_else(|| Error::Storage("invalid typed key offsets".into()))?;
+            let text = match key[0] {
+                TAG_ID => Some(&key[1..]),
+                TAG_RELATION => {
+                    let target = key.get(1..RELATION_HEADER_BYTES)
+                        .ok_or_else(|| Error::Storage("short relation key".into()))?;
+                    if u32::from_be_bytes(target.try_into().unwrap()) as usize >= targets.len() {
+                        return Err(Error::Storage("unknown segment relation target".into()));
+                    }
+                    Some(&key[RELATION_HEADER_BYTES..])
+                }
+                _ => None,
+            };
+            if text.is_some_and(|s| std::str::from_utf8(s).is_err()) {
+                return Err(Error::Storage("invalid identifier UTF-8".into()));
+            }
+            start = end;
+        }
+        Ok(())
     }
 
     /// Convert an in-memory `BTreeMap` field store into an owned `FlatFieldStore` for persistence.

@@ -29,6 +29,11 @@ pub enum Literal<'a> {
     Bool(bool),
     Number(Cow<'a, str>),
     String(Cow<'a, str>),
+    Id(Cow<'a, str>),
+    Relation {
+        collection: Cow<'a, str>,
+        id: Cow<'a, str>,
+    },
     Array(Vec<Literal<'a>>),
     Object(BTreeMap<String, Literal<'a>>),
 }
@@ -58,7 +63,13 @@ impl Serialize for SerializableValue<'_, '_> {
             Literal::Null => serializer.serialize_unit(),
             Literal::Bool(v) => serializer.serialize_bool(*v),
             Literal::Number(n) => serialize_number(n, serializer),
-            Literal::String(s) => serializer.serialize_str(s),
+            Literal::String(s) | Literal::Id(s) => serializer.serialize_str(s),
+            Literal::Relation { collection, id } => {
+                let mut map = serializer.serialize_map(Some(2))?;
+                map.serialize_entry("collection", collection)?;
+                map.serialize_entry("id", id)?;
+                map.end()
+            }
             Literal::Array(items) => {
                 let mut seq = serializer.serialize_seq(Some(items.len()))?;
                 for item in items {
@@ -112,6 +123,10 @@ impl Record for Literal<'_> {
             ),
             Self::Null => emit(Event::Null).map(|_| ()),
             Self::Bool(value) => emit(Event::Bool(*value)).map(|_| ()),
+            Self::Id(id) => emit(Event::Id(id)).map(|_| ()),
+            Self::Relation { collection, id } => {
+                emit(Event::relation(Some(collection), id)).map(|_| ())
+            }
             Self::String(text) => emit(Event::Text(text)).map(|_| ()),
             Self::Number(number) => emit(Event::Number(number)).map(|_| ()),
             Self::Array(items) => {
@@ -159,6 +174,13 @@ impl Literal<'static> {
                 Event::Bool(b) => result = Some(Self::Bool(b)),
                 Event::Number(n) => result = Some(Self::Number(Cow::Owned(n.to_owned()))),
                 Event::Text(s) => result = Some(Self::String(Cow::Owned(s.to_owned()))),
+                Event::Id(id) => result = Some(Self::Id(id.to_owned().into())),
+                Event::Relation { collection, id } => {
+                    result = Some(Self::Relation {
+                        collection: collection.to_owned().into(),
+                        id: id.to_owned().into(),
+                    })
+                }
                 Event::Array => result = Some(Self::Array(Vec::new())),
                 Event::Object => result = Some(Self::Object(BTreeMap::new())),
                 Event::Element(v) => {
@@ -211,12 +233,19 @@ impl Literal<'_> {
         Some(current)
     }
 
+    pub(crate) fn scalar_text(&self) -> Option<&str> {
+        match self {
+            Self::String(s) | Self::Id(s) | Self::Relation { id: s, .. } => Some(s),
+            _ => None,
+        }
+    }
+
     /// Compare two optional scalar values in engine sort order (missing/null/containers last).
     pub fn compare_scalar(left: Option<&Self>, right: Option<&Self>, descending: bool) -> Ordering {
         let rank = |v: Option<&Self>| match v {
             Some(Self::Bool(_)) => 0u8,
             Some(Self::Number(_)) => 1,
-            Some(Self::String(_)) => 2,
+            Some(Self::String(_) | Self::Id(_) | Self::Relation { .. }) => 2,
             Some(Self::Date(_)) => 3,
             Some(Self::Time(_)) => 4,
             Some(Self::Datetime(_)) => 5,
@@ -248,7 +277,7 @@ impl Literal<'_> {
                         _ => a.cmp(b),
                     }
                 }
-                (Self::String(a), Self::String(b)) => a.cmp(b),
+                (a, b) if ra == 2 => a.scalar_text().cmp(&b.scalar_text()),
                 _ => Ordering::Equal,
             }
         };
@@ -303,7 +332,20 @@ impl Literal<'_> {
                     (Self::Datetime(a), Event::Datetime(b)) => *a == b,
                     (Self::Ip(a), Event::Ip(b)) => *a == b,
                     (Self::Bool(left), Event::Bool(right)) => *left == right,
-                    (Self::String(left), Event::Text(right)) => left == right,
+                    (
+                        Self::Relation {
+                            collection: a,
+                            id: x,
+                        },
+                        Event::Relation {
+                            collection: b,
+                            id: y,
+                        },
+                    ) => a == b && x == y,
+                    (
+                        value,
+                        Event::Id(right) | Event::Text(right) | Event::Relation { id: right, .. },
+                    ) => value.scalar_text() == Some(right),
                     (Self::Number(left), Event::Number(right)) => {
                         // A field operand can come directly from a reader. Validate even a tie.
                         let right_key = NumberKey::parse(right)?;

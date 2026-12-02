@@ -378,6 +378,20 @@ impl VisitSink for IndexSink<'_> {
         let slot = super::field::posting_slot(self.batch.count, element);
         self.batch.fields[field].observe_event(scalar);
         self.batch.fields[field].direct_strings |= !element && matches!(scalar, Event::Text(_));
+        self.batch.fields[field].element_strings |= element && matches!(scalar, Event::Text(_));
+        if let Event::Relation { collection, id } = scalar {
+            let target =
+                std::sync::Arc::make_mut(&mut self.batch.relation_targets).intern(collection)?;
+            let key = ScalarKey::Relation {
+                target,
+                id: id.into(),
+            };
+            if let Some(builder) = self.field_builders.get_mut(field) {
+                builder.push_key(slot, &key);
+                return Ok(());
+            }
+            return self.batch.fields[field].insert(slot, key);
+        }
         if let Some(builder) = self.field_builders.get_mut(field) {
             builder.push_event(slot, scalar)?;
             Ok(())
@@ -389,7 +403,14 @@ impl VisitSink for IndexSink<'_> {
     }
 
     fn scalar_text(&mut self, scalar: Event<'_>) {
-        if let (Some(text), Event::Text(span) | Event::Number(span)) = (&mut self.text, scalar) {
+        if let (
+            Some(text),
+            Event::Text(span)
+            | Event::Id(span)
+            | Event::Relation { id: span, .. }
+            | Event::Number(span),
+        ) = (&mut self.text, scalar)
+        {
             let start = self.measure.then(Instant::now);
             text.add_span(self.batch.count, span);
             if let Some(start) = start {
@@ -530,7 +551,10 @@ impl VisitSink for ProjectSink<'_> {
 
     fn scalar_text(&mut self, scalar: Event<'_>) {
         if self.auto_fts
-            && let Event::Text(span) | Event::Number(span) = scalar
+            && let Event::Text(span)
+            | Event::Id(span)
+            | Event::Relation { id: span, .. }
+            | Event::Number(span) = scalar
         {
             self.out.spans.push(span);
         }
@@ -566,7 +590,9 @@ fn walk_text_and_paths(
     }
     row.read(&mut |event| {
         match event {
-            Event::Text(s) | Event::Number(s) => span(s),
+            Event::Text(s) | Event::Id(s) | Event::Relation { id: s, .. } | Event::Number(s) => {
+                span(s)
+            }
             e if let Some(s) = e.domain_text() => span(&s),
             Event::Field(k, child) => {
                 let next = node.and_then(|id| paths.enter(id, k));

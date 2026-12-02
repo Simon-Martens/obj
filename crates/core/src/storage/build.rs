@@ -21,6 +21,7 @@ pub(crate) struct SegmentIndexes {
     #[cfg(feature = "file-ingestion")]
     pub(crate) raw_fallback: Option<std::sync::Arc<super::Slots>>,
     pub(crate) seen: super::paths::SeenPathTrie,
+    pub(crate) relation_targets: std::sync::Arc<super::relations::RelationTargets>,
     pub(super) fields: Vec<FieldSegment>,
     text: Option<std::sync::Arc<BigramIndex>>,
     pub(crate) count: u32,
@@ -47,6 +48,7 @@ impl SegmentIndexes {
         assert!(count > 0);
         Self {
             raw_fallback: None,
+            relation_targets: Default::default(),
             fields,
             text,
             count,
@@ -144,6 +146,7 @@ impl<'a> SegmentBuilder<'a> {
         SegmentIndexes {
             #[cfg(feature = "file-ingestion")]
             raw_fallback: None,
+            relation_targets: Default::default(),
             fields: (0..self.field_count)
                 .map(|_| FieldSegment::new(self.backend))
                 .collect(),
@@ -219,6 +222,7 @@ impl<'a> SegmentBuilder<'a> {
         let started = measure.then(Instant::now);
         for field in &mut batch.fields {
             field.finish_presence(batch.count);
+            field.relation_targets = batch.relation_targets.clone();
         }
         let seal_fields = |fields: &mut [FieldSegment], builders: &mut [FlatFieldBuilder]| {
             if !builders.is_empty() {
@@ -275,10 +279,20 @@ impl SegmentIndexes {
     pub(crate) fn assemble(
         settings: Settings,
         segments: Vec<Self>,
+        report: Option<&mut BuildDiagnostics>,
+    ) -> Vec<Index> {
+        Self::assemble_targets(settings, &[], segments, report)
+    }
+
+    pub(crate) fn assemble_targets(
+        settings: Settings,
+        declared: &[crate::IndexTarget],
+        segments: Vec<Self>,
         mut report: Option<&mut BuildDiagnostics>,
     ) -> Vec<Index> {
-        let mut fields: Vec<_> = settings
-            .fields
+        let targets = crate::index::merge_index_targets(&settings.fields, declared)
+            .expect("validated declaration");
+        let mut fields: Vec<_> = targets
             .into_iter()
             .map(|path| (path, FieldIndex::new(segments.len())))
             .collect();
@@ -306,7 +320,7 @@ impl SegmentIndexes {
         }
         let mut indexes: Vec<_> = fields
             .into_iter()
-            .map(|(path, backend)| backend.seal(path, count))
+            .map(|(target, backend)| backend.seal_observed(target, count))
             .collect();
         if settings.auto_fts {
             indexes.push(text.seal(count));

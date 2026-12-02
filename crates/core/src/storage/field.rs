@@ -24,6 +24,9 @@ pub(crate) const DOMAIN_TIME: u8 = 2;
 pub(crate) const DOMAIN_DATETIME: u8 = 4;
 pub(crate) const DOMAIN_IP: u8 = 8;
 
+pub(crate) const DOMAIN_ID: u8 = 16;
+pub(crate) const DOMAIN_RELATION: u8 = 32;
+
 /// One worker's field dictionary and its observed ordering capability.
 #[derive(Clone)]
 pub(crate) struct FieldSegment {
@@ -37,6 +40,9 @@ pub(crate) struct FieldSegment {
     // A terminal array alone still contributes just one whole value to :length.
     repeated_targets: bool,
     pub(super) direct_strings: bool,
+    pub(crate) element_strings: bool,
+    pub(crate) partial_presence: bool,
+    pub(crate) relation_targets: Arc<super::relations::RelationTargets>,
     // The element plane contains scalar values from terminal arrays.
     pub(crate) has_terminal_array: bool,
 }
@@ -49,8 +55,9 @@ impl FieldSegment {
             | (u8::from(self.has_terminal_array) << 2)
             | (u8::from(self.present.is_none()) << 3)
             | (u8::from(self.repeated_targets) << 4)
-            | (u8::from(self.direct_strings) << 5);
-        assert!(flags <= 0b11_1111);
+            | (u8::from(self.direct_strings) << 5)
+            | (u8::from(self.partial_presence) << 6)
+            | (u8::from(self.element_strings) << 7);
         flags
     }
 
@@ -73,13 +80,16 @@ impl FieldSegment {
         present: Option<Slots>,
         count: u32,
     ) -> Self {
-        assert!(flags <= 0b11_1111);
+        assert!(domain_flags < 64);
         let segment = Self {
             domain_flags,
             store: Arc::new(store),
             count,
             repeated_targets: flags & 16 != 0,
             direct_strings: flags & 32 != 0,
+            partial_presence: flags & 64 != 0,
+            element_strings: flags & 128 != 0,
+            relation_targets: Default::default(),
             present: present.map(Arc::new),
             scalar_order: (flags & 1) != 0,
             is_multivalued: (flags & 2) != 0,
@@ -100,6 +110,9 @@ impl FieldSegment {
             store: backend.create(),
             repeated_targets: false,
             direct_strings: false,
+            partial_presence: false,
+            element_strings: false,
+            relation_targets: Default::default(),
             count: 0,
             present: Some(Arc::new(Slots::default())),
             scalar_order: true,
@@ -115,6 +128,8 @@ impl FieldSegment {
             Event::Time(_) => DOMAIN_TIME,
             Event::Datetime(_) => DOMAIN_DATETIME,
             Event::Ip(_) => DOMAIN_IP,
+            Event::Id(_) => DOMAIN_ID,
+            Event::Relation { .. } => DOMAIN_RELATION,
             _ => 0,
         };
     }
@@ -129,7 +144,6 @@ impl FieldSegment {
         Arc::get_mut(&mut self.store).expect("open segment has one owner")
     }
 
-    #[cfg(feature = "file-ingestion")]
     pub(super) fn insert(&mut self, slot: u32, key: ScalarKey) -> Result<(), Error> {
         self.writable().insert(key, slot)?;
         Ok(())
@@ -187,6 +201,7 @@ impl FieldSegment {
             crate::Event::Null => ScalarKey::Null,
             crate::Event::Bool(b) => ScalarKey::Bool(b),
             crate::Event::Number(n) => ScalarKey::Number(crate::model::NumberKey::parse(n)?),
+            crate::Event::Id(s) => ScalarKey::Id(s.into()),
             crate::Event::Text(s) => {
                 if buffer.capacity() > 0 {
                     buffer.clear();
@@ -253,10 +268,61 @@ impl FieldIndex {
         self.stores.push(segment);
     }
 
+    #[cfg(test)]
     pub(super) fn seal(self, path: Path, covered_slots: u64) -> Index {
+        self.seal_target(IndexTarget::Field(path), covered_slots)
+    }
+
+    pub(super) fn seal_observed(self, target: IndexTarget, covered: u64) -> Index {
+        let path = target.field_path().expect("field target");
+        let target = if self.domain_flags & DOMAIN_RELATION != 0 {
+            let mut names = target.relation_targets().unwrap_or_default().to_vec();
+            for seg in &self.stores {
+                if seg.domain_flags & DOMAIN_RELATION == 0 {
+                    continue;
+                }
+                for (i, name) in seg.relation_targets.names().iter().enumerate() {
+                    let (lo, hi) = relation_bounds(u32::try_from(i).expect("interned target"));
+                    if seg
+                        .store
+                        .range((lo.as_ref(), hi.as_ref()))
+                        .expect("sealed store")
+                        .next()
+                        .is_some()
+                    {
+                        names.push(name.to_string());
+                    }
+                }
+            }
+            names.sort();
+            names.dedup();
+            IndexTarget::Relation {
+                path: path.clone(),
+                targets: names,
+            }
+        } else if self.domain_flags & DOMAIN_ID != 0 && target.relation_targets().is_none() {
+            IndexTarget::Id(path.clone())
+        } else {
+            target
+        };
+        self.seal_target(target, covered)
+    }
+
+    pub(super) fn seal_target(self, target: IndexTarget, covered_slots: u64) -> Index {
+        let path = target.field_path().expect("field posting path");
+        let typed = self.domain_flags & (DOMAIN_ID | DOMAIN_RELATION) != 0;
+        let ordered = !typed
+            || (self.domain_flags.count_ones() == 1
+                && !self
+                    .stores
+                    .iter()
+                    .any(|f| f.direct_strings || f.element_strings)
+                && target
+                    .relation_targets()
+                    .is_none_or(|names| names.len() < 2));
         let info = IndexInfo {
-            scalar_order: self.scalar_order && !path.0.contains(&PathStep::Each),
-            target: IndexTarget::Field(path),
+            scalar_order: ordered && self.scalar_order && !path.0.contains(&PathStep::Each),
+            target,
             equality: true,
             range: true,
             literal_text: false,
@@ -276,9 +342,14 @@ impl FieldIndex {
         let value = predicate
             .literal()
             .ok_or(ScanReason::UnsupportedComparison)?;
+        if matches!(value, BoundValue::Relation { .. }) {
+            return Err(ScanReason::UnsupportedComparison);
+        }
         if let Some(kind) = predicate.modifier {
             use crate::Modifier::*;
-            if kind == Lower
+            if self.stores.iter().any(|seg| seg.partial_presence)
+                || (kind == Length && self.domain_flags & (DOMAIN_ID | DOMAIN_RELATION) != 0)
+                || kind == Lower
                 || (kind == Length && self.has_terminal_array && !array_shape_suffices(predicate))
             {
                 return Err(ScanReason::UnsupportedComparison);
@@ -295,6 +366,22 @@ impl FieldIndex {
             let ranges = if let BoundValue::Text(s) = value
                 && self.domain_flags != 0
             {
+                if self.domain_flags & (DOMAIN_ID | DOMAIN_RELATION) != 0 {
+                    if self.domain_flags & !(DOMAIN_ID | DOMAIN_RELATION) != 0
+                        || self
+                            .stores
+                            .iter()
+                            .any(|seg| seg.direct_strings || seg.element_strings)
+                    {
+                        return Err(ScanReason::UnsupportedComparison);
+                    }
+                    return Ok(Prepared::TextDomain {
+                        index: self,
+                        comparison,
+                        value: s,
+                        universal,
+                    });
+                }
                 if self.has_terminal_array || self.stores.iter().any(|seg| seg.direct_strings) {
                     return Err(ScanReason::UnsupportedComparison);
                 }
@@ -361,6 +448,91 @@ impl FieldIndex {
                 field_probe(&store.store, comparison, key, input)
             })
             .transpose()
+    }
+
+    pub(super) fn lookup_text_domain(
+        &self,
+        segment: usize,
+        comparison: Comparison,
+        text: &str,
+        universal: bool,
+        input: Option<&Slots>,
+    ) -> Result<Option<Cow<'_, Slots>>, Error> {
+        use Bound::{Excluded, Included};
+        let Some(seg) = self.stores.get(segment) else {
+            return Ok(None);
+        };
+        let mut ranges = Vec::new();
+        let mut add = |exact: ScalarKey, first, last| match comparison {
+            Comparison::Eq => ranges.push((Included(exact.clone()), Included(exact))),
+            Comparison::Ne => {
+                ranges.push((first, Excluded(exact.clone())));
+                ranges.push((Excluded(exact), last));
+            }
+            Comparison::Lt => ranges.push((first, Excluded(exact))),
+            Comparison::Le => ranges.push((first, Included(exact))),
+            Comparison::Gt => ranges.push((Excluded(exact), last)),
+            Comparison::Ge => ranges.push((Included(exact), last)),
+            _ => unreachable!("text range comparison"),
+        };
+        if seg.domain_flags & DOMAIN_ID != 0 {
+            add(
+                ScalarKey::Id(text.into()),
+                Included(ScalarKey::Id(String::new())),
+                Excluded(ScalarKey::Relation {
+                    target: 0,
+                    id: String::new(),
+                }),
+            );
+        }
+        if seg.domain_flags & DOMAIN_RELATION != 0 {
+            for i in 0..seg.relation_targets.len() {
+                let target = u32::try_from(i).expect("interned target");
+                let (lo, hi) = relation_bounds(target);
+                add(
+                    ScalarKey::Relation {
+                        target,
+                        id: text.into(),
+                    },
+                    lo,
+                    hi,
+                );
+            }
+        }
+        self.lookup_domain(segment, &ranges, universal, input)
+    }
+
+    /// Each segment resolves the collection before probing its local dictionary.
+    pub(crate) fn relation_rows(
+        &self,
+        collection: &str,
+        ids: Option<&[&str]>,
+    ) -> Result<Vec<Slots>, Error> {
+        self.stores
+            .iter()
+            .map(|seg| {
+                let Some(target) = seg.relation_targets.lookup(collection) else {
+                    return Ok(Slots::default());
+                };
+                let mut rows = Slots::default();
+                if let Some(ids) = ids {
+                    for &id in ids {
+                        if let Some(slots) = seg.store.get(&ScalarKey::Relation {
+                            target,
+                            id: id.into(),
+                        })? {
+                            rows.union(&slots);
+                        }
+                    }
+                } else {
+                    let (lo, hi) = relation_bounds(target);
+                    for posting in seg.store.range((lo.as_ref(), hi.as_ref()))? {
+                        rows.union(&posting?.slots);
+                    }
+                }
+                Ok(selected_slots(seg, &rows, true))
+            })
+            .collect()
     }
 
     fn quoted_ranges(
@@ -610,6 +782,19 @@ fn array_shape_suffices(p: &crate::query::predicate::Predicate<'_>) -> bool {
     one.is_gt() || one.is_eq() && matches!(p.comparison, Comparison::Lt | Comparison::Ge)
 }
 
+fn relation_bounds(target: u32) -> (Bound<ScalarKey>, Bound<ScalarKey>) {
+    let first = |target| ScalarKey::Relation {
+        target,
+        id: String::new(),
+    };
+    (
+        Bound::Included(first(target)),
+        target
+            .checked_add(1)
+            .map_or(Unbounded, |next| Bound::Excluded(first(next))),
+    )
+}
+
 fn posting_key(value: &BoundValue<'_>) -> ScalarKey {
     match value {
         BoundValue::Null => ScalarKey::Null,
@@ -636,7 +821,10 @@ fn posting_key(value: &BoundValue<'_>) -> ScalarKey {
         | BoundValue::Ip(_)
         | BoundValue::Cidr(_)
         | BoundValue::DatePeriod(_) => unreachable!("prepared domain range"),
-        BoundValue::Folded(_) | BoundValue::Pattern(_) | BoundValue::Container(_) => {
+        BoundValue::Relation { .. }
+        | BoundValue::Folded(_)
+        | BoundValue::Pattern(_)
+        | BoundValue::Container(_) => {
             unreachable!("bound container must be an array or object")
         }
     }

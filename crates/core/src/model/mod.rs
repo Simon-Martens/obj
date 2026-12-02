@@ -39,6 +39,8 @@ pub enum ScalarKey {
     Time(TimeKey),
     Datetime(DatetimeKey),
     Ip(IpKey),
+    Id(String),
+    Relation { target: u32, id: String },
 }
 
 impl ScalarKey {
@@ -61,6 +63,12 @@ impl ScalarKey {
                 Event::Time(v) => Self::Time(v),
                 Event::Datetime(v) => Self::Datetime(v),
                 Event::Ip(v) => Self::Ip(v),
+                Event::Id(s) => Self::Id(s.into()),
+                Event::Relation { .. } => {
+                    return Err(Error::Reader(
+                        "relation requires segment target table".into(),
+                    ));
+                }
                 Event::Null => Self::Null,
                 Event::Bool(v) => Self::Bool(v),
                 Event::Text(s) => Self::String(s.to_owned()),

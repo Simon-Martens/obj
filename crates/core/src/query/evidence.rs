@@ -224,7 +224,10 @@ impl Collector {
             &mut |path, _, event| {
                 let domain = event.domain_text();
                 let s = match event {
-                    Event::Text(s) | Event::Number(s) => s,
+                    Event::Text(s)
+                    | Event::Id(s)
+                    | Event::Relation { id: s, .. }
+                    | Event::Number(s) => s,
                     _ => match domain.as_deref() {
                         Some(s) => s,
                         None => return Ok(false),
@@ -351,18 +354,20 @@ impl Collector {
         };
         let domain = event.domain_text();
         let text = match event {
-            Event::Text(s) | Event::Number(s) => Some(s),
+            Event::Text(s) | Event::Id(s) | Event::Relation { id: s, .. } | Event::Number(s) => {
+                Some(s)
+            }
             _ => domain.as_deref(),
         };
         let limit = self.options.max_spans_per_match;
         let (ranges, more) = match (event, p.literal(), p.comparison) {
             (
-                Event::Text(s),
+                Event::Text(s) | Event::Id(s) | Event::Relation { id: s, .. },
                 Some(BoundValue::Pattern(p)),
                 Comparison::Contains | Comparison::ContainsInsensitive,
             ) => spans::pattern(s, p, limit),
             (
-                Event::Text(s),
+                Event::Text(s) | Event::Id(s) | Event::Relation { id: s, .. },
                 Some(BoundValue::Text(_) | BoundValue::Folded(_)) | None,
                 Comparison::Eq,
             ) if limit > 0 => (
@@ -373,7 +378,7 @@ impl Collector {
                 false,
             ),
             (
-                Event::Text(_),
+                Event::Text(_) | Event::Id(_) | Event::Relation { id: _, .. },
                 Some(BoundValue::Text(_) | BoundValue::Folded(_)) | None,
                 Comparison::Eq,
             ) => (vec![], true),
@@ -470,6 +475,8 @@ fn walk(
                 Event::Null
                 | Event::Bool(_)
                 | Event::Text(_)
+                | Event::Id(_)
+                | Event::Relation { id: _, .. }
                 | Event::Number(_)
                 | Event::Date(_)
                 | Event::Time(_)

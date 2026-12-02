@@ -9,6 +9,7 @@ pub(crate) mod packed;
 pub(crate) mod paths;
 #[cfg(feature = "file-ingestion")]
 mod projection;
+pub(crate) mod relations;
 #[cfg(feature = "file-ingestion")]
 pub(crate) mod repack;
 mod slots;

@@ -1,7 +1,7 @@
 //! Distinct scalar dictionaries with per-record counts.
 use super::text::fold_into;
 use crate::{
-    CancelToken, CaseSensitivity, Collection, Error, IndexTarget, Path, Query, Value,
+    CancelToken, CaseSensitivity, Collection, Error, Path, Query, Value,
     index::Index,
     model::ScalarKey,
     storage::{
@@ -111,7 +111,7 @@ pub(super) fn known(indexes: &[Index], seen: &[Path], segments: usize) -> Vec<Kn
         );
     }
     for index in indexes {
-        if let IndexTarget::Field(path) = &index.info.target {
+        if let Some(path) = index.info.target.field_path() {
             let covered = index.info.covered_segments as usize == segments;
             fields.insert(
                 path,
@@ -133,7 +133,7 @@ pub(super) fn resolve<'a>(
 ) -> Result<&'a FieldIndex, Error> {
     let index = indexes
         .iter()
-        .find(|i| matches!(&i.info.target,IndexTarget::Field(p) if p==path))
+        .find(|i| i.info.target.field_path() == Some(path))
         .ok_or(Error::InvalidPredicate("field is not indexed"))?;
     if index.info.covered_segments as usize != segments {
         return Err(Error::InvalidPredicate(
@@ -143,6 +143,25 @@ pub(super) fn resolve<'a>(
     Ok(index
         .field_index()
         .expect("field target uses a field index"))
+}
+
+/// Relation target integers only have meaning within their source segment.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum FacetKey {
+    Scalar(ScalarKey),
+    Relation { collection: String, id: String },
+}
+
+impl FacetKey {
+    fn resolve(key: ScalarKey, seg: &FieldSegment) -> Self {
+        match key {
+            ScalarKey::Relation { target, id } => Self::Relation {
+                collection: seg.relation_targets.name(target).into(),
+                id,
+            },
+            other => Self::Scalar(other),
+        }
+    }
 }
 
 /// Search bounds and reusable Unicode folding buffer shared by all segments.
@@ -186,7 +205,7 @@ fn segment_counts(
     scope: SegmentScope<'_>,
     req: &FacetRequest,
     prefix: &mut Prefix,
-    totals: &mut BTreeMap<ScalarKey, u64>,
+    totals: &mut BTreeMap<FacetKey, u64>,
     cancel: &CancelToken,
 ) -> Result<(), Error> {
     let mask = match scope {
@@ -210,6 +229,21 @@ fn segment_counts(
         Excluded(&ScalarKey::Null)
     };
     let filter = (*sensitive, folded.as_deref());
+    if req.prefix.is_some()
+        && seg.domain_flags
+            & (crate::storage::field::DOMAIN_ID | crate::storage::field::DOMAIN_RELATION)
+            != 0
+    {
+        count_store_range(
+            seg,
+            mask,
+            filter,
+            scratch,
+            (Included(&ScalarKey::Id(String::new())), Unbounded),
+            totals,
+            cancel,
+        )?;
+    }
     let domain_range = (Excluded(&ScalarKey::NonEmptyObject), Unbounded);
     for bounds in std::iter::once((low, Excluded(&ScalarKey::EmptyArray)))
         .chain(req.prefix.is_none().then_some(domain_range))
@@ -242,7 +276,7 @@ fn count_flat_range(
     (sensitive, folded): (Option<&str>, Option<&str>),
     scratch: &mut String,
     bounds: (std::ops::Bound<&ScalarKey>, std::ops::Bound<&ScalarKey>),
-    totals: &mut BTreeMap<ScalarKey, u64>,
+    totals: &mut BTreeMap<FacetKey, u64>,
     cancel: &CancelToken,
 ) -> Result<(), Error> {
     for (i, (key, posting)) in store.raw_range(bounds).enumerate() {
@@ -258,7 +292,9 @@ fn count_flat_range(
         }
         let count = flat::count_posting_records(posting, seg.count, seg.has_terminal_array, mask);
         if count > 0 {
-            *totals.entry(flat::decode_key(key)).or_default() += count;
+            *totals
+                .entry(FacetKey::resolve(flat::decode_key(key), seg))
+                .or_default() += count;
         }
     }
     Ok(())
@@ -271,15 +307,27 @@ fn count_store_range(
     (sensitive, folded): (Option<&str>, Option<&str>),
     scratch: &mut String,
     bounds: (std::ops::Bound<&ScalarKey>, std::ops::Bound<&ScalarKey>),
-    totals: &mut BTreeMap<ScalarKey, u64>,
+    totals: &mut BTreeMap<FacetKey, u64>,
     cancel: &CancelToken,
 ) -> Result<(), Error> {
     for (i, posting) in seg.store.range(bounds)?.enumerate() {
         cancel.check_stride(i)?;
         let posting = posting?;
-        if let ScalarKey::String(s) = posting.key.as_ref() {
+        let prefixed;
+        let text = match posting.key.as_ref() {
+            ScalarKey::String(s) | ScalarKey::Id(s) => Some(s.as_str()),
+            ScalarKey::Relation { target, id }
+                if sensitive.or(folded).is_some_and(|p| p.contains(':')) =>
+            {
+                prefixed = format!("{}:{id}", seg.relation_targets.name(*target));
+                Some(prefixed.as_str())
+            }
+            ScalarKey::Relation { id, .. } => Some(id.as_str()),
+            _ => None,
+        };
+        if let Some(s) = text {
             if sensitive.is_some_and(|p| !s.starts_with(p)) {
-                break;
+                continue;
             }
             if !Prefix::matches_fold(s, folded, scratch) {
                 continue;
@@ -294,7 +342,9 @@ fn count_store_range(
         };
         let count = mask.map_or_else(|| rows.len(), |m| rows.intersect_len(m));
         if count > 0 {
-            *totals.entry(posting.key.into_owned()).or_default() += count;
+            *totals
+                .entry(FacetKey::resolve(posting.key.into_owned(), seg))
+                .or_default() += count;
         }
     }
     Ok(())
@@ -320,11 +370,7 @@ pub(super) fn enumerate_facets<'a>(
     Ok(result)
 }
 
-fn page(
-    totals: BTreeMap<ScalarKey, u64>,
-    req: &FacetRequest,
-    scanned_candidates: u64,
-) -> FacetPage {
+fn page(totals: BTreeMap<FacetKey, u64>, req: &FacetRequest, scanned_candidates: u64) -> FacetPage {
     let distinct_total = totals.len() as u64;
     let mut entries: Vec<_> = totals.into_iter().collect();
     match req.order {
@@ -340,14 +386,21 @@ fn page(
         .take(req.limit)
         .map(|(key, count)| {
             let value = match key {
-                ScalarKey::Null => Value::Null,
-                ScalarKey::Bool(b) => Value::Bool(b),
-                ScalarKey::Number(n) => Value::Number(n.to_decimal_string().into()),
-                ScalarKey::String(s) => Value::String(s.into()),
-                ScalarKey::Date(v) => Value::Date(v),
-                ScalarKey::Time(v) => Value::Time(v),
-                ScalarKey::Datetime(v) => Value::Datetime(v),
-                ScalarKey::Ip(v) => Value::Ip(v),
+                FacetKey::Scalar(ScalarKey::Null) => Value::Null,
+                FacetKey::Scalar(ScalarKey::Bool(b)) => Value::Bool(b),
+                FacetKey::Scalar(ScalarKey::Number(n)) => {
+                    Value::Number(n.to_decimal_string().into())
+                }
+                FacetKey::Scalar(ScalarKey::String(s)) => Value::String(s.into()),
+                FacetKey::Scalar(ScalarKey::Date(v)) => Value::Date(v),
+                FacetKey::Scalar(ScalarKey::Time(v)) => Value::Time(v),
+                FacetKey::Scalar(ScalarKey::Datetime(v)) => Value::Datetime(v),
+                FacetKey::Scalar(ScalarKey::Ip(v)) => Value::Ip(v),
+                FacetKey::Scalar(ScalarKey::Id(s)) => Value::Id(s.into()),
+                FacetKey::Relation { collection, id } => Value::Relation {
+                    collection: collection.into(),
+                    id: id.into(),
+                },
                 _ => unreachable!("facet bounds exclude containers"),
             };
             FacetBucket { value, count }
@@ -364,7 +417,7 @@ fn page(
 impl FacetPage {
     /// Combine complete collection dictionaries, then apply global ordering and pagination.
     pub fn merge(pages: impl IntoIterator<Item = Self>, req: &FacetRequest) -> Result<Self, Error> {
-        let mut totals = BTreeMap::<ScalarKey, u64>::new();
+        let mut totals = BTreeMap::<FacetKey, u64>::new();
         let mut scanned = 0u64;
         for page in pages {
             if page.distinct_total != page.buckets.len() as u64 {
@@ -376,8 +429,14 @@ impl FacetPage {
                 .checked_add(page.scanned_candidates)
                 .ok_or(Error::InvalidPredicate("facet scan count overflow"))?;
             for bucket in page.buckets {
-                let key = ScalarKey::from_value(&bucket.value)?;
-                if key.is_container() || bucket.count == 0 {
+                let key = match bucket.value {
+                    Value::Relation { collection, id } => FacetKey::Relation {
+                        collection: collection.into_owned(),
+                        id: id.into_owned(),
+                    },
+                    value => FacetKey::Scalar(ScalarKey::from_value(&value)?),
+                };
+                if matches!(&key, FacetKey::Scalar(s) if s.is_container()) || bucket.count == 0 {
                     return Err(Error::InvalidPredicate("invalid facet bucket"));
                 }
                 let count = totals.entry(key).or_default();

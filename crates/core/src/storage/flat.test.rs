@@ -393,3 +393,35 @@ fn custom_segment_records_and_invalid_options_are_enforced() {
     );
     assert!(matches!(zero_bytes, Err(Error::Storage(_))));
 }
+
+#[test]
+fn relation_wire_order_matches_native_key_order() {
+    use crate::model::ScalarKey;
+    let mut keys = vec![ScalarKey::Id("東京".into())];
+    for target in [0, 1, 255, 256, u32::MAX] {
+        for id in ["", "ä", "東京"] {
+            keys.push(ScalarKey::Relation {
+                target,
+                id: id.into(),
+            });
+        }
+    }
+    for left in &keys {
+        let mut bytes = Vec::new();
+        super::encode_key(left, &mut bytes);
+        assert_eq!(&super::decode_key(&bytes), left);
+        if let ScalarKey::Relation { target, id } = left {
+            assert_eq!(bytes[0], 14);
+            assert_eq!(&bytes[1..5], &target.to_be_bytes());
+            assert_eq!(&bytes[5..], id.as_bytes());
+        } else {
+            assert_eq!(bytes[0], 13);
+        }
+        for right in &keys {
+            let mut other = Vec::new();
+            super::encode_key(right, &mut other);
+            assert_eq!(super::cmp_encoded(&bytes, &other), left.cmp(right));
+            assert_eq!(super::cmp_encoded_to_key(&bytes, right), left.cmp(right));
+        }
+    }
+}

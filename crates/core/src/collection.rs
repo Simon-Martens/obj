@@ -6,7 +6,18 @@ use crate::{
 use std::{num::NonZeroUsize, thread};
 
 /// Optional semantic interpretation of text at a configured path.
-#[derive(serde::Deserialize, serde::Serialize, Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(
+    serde::Deserialize,
+    serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    PartialEq,
+    Ord,
+    PartialOrd,
+)]
 #[serde(rename_all = "lowercase")]
 #[repr(u8)]
 pub enum FieldType {
@@ -16,15 +27,17 @@ pub enum FieldType {
     Time,
     Datetime,
     Ip,
+    Id,
 }
 impl FieldType {
     /// Parse a loader-provided string as a native domain scalar.
-    pub fn parse_event(self, text: &str) -> Option<crate::Event<'static>> {
+    pub fn parse_event(self, text: &str) -> Option<crate::Event<'_>> {
         Some(match self {
             Self::Date => crate::Event::Date(crate::DateKey::parse(text)?),
             Self::Time => crate::Event::Time(crate::TimeKey::parse(text)?),
             Self::Datetime => crate::Event::Datetime(crate::DatetimeKey::parse(text)?),
             Self::Ip => crate::Event::Ip(crate::IpKey::parse(text)?),
+            Self::Id => crate::Event::Id(text),
             Self::Auto => return None,
         })
     }
@@ -145,6 +158,62 @@ pub struct Collection<'a, R> {
 
 impl<R> Collection<'_, R> {
     /// Describe configured field indexes followed by whole-record text when enabled.
+    /// Read live segment-local postings for the supplied identifiers in one target collection.
+    #[allow(dead_code)] // Consumed by the next cross-collection planner.
+    pub(crate) fn relation_slots(
+        &self,
+        path: &crate::Path,
+        collection: &str,
+        ids: &[&str],
+    ) -> Result<Vec<crate::storage::Slots>, Error> {
+        self.relation_rows(path, collection, Some(ids))
+    }
+
+    /// Read live segment-local postings for all references to one collection.
+    #[allow(dead_code)] // Consumed by the next cross-collection planner.
+    pub(crate) fn relation_target_slots(
+        &self,
+        path: &crate::Path,
+        collection: &str,
+    ) -> Result<Vec<crate::storage::Slots>, Error> {
+        self.relation_rows(path, collection, None)
+    }
+
+    fn relation_rows(
+        &self,
+        path: &crate::Path,
+        collection: &str,
+        ids: Option<&[&str]>,
+    ) -> Result<Vec<crate::storage::Slots>, Error> {
+        let field = self
+            .indexes
+            .iter()
+            .find(|i| i.info.target.field_path() == Some(path))
+            .and_then(|i| i.field_index())
+            .ok_or(Error::InvalidPredicate("field is not indexed"))?;
+        field.relation_rows(collection, ids)
+    }
+
+    /// Paths containing identifiers, including mixed identifier/relation dictionaries.
+    pub fn id_fields(&self) -> impl Iterator<Item = &crate::Path> {
+        self.indexes
+            .iter()
+            .filter(|i| {
+                matches!(i.info.target, crate::IndexTarget::Id(_))
+                    || i.field_index()
+                        .is_some_and(|f| f.domain_flags & crate::storage::field::DOMAIN_ID != 0)
+            })
+            .filter_map(|i| i.info.target.field_path())
+    }
+
+    /// Relation paths and their sorted declared or observed target names.
+    pub fn relations(&self) -> impl Iterator<Item = (&crate::Path, &[String])> {
+        self.indexes.iter().filter_map(|i| match &i.info.target {
+            crate::IndexTarget::Relation { path, targets } => Some((path, targets.as_slice())),
+            _ => None,
+        })
+    }
+
     pub fn indexes(&self) -> impl ExactSizeIterator<Item = &IndexInfo> {
         self.indexes.iter().map(|index| &index.info)
     }

@@ -109,7 +109,11 @@ fn rank_key(ordinal: usize, record: &dyn Record, sort: &Sort) -> Result<Option<K
                     Event::Bool(b) => Key::Bool(b),
                     Event::Number(n) => Key::Number(NumberKey::parse(n)?),
                     e if let Some(key) = e.domain_key() => Key::Domain(key),
-                    Event::Text(s) if sort.collation.is_some() => Key::CollatedText(s.into()),
+                    Event::Text(s) | Event::Id(s) | Event::Relation { id: s, .. }
+                        if sort.collation.is_some() =>
+                    {
+                        Key::CollatedText(s.into())
+                    }
                     Event::Text(s) => Key::Text(Prefix::new(s)),
                     _ => {
                         return Err(Error::ContainerSortKey {

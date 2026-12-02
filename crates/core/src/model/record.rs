@@ -40,6 +40,8 @@ pub enum Event<'a> {
     Bool(bool),
     Number(&'a str),
     Text(&'a str),
+    Id(&'a str),
+    Relation { collection: &'a str, id: &'a str },
     Array,
     Object,
     Element(&'a dyn Record),
@@ -71,7 +73,23 @@ impl std::ops::Deref for DomainText {
     }
 }
 
-impl Event<'_> {
+impl<'a> Event<'a> {
+    /// An absent target leaves the original string untyped.
+    pub fn relation(collection: Option<&'a str>, id: &'a str) -> Self {
+        match collection {
+            Some(collection) if !collection.is_empty() => Self::Relation { collection, id },
+            _ => Self::Text(id),
+        }
+    }
+
+    /// Borrow the source spelling, including arbitrarily long identifiers.
+    pub fn text_span(self) -> Option<&'a str> {
+        match self {
+            Self::Text(s) | Self::Number(s) | Self::Id(s) | Self::Relation { id: s, .. } => Some(s),
+            _ => None,
+        }
+    }
+
     /// Format a native domain event into a stack-backed canonical string.
     pub fn domain_text(self) -> Option<DomainText> {
         use std::fmt::Write;
@@ -154,7 +172,7 @@ pub(crate) fn any_span(
     let mut found = false;
     record.read(&mut |event| {
         match event {
-            Event::Text(span) | Event::Number(span) => found = visit(span),
+            e if let Some(span) = e.text_span() => found = visit(span),
             e if let Some(text) = e.domain_text() => found = visit(&text),
             Event::Field(_, child) | Event::Element(child)
                 if any_span(child, depth + 1, visit)? =>

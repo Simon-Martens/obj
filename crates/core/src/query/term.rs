@@ -20,6 +20,7 @@ pub(crate) enum BoundValue<'a> {
     Cidr(crate::CidrRange),
 
     Text(&'a str),
+    Relation { collection: &'a str, id: &'a str },
     Folded(String),
     Pattern(super::predicate::Pattern),
     Container(&'a Literal<'a>),
@@ -90,8 +91,11 @@ impl<'a> BoundValue<'a> {
         {
             return Err(Error::InvalidPredicate("CIDR ranges support only = and !="));
         }
+        if let Literal::Relation { collection, id } = literal {
+            return Ok(Self::Relation { collection, id });
+        }
         if comparison.is_contains() {
-            if let Literal::String(s) = literal {
+            if let Some(s) = literal.scalar_text() {
                 return Ok(Self::Pattern(super::predicate::Pattern::new(
                     s,
                     comparison.contains_case(),
@@ -112,7 +116,8 @@ impl<'a> BoundValue<'a> {
             Literal::Null => BoundValue::Null,
             Literal::Bool(b) => BoundValue::Bool(*b),
             Literal::Number(n) => BoundValue::Number(NumberKey::parse(n)?),
-            Literal::String(s) => BoundValue::Text(s),
+            Literal::Id(s) | Literal::String(s) => BoundValue::Text(s),
+            Literal::Relation { .. } => unreachable!("bound above"),
             Literal::Array(_) | Literal::Object(_) => {
                 literal.validate(0)?;
                 BoundValue::Container(literal)

@@ -274,7 +274,7 @@ fn choose_access<'a>(
     };
     for (id, index) in indexes.iter().enumerate() {
         let matches = match (&index.info.target, term) {
-            (IndexTarget::Field(field), BoundTerm::Predicate(p)) => field == p.path,
+            (target, BoundTerm::Predicate(p)) => target.field_path() == Some(p.path),
             (IndexTarget::WholeRecord, BoundTerm::Regex(_) | BoundTerm::Fts(_)) => true,
             _ => false,
         };

@@ -456,7 +456,9 @@ fn length_matches(
     let mut len = None;
     selected.read(&mut |event| {
         match event {
-            Event::Text(s) => len = Some(s.chars().count() as u64),
+            Event::Text(s) | Event::Id(s) | Event::Relation { id: s, .. } => {
+                len = Some(s.chars().count() as u64)
+            }
             Event::Array => {
                 len = Some(0);
                 return Ok(Continue(()));
@@ -560,7 +562,7 @@ impl BoundValue<'_> {
                     .then(|| CidrRange::parse(s).map(B::Cidr))
                     .flatten()
             }),
-            FieldType::Auto => None,
+            FieldType::Auto | FieldType::Id => None,
         }
     }
 }
@@ -637,6 +639,25 @@ fn event_matches(
     if let Some(result) = value.domain_match(header, comparison) {
         return Ok(result);
     }
+    if let BoundValue::Relation { collection, id } = value {
+        if let Event::Relation {
+            collection: other, ..
+        } = header
+            && other != *collection
+        {
+            return Ok(comparison == Comparison::Ne);
+        }
+        let bound = if comparison.is_contains() {
+            BoundValue::Pattern(Pattern::new(id, comparison.contains_case()))
+        } else {
+            BoundValue::Text(id)
+        };
+        return event_matches(header, comparison, &bound, folded);
+    }
+    let header = match header {
+        Event::Id(id) | Event::Relation { id, .. } => Event::Text(id),
+        other => other,
+    };
     let order = match (header, value) {
         (Event::Text(text), BoundValue::Pattern(pattern)) => {
             return Ok(pattern.matches(text, folded)
@@ -680,10 +701,11 @@ fn compare_fields(
         Event::Null => BoundValue::Null,
         Event::Bool(value) => BoundValue::Bool(value),
         Event::Number(number) => BoundValue::Number(crate::model::NumberKey::parse(number)?),
-        Event::Text(text) if comparison.is_contains() => {
+        Event::Relation { collection, id } => BoundValue::Relation { collection, id },
+        Event::Id(text) | Event::Text(text) if comparison.is_contains() => {
             BoundValue::Pattern(Pattern::new(text, comparison.contains_case()))
         }
-        Event::Text(text) => BoundValue::Text(text),
+        Event::Id(text) | Event::Text(text) => BoundValue::Text(text),
         Event::Array | Event::Object => {
             let comparable = matches!(
                 (left_header, right_header),

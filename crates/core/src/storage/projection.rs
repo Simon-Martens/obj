@@ -8,6 +8,7 @@ use crate::{
 /// Deferred field index update emitted during record projection.
 pub(super) enum FieldOp {
     Implicit(usize),
+    Relation(usize, Box<str>, String, bool),
     Shape(usize, ScalarKey, bool),
     Scalar(usize, ScalarKey, bool),
 }
@@ -89,6 +90,16 @@ impl Projection {
         element: bool,
     ) -> Result<(), Error> {
         let key = match event {
+            Event::Id(id) => ScalarKey::Id(id.into()),
+            Event::Relation { collection, id } => {
+                self.fields.push(FieldOp::Relation(
+                    field,
+                    collection.into(),
+                    id.into(),
+                    element,
+                ));
+                return Ok(());
+            }
             Event::Null => ScalarKey::Null,
             Event::Bool(value) => ScalarKey::Bool(value),
             Event::Number(number) => ScalarKey::Number(NumberKey::parse(number)?),
@@ -115,7 +126,15 @@ impl Projection {
                 .insert(before_count);
         }
         for op in self.fields {
+            let op = if let FieldOp::Relation(field, collection, id, element) = op {
+                let target =
+                    std::sync::Arc::make_mut(&mut batch.relation_targets).intern(&collection)?;
+                FieldOp::Scalar(field, ScalarKey::Relation { target, id }, element)
+            } else {
+                op
+            };
             match op {
+                FieldOp::Relation(..) => unreachable!("target interned above"),
                 FieldOp::Implicit(field) => batch.fields[field].implicit_array(),
                 FieldOp::Shape(field, key, element) => {
                     let slot = super::field::posting_slot(batch.count, element);
@@ -131,6 +150,8 @@ impl Projection {
                 }
                 FieldOp::Scalar(field, key, element) => {
                     batch.fields[field].observe_key(&key);
+                    batch.fields[field].element_strings |=
+                        element && matches!(key, ScalarKey::String(_));
                     if !element {
                         batch.fields[field].mark_present(batch.count);
                         batch.fields[field].direct_strings |= matches!(key, ScalarKey::String(_));
@@ -177,6 +198,9 @@ impl Projection {
         for op in &self.fields {
             match op {
                 FieldOp::Implicit(_) => {}
+                FieldOp::Relation(_, _, id, _) => {
+                    total += super::flat::RELATION_HEADER_BYTES + id.len() + ENTRY_BYTES
+                }
                 FieldOp::Shape(_, key, _) | FieldOp::Scalar(_, key, _) => {
                     total = total
                         .checked_add(encoded_key_len(key) + ENTRY_BYTES)

@@ -34,6 +34,12 @@ pub(crate) struct TestTextBackend {
 
 /// One term bound to one backend without heap-allocating lookup or verifier closures.
 pub(crate) enum Prepared<'a> {
+    TextDomain {
+        index: &'a FieldIndex,
+        comparison: Comparison,
+        value: &'a str,
+        universal: bool,
+    },
     Domain {
         index: &'a FieldIndex,
         ranges: Vec<(std::ops::Bound<ScalarKey>, std::ops::Bound<ScalarKey>)>,
@@ -126,7 +132,7 @@ impl Backend {
 impl<'a> Prepared<'a> {
     pub(crate) fn needs_verify(&self) -> bool {
         match self {
-            Self::Modifier { .. } | Self::Domain { .. } => false,
+            Self::TextDomain { .. } | Self::Modifier { .. } | Self::Domain { .. } => false,
             Self::Field { verify, .. } | Self::Text { verify, .. } => *verify,
             #[cfg(test)]
             Self::Stub { verify, .. } => *verify,
@@ -137,7 +143,7 @@ impl<'a> Prepared<'a> {
     #[cfg(feature = "file-ingestion")]
     pub(crate) fn accepts_input(&self) -> bool {
         match self {
-            Self::Domain { .. } => true,
+            Self::TextDomain { .. } | Self::Domain { .. } => true,
             Self::Modifier { .. } => false,
             Self::Field { comparison, .. } => comparison.is_range(),
             Self::Text { .. } => true,
@@ -153,6 +159,12 @@ impl<'a> Prepared<'a> {
         input: Option<&Slots>,
     ) -> Result<Option<Cow<'a, Slots>>, Error> {
         match self {
+            Self::TextDomain {
+                index,
+                comparison,
+                value,
+                universal,
+            } => index.lookup_text_domain(segment, *comparison, value, *universal, input),
             Self::Domain {
                 index,
                 ranges,
