@@ -830,3 +830,91 @@ Follow these phases in order; do not skip validation between phases:
 3. **Phase 3:** Create `crates/core/src/query/relation_cache.rs` (`TargetValueCache`, cached computed relation `SORT BY`, cross-relation `Operand::Field`, `FileIndex::extract_field`, `FileIndex::facets_cancellable`). Wire public `FileIndex` APIs cleanly by name. Run full tests & clippy. Commit & push.
 4. **Phase 4:** Update `crates/cli/src/{runner.rs, output.rs, main.rs}` and `crates/cli/src/tui/{app.rs, autocomplete.rs}`. Add CLI & TUI autocomplete tests. Run full tests & clippy. Commit & push.
 5. **Phase 5:** Add independent brute-force reference oracle + complete test matrix in `relation.test.rs`, persistence/refresh tests in `crates/loader-json/src/index.test.rs`, and Musenalm relation benchmark cases. Run all quality gates + release benchmarks, move task document to `docs/ai/done/relation-queries.md` with full Implementation Report, commit & push.
+
+## Implementation report
+
+Completed `relation-queries` on 2026-12-02 in
+`/home/simon/source/obj-integration-id-and-relation-scalar-keys` on
+`integration/id-and-relation-scalar-keys`. Implementation started at
+`e78c9aa636` (specification revision). The performance baseline was `fc7291b0dc`.
+All phases landed directly on the integration branch.
+
+| Commit | Changes |
+| --- | --- |
+| `75765b625a` | Raw relation postings, cancellable planning and structured target selection |
+| `263cad46bf` | Named workspace query entry points, reverse joins, Boolean filters, diagnostics and source-hop evidence |
+| `d1d45c13ab` | Target value cache, relation ordering, field comparisons and scoped facets |
+| `ce138d12cc` | CLI and TUI execution, merged ordering, diagnostics, evidence and completion |
+| `0bcdc5c879` | Decoded-record oracle, mmap refresh coverage, Musenalm cases and refinements to candidate verification, evidence, sorting and the local execution path |
+
+The oracle compares source IDs and order on indexed and unindexed relations with
+both field backends. Other tests exercise cancellation, bounded traversal,
+duplicate target IDs, mixed inline and linked records, ICU ordering, scoped
+facets, evidence on a paged Boolean query, mmap reopen, and target refresh after
+updates, additions and deletions.
+
+### Quality gates
+
+| Command | Outcome |
+| --- | --- |
+| `cargo fmt --check` | Passed |
+| `cargo clippy --workspace --all-targets --all-features -- -D warnings` | Passed |
+| `cargo test --workspace --all-targets --all-features` | 393 passed |
+| `cargo test -p obj-core --no-default-features` | 167 unit tests and 2 doctests passed |
+| `cargo test --workspace --doc --all-features` | 6 passed |
+
+### Release measurements
+
+Fedora Linux 7.3.3-200.fc44.x86_64, Intel Core i9-13900K (32 logical CPUs),
+rustc 1.100.0. The repository Musenalm fixture contains 133,948 contents,
+4,928 entries, 4,010 agents, 4,180 items, 8 pages, 210 places and 1,202 series.
+
+Built both revisions with `cargo build --release -p obj-loader-json --example bench_musenalm_json`
+(the base additionally used `--target-dir /tmp/obj-rel-base-target`). Ran
+`target/release/examples/bench_musenalm_json` and
+`/tmp/obj-rel-base-target/release/examples/bench_musenalm_json` once each
+to warm the host, then five paired rounds, alternating which binary ran first.
+The detached base worktree's data directory pointed to the feature fixture for
+this comparison so both processes read the same files. The original directory
+was restored afterward.
+
+| 150-query pass (ms) | Round 1 | Round 2 | Round 3 | Round 4 | Round 5 | Median |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Base | 776.5 | 738.5 | 723.0 | 725.7 | 724.4 | 725.7 |
+| Feature | 703.7 | 695.1 | 690.0 | 687.1 | 703.2 | 695.1 |
+
+All 150 queries agreed on total hits, emitted counts, candidates scanned and
+scan files opened in every measured round. The shared-fixture median was 4.2%
+lower on the feature branch. Earlier runs with separate fixture copies varied
+from roughly even to 2.4% slower on the feature branch.
+
+Ran `target/release/examples/bench_musenalm_json --relations` five times.
+Each case requested up to 25 locators. The counters below come from query
+execution and exclude index construction.
+
+| Case | Total hits | Candidates scanned | Scan files opened | Median ms |
+| --- | ---: | ---: | ---: | ---: |
+| Q_REL_1, indexed year range | 25,726 | 0 | 0 | 4.199 |
+| Q_REL_2, title match | 24,962 | 0 | 0 | 2.173 |
+| Q_REL_3, entries linked to Berlin | 514 | 0 | 0 | 0.038 |
+| Q_REL_4, two hops to Berlin | 13,662 | 0 | 0 | 3.250 |
+| Q_REL_5, computed year ordering | 95,153 | 0 | 96,921 | 1528.419 |
+| Q_REL_6, unindexed year range | 25,726 | 133,948 | 133,948 | 85.481 |
+
+The four indexed filter cases performed no scan-file opens. Computed sorting
+reads source sort inputs and caches resolved targets. The unindexed range
+checked every source candidate and returned the same 25,726 hits as the
+indexed range.
+
+### Planner and syntax details
+
+The parser and AST are unchanged. Collation names use existing quoted syntax
+(e.g. `COLLATE "de"`), and the temporal tests use `@today` and `@now - 30d`.
+The planner conservatively verifies array shapes when an explicit wildcard
+index cannot prove coverage for an implicit path that can also hold scalar
+relations. This can add source reads. For large universal comparisons,
+explain can advertise a candidate plan before execution knows the actual
+number of disqualifying identities.
+
+The detached benchmark worktree was removed after restoring the fixture and
+verifying it was clean. The integration worktree is retained for merge review.
