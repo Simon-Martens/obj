@@ -58,6 +58,8 @@
 
 mod collection;
 pub mod diagnostics;
+pub mod export;
+pub use export::*;
 pub mod helpers;
 mod index;
 pub mod ingestion;

@@ -8,6 +8,7 @@ pub use temporal::{
     parse_duration_ns,
 };
 mod literal;
+pub(crate) use literal::serialize_number;
 mod number;
 mod path;
 pub(crate) mod record;

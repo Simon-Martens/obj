@@ -88,7 +88,10 @@ impl Serialize for SerializableValue<'_, '_> {
     }
 }
 
-fn serialize_number<S: Serializer>(token: &str, serializer: S) -> Result<S::Ok, S::Error> {
+pub(crate) fn serialize_number<S: Serializer>(
+    token: &str,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
     if let Ok(value) = token.parse::<i64>() {
         serializer.serialize_i64(value)
     } else if let Ok(value) = token.parse::<u64>() {
