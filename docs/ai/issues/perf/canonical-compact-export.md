@@ -32,3 +32,11 @@ The functional implementation streams through the borrowed record visitor. Retur
 source-byte compaction would discard the required typed-field behavior. A loader optimization
 would need to retain exact decimals, last-key-wins handling, schema conversions, bounded depth
 and parse-error behavior while lowering the cost of decoding and traversing nested records.
+
+## Resolution
+
+The user authorized JSON-loader optimization. Commits `e392106ad6` and `23462990bc`
+address the measured gap while retaining typed record delivery. On the final branch the
+30-query compact batch took 234.37 ms against 244.47 ms
+on base. The NDJSON batch took 222.91 ms against 406.44 ms.
+The complete comparison and correctness checks are in the [implementation report](../../done/cli-tui-json-export.md#implementation-report).
