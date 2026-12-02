@@ -821,3 +821,17 @@ The median was 1.9% lower on the integration revision. Individual wall-clock sam
 
 The implementation used one integration worktree and no subtask branches. The worktree at
 `/home/simon/source/obj-integration-ergonomic-query-and-path-api` is retained for merge review.
+
+### Review follow-up (`51293bfaf9`)
+
+- Split `IndexQuery<'idx, 'name, L>` lifetimes so `FileResult<'idx, 'b>` borrows the index
+  independently of the collection name `&str`, and relaxed `LightCandidates::collect` in `obj-cli`.
+- Cleared attached evidence in `CollectionQuery::count`, `FileQuery::count`, and `IndexQuery::count`.
+- Documented `JsonLoader::configured_settings()` behavior on loaders decoded from a persisted
+  `JsonIndex`.
+- Wrapped a 131-column line in `crates/core/src/ingestion/files/delivery.test.rs` and added test
+  coverage for `Settings::with_fields`, `Query` fluent setters, `.evidence(...).count()`, and
+  decoupled `IndexQuery` lifetimes.
+- Re-ran the full section 4 validation matrix (`cargo fmt --all --check`, all 3 Clippy configs
+  with `-D warnings`, workspace tests with all features, `obj-core` and `obj-cli` with
+  `--no-default-features`, and workspace doctests) — all passed.
