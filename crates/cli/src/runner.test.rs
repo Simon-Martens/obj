@@ -698,3 +698,33 @@ fn raw_table_shows_late_unicode_match_without_evidence_flag() {
             .contains("éSchiller")
     );
 }
+
+#[test]
+fn cli_reports_typed_fields_and_qualified_relation_facets() {
+    let tmp = TempDir::new("relation-facets");
+    fs::create_dir(tmp.0.join("docs")).unwrap();
+    fs::write(tmp.0.join("docs/doc.json"), r#"{"id":"123","ref":"456"}"#).unwrap();
+    let config = tmp.0.join("obj.json");
+    fs::write(
+        &config,
+        r#"{"collections":{"docs":{"path":"docs","field_types":{"id":"id"},
+        "relations":{"ref":"places"}}}}"#,
+    )
+    .unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread().build().unwrap();
+    let run = |args: &[&str]| {
+        let args =
+            Arguments::try_parse_from(std::iter::once("obj").chain(args.iter().copied())).unwrap();
+        let mut output = Vec::new();
+        let rc = rt.block_on(crate::run_cli(&args, &tmp.0, &mut output));
+        assert_eq!(rc, crate::ExitCode::Success);
+        String::from_utf8(output).unwrap()
+    };
+    let fields = run(&["--fields"]);
+    assert!(fields.contains(r#""kind":"Id""#));
+    assert!(fields.contains(r#""targets":["places"]"#));
+    let facets = run(&["--facets", "ref"]);
+    assert!(facets.contains(r#""collection":"places""#));
+    assert!(facets.contains(r#""id":"456""#));
+    assert!(run(&["--format", "table", "--facets", "ref"]).contains("places:456"));
+}

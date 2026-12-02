@@ -85,6 +85,8 @@ struct CollectionConfigFile {
     #[serde(default)]
     field_types: BTreeMap<String, obj_core::FieldType>,
     #[serde(default)]
+    relations: BTreeMap<String, Option<String>>,
+    #[serde(default)]
     locale: Option<String>,
     path: PathBuf,
     #[serde(default)]
@@ -116,6 +118,7 @@ pub struct CollectionSpec {
     pub recursive: bool,
     pub extensions: Vec<String>,
     pub settings: Settings,
+    pub relations: BTreeMap<FieldPath, String>,
     pub field_types: BTreeMap<FieldPath, obj_core::FieldType>,
     pub field_labels: Vec<String>,
     pub columns: Vec<String>,
@@ -129,7 +132,10 @@ impl CollectionSpec {
             .recursive(self.recursive)
             .extensions(&self.extensions)
             .map_err(|err| format!("collection `{}`: {err}", self.name))?;
-        Ok(loader.field_types(self.field_types.clone()))
+        loader
+            .field_types(self.field_types.clone())
+            .relations(self.relations.clone())
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -178,6 +184,21 @@ fn collection_from_config(
             return Err(format!("duplicate typed path {name}"));
         }
     }
+    let mut relations = BTreeMap::new();
+    for (name, target) in entry.relations {
+        let path = FieldPath::from_str(&name).map_err(|e| e.to_string())?;
+        if let Some(target) = target.filter(|s| !s.is_empty()) {
+            if field_types
+                .get(&path)
+                .is_some_and(|ty| *ty != obj_core::FieldType::Auto)
+            {
+                return Err(format!("path {name} has both a field type and relation"));
+            }
+            if relations.insert(path, target).is_some() {
+                return Err(format!("duplicate relation path {name}"));
+            }
+        }
+    }
     let extensions = if entry.extensions.is_empty() {
         default_extensions()
     } else {
@@ -191,6 +212,7 @@ fn collection_from_config(
         recursive: entry.recursive,
         extensions,
         field_types,
+        relations,
         settings: Settings {
             fields,
             auto_fts: entry.auto_fts,
@@ -225,6 +247,7 @@ fn adhoc_collection(
         recursive: args.recursive,
         extensions: extensions.to_vec(),
         field_types: Default::default(),
+        relations: Default::default(),
         settings: Settings {
             fields,
             auto_fts: !args.no_fts,

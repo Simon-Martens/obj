@@ -167,7 +167,9 @@ impl Tree<'_> {
             | Value::Cidr(_)
             | Value::DatePeriod(_)
             | Value::TemporalMacro(_) => (ValueKind::Domain, compact_scalar(value)),
-            Value::String(_) => (ValueKind::String, compact_scalar(value)),
+            Value::String(_) | Value::Id(_) | Value::Relation { .. } => {
+                (ValueKind::String, compact_scalar(value))
+            }
             Value::Number(_) => (ValueKind::Number, compact_scalar(value)),
             Value::Null => (ValueKind::Null, "null".into()),
             Value::Bool(b) => (ValueKind::Bool, b.to_string()),

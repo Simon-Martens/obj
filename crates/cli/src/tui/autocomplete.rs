@@ -204,10 +204,10 @@ impl AutocompleteState {
                 req.prefix_case = CaseSensitivity::Insensitive;
                 req.limit = 12;
                 req.order = FacetOrder::CountDesc;
-                let targets = collections.iter().copied().filter(|col| {
-                    col.indexes()
-                        .any(|i| matches!(&i.target,obj_core::IndexTarget::Field(p) if p==&path))
-                });
+                let targets = collections
+                    .iter()
+                    .copied()
+                    .filter(|col| col.indexes().any(|i| i.target.field_path() == Some(&path)));
                 if let Ok(page) =
                     crate::runner::collection_facets(targets, &req, &obj_core::CancelToken::none())
                         .await
@@ -216,7 +216,9 @@ impl AutocompleteState {
                         .buckets
                         .into_iter()
                         .filter_map(|b| {
-                            let Value::String(s) = b.value else {
+                            let (Value::String(s) | Value::Id(s) | Value::Relation { id: s, .. }) =
+                                b.value
+                            else {
                                 return None;
                             };
                             let insert = quoted_value(&s, ctx.pattern);

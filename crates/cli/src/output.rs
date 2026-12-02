@@ -133,29 +133,47 @@ impl<W: Write> OutputWriter<W> {
         }
     }
 
-    pub(crate) fn write_fields(
+    pub(crate) fn write_fields<'a>(
         &mut self,
         collection: &str,
         fields: Vec<obj_core::KnownField>,
+        indexes: impl Iterator<Item = &'a obj_core::IndexInfo>,
     ) -> io::Result<()> {
         if self.format != OutputFormat::Ndjson {
             writeln!(
                 self.writer,
-                "{collection}  PATH | INDEXED | SCALAR ORDER | MULTIVALUED"
+                "{collection}  PATH | INDEXED | SCALAR ORDER | MULTIVALUED | KIND"
             )?;
         }
+        let targets = indexes
+            .filter_map(|info| Some((info.target.field_path()?, &info.target)))
+            .collect::<std::collections::BTreeMap<_, _>>();
         for field in fields {
+            let (kind, names) = match targets.get(&field.path) {
+                Some(obj_core::IndexTarget::Id(_)) => ("Id", &[][..]),
+                Some(obj_core::IndexTarget::Relation { targets, .. }) => {
+                    ("Relation", targets.as_slice())
+                }
+                Some(_) => ("Field", &[][..]),
+                None => ("", &[][..]),
+            };
             let path = crate::runner::format_field_path(&field.path);
             if self.format == OutputFormat::Ndjson {
                 self.emit_ndjson(json!({
                     "type":"field","collection":collection,"path":path,
                     "indexed":field.indexed,"scalar_order":field.scalar_order,
+                    "kind":kind,"targets":names,
                     "is_multivalued":field.is_multivalued
                 }))?;
             } else {
+                let label = if kind == "Relation" {
+                    format!("Relation -> [{}]", names.join(", "))
+                } else {
+                    kind.to_owned()
+                };
                 writeln!(
                     self.writer,
-                    "{path} | {} | {} | {}",
+                    "{path} | {} | {} | {} | {label}",
                     field.indexed, field.scalar_order, field.is_multivalued
                 )?;
             }
@@ -187,7 +205,10 @@ impl<W: Write> OutputWriter<W> {
                 .iter()
                 .map(|b| {
                     (
-                        serde_json::to_string(&b.value.as_serializable()).unwrap(),
+                        match &b.value {
+                            Value::Id(_) | Value::Relation { .. } => compact_scalar(&b.value),
+                            value => serde_json::to_string(&value.as_serializable()).unwrap(),
+                        },
                         b.count,
                     )
                 })
@@ -675,7 +696,10 @@ pub fn compact_scalar(value: &Value) -> String {
         Value::Null => "null".into(),
         Value::Bool(b) => b.to_string(),
         Value::Number(n) => n.to_string(),
-        Value::String(s) => s.replace(['\n', '\r', '\t'], " "),
+        Value::Relation { collection, id } => {
+            format!("{collection}:{id}").replace(['\n', '\r', '\t'], " ")
+        }
+        Value::String(s) | Value::Id(s) => s.replace(['\n', '\r', '\t'], " "),
         Value::Array(items) => {
             if items.is_empty() {
                 "[]".into()

@@ -136,8 +136,8 @@ pub async fn run_cli_with_cancel<W: Write>(
 
     if args.fields {
         for name in &selected {
-            if let Err(e) =
-                out.write_fields(name, ws.index.collection(name).unwrap().known_fields())
+            let collection = ws.index.collection(name).unwrap();
+            if let Err(e) = out.write_fields(name, collection.known_fields(), collection.indexes())
             {
                 return io_exit(e);
             }

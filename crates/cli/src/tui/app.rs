@@ -1844,6 +1844,12 @@ pub use crate::runner::format_field_path;
 /// Format an `IndexTarget` for the Diagnostics & Indexes popover.
 pub fn format_index_target(target: &IndexTarget) -> String {
     match target {
+        IndexTarget::Id(path) => format!("id: {}", format_field_path(path)),
+        IndexTarget::Relation { path, targets } => format!(
+            "relation: {} -> [{}]",
+            format_field_path(path),
+            targets.join(", ")
+        ),
         IndexTarget::Field(path) => format!("field: {}", format_field_path(path)),
         IndexTarget::WholeRecord => "whole-record FTS (bigrams)".into(),
     }

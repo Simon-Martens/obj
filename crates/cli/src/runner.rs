@@ -1166,7 +1166,9 @@ fn compare_sort_values(
                 Ordering::Greater
             }
         }
-        (Some(Value::String(a)), Some(Value::String(b))) if let Some(c) = collation => {
+        (Some(a), Some(b))
+            if let (Some(a), Some(b), Some(c)) = (a.scalar_text(), b.scalar_text(), collation) =>
+        {
             let order = c.compare(a, b);
             if descending { order.reverse() } else { order }
         }

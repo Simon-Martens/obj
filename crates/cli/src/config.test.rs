@@ -180,3 +180,25 @@ fn malformed_file_policy_defaults_on_and_flags_override_build_config() {
             .is_err()
     );
 }
+
+#[test]
+fn config_rejects_conflicting_types_and_ignores_absent_relation_names() {
+    let tmp = TempDir::new("relation-rules");
+    let args = Arguments::try_parse_from(["obj", "--fields"]).unwrap();
+    let config = tmp.0.join("obj.json");
+    for target in ["null", r#""""#] {
+        fs::write(
+            &config,
+            format!(
+                r#"{{"collections":{{"docs":{{"path":".","relations":{{"ref":{target}}}}}}}}}"#
+            ),
+        )
+        .unwrap();
+        let config = WorkspaceConfig::resolve(&args, &tmp.0).unwrap();
+        assert!(config.collections[0].relations.is_empty());
+    }
+    fs::write(config,r#"{"collections":{"docs":{"path":".","field_types":{"ref":"id"},"relations":{"ref":"places"}}}}"#).unwrap();
+    let error = WorkspaceConfig::resolve(&args, &tmp.0).err().unwrap();
+    assert!(error.contains("ref"));
+    assert!(error.contains("relation"));
+}
