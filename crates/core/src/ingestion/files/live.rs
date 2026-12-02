@@ -365,6 +365,10 @@ impl Publisher {
         );
         let segments = sources.ranges.clone();
         let tombstones = tombstones::Tombstones::new(segments.len());
+        let (seen_paths, seen_relations) = {
+            let seen = self.seen.lock().unwrap();
+            (seen.to_paths().into(), seen.to_relations().into())
+        };
         FileCollection {
             name: None,
             path_root: None,
@@ -377,7 +381,8 @@ impl Publisher {
             state,
             failures,
             catalog: Arc::new(FileCatalog {
-                seen_paths: self.seen.lock().unwrap().to_paths().into(),
+                seen_paths,
+                seen_relations,
                 sources,
                 routes: self.routes.clone(),
                 path_order: self.path_order,

@@ -203,6 +203,7 @@ impl<'a, R> Collection<'a, R> {
         let indexes = SegmentIndexes::assemble(settings, built, report);
         Ok(Self {
             seen_paths: seen.to_paths(),
+            seen_relations: seen.to_relations(),
             records,
             segments,
             indexes,

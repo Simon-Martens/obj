@@ -151,6 +151,7 @@ impl BuildOptions {
 /// An immutable collection borrowing decoded records in input order.
 pub struct Collection<'a, R> {
     pub(crate) seen_paths: Vec<Path>,
+    pub(crate) seen_relations: Vec<(Path, Vec<String>)>,
     pub(crate) records: Records<'a, R>,
     pub(crate) segments: Vec<SegmentRange>,
     pub(crate) indexes: Vec<Index>,
@@ -204,15 +205,23 @@ impl<R> Collection<'_, R> {
         })
     }
 
-    /// Indexed field paths that have observed relation values and their sorted target names.
+    /// Observed relation paths (indexed and unindexed) with their sorted target collection names.
     pub fn relations(&self) -> impl Iterator<Item = (&crate::Path, &[String])> {
-        self.indexes.iter().filter_map(|i| match &i.info.target {
+        let indexed = self.indexes.iter().filter_map(|i| match &i.info.target {
             crate::IndexTarget::Field(path) => {
                 let targets = i.field_index()?.relation_targets();
                 (!targets.is_empty()).then_some((path, targets))
             }
             crate::IndexTarget::WholeRecord => None,
-        })
+        });
+        let unindexed = self.seen_relations.iter().filter_map(|(path, targets)| {
+            let is_indexed = self
+                .indexes
+                .iter()
+                .any(|i| matches!(&i.info.target, crate::IndexTarget::Field(p) if p == path));
+            (!is_indexed && !targets.is_empty()).then_some((path, targets.as_slice()))
+        });
+        indexed.chain(unindexed)
     }
 
     pub fn indexes(&self) -> impl ExactSizeIterator<Item = &IndexInfo> {

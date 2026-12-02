@@ -421,6 +421,64 @@ fn decode_path(cursor: &mut Cursor<'_>) -> Result<crate::Path, Error> {
     Ok(crate::Path(steps))
 }
 
+/// Encode observed `(path, sorted_target_collections)` pairs for manifest persistence.
+pub(super) fn encode_seen_relations(
+    relations: &[(crate::Path, Vec<String>)],
+    out: &mut Vec<u8>,
+) -> Result<(), Error> {
+    let count = u32::try_from(relations.len())
+        .map_err(|_| Error::Storage("too many observed relation paths".into()))?;
+    push_u32(out, count);
+    for (path, targets) in relations {
+        encode_path(path, out)?;
+        let target_count = u32::try_from(targets.len())
+            .map_err(|_| Error::Storage("too many observed relation targets".into()))?;
+        push_u32(out, target_count);
+        for name in targets {
+            assert!(!name.is_empty());
+            let len = u32::try_from(name.len())
+                .map_err(|_| Error::Storage("relation target name exceeds u32".into()))?;
+            push_u32(out, len);
+            out.extend_from_slice(name.as_bytes());
+        }
+    }
+    assert!(out.len() >= 4);
+    Ok(())
+}
+
+/// Decode observed `(path, sorted_target_collections)` pairs from a persisted manifest.
+pub(super) fn decode_seen_relations(
+    cursor: &mut Cursor<'_>,
+) -> Result<Vec<(crate::Path, Vec<String>)>, Error> {
+    let count = cursor.read_u32()? as usize;
+    if count > cursor.remaining() {
+        return Err(Error::Storage("truncated seen relations".into()));
+    }
+    let mut relations = Vec::with_capacity(count);
+    for _ in 0..count {
+        let path = decode_path(cursor)?;
+        let target_count = cursor.read_u32()? as usize;
+        if target_count == 0 || target_count > cursor.remaining() {
+            return Err(Error::Storage(
+                "invalid observed relation target count".into(),
+            ));
+        }
+        let mut targets = Vec::with_capacity(target_count);
+        for _ in 0..target_count {
+            let name = cursor.read_str()?;
+            if name.is_empty() || targets.last().is_some_and(|last| last >= &name) {
+                return Err(Error::Storage(
+                    "invalid observed relation target name".into(),
+                ));
+            }
+            targets.push(name);
+        }
+        relations.push((path, targets));
+    }
+    assert_eq!(relations.len(), count);
+    Ok(relations)
+}
+
 pub(super) fn bytes_to_path(bytes: &[u8]) -> Result<&Path, Error> {
     #[cfg(unix)]
     {

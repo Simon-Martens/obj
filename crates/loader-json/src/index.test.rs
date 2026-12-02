@@ -1228,3 +1228,83 @@ fn declared_identifier_postings_and_relation_edges_survive_cache_and_changes() {
         }
     });
 }
+
+#[test]
+fn unindexed_relations_survive_seen_paths_persistence_and_incremental_refresh() {
+    runtime().block_on(async {
+        let ws = Workspace::new("unindexed-relations");
+        ws.write("docs/a.json", r#"{"entry":"e1"}"#);
+        ws.write("entries/e1.json", "{}");
+        let loader = JsonLoader::new(ws.path("docs"))
+            .unwrap()
+            .with_relation(field("entry"), Some("entries"))
+            .unwrap()
+            .with_relation(field("author"), Some("agents"))
+            .unwrap();
+        let settings = Settings {
+            fields: vec![],
+            auto_fts: true,
+        };
+        let mut index = JsonIndex::new();
+        index
+            .build_collection("docs", loader, settings, Default::default())
+            .await
+            .unwrap();
+        // Only the whole-record FTS index exists, yet `entry -> entries` is recorded.
+        let docs = index.collection("docs").unwrap();
+        assert_eq!(docs.indexes().len(), 1);
+        assert_eq!(index.relations().len(), 1);
+        assert_eq!(index.relations()[0].target, "entries");
+        assert!(!index.relations()[0].target_loaded);
+
+        index
+            .build_collection(
+                "entries",
+                JsonLoader::new(ws.path("entries")).unwrap(),
+                Settings::default(),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        assert!(index.relations()[0].target_loaded);
+        index.save(ws.path("cache")).unwrap();
+
+        for use_mmap in [false, true] {
+            let mut opened = JsonIndex::open(
+                ws.path("cache"),
+                Default::default(),
+                CacheOptions {
+                    use_mmap,
+                    verify_segment_checksums: true,
+                },
+            )
+            .unwrap();
+            assert_eq!(opened.relations().len(), 1);
+            assert_eq!(opened.relations()[0].path, field("entry"));
+            assert!(opened.relations()[0].target_loaded);
+
+            // Adding a file with a new unindexed relation path updates seen_relations too.
+            ws.write("docs/b.json", r#"{"entry":"e1","author":"a1"}"#);
+            opened
+                .collection_mut("docs")
+                .unwrap()
+                .refresh()
+                .await
+                .unwrap();
+            let paths: Vec<_> = opened
+                .collection("docs")
+                .unwrap()
+                .relations()
+                .map(|(p, t)| (p.to_string(), t.to_vec()))
+                .collect();
+            assert_eq!(
+                paths,
+                vec![
+                    ("author".into(), vec!["agents".into()]),
+                    ("entry".into(), vec!["entries".into()]),
+                ]
+            );
+            fs::remove_file(ws.path("docs/b.json")).unwrap();
+        }
+    });
+}

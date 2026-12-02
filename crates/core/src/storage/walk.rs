@@ -275,7 +275,7 @@ fn visit_record<S: VisitSink>(
                 )?;
                 position += 1;
             }
-            scalar => visit_scalar(routes, sink, active.clone(), scalar)?,
+            scalar => visit_scalar(routes, sink, active.clone(), node, scalar)?,
         }
         Ok(Continue(()))
     })?;
@@ -331,8 +331,12 @@ fn visit_scalar<S: VisitSink>(
     routes: &Routes<'_>,
     sink: &mut S,
     active: Range<usize>,
+    node: Option<usize>,
     scalar: Event<'_>,
 ) -> Result<(), Error> {
+    if let (Some(node_id), Event::Relation { collection, .. }) = (node, scalar) {
+        sink.paths().note_relation(node_id, collection);
+    }
     if sink.needs_text()
         && let Some(s) = scalar.domain_text()
     {
@@ -597,7 +601,13 @@ fn walk_text_and_paths(
                 walk_text_and_paths(child, next, depth + 1, sink)?;
             }
             Event::Element(child) => walk_text_and_paths(child, node, depth + 1, sink)?,
-            Event::Text(_) | Event::Id(_) | Event::Relation { .. } | Event::Number(_) => {
+            Event::Relation { collection, .. } => {
+                if let Some(node_id) = node {
+                    sink.paths().note_relation(node_id, collection);
+                }
+                sink.scalar_text(event);
+            }
+            Event::Text(_) | Event::Id(_) | Event::Number(_) => {
                 sink.scalar_text(event);
             }
             e if let Some(text) = e.domain_text() => sink.scalar_text(Event::Text(&text)),

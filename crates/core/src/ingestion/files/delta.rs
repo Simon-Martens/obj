@@ -546,9 +546,13 @@ fn append_ingested_delta(
     failures: &mut Vec<FailedFile>,
     delta: IngestedDelta,
 ) -> Result<(u64, u32), Error> {
-    let mut seen = crate::storage::paths::SeenPathTrie::from_paths(&catalog.seen_paths);
+    let mut seen = crate::storage::paths::SeenPathTrie::from_paths_and_relations(
+        &catalog.seen_paths,
+        &catalog.seen_relations,
+    );
     seen.merge(&delta.seen);
     catalog.seen_paths = seen.to_paths().into();
+    catalog.seen_relations = seen.to_relations().into();
     let base_file_id = catalog.sources.files.len();
     let base_physical = catalog.physical_len();
     let stamp = catalog.source_revision;
@@ -942,9 +946,13 @@ impl<L: FileLoader> FileCollection<L> {
 
     fn commit_inline_delta(&mut self, delta: InlineDelta) -> Result<Vec<RecordHandle>, Error> {
         let catalog = Arc::make_mut(&mut self.catalog);
-        let mut seen = crate::storage::paths::SeenPathTrie::from_paths(&catalog.seen_paths);
+        let mut seen = crate::storage::paths::SeenPathTrie::from_paths_and_relations(
+            &catalog.seen_paths,
+            &catalog.seen_relations,
+        );
         seen.merge(&delta.seen);
         catalog.seen_paths = seen.to_paths().into();
+        catalog.seen_relations = seen.to_relations().into();
         let base_physical = catalog.physical_len();
         let stamp = catalog.source_revision;
         assert!(delta.source.opened.set(stamp).is_ok());

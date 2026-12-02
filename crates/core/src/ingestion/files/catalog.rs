@@ -429,6 +429,7 @@ impl Sources {
 #[derive(Clone)]
 pub struct FileCatalog {
     pub(crate) seen_paths: Arc<[crate::Path]>,
+    pub(crate) seen_relations: Arc<[(crate::Path, Vec<String>)]>,
     pub(crate) sources: Sources,
     pub(super) routes: Arc<RwLock<Routes>>,
     /// Logical snapshot revision, incremented on publication and in-memory deletions.

@@ -21,3 +21,46 @@ fn caps_survive_merging_workers() {
     }
     assert_eq!(other.to_paths().len(), SEEN_PATHS_MAX);
 }
+
+#[test]
+fn relations_merge_deduplicate_and_rollback_cleanly() {
+    let mut trie = SeenPathTrie::default();
+    let entry = trie.enter(0, "entry").unwrap();
+    trie.note_relation(entry, "entries");
+    trie.note_relation(entry, "entries");
+    assert_eq!(
+        trie.to_relations(),
+        vec![("entry".parse().unwrap(), vec!["entries".into()])]
+    );
+
+    #[cfg(feature = "file-ingestion")]
+    {
+        let cp = trie.checkpoint();
+        trie.note_relation(entry, "ghost");
+        let extra = trie.enter(0, "extra").unwrap();
+        trie.note_relation(extra, "places");
+        assert_eq!(trie.to_relations().len(), 2);
+        trie.rollback(cp);
+        assert_eq!(
+            trie.to_relations(),
+            vec![("entry".parse().unwrap(), vec!["entries".into()])]
+        );
+        assert_eq!(trie.to_paths(), vec!["entry".parse().unwrap()]);
+    }
+
+    let mut worker = SeenPathTrie::default();
+    let w_entry = worker.enter(0, "entry").unwrap();
+    worker.note_relation(w_entry, "agents");
+    worker.note_relation(0, "roots");
+    trie.merge(&worker);
+    assert_eq!(
+        trie.to_relations(),
+        vec![
+            (Path::default(), vec!["roots".into()]),
+            (
+                "entry".parse().unwrap(),
+                vec!["agents".into(), "entries".into()]
+            ),
+        ]
+    );
+}

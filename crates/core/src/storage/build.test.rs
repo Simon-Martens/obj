@@ -320,6 +320,31 @@ fn undeclared_id_and_relation_fields_do_not_auto_create_indexes() {
     assert_eq!(unindexed.relations().count(), 0);
     assert_eq!(unindexed.id_fields().count(), 0);
 
+    // With auto_fts enabled, unindexed relations are still recorded in seen_relations without
+    // creating any field posting index.
+    let fts_only = Collection::build(
+        Records::from(&rows),
+        Settings {
+            fields: vec![],
+            auto_fts: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(fts_only.indexes().len(), 1);
+    assert_eq!(
+        fts_only
+            .relations()
+            .map(|(p, t)| (p.to_string(), t.to_vec()))
+            .collect::<Vec<_>>(),
+        vec![("ref".into(), vec!["books".into()])]
+    );
+    assert!(
+        fts_only
+            .known_fields()
+            .iter()
+            .any(|f| f.path == "ref".parse().unwrap() && !f.indexed)
+    );
+
     let indexed = Collection::build(
         Records::from(&rows),
         Settings {
