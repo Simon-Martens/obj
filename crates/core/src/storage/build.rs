@@ -115,6 +115,21 @@ impl SegmentIndexes {
         assert_eq!(self.fields.len(), before + paths.len());
     }
 
+    /// Pad trailing dynamic field slots for an older persisted segment to `target_len`.
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn pad_dynamic_fields(&mut self, target_len: usize, backend: DictionaryBackend) {
+        assert!(self.fields.len() <= target_len);
+        assert!(self.dynamic.is_empty());
+        while self.fields.len() < target_len {
+            let mut field = FieldSegment::new(backend);
+            field.count = self.count;
+            field.partial_presence = true;
+            field.relation_targets = self.relation_targets.clone();
+            self.fields.push(field);
+        }
+        assert_eq!(self.fields.len(), target_len);
+    }
+
     #[cfg(feature = "file-ingestion")]
     pub(crate) fn detach_dynamic(&mut self, base: usize, paths: &[crate::Path]) {
         assert!(self.fields.len() >= base);

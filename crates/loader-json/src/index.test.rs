@@ -1006,7 +1006,8 @@ fn typed_schema_and_facets_survive_reopen_refresh_and_compaction() {
         ]);
         let loader = JsonLoader::new(ws.path("docs"))
             .unwrap()
-            .field_types(schema.clone());
+            .field_types(schema.clone())
+            .unwrap();
         let mut index = JsonIndex::new();
         index
             .build_collection("docs", loader, settings.clone(), Default::default())
@@ -1113,7 +1114,11 @@ fn standalone_cache_rejects_a_changed_loader_schema() {
             auto_fts: false,
         };
         let loader = || JsonLoader::new(ws.path("docs")).unwrap();
-        let typed = || loader().with_field_type(field("day"), obj_core::FieldType::Date);
+        let typed = || {
+            loader()
+                .with_field_type(field("day"), obj_core::FieldType::Date)
+                .unwrap()
+        };
         let collection = FileCollection::build(typed(), settings.clone(), Default::default())
             .await
             .unwrap();
@@ -1134,7 +1139,9 @@ fn standalone_cache_rejects_a_changed_loader_schema() {
             assert!(open(typed()).is_ok());
             for changed in [
                 loader(),
-                loader().with_field_type(field("day"), obj_core::FieldType::Time),
+                loader()
+                    .with_field_type(field("day"), obj_core::FieldType::Time)
+                    .unwrap(),
             ] {
                 assert_eq!(
                     open(changed).err(),

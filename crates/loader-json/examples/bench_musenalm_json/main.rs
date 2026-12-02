@@ -455,8 +455,8 @@ async fn domain_bench(collections: &Collections) -> Result<Vec<Value>, Box<dyn s
         auto_fts: false,
     };
     let loader = JsonLoader::new(&dir.path)?
-        .with_field_type(ts, obj_core::FieldType::Datetime)
-        .with_field_type(ip, obj_core::FieldType::Ip);
+        .with_field_type(ts, obj_core::FieldType::Datetime)?
+        .with_field_type(ip, obj_core::FieldType::Ip)?;
     let mut index = JsonIndex::new();
     let col = index
         .build_collection("domain", loader, settings, Default::default())

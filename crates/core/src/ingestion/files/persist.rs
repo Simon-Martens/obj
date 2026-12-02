@@ -1382,6 +1382,7 @@ fn map_manifest_segments(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn assemble_opened_collection<L: FileLoader>(
     loader: Arc<L>,
     settings: &Settings,
@@ -1389,22 +1390,32 @@ fn assemble_opened_collection<L: FileLoader>(
     path_order: bool,
     manifest: ParsedManifest,
     tombstones: Tombstones,
-    mapped: MappedSegments,
+    mut mapped: MappedSegments,
+    base: usize,
 ) -> FileCollection<L> {
+    assert!(base <= manifest.targets.len());
+    let target_len = manifest.targets.len();
     let mut aligned: Vec<_> = mapped.chunks.iter().map(|s| s.indexes.clone()).collect();
-    let base = crate::index::merge_index_targets(&settings.fields, &loader.declared_indexes())
-        .expect("validated manifest")
-        .len();
-    let paths = manifest.targets[base..]
-        .iter()
-        .map(|t| t.field_path().unwrap().clone())
-        .collect::<Vec<_>>();
     for seg in &mut aligned {
-        let backend = seg.inferred_backend();
-        seg.align_dynamic(&paths, backend);
+        if seg.fields_slice().len() < target_len {
+            let backend = seg.inferred_backend();
+            seg.pad_dynamic_fields(target_len, backend);
+        }
     }
     let indexes =
         SegmentIndexes::assemble_targets(settings.clone(), &manifest.targets, aligned, None);
+    if base < target_len {
+        let paths: Vec<_> = manifest.targets[base..]
+            .iter()
+            .map(|t| t.field_path().expect("dynamic target path").clone())
+            .collect();
+        for segment in &mut mapped.chunks {
+            Arc::get_mut(segment)
+                .expect("newly opened segment")
+                .indexes
+                .detach_dynamic(base, &paths);
+        }
+    }
     let segments = mapped.ranges.clone();
     assert_eq!(segments.len(), tombstones.segment_count());
     assert_ne!(manifest.collection_uid, 0);
@@ -1435,14 +1446,14 @@ fn assemble_opened_collection<L: FileLoader>(
     }
 }
 
-fn restore_dynamic_paths(
-    mapped: &mut MappedSegments,
+fn validate_opened_segments(
+    mapped: &MappedSegments,
     base: usize,
-    paths: &[crate::Path],
     targets: &[crate::IndexTarget],
 ) -> Result<(), OpenError> {
-    for segment in &mut mapped.chunks {
-        let indexes = &mut Arc::get_mut(segment).expect("newly opened segment").indexes;
+    assert!(base <= targets.len());
+    for segment in &mapped.chunks {
+        let indexes = &segment.indexes;
         if indexes.fields_slice().len() < base {
             return Err(OpenError::CorruptCache("missing declared posting".into()));
         }
@@ -1455,7 +1466,6 @@ fn restore_dynamic_paths(
                     .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
             }
         }
-        indexes.detach_dynamic(base, paths);
     }
     Ok(())
 }
@@ -1517,7 +1527,7 @@ pub(super) fn open_collection_with_base<L: FileLoader>(
             .map(|t| t.field_path().unwrap().clone())
             .collect(),
     };
-    let mut mapped = map_manifest_segments(
+    let mapped = map_manifest_segments(
         &manifest,
         &tombstones,
         &resolved,
@@ -1525,25 +1535,28 @@ pub(super) fn open_collection_with_base<L: FileLoader>(
         cache_dir,
         cache_options,
     )?;
-    restore_dynamic_paths(
-        &mut mapped,
-        base.len(),
-        &resolved.fields[base.len()..],
-        &manifest.targets,
-    )?;
+    validate_opened_segments(&mapped, base.len(), &manifest.targets)?;
     Ok(assemble_opened_collection(
-        loader, settings, options, path_order, manifest, tombstones, mapped,
+        loader,
+        settings,
+        options,
+        path_order,
+        manifest,
+        tombstones,
+        mapped,
+        base.len(),
     ))
 }
 
 impl<L: FileLoader> FileCollection<L> {
+    /// Resolve persisted target order and whether reused on-disk segments must be rewritten.
     fn save_targets(
         &self,
         cache_dir: &Path,
         base_norm: &Path,
         relative_to_source_dir: bool,
         overwrite_segments: bool,
-    ) -> Result<(Vec<crate::IndexTarget>, usize), Error> {
+    ) -> Result<(Vec<crate::IndexTarget>, usize, bool), Error> {
         let mut targets: Vec<_> = self
             .indexes()
             .filter(|i| i.target.field_path().is_some())
@@ -1554,30 +1567,54 @@ impl<L: FileLoader> FileCollection<L> {
             &self.loader.declared_indexes(),
         )?
         .len();
-        if !overwrite_segments && targets.len() > base {
-            // Previously written segment directories still use the previous manifest's slot order.
-            let prior = parse_manifest(
-                ManifestSchema::new(
-                    self.loader(),
-                    &self.settings,
-                    self.catalog.path_order,
-                    self.options.index_failed_as_raw_text,
-                ),
-                &cache_dir.join("manifest.bin"),
-                base_norm,
-                relative_to_source_dir,
-            )
-            .map_err(|e| Error::Storage(e.to_string()))?;
-            let mut pending = targets.split_off(base);
-            for previous in prior.targets.into_iter().skip(base) {
-                let found = pending
-                    .iter()
-                    .position(|t| t.field_path() == previous.field_path());
-                targets.push(found.map_or(previous, |i| pending.remove(i)));
-            }
-            targets.extend(pending);
+        assert!(base <= targets.len());
+        let has_reused = !overwrite_segments
+            && self
+                .catalog
+                .sources
+                .chunks
+                .iter()
+                .any(|seg| segment_file_path(cache_dir, seg.disk_id).exists());
+        if !has_reused {
+            return Ok((targets, base, overwrite_segments));
         }
-        Ok((targets, base))
+        // Reused segment directories use the previous manifest's dynamic slot order. Preserve that
+        // order when every prior dynamic path is still live; otherwise rewrite reused segments so
+        // compacted-away dynamic fields are never resurrected.
+        let prior = parse_manifest(
+            ManifestSchema::new(
+                self.loader(),
+                &self.settings,
+                self.catalog.path_order,
+                self.options.index_failed_as_raw_text,
+            ),
+            &cache_dir.join("manifest.bin"),
+            base_norm,
+            relative_to_source_dir,
+        )
+        .map_err(|e| Error::Storage(e.to_string()))?;
+        if prior.targets.len() <= base {
+            return Ok((targets, base, false));
+        }
+        let prior_dynamic = &prior.targets[base..];
+        let all_prior_live = prior_dynamic.iter().all(|previous| {
+            targets[base..]
+                .iter()
+                .any(|live| live.field_path() == previous.field_path())
+        });
+        if !all_prior_live {
+            return Ok((targets, base, true));
+        }
+        let mut pending = targets.split_off(base);
+        for previous in prior_dynamic {
+            let pos = pending
+                .iter()
+                .position(|t| t.field_path() == previous.field_path())
+                .expect("verified all prior dynamic paths are live");
+            targets.push(pending.remove(pos));
+        }
+        targets.extend(pending);
+        Ok((targets, base, false))
     }
 
     pub(super) fn save_with_base(
@@ -1592,7 +1629,7 @@ impl<L: FileLoader> FileCollection<L> {
         let overwrite_segments = existing_uid != Some(self.catalog.collection_uid);
         let saved_at = SystemTime::now();
         let mut live_ids = HashSet::with_capacity(self.catalog.sources.chunks.len());
-        let (targets, base) = self.save_targets(
+        let (targets, base, rewrite_segments) = self.save_targets(
             cache_dir,
             &base_norm,
             relative_to_source_dir,
@@ -1607,7 +1644,7 @@ impl<L: FileLoader> FileCollection<L> {
             assert!(segment.disk_id > 0);
             live_ids.insert(segment.disk_id);
             let path = segment_file_path(cache_dir, segment.disk_id);
-            if overwrite_segments || !path.exists() {
+            if rewrite_segments || !path.exists() {
                 let bytes = serialize_segment(segment, &paths)?;
                 write_atomic(&path, &bytes)?;
                 wrote_segment = true;

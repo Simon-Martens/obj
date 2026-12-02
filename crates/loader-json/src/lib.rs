@@ -63,33 +63,34 @@ impl JsonLoader {
     }
 
     /// Configure one JSON string path to emit native values when its spelling parses.
-    pub fn with_field_type(mut self, path: FieldPath, ty: FieldType) -> Self {
-        assert!(ty == FieldType::Auto || !self.relations.contains_key(&path));
+    pub fn with_field_type(mut self, path: FieldPath, ty: FieldType) -> Result<Self, Error> {
+        if ty != FieldType::Auto && self.relations.contains_key(&path) {
+            return Err(Error::Reader(format!(
+                "path {path:?} has both a field type and relation"
+            )));
+        }
         self.field_types.insert(path, ty);
         self.types = types::TypeTrie::compile(&self.field_types, &self.relations).map(Arc::new);
-        self
+        Ok(self)
     }
 
     /// Replace all typed paths. Wildcard array steps apply to immediate array elements.
-    pub fn field_types(mut self, types: BTreeMap<FieldPath, FieldType>) -> Self {
-        assert!(
-            types
-                .iter()
-                .all(|(p, t)| *t == FieldType::Auto || !self.relations.contains_key(p))
-        );
+    pub fn field_types(mut self, types: BTreeMap<FieldPath, FieldType>) -> Result<Self, Error> {
+        for (path, ty) in &types {
+            if *ty != FieldType::Auto && self.relations.contains_key(path) {
+                return Err(Error::Reader(format!(
+                    "path {path:?} has both a field type and relation"
+                )));
+            }
+        }
         self.types = types::TypeTrie::compile(&types, &self.relations).map(Arc::new);
         self.field_types = types;
-        self
+        Ok(self)
     }
 
     /// Declare an identifier posting on a JSON string path.
     pub fn with_id_field(self, path: FieldPath) -> Result<Self, Error> {
-        if self.relations.contains_key(&path) {
-            return Err(Error::Reader(
-                "path has both a field type and relation".into(),
-            ));
-        }
-        Ok(self.with_field_type(path, FieldType::Id))
+        self.with_field_type(path, FieldType::Id)
     }
 
     /// Declare the collection referenced by a JSON string, or remove the declaration.

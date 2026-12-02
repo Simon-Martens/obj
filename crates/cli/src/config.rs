@@ -134,6 +134,7 @@ impl CollectionSpec {
             .map_err(|err| format!("collection `{}`: {err}", self.name))?;
         loader
             .field_types(self.field_types.clone())
+            .map_err(|e| e.to_string())?
             .relations(self.relations.clone())
             .map_err(|e| e.to_string())
     }

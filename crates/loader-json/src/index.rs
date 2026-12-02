@@ -74,7 +74,7 @@ impl IndexLoader for JsonLoader {
         let loader = JsonLoader::new(source_dir)?
             .recursive(recursive)
             .extensions(exts)?
-            .field_types(types)
+            .field_types(types)?
             .relations(relations)?;
         assert_eq!(loader.extensions.len(), count);
         Ok(loader)

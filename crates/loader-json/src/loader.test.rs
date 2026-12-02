@@ -561,6 +561,7 @@ fn loader_fts_and_decode_share_canonical_domain_strings() {
     let loader = || {
         dir.loader()
             .with_field_type("meta.ts".parse().unwrap(), FieldType::Datetime)
+            .unwrap()
     };
     let value = Value::Datetime(DatetimeKey::parse("2026-03-01T00:00:00Z").unwrap());
     tokio::runtime::Runtime::new().unwrap().block_on(async {
@@ -632,7 +633,9 @@ fn json_loader_config_v3_round_trips_literal_steps_and_detects_truncation() {
     let loader = dir
         .loader()
         .with_field_type(path, FieldType::Ip)
-        .with_field_type(FieldPath::default(), FieldType::Date);
+        .unwrap()
+        .with_field_type(FieldPath::default(), FieldType::Date)
+        .unwrap();
     let mut encoded = Vec::new();
     loader.encode_config(&mut encoded).unwrap();
     assert_eq!(encoded[0], 3);
