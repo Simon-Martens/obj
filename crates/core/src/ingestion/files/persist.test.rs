@@ -2104,3 +2104,157 @@ fn raw_file_masks_and_diagnostics_survive_refresh_compact_save_and_open() {
         }
     });
 }
+
+/// Each file names its relation path and target so declarations cannot predict either.
+struct DynamicLoader(PathBuf);
+
+impl DynamicLoader {
+    fn row(bytes: &[u8]) -> Result<crate::Value, Error> {
+        let line = std::str::from_utf8(bytes).map_err(|e| Error::Reader(e.to_string()))?;
+        let (path, target) = line
+            .split_once('=')
+            .ok_or(Error::InvalidPredicate("expected path=target"))?;
+        let value = if let Some(text) = target.strip_prefix("text:") {
+            crate::Value::String(text.to_owned().into())
+        } else {
+            crate::Value::Relation {
+                collection: target.to_owned().into(),
+                id: "123".into(),
+            }
+        };
+        Ok(crate::Value::Object([(path.into(), value)].into()))
+    }
+}
+
+impl FileLoader for DynamicLoader {
+    type Scratch = ();
+    fn has_dynamic_indexes(&self) -> bool {
+        true
+    }
+    async fn discover(&self, sender: Discovery) -> Result<(), Error> {
+        let mut files = fs::read_dir(&self.0)?
+            .map(|e| e.map(|v| v.path()))
+            .collect::<Result<Vec<_>, _>>()?;
+        files.sort();
+        sender.ordered(files.into_iter()).await
+    }
+    async fn records(
+        &self,
+        input: FileInput<'_>,
+        _: &mut (),
+        mut emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+    ) -> Result<(), Error> {
+        emit(0..input.bytes.len() as u64, "row", &Self::row(input.bytes)?)
+    }
+    fn decode(
+        &self,
+        _: FileHit<'_>,
+        bytes: &[u8],
+        _: &mut (),
+        emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        emit(&Self::row(bytes)?)
+    }
+}
+
+#[test]
+fn discovered_file_relations_survive_incremental_manifest_order_and_tombstones() {
+    runtime().block_on(async {
+        let data = TestDir::new("dynamic-data");
+        let cache = TestDir::new("dynamic-cache");
+        let original = data.write("first", "z=places".as_bytes());
+        let settings = Settings {
+            fields: vec![],
+            auto_fts: false,
+        };
+        let build = || DynamicLoader(data.0.clone());
+        let col = FileCollection::build(build(), settings.clone(), Default::default())
+            .await
+            .unwrap();
+        col.save(&cache.0).unwrap();
+        for use_mmap in [false, true] {
+            let open = || {
+                FileCollection::open(
+                    build(),
+                    settings.clone(),
+                    Default::default(),
+                    &cache.0,
+                    CacheOptions {
+                        use_mmap,
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+            };
+            let mut col = open();
+            let path = "z".parse().unwrap();
+            assert_eq!(col.relations().count(), 1);
+            assert_eq!(
+                col.relation_slots(&path, "places", &["123"]).unwrap()[0].len(),
+                1
+            );
+            let added = data.write("second", b"a=agents");
+            col.add_file(&added).await.unwrap();
+            col.save(&cache.0).unwrap();
+            let mut col = open();
+            assert_eq!(col.relations().count(), 2);
+            assert_eq!(
+                col.relation_target_slots(&path, "places").unwrap()[0].len(),
+                1
+            );
+            assert_eq!(col.remove_file(&original), Some(1));
+            assert!(
+                col.relation_slots(&path, "places", &["123"])
+                    .unwrap()
+                    .iter()
+                    .all(|s| s.is_empty())
+            );
+            col.compact(CompactPolicy::default()).await.unwrap();
+            assert_eq!(
+                col.relation_target_slots(&"a".parse().unwrap(), "agents")
+                    .unwrap()
+                    .iter()
+                    .map(|s| s.len())
+                    .sum::<u64>(),
+                1
+            );
+            fs::remove_file(added).unwrap();
+            let restored = FileCollection::build(build(), settings.clone(), Default::default())
+                .await
+                .unwrap();
+            restored.save(&cache.0).unwrap();
+        }
+    });
+}
+
+#[test]
+fn late_file_relation_preserves_earlier_plain_string_membership() {
+    runtime().block_on(async {
+        let data = TestDir::new("late-relation");
+        data.write("first", b"ref=text:before");
+        let settings = Settings {
+            fields: vec![],
+            auto_fts: false,
+        };
+        let mut col =
+            FileCollection::build(DynamicLoader(data.0.clone()), settings, Default::default())
+                .await
+                .unwrap();
+        let later = data.write("second", b"ref=places");
+        col.add_file(later).await.unwrap();
+        let facets = col
+            .facets(&crate::FacetRequest::new("ref".parse().unwrap()))
+            .await
+            .unwrap();
+        assert_eq!(facets.distinct_total, 2);
+        let summary = col
+            .execute(
+                Query::parse(r#"ref = "before""#).unwrap(),
+                crate::FileDelivery::Locator,
+                |_| Ok::<_, Infallible>(()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(summary.total, 1);
+    });
+}

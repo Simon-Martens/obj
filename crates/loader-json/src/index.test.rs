@@ -1144,3 +1144,80 @@ fn standalone_cache_rejects_a_changed_loader_schema() {
         }
     });
 }
+
+#[test]
+fn declared_identifier_postings_and_relation_edges_survive_cache_and_changes() {
+    runtime().block_on(async {
+        let ws = Workspace::new("relation-cache");
+        ws.write("docs/a.json", r#"{"ref":"123","id":"a"}"#);
+        ws.write("places/123.json", "{}");
+        let loader = JsonLoader::new(ws.path("docs"))
+            .unwrap()
+            .with_id_field(field("id"))
+            .unwrap()
+            .with_relation(field("ref"), Some("places"))
+            .unwrap();
+        let settings = Settings {
+            fields: vec![field("ref")],
+            auto_fts: false,
+        };
+        let mut index = JsonIndex::new();
+        index
+            .build_collection("docs", loader, settings, Default::default())
+            .await
+            .unwrap();
+        assert_eq!(index.relations().len(), 1);
+        assert!(!index.relations()[0].target_loaded);
+        index
+            .build_collection(
+                "places",
+                JsonLoader::new(ws.path("places")).unwrap(),
+                Settings::default(),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        assert!(index.relations()[0].target_loaded);
+        index.save(ws.path("cache")).unwrap();
+        for use_mmap in [false, true] {
+            let mut index = JsonIndex::open(
+                ws.path("cache"),
+                Default::default(),
+                CacheOptions {
+                    use_mmap,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert!(index.relations()[0].target_loaded);
+            let col = index.collection_mut("docs").unwrap();
+            assert_eq!(col.indexes().len(), 2);
+            assert_eq!(col.id_fields().collect::<Vec<_>>(), [&field("id")]);
+            assert_eq!(
+                run_locator_ids(col, Query::parse("id = @record.id").unwrap()).await,
+                ["a"]
+            );
+            let summary = col
+                .execute(
+                    Query::parse(r#"ref = "123""#).unwrap(),
+                    FileDelivery::Locator,
+                    |_| Ok::<_, Infallible>(()),
+                )
+                .await
+                .unwrap();
+            assert_eq!(summary.total, 1);
+            assert_eq!(summary.candidates_scanned, 0);
+            let facets = col
+                .facets(&obj_core::FacetRequest::new(field("ref")))
+                .await
+                .unwrap();
+            assert_eq!(
+                facets.buckets[0].value,
+                obj_core::Value::Relation {
+                    collection: "places".into(),
+                    id: "123".into(),
+                }
+            );
+        }
+    });
+}

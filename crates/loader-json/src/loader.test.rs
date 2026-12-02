@@ -621,7 +621,7 @@ fn loader_fts_and_decode_share_canonical_domain_strings() {
 }
 
 #[test]
-fn json_loader_config_v2_round_trips_literal_steps_and_detects_truncation() {
+fn json_loader_config_v3_round_trips_literal_steps_and_detects_truncation() {
     use obj_core::{IndexLoader, PathStep};
     let dir = Directory::new();
     let path = FieldPath(vec![
@@ -635,7 +635,7 @@ fn json_loader_config_v2_round_trips_literal_steps_and_detects_truncation() {
         .with_field_type(FieldPath::default(), FieldType::Date);
     let mut encoded = Vec::new();
     loader.encode_config(&mut encoded).unwrap();
-    assert_eq!(encoded[0], 2);
+    assert_eq!(encoded[0], 3);
     let opened = JsonLoader::decode_config(dir.0.clone(), &encoded).unwrap();
     assert_eq!(
         opened.configured_field_types(),

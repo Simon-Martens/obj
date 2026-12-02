@@ -203,7 +203,7 @@ fn typed_nodes_resolve_keys_indices_and_wildcards_without_retyping_dirty_text() 
     .map(|(p, ty)| (p.parse().unwrap(), ty))
     .into_iter()
     .collect();
-    let trie = TypeTrie::compile(&fields);
+    let trie = TypeTrie::compile(&fields, &Default::default());
     let bytes = br#"{"day":"2024-02-29","meta":{"ts":"2026-03-01 02:00:00+02:00"},
         "events":[{"at":"09:00","ip":"2001:DB8::1","day":"2024-02-29"},
                   {"at":"09\u003a00","ip":"::1","day":"invalid"}]}"#;
@@ -241,4 +241,27 @@ fn typed_nodes_resolve_keys_indices_and_wildcards_without_retyping_dirty_text() 
             Some(expected)
         );
     }
+}
+
+#[test]
+fn relation_rules_preserve_borrowed_text_and_raw_rejection() {
+    let types = [("nested.id".parse().unwrap(), obj_core::FieldType::Id)].into();
+    let relations = [("links[*]".parse().unwrap(), "places".into())].into();
+    let trie = TypeTrie::compile(&types, &relations).unwrap();
+    let bytes = br#"{"nested":{"id":"abc"},"links":["def"]}"#;
+    let mut layout = Layout::default();
+    let row = SonicRecord::parse(Path::new("r.json"), bytes, &mut layout, Some(&trie)).unwrap();
+    let value = Value::from_record(&row).unwrap();
+    assert_eq!(row.unescaped_raw(), Some(bytes.as_slice()));
+    assert_eq!(
+        value.get(&"nested.id".parse().unwrap()),
+        Some(&Value::Id("abc".into()))
+    );
+    assert_eq!(
+        value.get(&"links[0]".parse().unwrap()),
+        Some(&Value::Relation {
+            collection: "places".into(),
+            id: "def".into(),
+        })
+    );
 }

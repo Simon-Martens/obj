@@ -63,7 +63,8 @@ impl<'a> SonicRecord<'a> {
         })
     }
     pub(super) fn unescaped_raw(&self) -> Option<&[u8]> {
-        (!self.escaped && self.types.is_none()).then_some(self.raw.as_bytes())
+        (!self.escaped && !self.types.is_some_and(|t| t.has_reformatted))
+            .then_some(self.raw.as_bytes())
     }
 
     /// Share the already verified top-level members between field predicates and text searches.
@@ -179,10 +180,9 @@ fn object(
 }
 
 impl Node<'_> {
-    pub(super) fn string_event<'s>(&self, text: &'s str) -> Event<'s> {
+    pub(super) fn string_event<'s>(&'s self, text: &'s str) -> Event<'s> {
         self.types
-            .and_then(Cursor::leaf)
-            .and_then(|ty| ty.parse_event(text))
+            .map(|cursor| cursor.string_event(text))
             .unwrap_or(Event::Text(text))
     }
 }

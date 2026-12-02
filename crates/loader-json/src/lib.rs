@@ -39,6 +39,7 @@ use std::{
 /// Files with the same stem and different accepted extensions share an ID and are indexed
 /// separately.
 pub struct JsonLoader {
+    relations: BTreeMap<FieldPath, String>,
     field_types: BTreeMap<FieldPath, FieldType>,
     types: Option<Arc<types::TypeTrie>>,
     directory: PathBuf,
@@ -54,6 +55,7 @@ impl JsonLoader {
         Ok(Self {
             directory,
             field_types: BTreeMap::new(),
+            relations: BTreeMap::new(),
             types: None,
             recursive: false,
             extensions: vec!["json".into()],
@@ -62,16 +64,73 @@ impl JsonLoader {
 
     /// Configure one JSON string path to emit native values when its spelling parses.
     pub fn with_field_type(mut self, path: FieldPath, ty: FieldType) -> Self {
+        assert!(ty == FieldType::Auto || !self.relations.contains_key(&path));
         self.field_types.insert(path, ty);
-        self.types = types::TypeTrie::compile(&self.field_types).map(Arc::new);
+        self.types = types::TypeTrie::compile(&self.field_types, &self.relations).map(Arc::new);
         self
     }
 
     /// Replace all typed paths. Wildcard array steps apply to immediate array elements.
     pub fn field_types(mut self, types: BTreeMap<FieldPath, FieldType>) -> Self {
-        self.types = types::TypeTrie::compile(&types).map(Arc::new);
+        assert!(
+            types
+                .iter()
+                .all(|(p, t)| *t == FieldType::Auto || !self.relations.contains_key(p))
+        );
+        self.types = types::TypeTrie::compile(&types, &self.relations).map(Arc::new);
         self.field_types = types;
         self
+    }
+
+    /// Declare an identifier posting on a JSON string path.
+    pub fn with_id_field(self, path: FieldPath) -> Result<Self, Error> {
+        if self.relations.contains_key(&path) {
+            return Err(Error::Reader(
+                "path has both a field type and relation".into(),
+            ));
+        }
+        Ok(self.with_field_type(path, FieldType::Id))
+    }
+
+    /// Declare the collection referenced by a JSON string, or remove the declaration.
+    pub fn with_relation(
+        mut self,
+        path: FieldPath,
+        target: Option<impl Into<String>>,
+    ) -> Result<Self, Error> {
+        let mut relations = std::mem::take(&mut self.relations);
+        match target.map(Into::into).filter(|s| !s.is_empty()) {
+            Some(target) => {
+                relations.insert(path, target);
+            }
+            None => {
+                relations.remove(&path);
+            }
+        }
+        self.relations(relations)
+    }
+
+    /// Replace all relation declarations, validating conflicts before compiling their routes.
+    pub fn relations(mut self, mut relations: BTreeMap<FieldPath, String>) -> Result<Self, Error> {
+        relations.retain(|_, name| !name.is_empty());
+        for path in relations.keys() {
+            if self
+                .field_types
+                .get(path)
+                .is_some_and(|ty| *ty != FieldType::Auto)
+            {
+                return Err(Error::Reader(format!(
+                    "path {path:?} has both a field type and relation"
+                )));
+            }
+        }
+        self.types = types::TypeTrie::compile(&self.field_types, &relations).map(Arc::new);
+        self.relations = relations;
+        Ok(self)
+    }
+
+    pub fn configured_relations(&self) -> &BTreeMap<FieldPath, String> {
+        &self.relations
     }
 
     pub fn configured_field_types(&self) -> &BTreeMap<FieldPath, FieldType> {
@@ -222,8 +281,30 @@ pub struct JsonScratch {
 }
 
 impl FileLoader for JsonLoader {
+    fn declared_indexes(&self) -> Vec<obj_core::IndexTarget> {
+        let ids = self
+            .field_types
+            .iter()
+            .filter(|(_, ty)| **ty == FieldType::Id)
+            .map(|(p, _)| obj_core::IndexTarget::Id(p.clone()));
+        ids.chain(
+            self.relations
+                .iter()
+                .map(|(p, name)| obj_core::IndexTarget::Relation {
+                    path: p.clone(),
+                    targets: vec![name.clone()],
+                }),
+        )
+        .collect()
+    }
+
+    fn has_dynamic_indexes(&self) -> bool {
+        false
+    }
+
     fn schema_fingerprint(&self, out: &mut Vec<u8>) {
         index::append_types(&self.field_types, out);
+        index::append_relations(&self.relations, out);
     }
 
     fn metadata_root(&self) -> Option<&std::path::Path> {

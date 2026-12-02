@@ -128,6 +128,8 @@ pub(super) fn schema_hash<L: super::FileLoader>(
             }
         }
     }
+    encode_index_targets(&loader.declared_indexes(), &mut buf)
+        .expect("validated loader declarations");
     loader.schema_fingerprint(&mut buf);
     assert!(!buf.is_empty());
     fnv1a_64(&buf)
@@ -363,6 +365,111 @@ pub(super) fn encode_settings_fields(
     }
     assert!(out.len() >= 4);
     Ok(())
+}
+
+pub(super) fn encode_index_targets(
+    targets: &[crate::IndexTarget],
+    out: &mut Vec<u8>,
+) -> Result<(), Error> {
+    use crate::IndexTarget::*;
+    push_u32(
+        out,
+        targets
+            .len()
+            .try_into()
+            .map_err(|_| Error::Storage("too many field targets".into()))?,
+    );
+    for target in targets {
+        out.push(match target {
+            Field(_) => 0,
+            Id(_) => 1,
+            Relation { .. } => 2,
+            WholeRecord => return Err(Error::Storage("unexpected whole-record target".into())),
+        });
+        let path = target.field_path().unwrap();
+        push_u32(
+            out,
+            path.0
+                .len()
+                .try_into()
+                .map_err(|_| Error::Storage("path too deep".into()))?,
+        );
+        for step in &path.0 {
+            match step {
+                PathStep::Key(name) => {
+                    out.push(0);
+                    encode_name(name, out)?;
+                }
+                PathStep::Each => out.push(1),
+                PathStep::Index(i) => {
+                    out.push(2);
+                    push_u32(out, *i);
+                }
+            }
+        }
+        if let Relation { targets, .. } = target {
+            push_u32(
+                out,
+                targets
+                    .len()
+                    .try_into()
+                    .map_err(|_| Error::Storage("too many names".into()))?,
+            );
+            for name in targets {
+                encode_name(name, out)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn encode_name(name: &str, out: &mut Vec<u8>) -> Result<(), Error> {
+    push_u32(
+        out,
+        name.len()
+            .try_into()
+            .map_err(|_| Error::Storage("name exceeds u32".into()))?,
+    );
+    out.extend_from_slice(name.as_bytes());
+    Ok(())
+}
+
+pub(super) fn decode_index_targets(c: &mut Cursor<'_>) -> Result<Vec<crate::IndexTarget>, Error> {
+    use crate::IndexTarget::*;
+    let mut out = Vec::new();
+    let mut paths = std::collections::BTreeSet::new();
+    for _ in 0..c.read_u32()? {
+        let kind = c.read_u8()?;
+        let mut path = crate::Path::default();
+        for _ in 0..c.read_u32()? {
+            path.0.push(match c.read_u8()? {
+                0 => PathStep::Key(c.read_str()?),
+                1 => PathStep::Each,
+                2 => PathStep::Index(c.read_u32()?),
+                _ => return Err(Error::Storage("invalid target path".into())),
+            });
+        }
+        if !paths.insert(path.clone()) {
+            return Err(Error::Storage("duplicate target path".into()));
+        }
+        out.push(match kind {
+            0 => Field(path),
+            1 => Id(path),
+            2 => {
+                let mut targets = Vec::new();
+                for _ in 0..c.read_u32()? {
+                    let name = c.read_str()?;
+                    if name.is_empty() || targets.last().is_some_and(|last| last >= &name) {
+                        return Err(Error::Storage("invalid relation target name".into()));
+                    }
+                    targets.push(name);
+                }
+                Relation { path, targets }
+            }
+            _ => return Err(Error::Storage("invalid field target".into())),
+        });
+    }
+    Ok(out)
 }
 
 fn encode_path(path: &crate::Path, out: &mut Vec<u8>) -> Result<(), Error> {

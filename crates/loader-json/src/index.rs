@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 
 use crate::JsonLoader;
 
-const JSON_LOADER_CONFIG_VERSION: u8 = 2;
+const JSON_LOADER_CONFIG_VERSION: u8 = 3;
 
 const _: () = {
-    assert!(JSON_LOADER_CONFIG_VERSION == 2);
+    assert!(JSON_LOADER_CONFIG_VERSION == 3);
 };
 
 /// Multi-collection persistent index backed by [`JsonLoader`] collections.
@@ -36,6 +36,7 @@ impl IndexLoader for JsonLoader {
             out.extend_from_slice(text.as_bytes());
         }
         append_types(&self.field_types, out);
+        append_relations(&self.relations, out);
         assert!(out.len() >= 14);
         Ok(())
     }
@@ -66,37 +67,25 @@ impl IndexLoader for JsonLoader {
             exts.push(read_text(&mut bytes, len)?);
         }
         let types = decode_types(&mut bytes)?;
+        let relations = decode_relations(&mut bytes)?;
         if !bytes.is_empty() {
             return Err(Error::Storage("trailing bytes in JsonLoader config".into()));
         }
         let loader = JsonLoader::new(source_dir)?
             .recursive(recursive)
             .extensions(exts)?
-            .field_types(types);
+            .field_types(types)
+            .relations(relations)?;
         assert_eq!(loader.extensions.len(), count);
         Ok(loader)
     }
 }
 
-/// Shared deterministic encoding for config v2 and the per-collection schema fingerprint.
+/// Shared deterministic encoding for config v3 and the per-collection schema fingerprint.
 pub(super) fn append_types(types: &BTreeMap<FieldPath, FieldType>, out: &mut Vec<u8>) {
     out.extend_from_slice(&(types.len() as u64).to_le_bytes());
     for (path, ty) in types {
-        out.extend_from_slice(&(path.0.len() as u64).to_le_bytes());
-        for step in &path.0 {
-            match step {
-                PathStep::Key(name) => {
-                    out.push(0);
-                    out.extend_from_slice(&(name.len() as u64).to_le_bytes());
-                    out.extend_from_slice(name.as_bytes());
-                }
-                PathStep::Each => out.push(1),
-                PathStep::Index(i) => {
-                    out.push(2);
-                    out.extend_from_slice(&i.to_le_bytes());
-                }
-            }
-        }
+        append_path(path, out);
         out.push(*ty as u8);
     }
 }
@@ -125,30 +114,77 @@ fn decode_types(bytes: &mut &[u8]) -> Result<BTreeMap<FieldPath, FieldType>, Err
     let count = read_len(bytes)?;
     let mut types = BTreeMap::new();
     for _ in 0..count {
-        let steps = read_len(bytes)?;
-        let mut path = Vec::new();
-        for _ in 0..steps {
-            path.push(match read_array(bytes)? {
-                [0] => {
-                    let len = read_len(bytes)?;
-                    PathStep::Key(read_text(bytes, len)?.into())
-                }
-                [1] => PathStep::Each,
-                [2] => PathStep::Index(u32::from_le_bytes(read_array(bytes)?)),
-                _ => return Err(config_error()),
-            });
-        }
+        let path = decode_path(bytes)?;
         let ty = match read_array(bytes)? {
             [0] => FieldType::Auto,
             [1] => FieldType::Date,
             [2] => FieldType::Time,
             [3] => FieldType::Datetime,
             [4] => FieldType::Ip,
+            [5] => FieldType::Id,
             _ => return Err(config_error()),
         };
-        if types.insert(FieldPath(path), ty).is_some() {
+        if types.insert(path, ty).is_some() {
             return Err(config_error());
         }
     }
     Ok(types)
+}
+
+fn append_path(path: &FieldPath, out: &mut Vec<u8>) {
+    out.extend_from_slice(&(path.0.len() as u64).to_le_bytes());
+    for step in &path.0 {
+        match step {
+            PathStep::Key(name) => {
+                out.push(0);
+                out.extend_from_slice(&(name.len() as u64).to_le_bytes());
+                out.extend_from_slice(name.as_bytes());
+            }
+            PathStep::Each => out.push(1),
+            PathStep::Index(i) => {
+                out.push(2);
+                out.extend_from_slice(&i.to_le_bytes());
+            }
+        }
+    }
+}
+
+fn decode_path(bytes: &mut &[u8]) -> Result<FieldPath, Error> {
+    let steps = read_len(bytes)?;
+    let mut path = Vec::new();
+    for _ in 0..steps {
+        path.push(match read_array(bytes)? {
+            [0] => {
+                let len = read_len(bytes)?;
+                PathStep::Key(read_text(bytes, len)?.into())
+            }
+            [1] => PathStep::Each,
+            [2] => PathStep::Index(u32::from_le_bytes(read_array(bytes)?)),
+            _ => return Err(config_error()),
+        });
+    }
+    Ok(FieldPath(path))
+}
+
+pub(super) fn append_relations(relations: &BTreeMap<FieldPath, String>, out: &mut Vec<u8>) {
+    out.extend_from_slice(&(relations.len() as u64).to_le_bytes());
+    for (path, name) in relations {
+        append_path(path, out);
+        out.extend_from_slice(&(name.len() as u64).to_le_bytes());
+        out.extend_from_slice(name.as_bytes());
+    }
+}
+
+fn decode_relations(bytes: &mut &[u8]) -> Result<BTreeMap<FieldPath, String>, Error> {
+    let count = read_len(bytes)?;
+    let mut relations = BTreeMap::new();
+    for _ in 0..count {
+        let path = decode_path(bytes)?;
+        let len = read_len(bytes)?;
+        let name = read_text(bytes, len)?;
+        if name.is_empty() || relations.insert(path, name.into()).is_some() {
+            return Err(config_error());
+        }
+    }
+    Ok(relations)
 }

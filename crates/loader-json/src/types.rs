@@ -6,14 +6,23 @@ use std::ops::Range;
 /// All transitions are owned by the schema, including the resolved wildcard/fixed-index overlaps.
 #[derive(Default)]
 pub(super) struct TypeTrie {
+    pub(super) has_reformatted: bool,
+    collections: Vec<Box<str>>,
     nodes: Vec<Node>,
     keys: Vec<(Box<str>, usize)>,
     indices: Vec<(u32, usize)>,
 }
 
+/// Resolved scalar rule. Relation indices refer to the owning schema.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+enum LeafType {
+    Field(FieldType),
+    Relation(u32),
+}
+
 /// One prefix references sorted edge slices in the two shared arenas.
 struct Node {
-    leaf: Option<FieldType>,
+    leaf: Option<LeafType>,
     each: Option<usize>,
     keys: Range<usize>,
     indices: Range<usize>,
@@ -24,12 +33,38 @@ struct Node {
 pub(super) struct Cursor<'a>(&'a TypeTrie, usize);
 
 impl TypeTrie {
-    pub fn compile(types: &BTreeMap<Path, FieldType>) -> Option<Self> {
-        if types.values().all(|ty| *ty == FieldType::Auto) {
+    pub fn compile(
+        types: &BTreeMap<Path, FieldType>,
+        relations: &BTreeMap<Path, String>,
+    ) -> Option<Self> {
+        if relations.is_empty() && types.values().all(|ty| *ty == FieldType::Auto) {
             return None;
         }
-        let mut trie = Self::default();
-        let paths = types
+        let mut trie = Self {
+            has_reformatted: types
+                .values()
+                .any(|ty| !matches!(ty, FieldType::Auto | FieldType::Id)),
+            ..Default::default()
+        };
+        let mut rules = types
+            .iter()
+            .map(|(p, ty)| (p, LeafType::Field(*ty)))
+            .collect::<BTreeMap<_, _>>();
+        for (path, collection) in relations {
+            let index = trie
+                .collections
+                .iter()
+                .position(|name| name.as_ref() == collection)
+                .unwrap_or_else(|| {
+                    trie.collections.push(collection.as_str().into());
+                    trie.collections.len() - 1
+                });
+            rules.insert(
+                path,
+                LeafType::Relation(u32::try_from(index).expect("schema target count")),
+            );
+        }
+        let paths = rules
             .iter()
             .filter(|(p, _)| p.0.len() <= crate::record::DEPTH_MAX)
             .map(|(p, ty)| (p.0.as_slice(), *ty))
@@ -44,10 +79,7 @@ impl TypeTrie {
     }
 
     fn compile_node<'a>(&mut self, paths: &[Rule<'a>], memo: &mut NodeCache<'a>) -> usize {
-        let signature = paths
-            .iter()
-            .map(|(p, t)| (*p, *t as u8))
-            .collect::<Vec<_>>();
+        let signature = paths.to_vec();
         if let Some(&known) = memo.get(&signature) {
             return known;
         }
@@ -100,12 +132,21 @@ impl TypeTrie {
     }
 }
 
-type Rule<'a> = (&'a [PathStep], FieldType);
-type NodeCache<'a> = BTreeMap<Vec<(&'a [PathStep], u8)>, usize>;
+type Rule<'a> = (&'a [PathStep], LeafType);
+type NodeCache<'a> = BTreeMap<Vec<Rule<'a>>, usize>;
 
 impl<'a> Cursor<'a> {
-    pub fn leaf(self) -> Option<FieldType> {
-        self.0.nodes[self.1].leaf
+    pub(super) fn string_event(self, text: &'a str) -> obj_core::Event<'a> {
+        match self.0.nodes[self.1].leaf {
+            Some(LeafType::Field(ty)) => {
+                ty.parse_event(text).unwrap_or(obj_core::Event::Text(text))
+            }
+            Some(LeafType::Relation(i)) => obj_core::Event::Relation {
+                collection: &self.0.collections[i as usize],
+                id: text,
+            },
+            None => obj_core::Event::Text(text),
+        }
     }
 
     pub fn key(self, key: &str) -> Option<Self> {

@@ -36,9 +36,10 @@ const SEG_MAGIC: &[u8; 8] = b"OBJSEG01";
 const TOMB_MAGIC: &[u8; 8] = b"OBJTMB01";
 const MANIFEST_MAGIC: &[u8; 8] = b"OBJMNF01";
 const TOMB_FORMAT_VERSION: u32 = 1;
-const SEG_FORMAT_VERSION: u32 = 6;
+const SEG_FORMAT_VERSION: u32 = 7;
+const SEG_FLAG_HAS_RELATION_TARGETS: u32 = 1 << 2;
 const SEG_FLAG_HAS_RAW_FALLBACK: u32 = 1 << 1;
-const MANIFEST_FORMAT_VERSION: u32 = 9;
+const MANIFEST_FORMAT_VERSION: u32 = 10;
 const MANIFEST_FLAG_INDEX_FAILED_RAW: u32 = 1 << 3;
 /// Header flag bit indicating paths are relative to the collection's `source_dir` (set by `FileIndex`).
 const MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR: u32 = 1 << 2;
@@ -58,8 +59,8 @@ const _: () = {
     assert!(TOMB_HEADER_BYTES == 24);
     assert!(MANIFEST_HEADER_BYTES == 48);
     assert!(TOMB_FORMAT_VERSION == 1);
-    assert!(SEG_FORMAT_VERSION == 6);
-    assert!(MANIFEST_FORMAT_VERSION == 9);
+    assert!(SEG_FORMAT_VERSION == 7);
+    assert!(MANIFEST_FORMAT_VERSION == 10);
     assert!(MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR == 4);
 };
 
@@ -111,6 +112,7 @@ impl Default for CacheOptions {
 
 /// Parsed `manifest.bin` contents before mapping segments and loading tombstones.
 struct ParsedManifest {
+    targets: Vec<crate::IndexTarget>,
     seen_paths: Arc<[crate::Path]>,
     saved_at: SystemTime,
     revision: u64,
@@ -207,18 +209,41 @@ fn encode_segment_flags(segment: &Segment, has_fts: bool, body: &mut Vec<u8>) ->
     flags
 }
 
-fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
+fn write_segment_flags(segment: &Segment, has_fts: bool, body: &mut Vec<u8>) -> Result<u32, Error> {
+    let mut flags = encode_segment_flags(segment, has_fts, body);
+    let targets = &segment.indexes.relation_targets;
+    if !targets.is_empty() {
+        flags |= SEG_FLAG_HAS_RELATION_TARGETS;
+        push_u32(
+            body,
+            u32::try_from(targets.len()).map_err(|_| Error::Storage("too many targets".into()))?,
+        );
+        for name in targets.names() {
+            super::persist_codec::encode_name(name, body)?;
+        }
+    }
+
+    Ok(flags)
+}
+
+fn serialize_segment(segment: &Segment, dynamic_paths: &[crate::Path]) -> Result<Vec<u8>, Error> {
     let record_count = segment.indexes.count;
     assert_eq!(segment.rows.len(), record_count as usize);
-    let fields = segment.indexes.fields_slice();
+    let mut aligned;
+    let fields = if dynamic_paths.is_empty() {
+        segment.indexes.fields_slice()
+    } else {
+        aligned = segment.indexes.clone();
+        aligned.align_dynamic(dynamic_paths);
+        aligned.fields_slice()
+    };
     let field_count =
         u32::try_from(fields.len()).map_err(|_| Error::Storage("too many fields".into()))?;
     let has_fts = segment.indexes.text_ref().is_some();
 
     let mut body = Vec::new();
     encode_row_catalog(&segment.rows, &mut body)?;
-    let flags = encode_segment_flags(segment, has_fts, &mut body);
-
+    let flags = write_segment_flags(segment, has_fts, &mut body)?;
     let flat_fields: Vec<_> = fields
         .iter()
         .map(|f| f.store_ref().as_flat_store())
@@ -383,7 +408,7 @@ fn read_segment_directories(
     for _ in 0..field_count {
         let flags = cursor.read_u8()?;
         let domain_flags = cursor.read_u8()?;
-        if flags > 63 || domain_flags > 15 {
+        if domain_flags > 63 {
             return Err(Error::Storage("invalid field flags".into()));
         }
         let present = if flags & 8 == 0 {
@@ -431,12 +456,10 @@ fn build_mapped_indexes(
     record_count: u32,
     field_dirs: Vec<FieldDirEntry>,
     fts_dirs: Option<[FtsDirEntry; 3]>,
+    targets: Arc<crate::storage::relations::RelationTargets>,
 ) -> Result<SegmentIndexes, Error> {
     let mut fields = Vec::with_capacity(field_dirs.len());
     for entry in field_dirs {
-        if entry.flags > 0b11_1111 {
-            return Err(Error::Storage("invalid persisted field flags".into()));
-        }
         let bytes = backing.slice_range(entry.blob_offset, entry.blob_len)?;
         let store = FlatFieldStore::from_bytes(
             bytes,
@@ -445,6 +468,7 @@ fn build_mapped_indexes(
             entry.posting_ends_rel as usize,
             entry.posting_data_rel as usize,
         )?;
+        store.validate_typed_keys(&targets, entry.domain_flags)?;
         fields.push(FieldSegment::from_persisted(
             store,
             entry.flags,
@@ -483,7 +507,11 @@ fn build_mapped_indexes(
         }
         None => None,
     };
-    let indexes = SegmentIndexes::from_persisted(record_count, fields, text);
+    for field in &mut fields {
+        field.relation_targets = targets.clone();
+    }
+    let mut indexes = SegmentIndexes::from_persisted(record_count, fields, text);
+    indexes.relation_targets = targets;
     assert_eq!(indexes.count, record_count);
     Ok(indexes)
 }
@@ -509,6 +537,26 @@ fn load_segment_backing(path: &Path, use_mmap: bool) -> Result<SegmentBacking, E
     }
 }
 
+fn read_segment_targets(
+    cursor: &mut Cursor<'_>,
+    flags: u32,
+) -> Result<crate::storage::relations::RelationTargets, Error> {
+    let mut targets = crate::storage::relations::RelationTargets::default();
+    if flags & SEG_FLAG_HAS_RELATION_TARGETS != 0 {
+        let count = cursor.read_u32()?;
+        if count == 0 {
+            return Err(Error::Storage("empty segment target table".into()));
+        }
+        for i in 0..count {
+            let name = cursor.read_str()?;
+            if name.is_empty() || targets.intern(&name)? != i {
+                return Err(Error::Storage("invalid segment target table".into()));
+            }
+        }
+    }
+    Ok(targets)
+}
+
 fn open_mapped_segment(
     path: &Path,
     disk_id: u64,
@@ -530,8 +578,8 @@ fn open_mapped_segment(
     let has_fts = (flags & 1) != 0;
     if record_count != expected_count
         || record_count == 0
-        || flags & !(1 | SEG_FLAG_HAS_RAW_FALLBACK) != 0
-        || field_count as usize != settings.fields.len()
+        || flags & !(1 | SEG_FLAG_HAS_RAW_FALLBACK | SEG_FLAG_HAS_RELATION_TARGETS) != 0
+        || field_count as usize > settings.fields.len()
         || has_fts != settings.auto_fts
     {
         return Err(Error::Storage("segment header mismatch".into()));
@@ -552,9 +600,16 @@ fn open_mapped_segment(
     } else {
         None
     };
+    let targets = read_segment_targets(&mut cursor, flags)?;
     let (field_dirs, fts_dirs) =
         read_segment_directories(&mut cursor, record_count, field_count as usize, has_fts)?;
-    let mut indexes = build_mapped_indexes(&backing, record_count, field_dirs, fts_dirs)?;
+    let mut indexes = build_mapped_indexes(
+        &backing,
+        record_count,
+        field_dirs,
+        fts_dirs,
+        Arc::new(targets),
+    )?;
     indexes.raw_fallback = raw;
     assert_eq!(rows.len(), indexes.count as usize);
     Ok(Arc::new(Segment {
@@ -801,6 +856,7 @@ impl ManifestSchema {
 }
 
 fn serialize_manifest(
+    targets: &[crate::IndexTarget],
     schema: ManifestSchema,
     catalog: &FileCatalog,
     failures: &[FailedFile],
@@ -823,6 +879,7 @@ fn serialize_manifest(
     encode_failed_files(failures, base_norm, &mut body)?;
     super::persist_codec::encode_settings_fields(&catalog.seen_paths, &mut body)?;
 
+    super::persist_codec::encode_index_targets(targets, &mut body)?;
     let mut flags = schema.flags;
     if relative_to_source_dir {
         flags |= MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR;
@@ -1105,12 +1162,14 @@ fn parse_manifest_body(
     let files = decode_manifest_files(cursor, base_norm, revision, &mut failed_ids)?;
     let failures = decode_failed_files(cursor, base_norm)?;
     let seen_paths = super::persist_codec::decode_settings_fields(cursor)?.into();
+    let targets = super::persist_codec::decode_index_targets(cursor)?;
     if cursor.remaining() != 0 {
         return Err(Error::Storage("trailing bytes in manifest.bin".into()));
     }
     attach_failed_entries(&files, failed_ids, &failures, revision)?;
     assert!(cursor.position() >= files_start);
     Ok(ParsedManifest {
+        targets,
         seen_paths,
         saved_at,
         revision,
@@ -1325,11 +1384,19 @@ fn assemble_opened_collection<L: FileLoader>(
     tombstones: Tombstones,
     mapped: MappedSegments,
 ) -> FileCollection<L> {
-    let indexes = SegmentIndexes::assemble(
-        settings.clone(),
-        mapped.chunks.iter().map(|s| s.indexes.clone()).collect(),
-        None,
-    );
+    let mut aligned: Vec<_> = mapped.chunks.iter().map(|s| s.indexes.clone()).collect();
+    let base = crate::index::merge_index_targets(&settings.fields, &loader.declared_indexes())
+        .expect("validated manifest")
+        .len();
+    let paths = manifest.targets[base..]
+        .iter()
+        .map(|t| t.field_path().unwrap().clone())
+        .collect::<Vec<_>>();
+    for seg in &mut aligned {
+        seg.align_dynamic(&paths);
+    }
+    let indexes =
+        SegmentIndexes::assemble_targets(settings.clone(), &manifest.targets, aligned, None);
     let segments = mapped.ranges.clone();
     assert_eq!(segments.len(), tombstones.segment_count());
     assert_ne!(manifest.collection_uid, 0);
@@ -1358,6 +1425,31 @@ fn assemble_opened_collection<L: FileLoader>(
             tombstones,
         }),
     }
+}
+
+fn restore_dynamic_paths(
+    mapped: &mut MappedSegments,
+    base: usize,
+    paths: &[crate::Path],
+    targets: &[crate::IndexTarget],
+) -> Result<(), OpenError> {
+    for segment in &mut mapped.chunks {
+        let indexes = &mut Arc::get_mut(segment).expect("newly opened segment").indexes;
+        if indexes.fields_slice().len() < base {
+            return Err(OpenError::CorruptCache("missing declared posting".into()));
+        }
+        for (f, target) in indexes.fields_slice().iter().zip(targets) {
+            if f.domain_flags & crate::storage::field::DOMAIN_RELATION != 0 {
+                let allowed = target
+                    .relation_targets()
+                    .ok_or_else(|| OpenError::CorruptCache("unexpected relation posting".into()))?;
+                f.validate_relation_names(allowed)
+                    .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
+            }
+        }
+        indexes.detach_dynamic(base, paths);
+    }
+    Ok(())
 }
 
 pub(super) fn open_collection_with_base<L: FileLoader>(
@@ -1397,13 +1489,39 @@ pub(super) fn open_collection_with_base<L: FileLoader>(
         manifest.files.len(),
     )
     .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
-    let mapped = map_manifest_segments(
+    let base = crate::index::merge_index_targets(&settings.fields, &loader.declared_indexes())
+        .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
+    if base.len() > manifest.targets.len()
+        || base
+            .iter()
+            .zip(&manifest.targets)
+            .any(|(a, b)| a.field_path() != b.field_path())
+    {
+        return Err(OpenError::CorruptCache(
+            "manifest paths disagree with loader".into(),
+        ));
+    }
+    let resolved = Settings {
+        auto_fts: settings.auto_fts,
+        fields: manifest
+            .targets
+            .iter()
+            .map(|t| t.field_path().unwrap().clone())
+            .collect(),
+    };
+    let mut mapped = map_manifest_segments(
         &manifest,
         &tombstones,
-        settings,
+        &resolved,
         path_order,
         cache_dir,
         cache_options,
+    )?;
+    restore_dynamic_paths(
+        &mut mapped,
+        base.len(),
+        &resolved.fields[base.len()..],
+        &manifest.targets,
     )?;
     Ok(assemble_opened_collection(
         loader, settings, options, path_order, manifest, tombstones, mapped,
@@ -1411,6 +1529,49 @@ pub(super) fn open_collection_with_base<L: FileLoader>(
 }
 
 impl<L: FileLoader> FileCollection<L> {
+    fn save_targets(
+        &self,
+        cache_dir: &Path,
+        base_norm: &Path,
+        relative_to_source_dir: bool,
+        overwrite_segments: bool,
+    ) -> Result<(Vec<crate::IndexTarget>, usize), Error> {
+        let mut targets: Vec<_> = self
+            .indexes()
+            .filter(|i| i.target.field_path().is_some())
+            .map(|i| i.target.clone())
+            .collect();
+        let base = crate::index::merge_index_targets(
+            &self.settings.fields,
+            &self.loader.declared_indexes(),
+        )?
+        .len();
+        if !overwrite_segments && targets.len() > base {
+            // Previously written segment directories still use the previous manifest's slot order.
+            let prior = parse_manifest(
+                ManifestSchema::new(
+                    self.loader(),
+                    &self.settings,
+                    self.catalog.path_order,
+                    self.options.index_failed_as_raw_text,
+                ),
+                &cache_dir.join("manifest.bin"),
+                base_norm,
+                relative_to_source_dir,
+            )
+            .map_err(|e| Error::Storage(e.to_string()))?;
+            let mut pending = targets.split_off(base);
+            for previous in prior.targets.into_iter().skip(base) {
+                let found = pending
+                    .iter()
+                    .position(|t| t.field_path() == previous.field_path());
+                targets.push(found.map_or(previous, |i| pending.remove(i)));
+            }
+            targets.extend(pending);
+        }
+        Ok((targets, base))
+    }
+
     pub(super) fn save_with_base(
         &self,
         cache_dir: &Path,
@@ -1423,13 +1584,23 @@ impl<L: FileLoader> FileCollection<L> {
         let overwrite_segments = existing_uid != Some(self.catalog.collection_uid);
         let saved_at = SystemTime::now();
         let mut live_ids = HashSet::with_capacity(self.catalog.sources.chunks.len());
+        let (targets, base) = self.save_targets(
+            cache_dir,
+            &base_norm,
+            relative_to_source_dir,
+            overwrite_segments,
+        )?;
+        let paths = targets[base..]
+            .iter()
+            .map(|t| t.field_path().unwrap().clone())
+            .collect::<Vec<_>>();
         let mut wrote_segment = false;
         for segment in &self.catalog.sources.chunks {
             assert!(segment.disk_id > 0);
             live_ids.insert(segment.disk_id);
             let path = segment_file_path(cache_dir, segment.disk_id);
             if overwrite_segments || !path.exists() {
-                let bytes = serialize_segment(segment)?;
+                let bytes = serialize_segment(segment, &paths)?;
                 write_atomic(&path, &bytes)?;
                 wrote_segment = true;
             }
@@ -1440,6 +1611,7 @@ impl<L: FileLoader> FileCollection<L> {
         let tomb_bytes = serialize_tombstones(&self.catalog.tombstones)?;
         write_atomic(&cache_dir.join("tombstones.bin"), &tomb_bytes)?;
         let manifest_bytes = serialize_manifest(
+            &targets,
             ManifestSchema::new(
                 self.loader(),
                 &self.settings,
