@@ -1105,7 +1105,7 @@ fn draw_raw_detail(
     raw_scroll: usize,
 ) {
     let raw_text = parsed
-        .and_then(|v| serde_json::to_string_pretty(&v.as_serializable()).ok())
+        .and_then(|v| obj_core::record_to_json_string_pretty(v).ok())
         .or_else(|| {
             hit.payload
                 .as_deref()
@@ -1337,6 +1337,7 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &App, theme: &Theme, area: Rect, ove
         Overlay::Sort => draw_sort_overlay(frame, app, theme, area),
         Overlay::Diagnostics => draw_diagnostics_overlay(frame, app, theme, area),
         Overlay::Actions => draw_actions_overlay(frame, app, theme, area),
+        Overlay::Export => draw_export_overlay(frame, app, theme, area),
         Overlay::Help => draw_help_overlay(frame, theme, area),
     }
 }
@@ -1699,6 +1700,10 @@ fn draw_help_overlay(frame: &mut Frame<'_>, theme: &Theme, area: Rect) {
         ("Persistence & Lifecycle", ""),
         ("  F5 / Ctrl+R", "Refresh index from disk (metadata diff)"),
         ("  Alt+B", "Rebuild index from scratch & save"),
+        (
+            "  Ctrl+E",
+            "Export query results or selected record to JSON",
+        ),
         ("  Ctrl+S / Alt+X", "Save index / Compact index segments"),
         ("  Ctrl+K / Ctrl+Q", "Command Palette / Quit"),
     ];
@@ -1754,6 +1759,7 @@ fn draw_footer(frame: &mut Frame<'_>, app: &App, theme: &Theme, area: Rect) {
             ("Esc", "back"),
             ("Enter", "fold"),
             ("r", "raw"),
+            ("e", "export"),
             ("/", "find"),
             ("Alt+←→", "prev/next"),
             ("Ctrl+Q", "quit"),
@@ -1768,6 +1774,7 @@ fn draw_footer(frame: &mut Frame<'_>, app: &App, theme: &Theme, area: Rect) {
         ],
         View::Records if area.width < 88 => &[
             ("Tab", "focus"),
+            ("Ctrl+E", "export"),
             ("Enter", "open"),
             ("Alt+C", "case"),
             ("Ctrl+I", "files"),
@@ -1776,6 +1783,7 @@ fn draw_footer(frame: &mut Frame<'_>, app: &App, theme: &Theme, area: Rect) {
         ],
         View::Records => &[
             ("Tab", "focus"),
+            ("Ctrl+E", "export"),
             ("Enter", "detail"),
             ("Ctrl+I", "files"),
             ("Alt+C", "case"),
@@ -1950,3 +1958,73 @@ fn fmt_count(n: usize) -> String {
 #[cfg(test)]
 #[path = "view.test.rs"]
 mod tests;
+
+fn draw_export_overlay(frame: &mut Frame<'_>, app: &App, theme: &Theme, area: Rect) {
+    use super::export::{ExportField, ExportFormat, ExportPayload, ExportScope};
+    let Some(m) = &app.export_modal else { return };
+    let rect = centered_modal(area, 68, 12).intersection(area);
+    frame.render_widget(Clear, rect);
+    let block = modal_block("Export JSON", theme);
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    let scope = match m.scope {
+        ExportScope::AllMatches => format!("All query matches ({})", m.total_matches),
+        ExportScope::SelectedRecord => format!(
+            "Selected record ({}:{})",
+            m.selected_collection.as_deref().unwrap_or(""),
+            m.selected_id.as_deref().unwrap_or("")
+        ),
+    };
+    let scope = if m.can_export_selected {
+        format!("‹ {scope} ›")
+    } else {
+        scope
+    };
+    let format = match m.format {
+        ExportFormat::JsonPretty => "‹ JSON (pretty) ›",
+        ExportFormat::JsonCompact => "‹ JSON (compact) ›",
+        ExportFormat::Ndjson => "‹ NDJSON ›",
+    };
+    let payload = match m.payload {
+        ExportPayload::RecordsOnly => "‹ Records only ›",
+        ExportPayload::MetadataEnvelope => "‹ With metadata & evidence ›",
+    };
+    let width = usize::from(inner.width.saturating_sub(12));
+    let cursor = m.path.cursor_display_width();
+    let mut skipped = 0;
+    let path = m.path.text.trim_start_matches(|c: char| {
+        if skipped >= cursor.saturating_sub(width) {
+            return false;
+        }
+        skipped += unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+        true
+    });
+    let rows = [
+        (ExportField::Path, "Path:", path),
+        (ExportField::Scope, "Scope:", scope.as_str()),
+        (ExportField::Format, "Format:", format),
+        (ExportField::Payload, "Payload:", payload),
+    ];
+    let mut lines: Vec<_> = rows
+        .into_iter()
+        .map(|(field, label, value)| {
+            let style = if field == m.focus {
+                Style::new().bg(theme.selected_bg)
+            } else {
+                Style::new()
+            };
+            Line::styled(format!("  {label:8} {value}"), style)
+        })
+        .collect();
+    lines.extend([
+        Line::raw(""),
+        Line::raw("  Tab/↑↓ field · ←→/Space toggle · Enter export · Esc cancel"),
+    ]);
+    frame.render_widget(Paragraph::new(lines), inner);
+    if m.focus == ExportField::Path && inner.width > 11 && inner.height > 0 {
+        frame.set_cursor_position(Position::new(
+            inner.x + 11 + cursor.saturating_sub(skipped) as u16,
+            inner.y,
+        ));
+    }
+}

@@ -2,6 +2,7 @@
 
 pub mod app;
 mod autocomplete;
+pub mod export;
 pub mod input;
 pub mod record;
 pub mod snapshot;
@@ -110,6 +111,15 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
         return;
     }
 
+    if app.overlay == Some(Overlay::Export) {
+        handle_export_overlay_key(app, key);
+        return;
+    }
+    if key.code == KeyCode::Esc && app.overlay.is_none() && app.is_exporting() {
+        app.cancel_active_export();
+        app.set_toast("Export cancelled".into());
+        return;
+    }
     if let Some(overlay) = app.overlay {
         handle_overlay_key(app, overlay, key);
         return;
@@ -160,6 +170,15 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
         }
         KeyCode::Char('r') if ctrl => {
             app.trigger_refresh();
+            return;
+        }
+        KeyCode::Char('e') if ctrl => {
+            let scope = if app.view == View::Detail {
+                export::ExportScope::SelectedRecord
+            } else {
+                export::ExportScope::AllMatches
+            };
+            app.open_export_modal(scope);
             return;
         }
         KeyCode::Char('s') if ctrl => {
@@ -356,6 +375,7 @@ fn handle_detail_key(app: &mut App, key: KeyEvent) {
             app.view = app.detail_return_view;
             app.detail_standalone_hit = None;
         }
+        KeyCode::Char('e') => app.open_export_modal(export::ExportScope::SelectedRecord),
         KeyCode::Char('r') if app.current_raw_hit().is_none() => {
             app.detail.raw = !app.detail.raw;
             app.detail.raw_scroll = 0;
@@ -447,6 +467,29 @@ fn handle_detail_find_key(app: &mut App, key: KeyEvent) {
     }
 }
 
+fn handle_export_overlay_key(app: &mut App, key: KeyEvent) {
+    let Some(m) = app.export_modal.as_mut() else {
+        return;
+    };
+    match key.code {
+        KeyCode::Esc => {
+            app.overlay = None;
+            app.export_modal = None;
+        }
+        KeyCode::Enter => app.confirm_export(),
+        KeyCode::Tab | KeyCode::Down => m.next_field(),
+        KeyCode::BackTab | KeyCode::Up => m.prev_field(),
+        _ if m.focus == export::ExportField::Path => {
+            if m.path.handle_key(key) == Some(true) {
+                m.path_edited = true;
+            }
+        }
+        KeyCode::Right | KeyCode::Char(' ') => m.toggle_focused(true),
+        KeyCode::Left => m.toggle_focused(false),
+        _ => {}
+    }
+}
+
 fn handle_overlay_key(app: &mut App, overlay: Overlay, key: KeyEvent) {
     match key.code {
         KeyCode::Esc => app.overlay = None,
@@ -463,7 +506,7 @@ fn handle_overlay_key(app: &mut App, overlay: Overlay, key: KeyEvent) {
             Overlay::Diagnostics => {
                 app.diag_scroll = app.diag_scroll.saturating_sub(1);
             }
-            Overlay::Help => {}
+            Overlay::Export | Overlay::Help => {}
         },
         KeyCode::Down | KeyCode::Char('j') => match overlay {
             Overlay::Collections => {
@@ -479,7 +522,7 @@ fn handle_overlay_key(app: &mut App, overlay: Overlay, key: KeyEvent) {
             Overlay::Diagnostics => {
                 app.diag_scroll += 1;
             }
-            Overlay::Help => {}
+            Overlay::Export | Overlay::Help => {}
         },
         KeyCode::PageUp if overlay == Overlay::Diagnostics => {
             app.diag_scroll = app.diag_scroll.saturating_sub(8);
@@ -513,7 +556,7 @@ fn handle_overlay_key(app: &mut App, overlay: Overlay, key: KeyEvent) {
                     app.execute_palette_action(action);
                 }
             }
-            Overlay::Diagnostics | Overlay::Help => app.overlay = None,
+            Overlay::Export | Overlay::Diagnostics | Overlay::Help => app.overlay = None,
         },
         _ => {}
     }

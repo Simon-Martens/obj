@@ -257,6 +257,17 @@ fn raw_matches_open_as_text_with_line_relative_evidence() {
     assert_eq!(app.total, 0);
     assert_eq!(app.raw_total, 1);
     assert!(app.raw_hits[0].payload.is_none());
+    app.open_export_modal(ExportScope::SelectedRecord);
+    let dest = temp.0.join("raw-export.json");
+    app.export_modal
+        .as_mut()
+        .unwrap()
+        .path
+        .set_text(dest.to_str().unwrap());
+    finish_export(&mut app);
+    let item: serde_json::Value = serde_json::from_slice(&fs::read(dest).unwrap()).unwrap();
+    assert_eq!(item["raw"], "unterminated {\r\nexact needle here");
+    assert_eq!(item["failure_kind"], "parse");
     let list = buffer_to_plain_text(&render_buffer(&mut app, 95, 24));
     assert!(list.contains("Raw fallback matches (1)"));
     assert!(list.contains("[RAW]"));
@@ -385,4 +396,185 @@ fn relation_autocomplete_handles_wildcards_second_hop_and_unindexed_hints() {
             "missing value completion for {input}"
         );
     }
+}
+
+fn export_fixture(count: usize) -> (TempDir, tokio::runtime::Runtime, App) {
+    let tmp = TempDir::new("export");
+    let data = tmp.0.join("docs");
+    fs::create_dir(&data).unwrap();
+    for i in 0..count {
+        fs::write(
+            data.join(format!("{i:03}.json")),
+            format!(r#"{{"n":{i},"title":"export me"}}"#),
+        )
+        .unwrap();
+    }
+    let args =
+        Arguments::try_parse_from(["obj", "-p", data.to_str().unwrap(), "--no-cache", "--tui"])
+            .unwrap();
+    let cfg = WorkspaceConfig::resolve(&args, &tmp.0).unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let ws = rt
+        .block_on(OpenedWorkspace::open_or_build(cfg, false, false, false))
+        .unwrap();
+    let mut app = App::from_opened(ws, rt.handle().clone(), false);
+    app.search.set_text("export");
+    app.execute_query_blocking();
+    (tmp, rt, app)
+}
+
+fn finish_export(app: &mut App) {
+    app.confirm_export();
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    while app.is_exporting() && Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        app.tick(Instant::now());
+    }
+    assert!(!app.is_exporting());
+}
+
+#[test]
+fn tui_export_all_matches_exceeding_page_size_streams_all_records() {
+    use super::super::export::{ExportFormat::*, ExportPayload};
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let (tmp, _rt, mut app) = export_fixture(150);
+    assert_eq!(app.hits.len(), 100);
+    for f in [JsonPretty, JsonCompact, Ndjson] {
+        super::super::handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL),
+        );
+        assert_eq!(app.overlay, Some(Overlay::Export));
+        let m = app.export_modal.as_mut().unwrap();
+        assert_eq!(m.scope, ExportScope::AllMatches);
+        m.format = f;
+        let dest = tmp.0.join("all");
+        m.path.set_text(dest.to_str().unwrap());
+        if f == Ndjson {
+            m.payload = ExportPayload::MetadataEnvelope;
+        }
+        finish_export(&mut app);
+        assert!(
+            app.toast
+                .as_ref()
+                .unwrap()
+                .0
+                .contains("Exported 150 records")
+        );
+        let bytes = fs::read(dest).unwrap();
+        let rows: Vec<serde_json::Value> = if f == Ndjson {
+            std::str::from_utf8(&bytes)
+                .unwrap()
+                .lines()
+                .map(|l| {
+                    let envelope: serde_json::Value = serde_json::from_str(l).unwrap();
+                    assert!(!envelope["matches"].as_array().unwrap().is_empty());
+                    envelope["data"].clone()
+                })
+                .collect()
+        } else {
+            serde_json::from_slice(&bytes).unwrap()
+        };
+        assert_eq!(
+            rows.iter()
+                .map(|v| v["n"].as_u64().unwrap())
+                .collect::<Vec<_>>(),
+            (0..150).collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn tui_export_selected_record_works_in_locator_mode() {
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let (tmp, _rt, mut app) = export_fixture(1);
+    app.delivery = FileDelivery::Locator;
+    app.execute_query_blocking();
+    assert!(app.current_hit().unwrap().value.is_none());
+    app.view = View::Detail;
+    super::super::handle_key(
+        &mut app,
+        KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE),
+    );
+    let m = app.export_modal.as_mut().unwrap();
+    assert_eq!(m.scope, ExportScope::SelectedRecord);
+    let dest = tmp.0.join("one.json");
+    m.path.set_text(dest.to_str().unwrap());
+    finish_export(&mut app);
+    let row: serde_json::Value = serde_json::from_slice(&fs::read(dest).unwrap()).unwrap();
+    assert_eq!(row["title"], "export me");
+}
+
+#[test]
+fn tui_export_overlay_default_filename_updates_until_user_edits_path() {
+    use super::super::export::ExportField;
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let (_tmp, _rt, mut app) = export_fixture(1);
+    let collection = app.current_hit().unwrap().collection.clone();
+    app.open_export_modal(ExportScope::AllMatches);
+    let m = app.export_modal.as_mut().unwrap();
+    assert_eq!(m.path.text, "obj-export.json");
+    m.focus = ExportField::Format;
+    m.toggle_focused(false);
+    assert_eq!(m.path.text, "obj-export.ndjson");
+    m.focus = ExportField::Scope;
+    m.toggle_focused(true);
+    assert_eq!(m.path.text, format!("{collection}-000.ndjson"));
+    m.focus = ExportField::Path;
+    super::super::handle_key(
+        &mut app,
+        KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE),
+    );
+    let m = app.export_modal.as_mut().unwrap();
+    let edited = m.path.text.clone();
+    assert!(edited.ends_with("ndjsonj"));
+    m.next_field();
+    m.toggle_focused(true);
+    assert_eq!(m.path.text, edited);
+}
+
+#[test]
+fn tui_export_invalid_directory_shows_error_toast_without_crashing() {
+    let (tmp, _rt, mut app) = export_fixture(1);
+    app.open_export_modal(ExportScope::AllMatches);
+    app.export_modal
+        .as_mut()
+        .unwrap()
+        .path
+        .set_text(tmp.0.join("missing/out").to_str().unwrap());
+    finish_export(&mut app);
+    assert!(app.toast.as_ref().unwrap().0.contains("Export failed:"));
+}
+
+#[test]
+fn tui_cancelled_export_preserves_target() {
+    use super::super::export::{ExportFormat, ExportPayload};
+    let (tmp, rt, app) = export_fixture(1);
+    let dest = tmp.0.join("previous");
+    fs::write(&dest, "saved").unwrap();
+    let src = obj_core::CancelSource::new();
+    src.cancel();
+    let job = app.export_job(ExportScope::AllMatches).unwrap();
+    assert!(matches!(
+        rt.block_on(run_export_job(
+            job,
+            dest.clone(),
+            ExportFormat::JsonPretty,
+            ExportPayload::RecordsOnly,
+            src.token()
+        )),
+        Err(ExportRunError::Cancelled)
+    ));
+    assert_eq!(fs::read(dest).unwrap(), b"saved");
+    assert!(
+        !tmp.0
+            .read_dir()
+            .unwrap()
+            .flatten()
+            .any(|e| e.path().extension().is_some_and(|x| x == "tmp"))
+    );
 }

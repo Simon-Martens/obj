@@ -18,6 +18,9 @@ use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use super::export::{
+    ExportJob, ExportModalState, ExportOutcome, ExportRunError, ExportScope, run_export_job,
+};
 use crate::config::{CollectionSpec, WorkspaceConfig};
 use crate::output::format_ms;
 use crate::runner::{
@@ -61,6 +64,7 @@ pub enum Focus {
 /// Active modal overlay rendered above the main screen.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Overlay {
+    Export,
     Collections,
     Sort,
     Diagnostics,
@@ -89,12 +93,13 @@ pub enum PaletteAction {
     RefreshFromDisk,
     RebuildIndex,
     SaveCache,
+    ExportJson,
     CompactSegments,
     Help,
 }
 
 impl PaletteAction {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::SwitchCollection,
         Self::ToggleFilesView,
         Self::ToggleCaseSensitivity,
@@ -106,6 +111,7 @@ impl PaletteAction {
         Self::RefreshFromDisk,
         Self::RebuildIndex,
         Self::SaveCache,
+        Self::ExportJson,
         Self::CompactSegments,
         Self::Help,
     ];
@@ -122,6 +128,7 @@ impl PaletteAction {
             Self::ToggleTheme => ("Switch Dark / Light theme", "Alt+T"),
             Self::RefreshFromDisk => ("Refresh index from disk", "F5 / Ctrl+R"),
             Self::RebuildIndex => ("Rebuild index from scratch", "Alt+B"),
+            Self::ExportJson => ("Export results to JSON", "Ctrl+E"),
             Self::SaveCache => ("Save index to disk", "Ctrl+S"),
             Self::CompactSegments => ("Compact index segments", "Alt+X"),
             Self::Help => ("Keyboard shortcuts help", "F1"),
@@ -307,6 +314,10 @@ type CompactBatch = (
 
 /// Background events streamed from Tokio tasks into the TUI event loop.
 pub enum AppEvent {
+    ExportDone {
+        generation: u64,
+        result: Result<ExportOutcome, ExportRunError>,
+    },
     CacheOpened {
         index: JsonIndex,
         elapsed_ns: u128,
@@ -416,6 +427,10 @@ pub struct App {
     last_provisional_query: Option<Instant>,
     loading_more: bool,
     query_cancel: Option<obj_core::CancelSource>,
+    pub export_modal: Option<ExportModalState>,
+    export_cancel: Option<obj_core::CancelSource>,
+    export_task: Option<JoinHandle<()>>,
+    export_generation: u64,
     query_task: Option<JoinHandle<()>>,
     tx: mpsc::UnboundedSender<AppEvent>,
     rx: mpsc::UnboundedReceiver<AppEvent>,
@@ -423,6 +438,7 @@ pub struct App {
 
 impl Drop for App {
     fn drop(&mut self) {
+        self.cancel_active_export();
         self.cancel_active_query();
     }
 }
@@ -517,6 +533,10 @@ impl App {
             debounce_until: None,
             last_provisional_query: None,
             loading_more: false,
+            export_modal: None,
+            export_task: None,
+            export_cancel: None,
+            export_generation: 0,
             query_task: None,
             query_cancel: None,
             tx,
@@ -619,6 +639,10 @@ impl App {
             debounce_until: None,
             last_provisional_query: None,
             loading_more: false,
+            export_modal: None,
+            export_task: None,
+            export_cancel: None,
+            export_generation: 0,
             query_task: None,
             query_cancel: None,
             tx,
@@ -813,6 +837,11 @@ impl App {
         let mut build_just_completed = false;
         while let Ok(ev) = self.rx.try_recv() {
             match ev {
+                AppEvent::ExportDone { generation, result } => {
+                    if self.is_exporting() && generation == self.export_generation {
+                        self.export_done(result);
+                    }
+                }
                 AppEvent::CacheOpened { index, elapsed_ns } => {
                     self.opening_cache = false;
                     self.startup_mode = Some(StartupMode::OpenedCache);
@@ -1065,6 +1094,131 @@ impl App {
                 self.query_error = Some(err);
             }
         }
+    }
+
+    pub fn is_exporting(&self) -> bool {
+        self.export_task.is_some()
+    }
+
+    pub fn cancel_active_export(&mut self) {
+        if let Some(source) = self.export_cancel.take() {
+            source.cancel();
+        }
+        if let Some(task) = self.export_task.take() {
+            task.abort();
+        }
+        if self.bg_op.as_deref() == Some("Exporting JSON…") {
+            self.bg_op = None;
+        }
+    }
+
+    pub fn open_export_modal(&mut self, scope: ExportScope) {
+        if self.is_exporting() {
+            self.set_toast("An export is already in progress (Esc to cancel)".into());
+            return;
+        }
+        let (col, id) = self
+            .current_hit()
+            .map(|h| (&h.collection, &h.id))
+            .or_else(|| self.current_raw_hit().map(|h| (&h.collection, &h.id)))
+            .unzip();
+        self.export_modal = Some(ExportModalState::new(
+            scope,
+            self.total,
+            col.cloned(),
+            id.cloned(),
+        ));
+        self.overlay = Some(Overlay::Export);
+    }
+
+    fn export_job(&self, scope: ExportScope) -> Result<ExportJob, String> {
+        let (index, collections) = self.workspace_index_and_scope();
+        if scope == ExportScope::AllMatches {
+            let query = self.current_query(0, None)?;
+            if collections.is_empty() {
+                return Err("No collections ready to export".into());
+            }
+            let include_evidence = !query.terms.is_empty();
+            return Ok(ExportJob::AllMatches {
+                index,
+                collections,
+                query,
+                include_evidence,
+            });
+        }
+        if self.view == View::Detail
+            && let Some(hit) = &self.detail_standalone_hit
+        {
+            return Ok(ExportJob::StandaloneRecord { hit: hit.clone() });
+        }
+        if let Some(hit) = self.current_raw_hit() {
+            return Ok(ExportJob::RawFallback {
+                index,
+                hit: hit.clone(),
+            });
+        }
+        self.current_hit()
+            .cloned()
+            .map(|hit| ExportJob::LiveRecord { index, hit })
+            .ok_or_else(|| "No record selected".into())
+    }
+
+    pub fn confirm_export(&mut self) {
+        let Some(m) = self.export_modal.take() else {
+            return;
+        };
+        self.overlay = None;
+        let path = m.path.text.trim();
+        if path.is_empty() {
+            self.set_toast("Export path cannot be empty".into());
+            return;
+        }
+        let dest = path.into();
+        let job = match self.export_job(m.scope) {
+            Ok(job) => job,
+            Err(e) => {
+                self.set_toast(e);
+                return;
+            }
+        };
+        let source = obj_core::CancelSource::new();
+        let token = source.token();
+        self.export_cancel = Some(source);
+        self.export_generation += 1;
+        let generation = self.export_generation;
+        if self.bg_op.is_none() {
+            self.bg_op = Some("Exporting JSON…".into());
+        }
+        let tx = self.tx.clone();
+        self.export_task = Some(self.rt.spawn(async move {
+            let result = run_export_job(job, dest, m.format, m.payload, token).await;
+            let _ = tx.send(AppEvent::ExportDone { generation, result });
+        }));
+    }
+
+    fn export_done(&mut self, result: Result<ExportOutcome, ExportRunError>) {
+        self.export_task = None;
+        self.export_cancel = None;
+        if self.bg_op.as_deref() == Some("Exporting JSON…") {
+            self.bg_op = None;
+        }
+        let msg = match result {
+            Ok(done) => format!(
+                "Exported {} {} ({}) to {} in {} ms",
+                done.records,
+                if done.records == 1 {
+                    "record"
+                } else {
+                    "records"
+                },
+                format_bytes(done.bytes),
+                done.path.display(),
+                format_ms(done.elapsed_ns)
+            ),
+            Err(ExportRunError::Cancelled) => "Export cancelled".into(),
+            Err(ExportRunError::Failed(msg)) => format!("Export failed: {msg}"),
+        };
+        self.set_toast(msg);
     }
 
     fn cancel_active_query(&mut self) {
@@ -1757,6 +1911,7 @@ impl App {
             PaletteAction::ToggleTheme => self.light_theme = !self.light_theme,
             PaletteAction::RefreshFromDisk => self.trigger_refresh(),
             PaletteAction::RebuildIndex => self.trigger_rebuild(),
+            PaletteAction::ExportJson => self.open_export_modal(ExportScope::AllMatches),
             PaletteAction::SaveCache => self.trigger_save(),
             PaletteAction::CompactSegments => self.trigger_compact(),
             PaletteAction::Help => self.overlay = Some(Overlay::Help),
