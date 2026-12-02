@@ -82,6 +82,15 @@ impl<'index> Merge<'index> {
             // With a single-valued path, each hit can occur in only this group.
             // Subtract emitted groups so the slots left at exhaustion are missing.
             segment.hits.slots.subtract(&slots);
+            let key = match key.as_ref() {
+                ScalarKey::Id(_) | ScalarKey::Relation { .. } => match key.into_owned() {
+                    ScalarKey::Id(id) | ScalarKey::Relation { id, .. } => {
+                        Cow::Owned(ScalarKey::String(id))
+                    }
+                    _ => unreachable!(),
+                },
+                _ => key,
+            };
             self.heap.push(Group {
                 key,
                 slots,

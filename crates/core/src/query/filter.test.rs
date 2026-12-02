@@ -1198,3 +1198,157 @@ fn bracket_keys_accept_valid_escapes_and_reject_malformed_unicode() {
         assert!(parse_filter(&format!("{path} = 1")).is_err());
     }
 }
+
+#[test]
+fn discovered_relations_resolve_target_names_for_queries_and_facets() {
+    use crate::{FacetRequest, Value};
+    let row = |collection: &str, id: &str| {
+        Value::Object(std::collections::BTreeMap::from([
+            (
+                "ref".into(),
+                Value::Relation {
+                    collection: collection.to_owned().into(),
+                    id: id.to_owned().into(),
+                },
+            ),
+            ("id".into(), Value::Id(id.to_owned().into())),
+        ]))
+    };
+    let rows = [
+        row("agents", "123"),
+        row("places", "123"),
+        row("places", "321"),
+        row("agents", "123"),
+    ];
+    for backend in [DictionaryBackend::Memory, DictionaryBackend::Flat] {
+        let c = Collection::build_segmented(
+            &rows,
+            Settings {
+                fields: vec![],
+                auto_fts: false,
+            },
+            2,
+            backend,
+        )
+        .unwrap();
+        assert_eq!(c.relations().next().unwrap().1, ["agents", "places"]);
+        assert_eq!(c.id_fields().collect::<Vec<_>>(), [&path("id")]);
+        let slots = c.relation_slots(&path("ref"), "agents", &["123"]).unwrap();
+        assert_eq!(slots[0].iter().collect::<Vec<_>>(), [0]);
+        assert_eq!(slots[1].iter().collect::<Vec<_>>(), [1]);
+        let facets = c.facets(&FacetRequest::new(path("ref"))).unwrap();
+        assert_eq!(facets.distinct_total, 3);
+        assert_eq!(facets.buckets[0].count, 2);
+        for (filter, count) in [(r#"ref = "123""#, 3), (r#"ref >= "2""#, 1), ("ref = id", 4)] {
+            let query = Query::parse(filter).unwrap();
+            let diag = c
+                .execute_with_diagnostics(&query, |_| Ok::<_, Infallible>(()))
+                .unwrap();
+            assert_eq!(diag.summary.total, count, "{filter}");
+        }
+    }
+}
+
+#[test]
+fn identifier_comparisons_and_long_search_spans_preserve_collection_identity() {
+    use crate::{Event, Value};
+    assert!(matches!(Event::relation(None, "abc"), Event::Text("abc")));
+    assert!(matches!(
+        Event::relation(Some(""), "abc"),
+        Event::Text("abc")
+    ));
+    let id = "x".repeat(128) + "long-tail";
+    let rel = |c: &str| Value::Relation {
+        collection: c.to_owned().into(),
+        id: id.clone().into(),
+    };
+    let rows = [Value::Object(
+        [
+            ("left".into(), rel("agents")),
+            ("right".into(), rel("places")),
+            ("same".into(), rel("agents")),
+            ("text".into(), Value::String(id.clone().into())),
+            (
+                "list".into(),
+                Value::Array(vec![rel("agents"), rel("places")]),
+            ),
+        ]
+        .into(),
+    )];
+    let col = Collection::build(&rows, Settings::default()).unwrap();
+    for (q, expected) in [
+        ("left = right", 0),
+        ("left != right", 1),
+        ("left < right", 0),
+        ("left = same", 1),
+        ("left = text", 1),
+        (r#""long-tail""#, 1),
+        ("/long-tail/", 1),
+        (r#"list ~ "long%tail""#, 1),
+    ] {
+        let diag = col
+            .execute_with_diagnostics(&Query::parse(q).unwrap(), |_| Ok::<_, Infallible>(()))
+            .unwrap();
+        assert_eq!(diag.summary.total, expected, "{q}");
+    }
+    for op in ["=", "?="] {
+        let source = format!("list {op} \"{id}\"");
+        let diag = col
+            .execute_with_diagnostics(&Query::parse(&source).unwrap(), |_| Ok::<_, Infallible>(()))
+            .unwrap();
+        assert_eq!(diag.summary.total, 1);
+        assert!(matches!(
+            diag.explanation.terms[0].route,
+            AccessRoute::Exact { .. }
+        ));
+        assert_eq!(diag.work_by_term[0].records_scanned, 0);
+    }
+}
+
+#[test]
+fn discovered_field_keeps_earlier_ordinary_values_and_modifier_scan_routes() {
+    use crate::{FacetRequest, Value, diagnostics::SortRoute};
+    let rows = [
+        Value::String("before".into()),
+        Value::Number("7".into()),
+        Value::Null,
+        Value::Id("own".into()),
+        Value::Relation {
+            collection: "places".into(),
+            id: "x".into(),
+        },
+    ]
+    .map(|v| Value::Object([("ref".into(), v)].into()));
+    let c = Collection::build_segmented(
+        &rows,
+        Settings {
+            fields: vec![],
+            auto_fts: false,
+        },
+        2,
+        DictionaryBackend::Flat,
+    )
+    .unwrap();
+    let mut req = FacetRequest::new(path("ref"));
+    req.include_null = true;
+    assert_eq!(c.facets(&req).unwrap().distinct_total, 5);
+    assert_eq!(c.id_fields().count(), 1);
+    assert_eq!(c.relations().count(), 1);
+    for (q, count) in [
+        (r#"ref = "before""#, 1),
+        ("ref = 7", 1),
+        ("ref:null = true", 1),
+        ("ref:exists = true", 5),
+    ] {
+        let diag = c
+            .execute_with_diagnostics(&Query::parse(q).unwrap(), |_| Ok::<_, Infallible>(()))
+            .unwrap();
+        assert_eq!(diag.summary.total, count, "{q}");
+    }
+    let diag = c
+        .execute_with_diagnostics(&Query::parse("SORT BY ref").unwrap(), |_| {
+            Ok::<_, Infallible>(())
+        })
+        .unwrap();
+    assert_eq!(diag.explanation.sort, SortRoute::Computed);
+}

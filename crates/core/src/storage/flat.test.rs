@@ -141,16 +141,32 @@ fn flat_builder_deduplicates_and_reuses_capacity_across_segments() {
     assert_eq!(empty.len(), 0);
     assert!(empty.as_raw_bytes().is_empty());
 
-    builder.push_event(5, Event::Text("ger")).unwrap();
-    builder.push_event(5, Event::Text("ger")).unwrap();
-    builder.push_event(2, Event::Text("ger")).unwrap();
-    builder.push_event(0, Event::Null).unwrap();
-    builder.push_event(1, Event::Bool(true)).unwrap();
-    builder.push_event(3, Event::Number("1e2")).unwrap();
+    builder
+        .push_event(5, Event::Text("ger"), &mut Default::default())
+        .unwrap();
+    builder
+        .push_event(5, Event::Text("ger"), &mut Default::default())
+        .unwrap();
+    builder
+        .push_event(2, Event::Text("ger"), &mut Default::default())
+        .unwrap();
+    builder
+        .push_event(0, Event::Null, &mut Default::default())
+        .unwrap();
+    builder
+        .push_event(1, Event::Bool(true), &mut Default::default())
+        .unwrap();
+    builder
+        .push_event(3, Event::Number("1e2"), &mut Default::default())
+        .unwrap();
     builder.push_key(3, &num("100"));
     assert!(
         builder
-            .push_event(9, Event::Number("1e99999999999999999999"))
+            .push_event(
+                9,
+                Event::Number("1e99999999999999999999"),
+                &mut Default::default()
+            )
             .is_err()
     );
 
@@ -172,7 +188,9 @@ fn flat_builder_deduplicates_and_reuses_capacity_across_segments() {
     for round in 0..4 {
         for slot in 0..128u32 {
             let label = format!("key-{:04}", slot % 32);
-            reused.push_event(slot, Event::Text(&label)).unwrap();
+            reused
+                .push_event(slot, Event::Text(&label), &mut Default::default())
+                .unwrap();
         }
         let store = reused.finish();
         assert_eq!(store.len(), 32);
@@ -181,7 +199,9 @@ fn flat_builder_deduplicates_and_reuses_capacity_across_segments() {
             assert!(warmed.0 > 0 && warmed.1 > 0);
         } else {
             let after = reused.capacities();
-            reused.push_event(0, Event::Text("key-0000")).unwrap();
+            reused
+                .push_event(0, Event::Text("key-0000"), &mut Default::default())
+                .unwrap();
             assert_eq!(reused.capacities(), after);
             reused.reset();
         }
@@ -197,7 +217,9 @@ fn flat_cursor_handles_forward_reverse_mixed_and_empty_bounds() {
 
     let mut builder = FlatFieldBuilder::default();
     for (slot, label) in [(10, "a"), (20, "b"), (30, "c"), (40, "d"), (50, "e")] {
-        builder.push_event(slot, Event::Text(label)).unwrap();
+        builder
+            .push_event(slot, Event::Text(label), &mut Default::default())
+            .unwrap();
     }
     let store = builder.finish();
 

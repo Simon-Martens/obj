@@ -5,8 +5,18 @@ use crate::{
     model::{NumberKey, ScalarKey},
 };
 
+/// Cold-path data kept out of the hot field-operation array for ordinary JSON records.
+pub(super) struct DynamicScalar {
+    pub(super) path: crate::Path,
+    pub(super) collection: Option<Box<str>>,
+    pub(super) id: Box<str>,
+    pub(super) element: bool,
+    pub(super) repeated: bool,
+}
+
 /// Deferred field index update emitted during record projection.
 pub(super) enum FieldOp {
+    Dynamic(Box<DynamicScalar>),
     Implicit(usize),
     Relation(usize, Box<str>, String, bool),
     Shape(usize, ScalarKey, bool),
@@ -111,21 +121,13 @@ impl Projection {
         Ok(())
     }
 
-    pub(super) fn apply(
-        self,
+    fn apply_fields(
+        ops: Vec<FieldOp>,
         batch: &mut SegmentIndexes,
         field_builders: &mut [FlatFieldBuilder],
-        text: &mut Option<BigramBuilder>,
+        backend: super::DictionaryBackend,
     ) -> Result<(), Error> {
-        assert!(field_builders.is_empty() || field_builders.len() == batch.fields.len());
-        assert!(self.text_word.is_none() || text.is_some());
-        assert!(self.text_word.is_none() || self.spans.is_empty());
-        let before_count = batch.count;
-        if self.raw {
-            std::sync::Arc::make_mut(batch.raw_fallback.get_or_insert_with(Default::default))
-                .insert(before_count);
-        }
-        for op in self.fields {
+        for op in ops {
             let op = if let FieldOp::Relation(field, collection, id, element) = op {
                 let target =
                     std::sync::Arc::make_mut(&mut batch.relation_targets).intern(&collection)?;
@@ -134,6 +136,20 @@ impl Projection {
                 op
             };
             match op {
+                FieldOp::Dynamic(scalar) => {
+                    let DynamicScalar {
+                        path,
+                        collection: col,
+                        id,
+                        element,
+                        repeated,
+                    } = *scalar;
+                    let event = col.as_deref().map_or(Event::Id(&id), |c| Event::Relation {
+                        collection: c,
+                        id: &id,
+                    });
+                    batch.dynamic_scalar(path, event, element, repeated, backend)?;
+                }
                 FieldOp::Relation(..) => unreachable!("target interned above"),
                 FieldOp::Implicit(field) => batch.fields[field].implicit_array(),
                 FieldOp::Shape(field, key, element) => {
@@ -165,6 +181,25 @@ impl Projection {
                 }
             }
         }
+        Ok(())
+    }
+
+    pub(super) fn apply(
+        self,
+        batch: &mut SegmentIndexes,
+        field_builders: &mut [FlatFieldBuilder],
+        text: &mut Option<BigramBuilder>,
+        backend: super::DictionaryBackend,
+    ) -> Result<(), Error> {
+        assert!(field_builders.is_empty() || field_builders.len() == batch.fields.len());
+        assert!(self.text_word.is_none() || text.is_some());
+        assert!(self.text_word.is_none() || self.spans.is_empty());
+        let before_count = batch.count;
+        if self.raw {
+            std::sync::Arc::make_mut(batch.raw_fallback.get_or_insert_with(Default::default))
+                .insert(before_count);
+        }
+        Self::apply_fields(self.fields, batch, field_builders, backend)?;
         if let Some(text) = text {
             if let Some(word) = self.text_word {
                 text.add_word(
@@ -197,6 +232,15 @@ impl Projection {
         let mut total = 0usize;
         for op in &self.fields {
             match op {
+                FieldOp::Dynamic(s) => {
+                    total += ENTRY_BYTES
+                        + s.id.len()
+                        + if s.collection.is_some() {
+                            super::flat::RELATION_HEADER_BYTES
+                        } else {
+                            1
+                        }
+                }
                 FieldOp::Implicit(_) => {}
                 FieldOp::Relation(_, _, id, _) => {
                     total += super::flat::RELATION_HEADER_BYTES + id.len() + ENTRY_BYTES

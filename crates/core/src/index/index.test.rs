@@ -251,7 +251,8 @@ fn diagnostics_count_workers_only_for_indexed_segments() {
         .workers
     };
     assert_eq!(build(&[], true, None), 0);
-    assert_eq!(build(&rows, false, None), 0);
+    // Direct collections visit records to discover loader-emitted identifiers.
+    assert_eq!(build(&rows, false, None), build(&rows, true, None));
     assert_eq!(build(&rows[..1], true, None), 1);
     assert_eq!(build(&rows, true, Some(std::num::NonZeroUsize::MIN)), 1);
     assert_eq!(

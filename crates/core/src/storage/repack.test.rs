@@ -153,3 +153,59 @@ fn sliced_field_flags_reflect_surviving_dictionary_keys() {
         }
     }
 }
+
+#[test]
+fn repacking_remaps_polymorphic_targets_in_both_backends() {
+    let settings = Settings {
+        fields: vec![],
+        auto_fts: false,
+    };
+    let rows = |order: [&str; 2]| {
+        order.map(|name| {
+            crate::Value::Object(
+                [(
+                    "ref".into(),
+                    crate::Value::Relation {
+                        collection: name.to_owned().into(),
+                        id: "同".into(),
+                    },
+                )]
+                .into(),
+            )
+        })
+    };
+    let a = rows(["agents", "places"]);
+    let b = rows(["places", "agents"]);
+    for field_backend in [FieldBackend::Flat, FieldBackend::BTree] {
+        let options = BuildOptions {
+            field_backend,
+            ..Default::default()
+        };
+        let mut builder = SegmentBuilder::new(
+            &settings,
+            DictionaryBackend::from_field_backend(field_backend),
+            options.fts_backend,
+        );
+        let parts = [&a, &b].map(|rows| IndexSlice {
+            index: builder
+                .build(Records::from(rows.as_slice()), false)
+                .unwrap(),
+            range: 0..2,
+        });
+        let result = repack(parts.into(), 4, options, 2).unwrap();
+        let indices = SegmentIndexes::assemble(settings.clone(), vec![result], None);
+        let field = indices[0].field_index().unwrap();
+        assert_eq!(
+            field.relation_rows("places", None).unwrap()[0]
+                .iter()
+                .collect::<Vec<_>>(),
+            [1, 2]
+        );
+        assert_eq!(
+            field.relation_rows("agents", Some(&["同"])).unwrap()[0]
+                .iter()
+                .collect::<Vec<_>>(),
+            [0, 3]
+        );
+    }
+}

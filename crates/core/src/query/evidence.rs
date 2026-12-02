@@ -378,7 +378,7 @@ impl Collector {
                 false,
             ),
             (
-                Event::Text(_) | Event::Id(_) | Event::Relation { id: _, .. },
+                Event::Text(_) | Event::Id(_) | Event::Relation { .. },
                 Some(BoundValue::Text(_) | BoundValue::Folded(_)) | None,
                 Comparison::Eq,
             ) => (vec![], true),
@@ -476,7 +476,7 @@ fn walk(
                 | Event::Bool(_)
                 | Event::Text(_)
                 | Event::Id(_)
-                | Event::Relation { id: _, .. }
+                | Event::Relation { .. }
                 | Event::Number(_)
                 | Event::Date(_)
                 | Event::Time(_)

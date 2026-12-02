@@ -25,8 +25,8 @@ impl RelationTargets {
     /// Rejects empty collection names via assertion.
     pub(crate) fn intern(&mut self, collection: &str) -> Result<u32, Error> {
         assert!(!collection.is_empty());
-        if let Some(pos) = self.names.iter().position(|n| n.as_ref() == collection) {
-            return Ok(pos as u32);
+        if let Some(id) = self.lookup(collection) {
+            return Ok(id);
         }
         let id = u32::try_from(self.names.len())
             .map_err(|_| Error::Storage("segment relation target count exceeds u32".into()))?;

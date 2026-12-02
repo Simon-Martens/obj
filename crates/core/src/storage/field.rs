@@ -1,6 +1,6 @@
 use super::{Backend, Cursor, KeyBounds, Prepared, Slots, Store};
 use crate::{
-    Comparison, Error, Path, PathStep,
+    Comparison, Error, PathStep,
     diagnostics::{IndexInventory, ScanReason},
     index::{Index, IndexInfo, IndexTarget},
     model::ScalarKey,
@@ -50,15 +50,14 @@ pub(crate) struct FieldSegment {
 impl FieldSegment {
     #[cfg(feature = "file-ingestion")]
     pub(crate) fn flags_byte(&self) -> u8 {
-        let flags = u8::from(self.scalar_order)
+        u8::from(self.scalar_order)
             | (u8::from(self.is_multivalued) << 1)
             | (u8::from(self.has_terminal_array) << 2)
             | (u8::from(self.present.is_none()) << 3)
             | (u8::from(self.repeated_targets) << 4)
             | (u8::from(self.direct_strings) << 5)
             | (u8::from(self.partial_presence) << 6)
-            | (u8::from(self.element_strings) << 7);
-        flags
+            | (u8::from(self.element_strings) << 7)
     }
 
     #[cfg(feature = "file-ingestion")]
@@ -119,6 +118,47 @@ impl FieldSegment {
             is_multivalued: false,
             has_terminal_array: false,
         }
+    }
+
+    /// Local integers for the same collection can differ between dictionary segments.
+    fn contains_target(&self, i: usize) -> Result<bool, Error> {
+        let (lo, hi) = relation_bounds(u32::try_from(i).expect("segment target"));
+        Ok(self
+            .store
+            .range((lo.as_ref(), hi.as_ref()))?
+            .next()
+            .transpose()?
+            .is_some())
+    }
+
+    pub(super) fn finish_order(&mut self) {
+        if self.domain_flags & (DOMAIN_ID | DOMAIN_RELATION) == 0 {
+            return;
+        }
+        self.scalar_order &=
+            self.domain_flags.count_ones() == 1 && !self.direct_strings && !self.element_strings;
+        if self.scalar_order
+            && self.domain_flags == DOMAIN_RELATION
+            && self.relation_targets.len() > 1
+        {
+            self.scalar_order = (0..self.relation_targets.len())
+                .filter(|&i| self.contains_target(i).expect("sealed relation field"))
+                .take(2)
+                .count()
+                <= 1;
+        }
+    }
+
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn validate_relation_names(&self, allowed: &[String]) -> Result<(), Error> {
+        for (i, name) in self.relation_targets.names().iter().enumerate() {
+            if allowed.binary_search_by(|s| s.as_str().cmp(name)).is_err()
+                && self.contains_target(i)?
+            {
+                return Err(Error::Storage("relation name missing from manifest".into()));
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn observe_event(&mut self, event: crate::Event<'_>) {
@@ -269,7 +309,7 @@ impl FieldIndex {
     }
 
     #[cfg(test)]
-    pub(super) fn seal(self, path: Path, covered_slots: u64) -> Index {
+    pub(super) fn seal(self, path: crate::Path, covered_slots: u64) -> Index {
         self.seal_target(IndexTarget::Field(path), covered_slots)
     }
 
@@ -282,14 +322,7 @@ impl FieldIndex {
                     continue;
                 }
                 for (i, name) in seg.relation_targets.names().iter().enumerate() {
-                    let (lo, hi) = relation_bounds(u32::try_from(i).expect("interned target"));
-                    if seg
-                        .store
-                        .range((lo.as_ref(), hi.as_ref()))
-                        .expect("sealed store")
-                        .next()
-                        .is_some()
-                    {
+                    if seg.contains_target(i).expect("sealed relation field") {
                         names.push(name.to_string());
                     }
                 }
@@ -362,40 +395,8 @@ impl FieldIndex {
         let repeated = self.is_multivalued || predicate.path.0.contains(&PathStep::Each);
         let universal = predicate.quantifier == crate::Quantifier::All && repeated;
         let comparison = predicate.comparison;
-        if !comparison.is_contains() {
-            let ranges = if let BoundValue::Text(s) = value
-                && self.domain_flags != 0
-            {
-                if self.domain_flags & (DOMAIN_ID | DOMAIN_RELATION) != 0 {
-                    if self.domain_flags & !(DOMAIN_ID | DOMAIN_RELATION) != 0
-                        || self
-                            .stores
-                            .iter()
-                            .any(|seg| seg.direct_strings || seg.element_strings)
-                    {
-                        return Err(ScanReason::UnsupportedComparison);
-                    }
-                    return Ok(Prepared::TextDomain {
-                        index: self,
-                        comparison,
-                        value: s,
-                        universal,
-                    });
-                }
-                if self.has_terminal_array || self.stores.iter().any(|seg| seg.direct_strings) {
-                    return Err(ScanReason::UnsupportedComparison);
-                }
-                Some(self.quoted_ranges(s, comparison))
-            } else {
-                domain_ranges(value, comparison)
-            };
-            if let Some(ranges) = ranges {
-                return Ok(Prepared::Domain {
-                    index: self,
-                    ranges,
-                    universal,
-                });
-            }
+        if let Some(prepared) = self.prepare_domain(value, comparison, universal)? {
+            return Ok(prepared);
         }
         if comparison != Comparison::Eq && (universal || !comparison.is_range()) {
             return Err(ScanReason::UnsupportedComparison);
@@ -424,6 +425,65 @@ impl FieldIndex {
         })
     }
 
+    fn prepare_domain<'a>(
+        &'a self,
+        value: &'a BoundValue<'a>,
+        comparison: Comparison,
+        universal: bool,
+    ) -> Result<Option<Prepared<'a>>, ScanReason> {
+        if let BoundValue::Pattern(pattern) = value
+            && self.domain_flags & (DOMAIN_ID | DOMAIN_RELATION) != 0
+            && self.domain_flags & !(DOMAIN_ID | DOMAIN_RELATION) == 0
+            && self
+                .stores
+                .iter()
+                .all(|seg| !seg.direct_strings && !seg.element_strings)
+        {
+            return Ok(Some(Prepared::TypedPattern {
+                index: self,
+                comparison,
+                pattern,
+                universal,
+            }));
+        }
+        if !comparison.is_contains() {
+            let ranges = if let BoundValue::Text(s) = value
+                && self.domain_flags != 0
+            {
+                if self.domain_flags & (DOMAIN_ID | DOMAIN_RELATION) != 0 {
+                    if self.domain_flags & !(DOMAIN_ID | DOMAIN_RELATION) != 0
+                        || self
+                            .stores
+                            .iter()
+                            .any(|seg| seg.direct_strings || seg.element_strings)
+                    {
+                        return Err(ScanReason::UnsupportedComparison);
+                    }
+                    return Ok(Some(Prepared::TextDomain {
+                        index: self,
+                        comparison,
+                        value: s,
+                        universal,
+                    }));
+                }
+                if self.has_terminal_array || self.stores.iter().any(|seg| seg.direct_strings) {
+                    return Err(ScanReason::UnsupportedComparison);
+                }
+                Some(self.quoted_ranges(s, comparison))
+            } else {
+                domain_ranges(value, comparison)
+            };
+            if let Some(ranges) = ranges {
+                return Ok(Some(Prepared::Domain {
+                    index: self,
+                    ranges,
+                    universal,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
     pub(super) fn lookup<'a>(
         &'a self,
         segment: usize,
@@ -448,6 +508,49 @@ impl FieldIndex {
                 field_probe(&store.store, comparison, key, input)
             })
             .transpose()
+    }
+
+    pub(super) fn lookup_pattern(
+        &self,
+        segment: usize,
+        comparison: Comparison,
+        pattern: &crate::query::predicate::Pattern,
+        universal: bool,
+        input: Option<&Slots>,
+    ) -> Result<Option<Cow<'_, Slots>>, Error> {
+        let Some(seg) = self.stores.get(segment) else {
+            return Ok(None);
+        };
+        let positive = matches!(
+            comparison,
+            Comparison::Contains | Comparison::ContainsInsensitive
+        );
+        let mut scratch = String::new();
+        let mut good = Slots::default();
+        let mut bad = Slots::default();
+        for entry in seg.store.range((Unbounded, Unbounded))? {
+            let entry = entry?;
+            let matched = match entry.key.as_ref() {
+                ScalarKey::Id(id) | ScalarKey::Relation { id, .. } => {
+                    pattern.matches(id, &mut scratch) == positive
+                }
+                ScalarKey::EmptyArray | ScalarKey::NonEmptyArray => continue,
+                _ => false,
+            };
+            if matched {
+                good.union(&entry.slots);
+            } else if universal {
+                bad.union(&entry.slots);
+            }
+        }
+        let mut rows = selected_slots(seg, &good, true);
+        if universal {
+            rows.subtract(&selected_slots(seg, &bad, true));
+        }
+        if let Some(input) = input {
+            rows.intersect(input);
+        }
+        Ok(Some(Cow::Owned(rows)))
     }
 
     pub(super) fn lookup_text_domain(
@@ -921,7 +1024,8 @@ fn field_key_bytes(key: &ScalarKey) -> u64 {
     1 + match key {
         ScalarKey::Bool(_) => 1,
         ScalarKey::Number(number) => number.payload_bytes(),
-        ScalarKey::String(text) => text.len() as u64,
+        ScalarKey::String(text) | ScalarKey::Id(text) => text.len() as u64,
+        ScalarKey::Relation { id, .. } => 4 + id.len() as u64,
         ScalarKey::Date(_) | ScalarKey::Ip(crate::IpKey::V4(_)) => 4,
         ScalarKey::Time(_) => 8,
         ScalarKey::Datetime(_) | ScalarKey::Ip(crate::IpKey::V6(_)) => 16,

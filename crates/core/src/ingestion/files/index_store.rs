@@ -295,7 +295,35 @@ fn cleanup_orphan_subdirs(
     Ok(())
 }
 
+/// One declared or observed collection reference.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RelationEdge {
+    pub source: String,
+    pub path: crate::Path,
+    pub target: String,
+    pub target_loaded: bool,
+}
+
 impl<L: IndexLoader> FileIndex<L> {
+    /// Enumerate relation edges against the current set of loaded collections.
+    pub fn relations(&self) -> Vec<RelationEdge> {
+        let mut edges = Vec::new();
+        for (source, collection) in &self.collections {
+            for (path, names) in collection.relations() {
+                for target in names {
+                    edges.push(RelationEdge {
+                        source: source.clone(),
+                        path: path.clone(),
+                        target: target.clone(),
+                        target_loaded: self.collections.contains_key(target),
+                    });
+                }
+            }
+        }
+        edges.sort_by(|a, b| (&a.source, &a.path, &a.target).cmp(&(&b.source, &b.path, &b.target)));
+        edges
+    }
+
     /// Create an empty multi-collection index in memory.
     pub fn new() -> Self {
         Self {

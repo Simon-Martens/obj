@@ -18,7 +18,7 @@ pub use delivery::{
 };
 pub use delta::{DiscoveredFile, FileMutation, RefreshSummary};
 pub use failure::{FailedFile, FailureKind};
-pub use index_store::{FileIndex, IndexLoader};
+pub use index_store::{FileIndex, IndexLoader, RelationEdge};
 pub use live::{BuildProgress, BuildState, FileChanges, FileEntry, FileStatus, LiveBuild};
 pub use persist::{CacheOptions, OpenError};
 pub(crate) use relpath::canonical_key;
@@ -55,6 +55,16 @@ pub use crate::query::file_filter::{ScanQuery, ScanResult};
 
 /// Callbacks can run concurrently. Each worker owns its reusable scratch.
 pub trait FileLoader: Send + Sync + 'static {
+    /// Posting paths known before the first record is visited.
+    fn declared_indexes(&self) -> Vec<crate::IndexTarget> {
+        Vec::new()
+    }
+
+    /// Request discovery of typed paths even when full-text indexing is disabled.
+    fn has_dynamic_indexes(&self) -> bool {
+        false
+    }
+
     /// Append stable loader schema bytes that affect indexed event types.
     fn schema_fingerprint(&self, _out: &mut Vec<u8>) {}
 
@@ -433,6 +443,66 @@ impl<L: FileLoader> FileCollection<L> {
 
     pub fn catalog(&self) -> &FileCatalog {
         &self.catalog
+    }
+
+    /// Read live segment-local postings for the supplied identifiers in one target collection.
+    #[allow(dead_code)] // Consumed by the next cross-collection planner.
+    pub(crate) fn relation_slots(
+        &self,
+        path: &crate::Path,
+        collection: &str,
+        ids: &[&str],
+    ) -> Result<Vec<crate::storage::Slots>, Error> {
+        self.relation_rows(path, collection, Some(ids))
+    }
+
+    /// Read live segment-local postings for all references to one collection.
+    #[allow(dead_code)] // Consumed by the next cross-collection planner.
+    pub(crate) fn relation_target_slots(
+        &self,
+        path: &crate::Path,
+        collection: &str,
+    ) -> Result<Vec<crate::storage::Slots>, Error> {
+        self.relation_rows(path, collection, None)
+    }
+
+    fn relation_rows(
+        &self,
+        path: &crate::Path,
+        collection: &str,
+        ids: Option<&[&str]>,
+    ) -> Result<Vec<crate::storage::Slots>, Error> {
+        let field = self
+            .indexes
+            .iter()
+            .find(|i| i.info.target.field_path() == Some(path))
+            .and_then(|i| i.field_index())
+            .ok_or(Error::InvalidPredicate("field is not indexed"))?;
+        let mut rows = field.relation_rows(collection, ids)?;
+        for (i, slots) in rows.iter_mut().enumerate() {
+            slots.subtract(self.catalog.tombstones.segment(i));
+        }
+        Ok(rows)
+    }
+
+    /// Paths containing identifiers, including mixed identifier/relation dictionaries.
+    pub fn id_fields(&self) -> impl Iterator<Item = &crate::Path> {
+        self.indexes
+            .iter()
+            .filter(|i| {
+                matches!(i.info.target, crate::IndexTarget::Id(_))
+                    || i.field_index()
+                        .is_some_and(|f| f.domain_flags & crate::storage::field::DOMAIN_ID != 0)
+            })
+            .filter_map(|i| i.info.target.field_path())
+    }
+
+    /// Relation paths and their sorted declared or observed target names.
+    pub fn relations(&self) -> impl Iterator<Item = (&crate::Path, &[String])> {
+        self.indexes.iter().filter_map(|i| match &i.info.target {
+            crate::IndexTarget::Relation { path, targets } => Some((path, targets.as_slice())),
+            _ => None,
+        })
     }
 
     pub fn indexes(&self) -> impl ExactSizeIterator<Item = &crate::IndexInfo> {

@@ -127,7 +127,7 @@ pub(crate) struct FlatCursor<'store> {
 
 /// Reusable per-worker staging buffers for one indexed field.
 /// Cleared without releasing capacity when each segment seals.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct FlatFieldBuilder {
     /// Concatenated encoded `ScalarKey` bytes for every occurrence in the open segment.
     raw_keys: Vec<u8>,
@@ -350,7 +350,11 @@ pub(crate) fn encode_key(key: &ScalarKey, out: &mut Vec<u8>) {
 }
 
 /// Encode a scalar `Event` directly into wire bytes without allocating a `String`.
-pub(crate) fn encode_event(event: Event<'_>, out: &mut Vec<u8>) -> Result<(), Error> {
+pub(crate) fn encode_event(
+    event: Event<'_>,
+    targets: &mut Arc<super::relations::RelationTargets>,
+    out: &mut Vec<u8>,
+) -> Result<(), Error> {
     let start = out.len();
     match event {
         Event::Null => out.push(TAG_NULL),
@@ -361,6 +365,12 @@ pub(crate) fn encode_event(event: Event<'_>, out: &mut Vec<u8>) -> Result<(), Er
         Event::Number(token) => {
             let number = NumberKey::parse(token)?;
             encode_number(&number, out);
+        }
+        Event::Relation { collection, id } => {
+            let target = Arc::make_mut(targets).intern(collection)?;
+            out.push(TAG_RELATION);
+            out.extend_from_slice(&target.to_be_bytes());
+            out.extend_from_slice(id.as_bytes());
         }
         Event::Text(text) | Event::Id(text) => {
             out.push(if matches!(event, Event::Id(_)) {
@@ -956,19 +966,28 @@ impl FlatFieldStore {
 
     /// Check persisted typed payloads before range probes can decode their segment-local IDs.
     #[cfg(feature = "file-ingestion")]
-    pub(crate) fn validate_typed_keys(&self, targets: &super::relations::RelationTargets, flags: u8) -> Result<(), Error> {
-        if flags & (super::field::DOMAIN_ID | super::field::DOMAIN_RELATION) == 0 { return Ok(()); }
+    pub(crate) fn validate_typed_keys(
+        &self,
+        targets: &super::relations::RelationTargets,
+        flags: u8,
+    ) -> Result<(), Error> {
+        if flags & (super::field::DOMAIN_ID | super::field::DOMAIN_RELATION) == 0 {
+            return Ok(());
+        }
         let bytes = self.bytes.as_slice();
         let data = &bytes[self.key_data_start..self.posting_ends_start];
         let mut start = 0;
         for i in 0..self.count as usize {
             let end = Self::u32_at(bytes, i * 4);
-            let key = data.get(start..end).filter(|s| !s.is_empty())
+            let key = data
+                .get(start..end)
+                .filter(|s| !s.is_empty())
                 .ok_or_else(|| Error::Storage("invalid typed key offsets".into()))?;
             let text = match key[0] {
                 TAG_ID => Some(&key[1..]),
                 TAG_RELATION => {
-                    let target = key.get(1..RELATION_HEADER_BYTES)
+                    let target = key
+                        .get(1..RELATION_HEADER_BYTES)
                         .ok_or_else(|| Error::Storage("short relation key".into()))?;
                     if u32::from_be_bytes(target.try_into().unwrap()) as usize >= targets.len() {
                         return Err(Error::Storage("unknown segment relation target".into()));
@@ -1270,9 +1289,14 @@ impl FlatFieldBuilder {
     }
 
     /// Encode a scalar event directly into staging storage for `slot`.
-    pub(crate) fn push_event(&mut self, slot: u32, event: Event<'_>) -> Result<(), Error> {
+    pub(crate) fn push_event(
+        &mut self,
+        slot: u32,
+        event: Event<'_>,
+        targets: &mut Arc<super::relations::RelationTargets>,
+    ) -> Result<(), Error> {
         let start = self.raw_keys.len();
-        if let Err(error) = encode_event(event, &mut self.raw_keys) {
+        if let Err(error) = encode_event(event, targets, &mut self.raw_keys) {
             self.raw_keys.truncate(start);
             assert_eq!(self.raw_keys.len(), start);
             return Err(error);

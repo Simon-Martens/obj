@@ -158,7 +158,11 @@ pub(crate) fn field_costs(
     let mut costs = vec![0; index.count as usize];
     if backend == FieldBackend::Flat {
         let mut bytes = Vec::new();
-        for field in index.fields_slice() {
+        for field in index
+            .fields_slice()
+            .iter()
+            .chain(index.dynamic.values().map(|d| &d.field))
+        {
             if let Store::Flat(store) = field.store_ref() {
                 store.visit_raw(|key, posting| {
                     let cost = key.len() + flat::ENTRY_BYTES;
@@ -184,7 +188,7 @@ pub(crate) fn field_costs(
 }
 
 pub(crate) fn repack(
-    parts: Vec<IndexSlice>,
+    mut parts: Vec<IndexSlice>,
     count: u32,
     options: BuildOptions,
     workers: usize,
@@ -214,20 +218,28 @@ pub(crate) fn repack(
         assert_eq!(parts[0].index.count, count);
         return Ok(parts.into_iter().next().unwrap().index);
     }
+    let base = parts[0].index.fields.len();
+    let (paths, targets) = align_parts(&mut parts)?;
     let mut indexes = if parts[0].index.text_ref().is_some() {
         let (fields, text) = join(
             workers,
-            |workers| repack_fields(&parts, count, options.field_backend, workers),
+            |workers| repack_fields(&parts, count, options.field_backend, workers, &targets),
             |workers| repack_text(&parts, count, options.fts_backend, workers),
         );
         SegmentIndexes::from_persisted(count, fields?, Some(Arc::new(text)))
     } else {
         SegmentIndexes::from_persisted(
             count,
-            repack_fields(&parts, count, options.field_backend, workers)?,
+            repack_fields(&parts, count, options.field_backend, workers, &targets)?,
             None,
         )
     };
+    for field in &mut indexes.fields {
+        field.relation_targets = targets.clone();
+        field.finish_order();
+    }
+    indexes.relation_targets = targets;
+    indexes.detach_dynamic(base, &paths);
     for (index, range, base) in slices(&parts) {
         if let Some(mask) = &index.raw_fallback {
             let translated = mask.window(range.clone(), base);
@@ -238,6 +250,27 @@ pub(crate) fn repack(
         }
     }
     Ok(indexes)
+}
+
+/// Align dynamic columns before sharing the destination target table among repack workers.
+fn align_parts(
+    parts: &mut [IndexSlice],
+) -> Result<(Vec<crate::Path>, Arc<super::relations::RelationTargets>), Error> {
+    let paths = parts
+        .iter()
+        .flat_map(|p| p.index.dynamic.keys().cloned())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let mut targets = super::relations::RelationTargets::default();
+    for part in parts {
+        part.index.align_dynamic(&paths);
+        for name in part.index.relation_targets.names() {
+            targets.intern(name)?;
+        }
+    }
+    let targets = Arc::new(targets);
+    Ok((paths, targets))
 }
 
 /// Divide idle workers among independent dictionaries in a small set of destination segments.
@@ -371,6 +404,7 @@ fn repack_one_field(
     field: usize,
     count: u32,
     backend: FieldBackend,
+    targets: &super::relations::RelationTargets,
 ) -> Result<FieldSegment, Error> {
     assert!(!parts.is_empty());
     assert!(count > 0);
@@ -379,8 +413,13 @@ fn repack_one_field(
     for part in parts {
         let field = &part.index.fields_slice()[field];
         let source = field.flags_byte();
-        flags = (flags & source & 1) | ((flags | source) & 0b01_0010);
-        all_flat &= matches!(field.store_ref(), Store::Flat(_));
+        flags = (flags & source & 1) | ((flags | source) & 0b1101_0010);
+        if field.partial_presence && field.has_terminal_array {
+            flags |= 4;
+        }
+        all_flat &= matches!(field.store_ref(), Store::Flat(_))
+            && (field.domain_flags & super::field::DOMAIN_RELATION == 0
+                || field.relation_targets.as_ref() == targets);
     }
     let mut present = Slots::default();
     for (index, range, base) in slices(parts) {
@@ -396,7 +435,7 @@ fn repack_one_field(
     let store = if all_flat {
         Store::Flat(repack_flat_field(parts, field, count, &mut observed))
     } else {
-        repack_field_map(parts, field, backend, &mut observed)?
+        repack_field_map(parts, field, backend, &mut observed, targets)?
     };
     Ok(FieldSegment::from_store(
         store,
@@ -412,6 +451,7 @@ fn repack_field_map(
     field: usize,
     backend: FieldBackend,
     observed: &mut ObservedKeys,
+    targets: &super::relations::RelationTargets,
 ) -> Result<Store, Error> {
     let mut map = BTreeMap::new();
     for (index, range, base) in slices(parts) {
@@ -420,22 +460,21 @@ fn repack_field_map(
             .range((Unbounded, Unbounded))?
         {
             let posting = posting?;
+            let mut key = posting.key.into_owned();
+            if let crate::model::ScalarKey::Relation { target, .. } = &mut key {
+                let name = index.relation_targets.name(*target);
+                *target = targets.lookup(name).expect("merged relation target");
+            }
             if index.fields_slice()[field].has_terminal_array {
                 append(
                     &mut map,
-                    posting.key.as_ref().clone(),
+                    key.clone(),
                     &posting.slots,
                     &(range.start + ELEMENT_BASE..range.end + ELEMENT_BASE),
                     base + ELEMENT_BASE,
                 );
             }
-            append(
-                &mut map,
-                posting.key.into_owned(),
-                posting.slots.as_ref(),
-                range,
-                base,
-            );
+            append(&mut map, key, posting.slots.as_ref(), range, base);
         }
     }
     for (key, slots) in &map {
@@ -455,13 +494,14 @@ fn repack_fields(
     count: u32,
     backend: FieldBackend,
     workers: usize,
+    targets: &super::relations::RelationTargets,
 ) -> Result<Vec<FieldSegment>, Error> {
     assert!(!parts.is_empty());
     assert!(count > 0);
     let fields = parts[0].index.fields.len();
     let make = |range: Range<usize>| {
         range
-            .map(|field| repack_one_field(parts, field, count, backend))
+            .map(|field| repack_one_field(parts, field, count, backend, targets))
             .collect::<Result<Vec<_>, _>>()
     };
     if fields < 2 || workers < 2 {

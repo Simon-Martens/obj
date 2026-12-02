@@ -641,7 +641,7 @@ impl ScanQuery<'_> {
                     return self.filter.metadata.key(field, &self.hit);
                 }
                 sort.path.data().expect("data sort").visit(row, |value| {
-                    let scalar = ScalarKey::from_value(value)?;
+                    let scalar = ScalarKey::sort_key(value)?;
                     if scalar.is_container() {
                         return Err(Error::ContainerSortKey {
                             ordinal: self.hit.ordinal,

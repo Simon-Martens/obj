@@ -34,6 +34,7 @@ enum Mode {
 
 /// Worker-local schema routes and reusable traversal buffers.
 pub(super) struct Routes<'a> {
+    pub(super) discover: bool,
     nodes: Vec<Prefix<'a>>,
     active: Vec<(usize, Mode)>,
     field_count: usize,
@@ -81,6 +82,7 @@ impl<'a> Routes<'a> {
         assert!(!nodes.is_empty());
         Self {
             nodes,
+            discover: true,
             active: vec![(0, Mode::Direct)],
             field_count: settings.fields.len(),
         }
@@ -166,6 +168,7 @@ impl<'a> Routes<'a> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn add(
         &mut self,
         batch: &mut SegmentIndexes,
@@ -174,21 +177,20 @@ impl<'a> Routes<'a> {
         text: &mut Option<BigramBuilder>,
         record: &dyn Record,
         measure: bool,
+        backend: super::DictionaryBackend,
     ) -> Result<(), Error> {
         assert!(field_builders.is_empty() || field_builders.len() == batch.fields.len());
         assert_eq!(self.field_count, batch.fields.len());
         assert_eq!(field_builders.len() + buffers.len(), self.field_count);
         assert_eq!(self.active.first(), Some(&(0, Mode::Direct)));
-        if self.field_count == 0 && text.is_none() {
-            assert!(buffers.is_empty());
-            assert!(field_builders.is_empty());
-            return Ok(());
-        }
+
         let start = measure.then(Instant::now);
         let before = batch.fts_ns;
         let range = 0..usize::from(self.field_count != 0);
         self.active.truncate(1);
         let mut sink = IndexSink {
+            discover: self.discover,
+            backend,
             buffers,
             batch,
             field_builders,
@@ -196,7 +198,7 @@ impl<'a> Routes<'a> {
             measure,
         };
         let root = sink.needs_text().then_some(0);
-        visit_record(self, &mut sink, record, range, root, 0)?;
+        visit_record(self, &mut sink, record, range, root, 0, Location::default())?;
         assert_eq!(self.active.len(), 1);
         if let Some(text) = text {
             let stamp = measure.then(Instant::now);
@@ -215,20 +217,51 @@ impl<'a> Routes<'a> {
     }
 }
 
+/// Borrow traversal keys until a native identifier requires an owned posting path.
+#[derive(Clone, Copy, Default)]
+struct Location<'a> {
+    parent: Option<&'a Location<'a>>,
+    key: Option<&'a str>,
+    element: bool,
+    repeated: bool,
+}
+
+impl<'a> Location<'a> {
+    fn child(&'a self, event: Event<'a>) -> Self {
+        Self {
+            parent: Some(self),
+            key: match event {
+                Event::Field(k, _) => Some(k),
+                _ => None,
+            },
+            element: matches!(event, Event::Element(_)),
+            repeated: self.element || self.repeated,
+        }
+    }
+
+    fn path(self) -> Path {
+        let mut keys = Vec::new();
+        let mut loc = Some(&self);
+        while let Some(node) = loc {
+            if let Some(key) = node.key {
+                keys.push(PathStep::Key(key.into()));
+            }
+            loc = node.parent;
+        }
+        keys.reverse();
+        Path(keys)
+    }
+}
+
 trait VisitSink {
     fn paths(&mut self) -> &mut SeenPathTrie;
     fn needs_text(&self) -> bool;
+    fn discover(&self) -> bool;
+    fn dynamic(&mut self, loc: Location<'_>, event: Event<'_>) -> Result<(), Error>;
 
     fn implicit(&mut self, field: usize);
 
     fn scalar_text(&mut self, scalar: Event<'_>);
-
-    fn index_child_text(
-        &mut self,
-        child: &dyn Record,
-        node: Option<usize>,
-        depth: usize,
-    ) -> Result<(), Error>;
 
     fn scalar(&mut self, field: usize, scalar: Event<'_>, element: bool) -> Result<(), Error>;
 
@@ -242,13 +275,15 @@ fn visit_record<S: VisitSink>(
     active: Range<usize>,
     node: Option<usize>,
     depth: usize,
+    loc: Location<'_>,
 ) -> Result<(), Error> {
     assert!(active.start <= active.end);
     assert!(active.end <= routes.active.len());
     if depth > crate::model::record::DEPTH_MAX {
         return Err(Error::DepthLimit);
     }
-    let mut need_children = sink.needs_text() || routes.has_children(active.clone());
+    let mut need_children =
+        sink.discover() || sink.needs_text() || routes.has_children(active.clone());
     let mut container = None;
     let mut position = 0u64;
     row.read(&mut |event| {
@@ -275,22 +310,26 @@ fn visit_record<S: VisitSink>(
                 if !need_children {
                     return Ok(Break(()));
                 }
-                let next = match event {
-                    Event::Field(k, _) => node.and_then(|id| sink.paths().enter(id, k)),
-                    _ => node,
-                };
-                let start = routes.active.len();
-                routes.route_child(active.clone(), event, position);
+                visit_child(
+                    routes,
+                    sink,
+                    active.clone(),
+                    (event, child),
+                    (node, loc),
+                    depth,
+                    position,
+                )?;
                 position += 1;
-                let end = routes.active.len();
-                if end > start {
-                    visit_record(routes, sink, child, start..end, next, depth + 1)?;
-                } else {
-                    sink.index_child_text(child, next, depth + 1)?;
-                }
-                routes.active.truncate(start);
             }
-            scalar => visit_scalar(routes, sink, active.clone(), scalar)?,
+            scalar => {
+                if sink.discover()
+                    && matches!(scalar, Event::Id(_) | Event::Relation { .. })
+                    && routes.targets(active.clone()).next().is_none()
+                {
+                    sink.dynamic(loc, scalar)?;
+                }
+                visit_scalar(routes, sink, active.clone(), scalar)?;
+            }
         }
         Ok(Continue(()))
     })?;
@@ -303,6 +342,38 @@ fn visit_record<S: VisitSink>(
             }
         }
     }
+    Ok(())
+}
+
+fn visit_child<S: VisitSink>(
+    routes: &mut Routes<'_>,
+    sink: &mut S,
+    active: Range<usize>,
+    (event, child): (Event<'_>, &dyn Record),
+    (node, loc): (Option<usize>, Location<'_>),
+    depth: usize,
+    position: u64,
+) -> Result<(), Error> {
+    let next = match event {
+        Event::Field(k, _) => node.and_then(|id| sink.paths().enter(id, k)),
+        _ => node,
+    };
+    let start = routes.active.len();
+    routes.route_child(active.clone(), event, position);
+    let end = routes.active.len();
+    let child_loc = if sink.discover() {
+        loc.child(event)
+    } else {
+        Location::default()
+    };
+    if end > start {
+        visit_record(routes, sink, child, start..end, next, depth + 1, child_loc)?;
+    } else {
+        if sink.discover() {
+            walk_text_and_paths(child, next, depth + 1, child_loc, sink)?;
+        }
+    }
+    routes.active.truncate(start);
     Ok(())
 }
 
@@ -327,6 +398,8 @@ fn visit_scalar<S: VisitSink>(
 
 /// Write routed memberships directly into the active segment.
 struct IndexSink<'a> {
+    discover: bool,
+    backend: super::DictionaryBackend,
     buffers: &'a mut [String],
     batch: &'a mut SegmentIndexes,
     field_builders: &'a mut [FlatFieldBuilder],
@@ -335,6 +408,13 @@ struct IndexSink<'a> {
 }
 
 impl VisitSink for IndexSink<'_> {
+    fn discover(&self) -> bool {
+        self.discover
+    }
+    fn dynamic(&mut self, loc: Location<'_>, event: Event<'_>) -> Result<(), Error> {
+        self.batch
+            .dynamic_scalar(loc.path(), event, loc.element, loc.repeated, self.backend)
+    }
     fn paths(&mut self) -> &mut SeenPathTrie {
         &mut self.batch.seen
     }
@@ -379,22 +459,18 @@ impl VisitSink for IndexSink<'_> {
         self.batch.fields[field].observe_event(scalar);
         self.batch.fields[field].direct_strings |= !element && matches!(scalar, Event::Text(_));
         self.batch.fields[field].element_strings |= element && matches!(scalar, Event::Text(_));
-        if let Event::Relation { collection, id } = scalar {
+        if let Some(builder) = self.field_builders.get_mut(field) {
+            builder.push_event(slot, scalar, &mut self.batch.relation_targets)
+        } else if let Event::Relation { collection, id } = scalar {
             let target =
                 std::sync::Arc::make_mut(&mut self.batch.relation_targets).intern(collection)?;
-            let key = ScalarKey::Relation {
-                target,
-                id: id.into(),
-            };
-            if let Some(builder) = self.field_builders.get_mut(field) {
-                builder.push_key(slot, &key);
-                return Ok(());
-            }
-            return self.batch.fields[field].insert(slot, key);
-        }
-        if let Some(builder) = self.field_builders.get_mut(field) {
-            builder.push_event(slot, scalar)?;
-            Ok(())
+            self.batch.fields[field].insert(
+                slot,
+                ScalarKey::Relation {
+                    target,
+                    id: id.into(),
+                },
+            )
         } else {
             assert!(self.field_builders.is_empty());
             assert_eq!(self.buffers.len(), self.batch.fields.len());
@@ -418,28 +494,6 @@ impl VisitSink for IndexSink<'_> {
             }
         }
     }
-
-    fn index_child_text(
-        &mut self,
-        child: &dyn Record,
-        node: Option<usize>,
-        depth: usize,
-    ) -> Result<(), Error> {
-        assert!(depth > 0);
-        assert!(depth <= crate::model::record::DEPTH_MAX + 1);
-        let Some(text) = &mut self.text else {
-            return Ok(());
-        };
-        // No indexed path enters this subtree. Use the text-only walker.
-        let start = self.measure.then(Instant::now);
-        walk_text_and_paths(child, node, depth, &mut self.batch.seen, &mut |span| {
-            text.add_span(self.batch.count, span);
-        })?;
-        if let Some(start) = start {
-            self.batch.fts_ns += start.elapsed().as_nanos();
-        }
-        Ok(())
-    }
 }
 
 /// Lightweight per-worker record projector with no segment index or bigram buffers.
@@ -448,6 +502,7 @@ pub(crate) struct Projector<'a> {
     pub(crate) seen: SeenPathTrie,
     routes: Routes<'a>,
     auto_fts: bool,
+    discover: bool,
 }
 
 #[cfg(feature = "file-ingestion")]
@@ -457,7 +512,13 @@ impl<'a> Projector<'a> {
             seen: Default::default(),
             routes: Routes::new(settings),
             auto_fts: settings.auto_fts,
+            discover: settings.auto_fts,
         }
+    }
+
+    pub(crate) fn with_discovery(mut self, discover: bool) -> Self {
+        self.discover |= discover;
+        self
     }
 
     fn project_raw_text(&self, row: &dyn Record) -> Result<Projection, Error> {
@@ -480,7 +541,7 @@ impl<'a> Projector<'a> {
             return self.project_raw_text(row);
         }
         let mut out = Projection::default();
-        if self.routes.field_count == 0 && !self.auto_fts {
+        if self.routes.field_count == 0 && !self.discover {
             assert_eq!(self.routes.nodes.len(), 1);
             return Ok(out);
         }
@@ -492,6 +553,7 @@ impl<'a> Projector<'a> {
         let range = 0..usize::from(self.routes.field_count != 0);
         self.routes.active.truncate(1);
         let mut sink = ProjectSink {
+            discover: self.discover,
             auto_fts: self.auto_fts,
             out: &mut out,
             seen: &mut self.seen,
@@ -503,6 +565,7 @@ impl<'a> Projector<'a> {
             range,
             self.auto_fts.then_some(0),
             0,
+            Location::default(),
         )?;
         assert_eq!(self.routes.active.len(), 1);
         assert!(self.auto_fts || out.spans.is_empty());
@@ -513,6 +576,7 @@ impl<'a> Projector<'a> {
 /// Stage field and text contributions until this file has been validated.
 #[cfg(feature = "file-ingestion")]
 struct ProjectSink<'a> {
+    discover: bool,
     seen: &'a mut SeenPathTrie,
     auto_fts: bool,
     out: &'a mut Projection,
@@ -520,6 +584,26 @@ struct ProjectSink<'a> {
 
 #[cfg(feature = "file-ingestion")]
 impl VisitSink for ProjectSink<'_> {
+    fn discover(&self) -> bool {
+        self.discover
+    }
+    fn dynamic(&mut self, loc: Location<'_>, event: Event<'_>) -> Result<(), Error> {
+        let (collection, id) = match event {
+            Event::Id(id) => (None, id),
+            Event::Relation { collection, id } => (Some(collection.into()), id),
+            _ => unreachable!("typed dynamic posting"),
+        };
+        self.out.fields.push(FieldOp::Dynamic(Box::new(
+            super::projection::DynamicScalar {
+                path: loc.path(),
+                collection,
+                id: id.into(),
+                element: loc.element,
+                repeated: loc.repeated,
+            },
+        )));
+        Ok(())
+    }
     fn paths(&mut self) -> &mut SeenPathTrie {
         self.seen
     }
@@ -559,22 +643,6 @@ impl VisitSink for ProjectSink<'_> {
             self.out.spans.push(span);
         }
     }
-
-    fn index_child_text(
-        &mut self,
-        child: &dyn Record,
-        node: Option<usize>,
-        depth: usize,
-    ) -> Result<(), Error> {
-        assert!(depth > 0);
-        assert!(depth <= crate::model::record::DEPTH_MAX + 1);
-        if self.auto_fts {
-            walk_text_and_paths(child, node, depth, self.seen, &mut |span| {
-                self.out.spans.push(span);
-            })?;
-        }
-        Ok(())
-    }
 }
 
 /// Discover keys and feed the text index in the same visit to an unindexed subtree.
@@ -582,26 +650,33 @@ fn walk_text_and_paths(
     row: &dyn Record,
     node: Option<usize>,
     depth: usize,
-    paths: &mut SeenPathTrie,
-    span: &mut impl FnMut(&str),
+    loc: Location<'_>,
+    sink: &mut impl VisitSink,
 ) -> Result<(), Error> {
     if depth > crate::model::record::DEPTH_MAX {
         return Err(Error::DepthLimit);
     }
     row.read(&mut |event| {
         match event {
-            Event::Text(s) | Event::Id(s) | Event::Relation { id: s, .. } | Event::Number(s) => {
-                span(s)
-            }
-            e if let Some(s) = e.domain_text() => span(&s),
             Event::Field(k, child) => {
-                let next = node.and_then(|id| paths.enter(id, k));
-                walk_text_and_paths(child, next, depth + 1, paths, span)?;
+                let next = node.and_then(|id| sink.paths().enter(id, k));
+                walk_text_and_paths(child, next, depth + 1, loc.child(event), sink)?;
             }
-            Event::Element(child) => walk_text_and_paths(child, node, depth + 1, paths, span)?,
+            Event::Element(child) => {
+                walk_text_and_paths(child, node, depth + 1, loc.child(event), sink)?
+            }
+            Event::Id(_) | Event::Relation { .. } => {
+                sink.dynamic(loc, event)?;
+                sink.scalar_text(event);
+            }
+            Event::Text(_) | Event::Number(_) => sink.scalar_text(event),
+            e if sink.needs_text()
+                && let Some(text) = e.domain_text() =>
+            {
+                sink.scalar_text(Event::Text(&text))
+            }
             _ => {}
         }
         Ok(Continue(()))
-    })?;
-    Ok(())
+    })
 }

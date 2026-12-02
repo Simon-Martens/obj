@@ -46,7 +46,7 @@ impl Pattern {
         &self.parts
     }
 
-    pub(super) fn matches(&self, text: &str, scratch: &mut String) -> bool {
+    pub(crate) fn matches(&self, text: &str, scratch: &mut String) -> bool {
         let mut text = match self.case {
             CaseSensitivity::Sensitive => text,
             CaseSensitivity::Insensitive => {

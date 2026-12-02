@@ -233,7 +233,8 @@ impl Literal<'_> {
         Some(current)
     }
 
-    pub(crate) fn scalar_text(&self) -> Option<&str> {
+    /// Text used when comparing or collating string-like scalar values.
+    pub fn scalar_text(&self) -> Option<&str> {
         match self {
             Self::String(s) | Self::Id(s) | Self::Relation { id: s, .. } => Some(s),
             _ => None,

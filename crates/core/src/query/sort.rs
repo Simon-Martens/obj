@@ -114,7 +114,9 @@ fn rank_key(ordinal: usize, record: &dyn Record, sort: &Sort) -> Result<Option<K
                     {
                         Key::CollatedText(s.into())
                     }
-                    Event::Text(s) => Key::Text(Prefix::new(s)),
+                    Event::Text(s) | Event::Id(s) | Event::Relation { id: s, .. } => {
+                        Key::Text(Prefix::new(s))
+                    }
                     _ => {
                         return Err(Error::ContainerSortKey {
                             ordinal: ordinal as u64,
@@ -137,7 +139,7 @@ fn text(
         .expect("resident data path")
         .visit(record, |v| {
             v.read(&mut |e| match e {
-                Event::Text(text) => {
+                Event::Text(text) | Event::Id(text) | Event::Relation { id: text, .. } => {
                     emit(text)?;
                     Ok(Continue(()))
                 }

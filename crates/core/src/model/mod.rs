@@ -54,6 +54,16 @@ impl ScalarKey {
 #[cfg(any(feature = "file-ingestion", test))]
 impl ScalarKey {
     pub(crate) fn from_value(value: &dyn Record) -> Result<Self, Error> {
+        Self::from_record_key(value, false)
+    }
+
+    /// Sort keys compare identifier text across collections and segments.
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn sort_key(value: &dyn Record) -> Result<Self, Error> {
+        Self::from_record_key(value, true)
+    }
+
+    fn from_record_key(value: &dyn Record, sort: bool) -> Result<Self, Error> {
         use std::ops::ControlFlow::{Break, Continue};
 
         let mut key = None;
@@ -63,6 +73,7 @@ impl ScalarKey {
                 Event::Time(v) => Self::Time(v),
                 Event::Datetime(v) => Self::Datetime(v),
                 Event::Ip(v) => Self::Ip(v),
+                Event::Relation { id: s, .. } | Event::Id(s) if sort => Self::String(s.into()),
                 Event::Id(s) => Self::Id(s.into()),
                 Event::Relation { .. } => {
                     return Err(Error::Reader(
