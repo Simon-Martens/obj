@@ -1,0 +1,324 @@
+{
+  "base": "2a144ab47c",
+  "candidate": "100d98b75f",
+  "cpu": "Intel i9-13900K",
+  "rustc": "1.100.0",
+  "build_profile": "release",
+  "samples": {
+    "base_mus": [
+      {
+        "build_ms": 337.64246599999996,
+        "index_bin_bytes": 4022,
+        "save_total_ms": 100.559163,
+        "total_cache_bytes": 60045591,
+        "total_segment_files": 41,
+        "save_peak_RSS_KiB": 355996,
+        "all_page_sizes_ok": true,
+        "collections": 7,
+        "counts_matched": 150,
+        "fts_29q_ms": 126.08106400000001,
+        "indexed_20q_ms": 10.666601,
+        "open_total_ms": 76.094694,
+        "query_pass_ms": 666.304557,
+        "setup_ms": 1.072555,
+        "total_ms": 743.491164,
+        "open_peak_RSS_KiB": 228252
+      },
+      {
+        "build_ms": 310.703303,
+        "index_bin_bytes": 4022,
+        "save_total_ms": 101.63377299999999,
+        "total_cache_bytes": 60043933,
+        "total_segment_files": 41,
+        "save_peak_RSS_KiB": 368140,
+        "all_page_sizes_ok": true,
+        "collections": 7,
+        "counts_matched": 150,
+        "fts_29q_ms": 217.941674,
+        "indexed_20q_ms": 12.415875,
+        "open_total_ms": 80.344436,
+        "query_pass_ms": 822.042258,
+        "setup_ms": 1.1225619999999998,
+        "total_ms": 903.528637,
+        "open_peak_RSS_KiB": 234952
+      },
+      {
+        "build_ms": 290.74698,
+        "index_bin_bytes": 4022,
+        "save_total_ms": 99.256223,
+        "total_cache_bytes": 60043074,
+        "total_segment_files": 41,
+        "save_peak_RSS_KiB": 383668,
+        "all_page_sizes_ok": true,
+        "collections": 7,
+        "counts_matched": 150,
+        "fts_29q_ms": 127.23660899999999,
+        "indexed_20q_ms": 10.467133,
+        "open_total_ms": 74.953641,
+        "query_pass_ms": 667.211537,
+        "setup_ms": 1.2352280000000002,
+        "total_ms": 743.4311190000001,
+        "open_peak_RSS_KiB": 224268
+      }
+    ],
+    "candidate_mus": [
+      {
+        "build_ms": 313.599344,
+        "index_bin_bytes": 4260,
+        "save_total_ms": 102.306044,
+        "total_cache_bytes": 63684121,
+        "total_segment_files": 41,
+        "save_peak_RSS_KiB": 399740,
+        "all_page_sizes_ok": true,
+        "collections": 7,
+        "counts_matched": 150,
+        "fts_29q_ms": 120.232178,
+        "indexed_20q_ms": 10.463812,
+        "open_total_ms": 79.281317,
+        "query_pass_ms": 650.3721220000001,
+        "setup_ms": 0.820368,
+        "total_ms": 730.493597,
+        "open_peak_RSS_KiB": 230624
+      },
+      {
+        "build_ms": 353.771972,
+        "index_bin_bytes": 4260,
+        "save_total_ms": 108.00805600000001,
+        "total_cache_bytes": 63683263,
+        "total_segment_files": 41,
+        "save_peak_RSS_KiB": 388304,
+        "all_page_sizes_ok": true,
+        "collections": 7,
+        "counts_matched": 150,
+        "fts_29q_ms": 125.28328,
+        "indexed_20q_ms": 10.825505,
+        "open_total_ms": 91.97706099999999,
+        "query_pass_ms": 650.811468,
+        "setup_ms": 1.078112,
+        "total_ms": 743.886711,
+        "open_peak_RSS_KiB": 233892
+      },
+      {
+        "build_ms": 310.06014999999996,
+        "index_bin_bytes": 4260,
+        "save_total_ms": 114.800425,
+        "total_cache_bytes": 63668332,
+        "total_segment_files": 41,
+        "save_peak_RSS_KiB": 380292,
+        "all_page_sizes_ok": true,
+        "collections": 7,
+        "counts_matched": 150,
+        "fts_29q_ms": 148.688947,
+        "indexed_20q_ms": 11.361522,
+        "open_total_ms": 111.17495600000001,
+        "query_pass_ms": 757.9920089999999,
+        "setup_ms": 3.3702799999999997,
+        "total_ms": 872.5650740000001,
+        "open_peak_RSS_KiB": 220092
+      }
+    ],
+    "base_amz": [
+      {
+        "auto_fts": true,
+        "build_ms": 1564.6294059999998,
+        "cache_bytes": 405748119,
+        "cache_mib": 386.9515600204468,
+        "records": 1000000,
+        "save_ms": 1199.54686,
+        "segment_files": 245,
+        "save_peak_RSS_KiB": 1218944,
+        "open_ms": 790.066621,
+        "query_pass_ms": 37.126339,
+        "total_ms": 827.1929600000001,
+        "open_peak_RSS_KiB": 699148
+      },
+      {
+        "auto_fts": true,
+        "build_ms": 1512.448032,
+        "cache_bytes": 405746587,
+        "cache_mib": 386.95009899139404,
+        "records": 1000000,
+        "save_ms": 1280.228063,
+        "segment_files": 245,
+        "save_peak_RSS_KiB": 1221596,
+        "open_ms": 942.7033700000001,
+        "query_pass_ms": 36.689688,
+        "total_ms": 979.3930580000001,
+        "open_peak_RSS_KiB": 697792
+      },
+      {
+        "auto_fts": true,
+        "build_ms": 1192.1361729999999,
+        "cache_bytes": 405748822,
+        "cache_mib": 386.9522304534912,
+        "records": 1000000,
+        "save_ms": 1183.694254,
+        "segment_files": 245,
+        "save_peak_RSS_KiB": 1218888,
+        "open_ms": 828.46026,
+        "query_pass_ms": 32.84057,
+        "total_ms": 861.3008299999999,
+        "open_peak_RSS_KiB": 698188
+      }
+    ],
+    "candidate_amz": [
+      {
+        "auto_fts": true,
+        "build_ms": 1387.009934,
+        "cache_bytes": 407234953,
+        "cache_mib": 388.36951541900635,
+        "records": 1000000,
+        "save_ms": 1236.052723,
+        "segment_files": 245,
+        "save_peak_RSS_KiB": 1224820,
+        "open_ms": 855.346044,
+        "query_pass_ms": 34.669275999999996,
+        "total_ms": 890.01532,
+        "open_peak_RSS_KiB": 699676
+      },
+      {
+        "auto_fts": true,
+        "build_ms": 1456.774305,
+        "cache_bytes": 407256880,
+        "cache_mib": 388.3904266357422,
+        "records": 1000000,
+        "save_ms": 1263.1659960000002,
+        "segment_files": 245,
+        "save_peak_RSS_KiB": 1229268,
+        "open_ms": 800.007668,
+        "query_pass_ms": 33.07112,
+        "total_ms": 833.0787879999999,
+        "open_peak_RSS_KiB": 700156
+      },
+      {
+        "auto_fts": true,
+        "build_ms": 1374.544968,
+        "cache_bytes": 407256962,
+        "cache_mib": 388.39050483703613,
+        "records": 1000000,
+        "save_ms": 1262.050352,
+        "segment_files": 245,
+        "save_peak_RSS_KiB": 1227312,
+        "open_ms": 907.303195,
+        "query_pass_ms": 78.29537,
+        "total_ms": 985.598565,
+        "open_peak_RSS_KiB": 699988
+      }
+    ]
+  },
+  "amazon_query_totals_and_page_sizes": [
+    [
+      "eq_rating_5",
+      690759,
+      50
+    ],
+    [
+      "range_upvotes_ge_10",
+      22381,
+      50
+    ],
+    [
+      "compound_rating5_upvotes_ge_5",
+      32374,
+      50
+    ],
+    [
+      "sorted_top50_upvotes_desc",
+      690759,
+      50
+    ],
+    [
+      "fts_headphones",
+      14040,
+      50
+    ],
+    [
+      "compound_rating5_fts_headphones",
+      8613,
+      50
+    ]
+  ],
+  "forward_probe": [
+    {
+      "field": "rating",
+      "clients": 1,
+      "lookups": 1000000,
+      "wall_ns_per_lookup": 51.045
+    },
+    {
+      "field": "rating",
+      "clients": 16,
+      "lookups": 1000000,
+      "wall_ns_per_lookup": 14.118
+    },
+    {
+      "field": "helpful_vote",
+      "clients": 1,
+      "lookups": 1000000,
+      "wall_ns_per_lookup": 45.138
+    },
+    {
+      "field": "helpful_vote",
+      "clients": 16,
+      "lookups": 1000000,
+      "wall_ns_per_lookup": 4.576
+    },
+    {
+      "field": "year",
+      "clients": 1,
+      "lookups": 133948,
+      "wall_ns_per_lookup": 74.067
+    },
+    {
+      "field": "year",
+      "clients": 16,
+      "lookups": 133948,
+      "wall_ns_per_lookup": 8.515
+    },
+    {
+      "field": "entry",
+      "clients": 1,
+      "lookups": 133948,
+      "wall_ns_per_lookup": 56.823
+    },
+    {
+      "field": "entry",
+      "clients": 16,
+      "lookups": 133948,
+      "wall_ns_per_lookup": 5.116
+    },
+    {
+      "field": "contributors.type",
+      "clients": 1,
+      "lookups": 133948,
+      "wall_ns_per_lookup": 32.934
+    },
+    {
+      "field": "contributors.type",
+      "clients": 16,
+      "lookups": 133948,
+      "wall_ns_per_lookup": 4.701
+    }
+  ],
+  "lookup_phase_open_syscalls": 0,
+  "base_reopen_ms": [
+    74.961378,
+    77.745384,
+    75.53710199999999,
+    75.25800100000001,
+    75.606859,
+    75.97578100000001,
+    76.953244,
+    75.380122
+  ],
+  "candidate_reopen_ms": [
+    80.34267200000001,
+    81.95555,
+    78.779027,
+    80.734841,
+    81.915242,
+    80.249614,
+    81.120969,
+    80.138669
+  ]
+}
