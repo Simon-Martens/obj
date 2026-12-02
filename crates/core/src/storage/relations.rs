@@ -37,15 +37,21 @@ impl RelationTargets {
 
     /// Look up the local `u32` ID for `collection` without allocating.
     pub(crate) fn lookup(&self, collection: &str) -> Option<u32> {
-        self.names
+        let found = self
+            .names
             .iter()
             .position(|n| n.as_ref() == collection)
-            .map(|pos| pos as u32)
+            .map(|pos| pos as u32);
+        debug_assert!(found.is_none_or(|id| self.names[id as usize].as_ref() == collection));
+        found
     }
 
     /// Resolve a stored `u32` target ID back to its collection name.
     pub(crate) fn name(&self, target: u32) -> &str {
-        &self.names[target as usize]
+        assert!((target as usize) < self.names.len());
+        let name = &self.names[target as usize];
+        assert!(!name.is_empty());
+        name
     }
 }
 

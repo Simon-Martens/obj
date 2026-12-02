@@ -197,7 +197,14 @@ fn config_rejects_conflicting_types_and_ignores_absent_relation_names() {
         let config = WorkspaceConfig::resolve(&args, &tmp.0).unwrap();
         assert!(config.collections[0].relations.is_empty());
     }
-    fs::write(config,r#"{"collections":{"docs":{"path":".","field_types":{"ref":"id"},"relations":{"ref":"places"}}}}"#).unwrap();
+    fs::write(
+        config,
+        concat!(
+            r#"{"collections":{"docs":{"path":".","#,
+            r#""field_types":{"ref":"id"},"relations":{"ref":"places"}}}}"#,
+        ),
+    )
+    .unwrap();
     let error = WorkspaceConfig::resolve(&args, &tmp.0).err().unwrap();
     assert!(error.contains("ref"));
     assert!(error.contains("relation"));

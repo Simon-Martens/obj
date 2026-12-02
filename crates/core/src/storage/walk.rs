@@ -346,12 +346,23 @@ fn visit_record<S: VisitSink>(
         Ok(Continue(()))
     })?;
     if let Some(key) = container {
-        // Object elements participate in scalar comparisons; nested arrays are flattened.
-        let object = matches!(key, ScalarKey::EmptyObject | ScalarKey::NonEmptyObject);
-        for (field, mode) in routes.targets(active) {
-            if object || mode == Mode::Direct {
-                sink.shape(field, &key, mode == Mode::Elements)?;
-            }
+        emit_container_shape(routes, sink, active, &key)?;
+    }
+    Ok(())
+}
+
+fn emit_container_shape<S: VisitSink>(
+    routes: &Routes<'_>,
+    sink: &mut S,
+    active: Range<usize>,
+    key: &ScalarKey,
+) -> Result<(), Error> {
+    assert!(key.is_container());
+    // Object elements participate in scalar comparisons; nested arrays are flattened.
+    let object = matches!(key, ScalarKey::EmptyObject | ScalarKey::NonEmptyObject);
+    for (field, mode) in routes.targets(active) {
+        if object || mode == Mode::Direct {
+            sink.shape(field, key, mode == Mode::Elements)?;
         }
     }
     Ok(())

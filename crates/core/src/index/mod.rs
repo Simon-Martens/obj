@@ -75,6 +75,8 @@ pub(crate) fn merge_index_targets(
             out.push(merged);
         }
     }
+    assert!(out.len() >= fields.len());
+    assert!(out.iter().all(|target| target.field_path().is_some()));
     Ok(out)
 }
 

@@ -335,6 +335,55 @@ impl<'a> SegmentBuilder<'a> {
         self.finish_with_workers(batch, measure, 1)
     }
 
+    fn seal_fields_and_text(
+        &mut self,
+        fields: &mut [FieldSegment],
+        count: u32,
+        workers: usize,
+    ) -> Option<std::sync::Arc<BigramIndex>> {
+        assert!(workers > 0);
+        assert!(self.field_builders.is_empty() || self.field_builders.len() == fields.len());
+        let seal_chunk = |fields: &mut [FieldSegment], builders: &mut [FlatFieldBuilder]| {
+            if !builders.is_empty() {
+                assert_eq!(fields.len(), builders.len());
+            }
+            for (field, builder) in fields.iter_mut().zip(builders) {
+                field.seal_flat(builder.finish());
+            }
+        };
+        let has_text = self.text.is_some();
+        let mut finalize_text = || {
+            self.text
+                .as_mut()
+                .map(|builder| std::sync::Arc::new(builder.finish(count)))
+        };
+        // Small final tails do less sorting work than starting scoped threads would cost.
+        const PARALLEL_FINISH_MIN_ROWS: u32 = 512;
+        if workers <= 1 || count < PARALLEL_FINISH_MIN_ROWS || self.field_builders.is_empty() {
+            seal_chunk(fields, &mut self.field_builders);
+            return finalize_text();
+        }
+        let field_workers = (workers - usize::from(has_text)).min(self.field_builders.len());
+        std::thread::scope(|scope| {
+            let mut rem_fields = fields;
+            let mut rem_builders = self.field_builders.as_mut_slice();
+            // Give each remaining worker a share. Without text the caller owns the first chunk.
+            for remaining in (1..=field_workers).rev() {
+                let end = rem_fields.len() - rem_fields.len().div_ceil(remaining);
+                let (prefix_fields, chunk_fields) = rem_fields.split_at_mut(end);
+                let (prefix_builders, chunk_builders) = rem_builders.split_at_mut(end);
+                rem_fields = prefix_fields;
+                rem_builders = prefix_builders;
+                if remaining == 1 && !has_text {
+                    seal_chunk(chunk_fields, chunk_builders);
+                } else {
+                    scope.spawn(move || seal_chunk(chunk_fields, chunk_builders));
+                }
+            }
+            finalize_text()
+        })
+    }
+
     /// The last partial segment may borrow idle workers to finish its independent dictionaries.
     pub(crate) fn finish_with_workers(
         &mut self,
@@ -359,48 +408,8 @@ impl<'a> SegmentBuilder<'a> {
             field.finish_presence(batch.count);
             field.relation_targets = batch.relation_targets.clone();
         }
-        let seal_fields = |fields: &mut [FieldSegment], builders: &mut [FlatFieldBuilder]| {
-            if !builders.is_empty() {
-                assert_eq!(fields.len(), builders.len());
-            }
-            for (field, builder) in fields.iter_mut().zip(builders) {
-                field.seal_flat(builder.finish());
-            }
-        };
         let has_text = self.text.is_some();
-        assert!(workers > 0);
-        let mut finalize_text = || {
-            self.text
-                .as_mut()
-                .map(|builder| std::sync::Arc::new(builder.finish(batch.count)))
-        };
-        // Small final tails do less sorting work than starting scoped threads would cost.
-        const PARALLEL_FINISH_MIN_ROWS: u32 = 512;
-        if workers > 1 && batch.count >= PARALLEL_FINISH_MIN_ROWS && !self.field_builders.is_empty()
-        {
-            let field_workers = (workers - usize::from(has_text)).min(self.field_builders.len());
-            batch.text = std::thread::scope(|scope| {
-                let mut fields = batch.fields.as_mut_slice();
-                let mut builders = self.field_builders.as_mut_slice();
-                // Give each remaining worker a share. Without text the caller owns the first chunk.
-                for remaining in (1..=field_workers).rev() {
-                    let end = fields.len() - fields.len().div_ceil(remaining);
-                    let (prefix_fields, chunk_fields) = fields.split_at_mut(end);
-                    let (prefix_builders, chunk_builders) = builders.split_at_mut(end);
-                    fields = prefix_fields;
-                    builders = prefix_builders;
-                    if remaining == 1 && !has_text {
-                        seal_fields(chunk_fields, chunk_builders);
-                    } else {
-                        scope.spawn(move || seal_fields(chunk_fields, chunk_builders));
-                    }
-                }
-                finalize_text()
-            });
-        } else {
-            seal_fields(&mut batch.fields, &mut self.field_builders);
-            batch.text = finalize_text();
-        }
+        batch.text = self.seal_fields_and_text(&mut batch.fields, batch.count, workers);
         for field in batch
             .fields
             .iter_mut()

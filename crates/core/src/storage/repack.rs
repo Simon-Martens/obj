@@ -346,7 +346,7 @@ impl PartialEq for RemappedKey<'_> {
                 && self.bytes[flat::RELATION_HEADER_BYTES..]
                     == other.bytes[flat::RELATION_HEADER_BYTES..]
         } else {
-            // Canonical NumberKey encoding gives equal bytes exactly when cmp_encoded returns Equal.
+            // Canonical NumberKey bytes match iff cmp_encoded returns Equal.
             self.bytes == other.bytes
         }
     }

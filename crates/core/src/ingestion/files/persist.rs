@@ -226,6 +226,21 @@ fn write_segment_flags(segment: &Segment, has_fts: bool, body: &mut Vec<u8>) -> 
     Ok(flags)
 }
 
+fn frame_segment_body(record_count: u32, field_count: u32, flags: u32, body: &[u8]) -> Vec<u8> {
+    assert!(record_count > 0);
+    let checksum = fnv1a_64(body);
+    let mut out = Vec::with_capacity(SEG_HEADER_BYTES + body.len());
+    out.extend_from_slice(SEG_MAGIC);
+    push_u32(&mut out, SEG_FORMAT_VERSION);
+    push_u32(&mut out, record_count);
+    push_u32(&mut out, field_count);
+    push_u32(&mut out, flags);
+    push_u64(&mut out, checksum);
+    assert_eq!(out.len(), SEG_HEADER_BYTES);
+    out.extend_from_slice(body);
+    out
+}
+
 fn serialize_segment(segment: &Segment, dynamic_paths: &[crate::Path]) -> Result<Vec<u8>, Error> {
     let record_count = segment.indexes.count;
     assert_eq!(segment.rows.len(), record_count as usize);
@@ -241,7 +256,6 @@ fn serialize_segment(segment: &Segment, dynamic_paths: &[crate::Path]) -> Result
     let field_count =
         u32::try_from(fields.len()).map_err(|_| Error::Storage("too many fields".into()))?;
     let has_fts = segment.indexes.text_ref().is_some();
-
     let mut body = Vec::new();
     encode_row_catalog(&segment.rows, &mut body)?;
     let flags = write_segment_flags(segment, has_fts, &mut body)?;
@@ -258,7 +272,6 @@ fn serialize_segment(segment: &Segment, dynamic_paths: &[crate::Path]) -> Result
         fields.len() * (2 + 4 * 4 + 8 * 2) + presence.iter().map(Vec::len).sum::<usize>();
     let fts_dir_bytes = if has_fts { 3 * (4 * 2 + 8 * 2) } else { 0 };
     let mut blob_offset = (SEG_HEADER_BYTES + body.len() + field_dir_bytes + fts_dir_bytes) as u64;
-
     for ((field, store), present) in fields.iter().zip(&flat_fields).zip(presence) {
         let (key_count, key_data_rel, posting_ends_rel, posting_data_rel) = store.layout();
         let blob_len = store.as_raw_bytes().len() as u64;
@@ -285,18 +298,7 @@ fn serialize_segment(segment: &Segment, dynamic_paths: &[crate::Path]) -> Result
         body.extend_from_slice(channels.codepoints.as_raw_bytes());
     }
     assert_eq!(SEG_HEADER_BYTES as u64 + body.len() as u64, blob_offset);
-
-    let checksum = fnv1a_64(&body);
-    let mut out = Vec::with_capacity(SEG_HEADER_BYTES + body.len());
-    out.extend_from_slice(SEG_MAGIC);
-    push_u32(&mut out, SEG_FORMAT_VERSION);
-    push_u32(&mut out, record_count);
-    push_u32(&mut out, field_count);
-    push_u32(&mut out, flags);
-    push_u64(&mut out, checksum);
-    assert_eq!(out.len(), SEG_HEADER_BYTES);
-    out.extend_from_slice(&body);
-    Ok(out)
+    Ok(frame_segment_body(record_count, field_count, flags, &body))
 }
 
 fn encode_row_catalog(rows: &[Row], out: &mut Vec<u8>) -> Result<(), Error> {
@@ -1470,6 +1472,34 @@ fn validate_opened_segments(
     Ok(())
 }
 
+fn resolve_opened_schema<L: FileLoader>(
+    loader: &L,
+    settings: &Settings,
+    manifest_targets: &[crate::IndexTarget],
+) -> Result<(usize, Settings), OpenError> {
+    let base = crate::index::merge_index_targets(&settings.fields, &loader.declared_indexes())
+        .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
+    if base.len() > manifest_targets.len()
+        || base
+            .iter()
+            .zip(manifest_targets)
+            .any(|(a, b)| a.field_path() != b.field_path())
+    {
+        return Err(OpenError::CorruptCache(
+            "manifest paths disagree with loader".into(),
+        ));
+    }
+    let resolved = Settings {
+        auto_fts: settings.auto_fts,
+        fields: manifest_targets
+            .iter()
+            .map(|t| t.field_path().expect("manifest field target").clone())
+            .collect(),
+    };
+    assert!(base.len() <= resolved.fields.len());
+    Ok((base.len(), resolved))
+}
+
 pub(super) fn open_collection_with_base<L: FileLoader>(
     loader: Arc<L>,
     settings: &Settings,
@@ -1507,26 +1537,7 @@ pub(super) fn open_collection_with_base<L: FileLoader>(
         manifest.files.len(),
     )
     .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
-    let base = crate::index::merge_index_targets(&settings.fields, &loader.declared_indexes())
-        .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
-    if base.len() > manifest.targets.len()
-        || base
-            .iter()
-            .zip(&manifest.targets)
-            .any(|(a, b)| a.field_path() != b.field_path())
-    {
-        return Err(OpenError::CorruptCache(
-            "manifest paths disagree with loader".into(),
-        ));
-    }
-    let resolved = Settings {
-        auto_fts: settings.auto_fts,
-        fields: manifest
-            .targets
-            .iter()
-            .map(|t| t.field_path().unwrap().clone())
-            .collect(),
-    };
+    let (base, resolved) = resolve_opened_schema(loader.as_ref(), settings, &manifest.targets)?;
     let mapped = map_manifest_segments(
         &manifest,
         &tombstones,
@@ -1535,16 +1546,9 @@ pub(super) fn open_collection_with_base<L: FileLoader>(
         cache_dir,
         cache_options,
     )?;
-    validate_opened_segments(&mapped, base.len(), &manifest.targets)?;
+    validate_opened_segments(&mapped, base, &manifest.targets)?;
     Ok(assemble_opened_collection(
-        loader,
-        settings,
-        options,
-        path_order,
-        manifest,
-        tombstones,
-        mapped,
-        base.len(),
+        loader, settings, options, path_order, manifest, tombstones, mapped, base,
     ))
 }
 
