@@ -1,6 +1,6 @@
 //! Cursor-local filter completions. All ranges use the input's character offsets.
 use super::input::Input;
-use obj_core::{CaseSensitivity, FacetOrder, FacetRequest, FileCollection, Path, Value};
+use obj_core::{CaseSensitivity, FacetOrder, FacetRequest, FileCollection, Path, PathStep, Value};
 use obj_loader_json::{JsonIndex, JsonLoader};
 use std::{collections::BTreeMap, ops::Range};
 use unicode_casefold::UnicodeCaseFold;
@@ -233,12 +233,70 @@ impl AutocompleteState {
     }
 }
 
+fn path_keys(steps: &[PathStep]) -> impl Iterator<Item = &str> {
+    steps.iter().filter_map(|s| match s {
+        PathStep::Key(name) => Some(name.as_str()),
+        _ => None,
+    })
+}
+
+fn keys_fold_eq(a: &[PathStep], b: &[PathStep]) -> bool {
+    let mut ak = path_keys(a);
+    let mut bk = path_keys(b);
+    loop {
+        match (ak.next(), bk.next()) {
+            (Some(x), Some(y)) if x.case_fold().eq(y.case_fold()) => {}
+            (None, None) => return true,
+            _ => return false,
+        }
+    }
+}
+
+/// Match a typed dotted prefix against a relation path, normalizing `[*]`/`[i]` and key casing.
+/// Returns `(formatted_prefix_with_dot, is_positional)`.
+fn match_relation_prefix(rest: &str, rel: &Path) -> Option<(String, bool)> {
+    for (dot, ch) in rest.char_indices() {
+        if ch != '.' {
+            continue;
+        }
+        let Ok(mut parsed) = rest[..dot].parse::<Path>() else {
+            continue;
+        };
+        if !keys_fold_eq(&parsed.0, &rel.0) {
+            continue;
+        }
+        let positional = parsed.0.iter().any(|s| matches!(s, PathStep::Index(_)));
+        let mut canonical = path_keys(&rel.0);
+        for step in &mut parsed.0 {
+            if let PathStep::Key(name) = step {
+                *name = canonical.next().expect("key counts matched").to_owned();
+            }
+        }
+        return Some((
+            format!("{}.", crate::runner::format_field_path(&parsed)),
+            positional,
+        ));
+    }
+    None
+}
+
 fn field_items(index: &JsonIndex, selected: &[String], prefix: &str) -> Vec<Item> {
     let mut fields = BTreeMap::new();
     let prefix: String = prefix.case_fold().collect();
     for name in selected {
         if let Some(col) = index.collection(name) {
-            complete_fields(index, col, "", "", &prefix, 0, &mut fields);
+            complete_fields(
+                index,
+                col,
+                FieldCursor {
+                    base: "",
+                    target: "",
+                    prefix: &prefix,
+                    hop_indexed: true,
+                    depth: 0,
+                },
+                &mut fields,
+            );
         }
     }
     let mut fields = fields.into_iter().collect::<Vec<_>>();
@@ -261,37 +319,67 @@ fn field_items(index: &JsonIndex, selected: &[String], prefix: &str) -> Vec<Item
         .collect()
 }
 
+struct FieldCursor<'a> {
+    base: &'a str,
+    target: &'a str,
+    prefix: &'a str,
+    hop_indexed: bool,
+    depth: usize,
+}
+
 /// Expand only the branch being typed so cyclic schemas cannot flood the menu.
 fn complete_fields(
     index: &JsonIndex,
     col: &FileCollection<JsonLoader>,
-    base: &str,
-    target: &str,
-    prefix: &str,
-    depth: usize,
+    cur: FieldCursor<'_>,
     fields: &mut BTreeMap<String, (bool, String)>,
 ) {
     for f in col.known_fields() {
-        let name = format!("{base}{}", crate::runner::format_field_path(&f.path));
-        if name.case_fold().collect::<String>().starts_with(prefix) {
+        let name = format!("{}{}", cur.base, crate::runner::format_field_path(&f.path));
+        if name.case_fold().collect::<String>().starts_with(cur.prefix) {
             let entry = fields.entry(name).or_default();
-            entry.0 |= f.indexed;
+            entry.0 |= cur.hop_indexed && f.indexed;
             if entry.1.is_empty() {
-                entry.1 = target.to_owned();
+                entry.1 = cur.target.to_owned();
             }
         }
     }
+    let rest = cur
+        .prefix
+        .strip_prefix(&cur.base.case_fold().collect::<String>());
     for (path, names) in col.relations() {
-        let name = format!("{base}{}", crate::runner::format_field_path(path));
-        let next = format!("{name}.");
-        if name.case_fold().collect::<String>().starts_with(prefix) {
+        let name = format!("{}{}", cur.base, crate::runner::format_field_path(path));
+        if name.case_fold().collect::<String>().starts_with(cur.prefix) {
             fields.entry(name).or_default().1 = names.join("|");
         }
-        if depth < 2 && prefix.starts_with(&next.case_fold().collect::<String>()) {
-            for target in names {
-                if let Some(other) = index.collection(target) {
-                    complete_fields(index, other, &next, target, prefix, depth + 1, fields);
-                }
+        let Some((next_seg, positional)) = rest
+            .filter(|_| cur.depth < 2)
+            .and_then(|r| match_relation_prefix(r, path))
+        else {
+            continue;
+        };
+        let path_indexed = !positional
+            && col.indexes().any(|idx| {
+                matches!(
+                    &idx.target,
+                    obj_core::IndexTarget::Field(p) if path_keys(&p.0).eq(path_keys(&path.0))
+                )
+            });
+        let next = format!("{}{next_seg}", cur.base);
+        for target in names {
+            if let Some(other) = index.collection(target) {
+                complete_fields(
+                    index,
+                    other,
+                    FieldCursor {
+                        base: &next,
+                        target,
+                        prefix: cur.prefix,
+                        hop_indexed: cur.hop_indexed && path_indexed,
+                        depth: cur.depth + 1,
+                    },
+                    fields,
+                );
             }
         }
     }
@@ -308,20 +396,29 @@ fn value_targets(
     let Some(col) = index.collection(name) else {
         return;
     };
-    if col
-        .indexes()
-        .any(|i| matches!(&i.target,obj_core::IndexTarget::Field(p) if p==path))
-    {
-        out.insert((name.to_owned(), path.clone()));
+    for idx in col.indexes() {
+        if let obj_core::IndexTarget::Field(p) = &idx.target
+            && (p == path
+                || (p.0.iter().all(|s| matches!(s, PathStep::Key(_)))
+                    && path_keys(&p.0).eq(path_keys(&path.0))))
+        {
+            out.insert((name.to_owned(), p.clone()));
+        }
     }
     if depth == 8 {
         return;
     }
-    for (rel, names) in col.relations() {
-        if path.0.starts_with(&rel.0) && path.0.len() > rel.0.len() {
-            let tail = Path(path.0[rel.0.len()..].to_vec());
-            for target in names {
-                value_targets(index, target, &tail, depth + 1, out);
+    for n in 1..path.0.len() {
+        let (prefix, tail) = path.0.split_at(n);
+        if !matches!(tail[0], PathStep::Key(_)) {
+            continue;
+        }
+        let tail_path = Path(tail.to_vec());
+        for (rel, names) in col.relations() {
+            if path_keys(&rel.0).eq(path_keys(prefix)) {
+                for target in names {
+                    value_targets(index, target, &tail_path, depth + 1, out);
+                }
             }
         }
     }

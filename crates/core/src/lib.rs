@@ -93,3 +93,5 @@ pub use ingestion::{
     FileDelivery, FileIndex, FileLoader, FileMutation, FileQuerySummary, FileResult, IndexLoader,
     OpenError, RawFallbackResult, RawQueryOptions, RefreshSummary, RelationEdge,
 };
+#[cfg(feature = "file-ingestion")]
+pub use query::FieldExtractor;

@@ -785,6 +785,37 @@ impl FieldIndex {
         Ok(Some(slots))
     }
 
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn leaf_slots(
+        &self,
+        segment: usize,
+        cancel: &crate::CancelToken,
+    ) -> Result<Option<Slots>, Error> {
+        let Some(seg) = self.stores.get(segment) else {
+            return Ok(None);
+        };
+        if seg.count == 0 {
+            return Ok(Some(Slots::default()));
+        }
+        if !seg.has_terminal_array {
+            return Ok(Some(
+                seg.present
+                    .as_deref()
+                    .cloned()
+                    .unwrap_or_else(|| Slots::all(seg.count)),
+            ));
+        }
+        let mut rows = Slots::default();
+        for (i, item) in seg.store.range((Unbounded, Unbounded))?.enumerate() {
+            cancel.check_stride(i)?;
+            let item = item?;
+            if !matches!(*item.key, ScalarKey::EmptyArray | ScalarKey::NonEmptyArray) {
+                rows.union(&selected_slots(seg, &item.slots, true));
+            }
+        }
+        Ok(Some(rows))
+    }
+
     pub(super) fn ordered(&self, segment: usize) -> Result<Cursor<'_, ScalarKey>, Error> {
         let store = self
             .stores

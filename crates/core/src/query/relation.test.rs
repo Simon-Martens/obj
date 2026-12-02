@@ -649,7 +649,7 @@ async fn certain_or_winners_verify_field_comparisons_only_for_delivered_evidence
         .await
         .unwrap();
     assert_eq!(summary.total, 7);
-    assert_eq!(summary.candidates_scanned, 1);
+    assert_eq!(summary.candidates_scanned, 2);
     assert!(
         matches
             .iter()
@@ -701,4 +701,203 @@ async fn relation_order_uses_compiled_collation_before_pagination() {
     let (page, summary) = ids(&index, "docs", q).await.unwrap();
     assert_eq!(page, ["a"]);
     assert_eq!(summary.total, 2);
+}
+
+#[tokio::test]
+async fn target_scan_and_relation_sort_report_honest_io() {
+    let mut index = FileIndex::new();
+    collection(
+        &mut index,
+        "entries",
+        &["year"],
+        &[
+            json!({"id":"e1","year":1810,"score":10}),
+            json!({"id":"e2","year":1790,"score":42}),
+            json!({"id":"e3","year":1800,"score":10}),
+        ],
+        FieldBackend::Flat,
+    )
+    .await;
+    let docs: Vec<_> = (0..10)
+        .map(|i| {
+            let target = match i % 3 {
+                0 => "@entries/e1",
+                1 => "@entries/e2",
+                _ => "@entries/e3",
+            };
+            json!({"id": format!("d{i}"), "entry": target, "kind": "poem"})
+        })
+        .collect();
+    collection(
+        &mut index,
+        "docs",
+        &["entry", "kind"],
+        &docs,
+        FieldBackend::Flat,
+    )
+    .await;
+
+    let q = Query::parse("entry.score = 42").unwrap();
+    let (hits, summary) = ids(&index, "docs", q.clone()).await.unwrap();
+    assert_eq!(hits, ["d1", "d4", "d7"]);
+    assert_eq!(summary.candidates_scanned, 3);
+
+    let mut req = crate::FacetRequest::new("kind".parse().unwrap());
+    req.query = Some(&q);
+    let facets = index
+        .facets_cancellable("docs", &req, &CancelToken::none())
+        .await
+        .unwrap();
+    assert_eq!(facets.buckets.len(), 1);
+    assert_eq!(facets.buckets[0].count, 3);
+    assert_eq!(facets.scanned_candidates, 3);
+
+    let mut sort_q = Query::parse("SORT BY entry.year ASC").unwrap();
+    sort_q.offset = 2;
+    sort_q.limit = Some(3);
+    let (page, summary) = ids(&index, "docs", sort_q).await.unwrap();
+    assert_eq!(summary.total, 10);
+    assert_eq!(page, ["d7", "d2", "d5"]);
+    assert!(summary.candidates_scanned >= 13);
+}
+
+#[tokio::test]
+async fn cross_relation_field_cmp_handles_nested_arrays_and_shared_wildcard_scoping() {
+    let mut index = FileIndex::new();
+    collection(
+        &mut index,
+        "targets",
+        &[],
+        &[json!({"id":"t1","years":[[1800, 1805]]})],
+        FieldBackend::Flat,
+    )
+    .await;
+    collection(
+        &mut index,
+        "agents",
+        &[],
+        &[
+            json!({"id":"a1","default_role":"editor"}),
+            json!({"id":"a2","default_role":"author"}),
+        ],
+        FieldBackend::Flat,
+    )
+    .await;
+    collection(
+        &mut index,
+        "docs",
+        &["r"],
+        &[
+            json!({"id":"d1","r":"@targets/t1","y":1805}),
+            json!({"id":"d2","r":"@targets/t1","y":1900}),
+            json!({"id":"d_all","agents":[
+                {"agent":"@agents/a1","role":"editor"},
+                {"agent":"@agents/a2","role":"author"}
+            ]}),
+            json!({"id":"d_one","agents":[
+                {"agent":"@agents/a1","role":"editor"},
+                {"agent":"@agents/a2","role":"printer"}
+            ]}),
+            json!({"id":"d_cross","agents":[
+                {"agent":"@agents/a1","role":"author"},
+                {"agent":"@agents/a2","role":"editor"}
+            ]}),
+        ],
+        FieldBackend::Flat,
+    )
+    .await;
+
+    let (nested, _) = ids(&index, "docs", Query::parse("r.years ?= y").unwrap())
+        .await
+        .unwrap();
+    assert_eq!(nested, ["d1"]);
+
+    let (scoped_any, _) = ids(
+        &index,
+        "docs",
+        Query::parse("agents[*].agent.default_role ?= agents[*].role").unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(scoped_any, ["d_all", "d_one"]);
+
+    let (scoped_all, _) = ids(
+        &index,
+        "docs",
+        Query::parse("agents[*].agent.default_role = agents[*].role").unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(scoped_all, ["d_all"]);
+}
+
+#[tokio::test]
+async fn compare_columns_skips_targets_when_local_predicate_rejects_source() {
+    let mut index = FileIndex::new();
+    let targets: Vec<_> = (0..5)
+        .map(|i| json!({"id": format!("t{i}"), "v": i}))
+        .collect();
+    collection(&mut index, "targets", &[], &targets, FieldBackend::Flat).await;
+    let docs: Vec<_> = (0..5)
+        .map(|i| {
+            json!({
+                "id": format!("d{i}"),
+                "flag": if i == 2 { 1 } else { 0 },
+                "y": i,
+                "r": format!("@targets/t{i}"),
+            })
+        })
+        .collect();
+    collection(&mut index, "docs", &["r"], &docs, FieldBackend::Flat).await;
+
+    let (hits, summary) = ids(&index, "docs", Query::parse("flag = 1 && y = r.v").unwrap())
+        .await
+        .unwrap();
+    assert_eq!(hits, ["d2"]);
+    // 5 source docs pre-filtered for unindexed `flag = 1`, then only 1 target loaded (no source re-read).
+    assert_eq!(summary.candidates_scanned, 6);
+}
+
+#[tokio::test]
+async fn indexed_universal_relation_with_terminal_arrays_skips_empty_arrays_without_target_scans() {
+    let mut index = FileIndex::new();
+    collection(
+        &mut index,
+        "targets",
+        &["tags", "v"],
+        &[
+            json!({"id":"ok","tags":[1, 1],"v":2}),
+            json!({"id":"empty","tags":[],"v":3}),
+            json!({"id":"nested_empty","tags":[[]],"v":4}),
+            json!({"id":"bad","tags":[1, 9],"v":9}),
+        ],
+        FieldBackend::Flat,
+    )
+    .await;
+    collection(
+        &mut index,
+        "docs",
+        &["r"],
+        &[
+            json!({"id":"d1","r":["@targets/ok","@targets/empty","@targets/nested_empty"]}),
+            json!({"id":"d2","r":["@targets/ok","@targets/bad"]}),
+        ],
+        FieldBackend::Flat,
+    )
+    .await;
+
+    // Single-valued indexed target field: universal relation resolves with zero target or source scans.
+    let (single_hits, single_summary) = ids(&index, "docs", Query::parse("r.v <= 5").unwrap())
+        .await
+        .unwrap();
+    assert_eq!(single_hits, ["d1"]);
+    assert_eq!(single_summary.candidates_scanned, 0);
+
+    // Multivalued terminal-array field: `leaf_slots` skips `[]` and `[[]]` with zero scans;
+    // only the 2 candidates matching `tags ?= 1` (`ok` and `bad`) verify `tags = 1`.
+    let (arr_hits, arr_summary) = ids(&index, "docs", Query::parse("r.tags = 1").unwrap())
+        .await
+        .unwrap();
+    assert_eq!(arr_hits, ["d1"]);
+    assert_eq!(arr_summary.candidates_scanned, 2);
 }

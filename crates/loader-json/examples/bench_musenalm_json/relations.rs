@@ -60,9 +60,13 @@ pub(super) async fn run(build: BuildOptions) -> Result<(), Box<dyn std::error::E
                 Ok::<_, Error>(())
             })
             .await?;
-        if i < 4 {
+        if matches!(i, 0 | 2 | 3) {
             assert_eq!(summary.candidates_scanned, 0);
             assert_eq!(summary.scan_files_opened, 0);
+        } else if i == 1 {
+            // `preferred_title ~i "%musen%"` narrows `entries` via FTS bigrams and verifies targets.
+            assert!(summary.candidates_scanned > 0 && summary.candidates_scanned < 2_520);
+            assert!(summary.scan_files_opened > 0);
         }
         assert!(summary.total > 0);
         totals.push(summary.total);

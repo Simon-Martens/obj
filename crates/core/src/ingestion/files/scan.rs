@@ -352,6 +352,7 @@ impl<L: FileLoader> ScanPass<L> {
     ) -> Result<(Vec<Verified>, WorkerRetained, u64, u64), Error> {
         let mapped = self.catalog.sources.mapped;
         let bindings = self.filter.bindings()?;
+        let local_bindings = self.filter.local_bindings()?;
         let mut reader = read::Reader::default();
         let mut scratch = L::Scratch::default();
         let mut raw_fold = String::new();
@@ -373,6 +374,7 @@ impl<L: FileLoader> ScanPass<L> {
                     let request = ScanQuery {
                         filter: &self.filter,
                         bindings: &bindings,
+                        local_bindings: &local_bindings,
                         segment: hit.handle.segment,
                         slot: hit.handle.slot,
                         sort: if hit.is_raw_fallback {
@@ -466,6 +468,126 @@ impl<L: FileLoader> FileCollection<L> {
         }
         Ok(scan)
     }
+
+    /// Decode and project live ordinals in parallel with file-grouped windows and worker buffers.
+    /// Returns `(projected, candidates_scanned, files_opened)`.
+    pub(crate) async fn map_ordinals_parallel<T, F>(
+        &self,
+        mut ordinals: Vec<usize>,
+        cancel: &crate::CancelToken,
+        map: F,
+    ) -> Result<(Vec<T>, u64, u64), Error>
+    where
+        T: Send + 'static,
+        F: Fn(usize, &FileHit<'_>, &dyn crate::Record) -> Result<Option<T>, Error>
+            + Send
+            + Sync
+            + 'static,
+    {
+        cancel.check()?;
+        if ordinals.is_empty() {
+            return Ok((Vec::new(), 0, 0));
+        }
+        let location = |i: &usize| {
+            let r = self.catalog.sources.row(*i).loc;
+            (r.file, r.start, r.end)
+        };
+        if !ordinals.is_sorted_by_key(location) {
+            ordinals.sort_unstable_by_key(location);
+        }
+        let size = ordinals
+            .len()
+            .div_ceil(self.workers)
+            .clamp(1, read::BATCH * 8);
+        let count = ordinals.len().div_ceil(size);
+        let active_workers = count.min(self.workers).max(1);
+        let loader = self.loader.clone();
+        let catalog = self.catalog.clone();
+        let ordinals = Arc::new(ordinals);
+        let map = Arc::new(map);
+        let results =
+            workers::run(cancel, count, active_workers, |jobs| {
+                let loader = loader.clone();
+                let catalog = catalog.clone();
+                let ordinals = ordinals.clone();
+                let map = map.clone();
+                let cancel = cancel.clone();
+                async move {
+                    map_ordinals_worker(loader, catalog, ordinals, size, jobs, cancel, map).await
+                }
+            })
+            .await?;
+        let mut out = Vec::new();
+        let mut scanned = 0u64;
+        let mut opened = 0u64;
+        for (chunk, chunk_scanned, chunk_opened) in results {
+            out.extend(chunk);
+            scanned += chunk_scanned;
+            opened += chunk_opened;
+        }
+        Ok((out, scanned, opened))
+    }
+}
+
+async fn map_ordinals_worker<L: FileLoader, T, F>(
+    loader: Arc<L>,
+    catalog: Arc<FileCatalog>,
+    ordinals: Arc<Vec<usize>>,
+    size: usize,
+    jobs: Arc<workers::Jobs>,
+    cancel: crate::CancelToken,
+    map: Arc<F>,
+) -> Result<(Vec<T>, u64, u64), Error>
+where
+    F: Fn(usize, &FileHit<'_>, &dyn crate::Record) -> Result<Option<T>, Error>,
+{
+    let mut reader = read::Reader::default();
+    let mut scratch = L::Scratch::default();
+    let mut out = Vec::new();
+    let mut scanned = 0u64;
+    loop {
+        cancel.check()?;
+        let Some(i) = jobs.next() else { break };
+        let mut rest = &ordinals[i * size..((i + 1) * size).min(ordinals.len())];
+        while !rest.is_empty() {
+            let window = reader.window(&cancel, &catalog, rest, &jobs).await?;
+            let (group, tail) = rest.split_at(window.count);
+            for (j, &ordinal) in group.iter().enumerate() {
+                cancel.check()?;
+                scanned += 1;
+                let hit = catalog.hit(ordinal);
+                let bytes = window.reader.bytes(j);
+                if hit.is_raw_fallback {
+                    if let Some(item) = map(
+                        ordinal,
+                        &hit,
+                        &crate::helpers::RawTextRecord::fallback(bytes),
+                    )? {
+                        out.push(item);
+                    }
+                } else {
+                    let mut emitted = false;
+                    loader.decode(hit.clone(), bytes, &mut scratch, &mut |record| {
+                        if emitted {
+                            return Err(Error::Reader(
+                                "loader decode emitted multiple records".into(),
+                            ));
+                        }
+                        emitted = true;
+                        if let Some(item) = map(ordinal, &hit, record)? {
+                            out.push(item);
+                        }
+                        Ok(())
+                    })?;
+                    if !emitted {
+                        return Err(Error::Reader("loader decode emitted no record".into()));
+                    }
+                }
+            }
+            rest = tail;
+        }
+    }
+    Ok((out, scanned, reader.take_files_opened()))
 }
 
 #[cfg(test)]

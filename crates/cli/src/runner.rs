@@ -904,7 +904,7 @@ fn merge_delivery(query: &Query, delivery: FileDelivery) -> FileDelivery {
 }
 
 async fn resolve_merge_keys(
-    workspace: &JsonIndex,
+    extractor: &mut obj_core::FieldExtractor<'_, JsonLoader>,
     name: &str,
     sorts: &[Sort],
     related: &[bool],
@@ -912,23 +912,24 @@ async fn resolve_merge_keys(
     keep_value: bool,
     cancel: &obj_core::CancelToken,
 ) -> Result<(), RunError> {
-    if related.contains(&true) {
-        for (keys, _, _, hit) in hits {
-            check_query(cancel)?;
-            let row = hit.value.as_ref().expect("data sort delivered record");
-            for (i, s) in sorts.iter().enumerate() {
-                if related[i]
-                    && let obj_core::Target::Data(p) = &s.path
-                {
-                    keys[i] = workspace
-                        .extract_field(name, row, p)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                }
+    if !related.contains(&true) {
+        return Ok(());
+    }
+    for (keys, _, _, hit) in hits {
+        check_query(cancel)?;
+        let row = hit.value.as_ref().expect("data sort delivered record");
+        for (i, s) in sorts.iter().enumerate() {
+            if related[i]
+                && let obj_core::Target::Data(p) = &s.path
+            {
+                keys[i] = extractor
+                    .extract(name, row, p, cancel)
+                    .await
+                    .map_err(|e| e.to_string())?;
             }
-            if !keep_value {
-                hit.value = None;
-            }
+        }
+        if !keep_value {
+            hit.value = None;
         }
     }
     Ok(())
@@ -958,11 +959,32 @@ fn rank_structured(
     ))
 }
 
+fn rank_raw(
+    col: &FileCollection<JsonLoader>,
+    sorts: &[Sort],
+    name: &str,
+    index: usize,
+    mut res: obj_core::RawFallbackResult<'_, '_>,
+    delivery: FileDelivery,
+) -> Result<Ranked<OwnedRawHit>, String> {
+    let keys = ranked_sort_keys(col, sorts, &res.hit, None)?;
+    if delivery == FileDelivery::Locator {
+        res.payload = None;
+    }
+    Ok((
+        keys,
+        index,
+        res.hit.ordinal,
+        OwnedRawHit::from_result(name, res),
+    ))
+}
+
 impl Candidates {
     #[allow(clippy::too_many_arguments)]
     async fn collect(
         &mut self,
         workspace: &JsonIndex,
+        extractor: &mut obj_core::FieldExtractor<'_, JsonLoader>,
         evidence: SectionEvidence,
         index: usize,
         name: &str,
@@ -995,7 +1017,7 @@ impl Candidates {
                 raw_options,
                 cancel,
                 |res| {
-                    let ranked = rank_structured(
+                    self.hits.push(rank_structured(
                         col,
                         sorts,
                         name,
@@ -1003,28 +1025,19 @@ impl Candidates {
                         res,
                         keep_value || related_sort,
                         keep_bytes,
-                    )?;
-                    self.hits.push(ranked);
+                    )?);
                     Ok(())
                 },
-                |mut res| {
-                    let keys = ranked_sort_keys(col, sorts, &res.hit, None)?;
-                    if delivery == FileDelivery::Locator {
-                        res.payload = None;
-                    }
-                    self.raw.push((
-                        keys,
-                        index,
-                        res.hit.ordinal,
-                        OwnedRawHit::from_result(name, res),
-                    ));
+                |res| {
+                    self.raw
+                        .push(rank_raw(col, sorts, name, index, res, delivery)?);
                     Ok(())
                 },
             )
             .await
             .map_err(|e| collection_error(name, e))?;
         resolve_merge_keys(
-            workspace,
+            extractor,
             name,
             sorts,
             &related,
@@ -1212,16 +1225,16 @@ async fn execute_multi_sorted(
         ..query.clone()
     });
     let mut candidates = Candidates::default();
-    let mut io = AggregatedIo::default();
-    let mut total = 0;
-    let mut raw_total = 0;
-    let mut complete = true;
+    let mut extractor = workspace.field_extractor();
+    let (mut io, mut total, mut raw_total, mut complete) = (AggregatedIo::default(), 0, 0, true);
     for (index, &(name, col)) in collections.iter().enumerate() {
         check_query(cancel)?;
+        let ev = relation_evidence(&explanations[index].1, evidence);
         let summary = candidates
             .collect(
                 workspace,
-                relation_evidence(&explanations[index].1, evidence),
+                &mut extractor,
+                ev,
                 index,
                 name,
                 col,
@@ -1235,11 +1248,15 @@ async fn execute_multi_sorted(
         complete &= summary.complete;
         io.add_summary(&summary);
     }
+    io.candidates_scanned += extractor.candidates_scanned();
+    io.scan_files_opened += extractor.files_opened();
     order_candidates(&mut candidates.hits, &query.sort, &collators, cancel)?;
     order_candidates(&mut candidates.raw, &query.sort, &collators, cancel)?;
     validate_tied_keys(&candidates.hits, query, collators[0].as_ref(), cancel)?;
-    let mut hits = merged_page(candidates.hits, query);
-    let mut raw_hits = merged_page(candidates.raw, query);
+    let (mut hits, mut raw_hits) = (
+        merged_page(candidates.hits, query),
+        merged_page(candidates.raw, query),
+    );
     merge_page_evidence(
         collections,
         query,

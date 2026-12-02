@@ -312,3 +312,77 @@ fn scoped_completion_and_search_follow_an_unindexed_relation() {
     assert_eq!(app.hits.len(), 1);
     assert_eq!(app.hits[0].id, "d");
 }
+
+#[test]
+fn relation_autocomplete_handles_wildcards_second_hop_and_unindexed_hints() {
+    let tmp = TempDir::new("relation-autocomplete-wildcards");
+    for name in ["docs", "entries", "places"] {
+        fs::create_dir(tmp.0.join(name)).unwrap();
+    }
+    fs::write(
+        tmp.0.join("docs/d.json"),
+        r#"{"entry":"a","places":["p1"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        tmp.0.join("entries/a.json"),
+        r#"{"title":"Faust","places":["p1"]}"#,
+    )
+    .unwrap();
+    fs::write(tmp.0.join("places/p1.json"), r#"{"name":"Berlin"}"#).unwrap();
+    fs::write(
+        tmp.0.join("obj.json"),
+        r#"{"collections":{
+            "docs":{"path":"docs","fields":["places[*]"],"relations":{"entry":"entries","places[*]":"places"}},
+            "entries":{"path":"entries","fields":["title","places[*]"],"relations":{"places[*]":"places"}},
+            "places":{"path":"places","fields":["name"]}
+        }}"#,
+    )
+    .unwrap();
+    let args = Arguments::try_parse_from(["obj", "--tui"]).unwrap();
+    let cfg = WorkspaceConfig::resolve(&args, &tmp.0).unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread().build().unwrap();
+    let ws = rt
+        .block_on(OpenedWorkspace::open_or_build(cfg, false, false, false))
+        .unwrap();
+    let mut app = App::from_opened(ws, rt.handle().clone(), false);
+    app.scope = Scope::Single(
+        app.slots
+            .iter()
+            .position(|s| s.spec.name == "docs")
+            .unwrap(),
+    );
+    for (input, insert, hint) in [
+        ("entry.", "entry.title", "[rel->entries]"),
+        ("places.", "places.name", "[idx rel->places]"),
+        ("places[*].", "places[*].name", "[idx rel->places]"),
+        ("places[0].", "places[0].name", "[rel->places]"),
+        ("entry.places.", "entry.places.name", "[rel->places]"),
+    ] {
+        app.filter.set_text(input);
+        app.complete_filter(true);
+        let item = app
+            .autocomplete
+            .items
+            .iter()
+            .find(|i| i.insert == insert)
+            .unwrap_or_else(|| panic!("missing {insert} for input {input}"));
+        assert_eq!(item.hint, hint, "wrong hint for {input} -> {insert}");
+    }
+    for input in [
+        r#"places.name = "B"#,
+        r#"places[*].name = "B"#,
+        r#"places[0].name = "B"#,
+        r#"entry.places[*].name = "B"#,
+    ] {
+        app.filter.set_text(input);
+        app.complete_filter(true);
+        assert!(
+            app.autocomplete
+                .items
+                .iter()
+                .any(|i| i.insert == r#""Berlin""#),
+            "missing value completion for {input}"
+        );
+    }
+}

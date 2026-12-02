@@ -24,6 +24,8 @@ mod relation;
 #[cfg(feature = "file-ingestion")]
 mod relation_cache;
 pub use collation::{CollationStrength, CompiledCollation, SortCollation};
+#[cfg(feature = "file-ingestion")]
+pub use relation_cache::FieldExtractor;
 mod sort;
 pub(crate) mod term;
 pub(crate) mod text;

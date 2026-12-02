@@ -111,6 +111,38 @@ impl Expr {
         }
     }
 
+    fn eval_partial(
+        &self,
+        check: &mut impl FnMut(usize) -> Result<Option<bool>, Error>,
+    ) -> Result<Option<bool>, Error> {
+        match self {
+            Self::Leaf(i) => check(*i),
+            Self::Not(t) => Ok(t.eval_partial(check)?.map(|b| !b)),
+            Self::All(ts) => {
+                let mut unknown = false;
+                for t in ts {
+                    match t.eval_partial(check)? {
+                        Some(false) => return Ok(Some(false)),
+                        Some(true) => {}
+                        None => unknown = true,
+                    }
+                }
+                Ok((!unknown).then_some(true))
+            }
+            Self::Any(ts) => {
+                let mut unknown = false;
+                for t in ts {
+                    match t.eval_partial(check)? {
+                        Some(true) => return Ok(Some(true)),
+                        Some(false) => {}
+                        None => unknown = true,
+                    }
+                }
+                Ok((!unknown).then_some(false))
+            }
+        }
+    }
+
     fn matches(&self, check: &mut impl FnMut(usize) -> Result<bool, Error>) -> Result<bool, Error> {
         match self {
             Self::Leaf(i) => check(*i),
@@ -191,7 +223,7 @@ impl FileFilter {
         let metadata = collection.metadata_context();
         let constants = eval_collection_constants(plan, &metadata)?;
         let collection_excluded = positive_conjunction && constants.contains(&Some(false));
-        let evidence = if collection_excluded {
+        let evidence = if collection_excluded || relations.selected.is_some() {
             Vec::new()
         } else {
             let ids = eval_record_ids(plan, collection);
@@ -215,7 +247,11 @@ impl FileFilter {
                 .collect::<Result<_, Error>>()?
         };
         let finders = build_finders(plan)?;
-        assert!(collection_excluded || evidence.len() == collection.segments.len());
+        assert!(
+            collection_excluded
+                || relations.selected.is_some()
+                || evidence.len() == collection.segments.len()
+        );
         Ok(Self {
             selected: relations.selected.clone(),
             tables: relations.tables.clone(),
@@ -263,6 +299,19 @@ impl FileFilter {
             visit(term, &self.finders, &mut terms, self.now)?;
         }
         Ok(terms)
+    }
+
+    /// Bind inline-object relation terms once per scan worker.
+    pub(crate) fn local_bindings(
+        &self,
+    ) -> Result<Vec<Option<super::relation::BoundLocal<'_>>>, Error> {
+        self.tables
+            .iter()
+            .map(|table| match table {
+                Some(table) => table.bind_local(),
+                None => Ok(None),
+            })
+            .collect()
     }
 
     pub fn bounds(&self, s: usize, count: u32) -> (Slots, Slots) {
@@ -385,57 +434,27 @@ fn segment_evidence<L: crate::FileLoader>(
     assert_eq!(ids.len(), plan.terms.len());
     let mut terms = Vec::with_capacity(plan.terms.len());
     let mut prefix = 0;
-    let raw = collection
-        .catalog
-        .raw_slots(range.index() as usize)
-        .is_some();
     let segment = range.index() as usize;
+    let raw = collection.catalog.raw_slots(segment).is_some();
     let mut scratch = String::new();
     for (i, term) in plan.terms.iter().enumerate() {
         cancel.check()?;
-        let indexed = term.access.as_ref().ok().filter(|(index, _)| {
-            segment < collection.indexes[*index].info.covered_segments as usize
-        });
-        let proof = match indexed {
-            _ if let Some(Some(segments)) = relations.evidence.get(i) => segments[segment].clone(),
-            Some(_) if raw && is_root_data_predicate(term.predicate) => Evidence::Scan,
-            Some((_, prepared)) => {
-                let Some(ev) = indexed_term_evidence(
-                    prepared,
-                    segment,
-                    positive_conjunction,
-                    &terms[prefix..],
-                    &mut prefix,
-                    terms.len(),
-                )?
-                else {
-                    break;
-                };
-                ev
-            }
-            _ if let Some(matched) = constants[i] => Evidence::Exact(if matched {
-                Slots::all(range.count())
-            } else {
-                Slots::default()
-            }),
-            _ if let Some(slots) = &ids[i] => {
-                Evidence::Exact(slots.get(&segment).cloned().unwrap_or_default())
-            }
-            _ if let BoundTerm::Predicate(p) = term.predicate
-                && p.catalog_only() =>
-            {
-                catalog_term_evidence(
-                    cancel,
-                    p,
-                    collection,
-                    range,
-                    positive_conjunction,
-                    metadata,
-                    (&terms[prefix..], &mut prefix, terms.len()),
-                    &mut scratch,
-                )?
-            }
-            _ => Evidence::Scan,
+        let proof = match term_evidence(
+            cancel,
+            term,
+            collection,
+            range,
+            raw,
+            positive_conjunction,
+            metadata,
+            constants[i],
+            ids[i].as_ref(),
+            relations.evidence.get(i).and_then(Option::as_deref),
+            (&terms[prefix..], &mut prefix, terms.len()),
+            &mut scratch,
+        )? {
+            Some(ev) => ev,
+            None => break,
         };
         if positive_conjunction && matches!(&proof, Evidence::Exact(s) if s.is_empty()) {
             break;
@@ -444,6 +463,67 @@ fn segment_evidence<L: crate::FileLoader>(
     }
     terms.resize_with(plan.terms.len(), || Evidence::Exact(Slots::default()));
     Ok(terms)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn term_evidence<L: crate::FileLoader>(
+    cancel: &crate::CancelToken,
+    term: &super::plan::PlannedTerm<'_>,
+    collection: &crate::FileCollection<L>,
+    range: crate::segmentation::SegmentRange,
+    raw: bool,
+    positive_conjunction: bool,
+    metadata: &super::metadata::Metadata,
+    constant: Option<bool>,
+    ids: Option<&std::collections::HashMap<usize, Slots>>,
+    relation: Option<&[Evidence]>,
+    (prior, prefix, term_pos): (&[Evidence], &mut usize, usize),
+    scratch: &mut String,
+) -> Result<Option<Evidence>, Error> {
+    let segment = range.index() as usize;
+    if let Some(segments) = relation {
+        return Ok(Some(segments[segment].clone()));
+    }
+    let indexed =
+        term.access.as_ref().ok().filter(|(index, _)| {
+            segment < collection.indexes[*index].info.covered_segments as usize
+        });
+    Ok(Some(match indexed {
+        Some(_) if raw && is_root_data_predicate(term.predicate) => Evidence::Scan,
+        Some((_, prepared)) => {
+            return indexed_term_evidence(
+                prepared,
+                segment,
+                positive_conjunction,
+                prior,
+                prefix,
+                term_pos,
+            );
+        }
+        _ if let Some(matched) = constant => Evidence::Exact(if matched {
+            Slots::all(range.count())
+        } else {
+            Slots::default()
+        }),
+        _ if let Some(slots) = ids => {
+            Evidence::Exact(slots.get(&segment).cloned().unwrap_or_default())
+        }
+        _ if let BoundTerm::Predicate(p) = term.predicate
+            && p.catalog_only() =>
+        {
+            catalog_term_evidence(
+                cancel,
+                p,
+                collection,
+                range,
+                positive_conjunction,
+                metadata,
+                (prior, prefix, term_pos),
+                scratch,
+            )?
+        }
+        _ => Evidence::Scan,
+    }))
 }
 
 fn is_root_data_predicate(term: &BoundTerm<'_>) -> bool {
@@ -586,6 +666,7 @@ pub(crate) enum ScanSort {
 pub struct ScanQuery<'a> {
     pub(crate) filter: &'a FileFilter,
     pub(crate) bindings: &'a [BoundTerm<'a>],
+    pub(crate) local_bindings: &'a [Option<super::relation::BoundLocal<'a>>],
     pub(crate) segment: usize,
     pub(crate) slot: u32,
     pub(crate) sort: ScanSort,
@@ -619,6 +700,23 @@ impl ScanQuery<'_> {
             None => self.matches(i, row, scratch),
         })
     }
+    pub(super) fn matches_non_columns(
+        &self,
+        row: &dyn Record,
+        is_column: &[bool],
+        scratch: &mut String,
+    ) -> Result<Option<bool>, Error> {
+        self.filter.expr.eval_partial(&mut |i| {
+            if is_column[i] {
+                Ok(None)
+            } else if let Some(b) = self.filter.evidence[self.segment][i].truth(self.slot) {
+                Ok(Some(b))
+            } else {
+                self.matches(i, row, scratch).map(Some)
+            }
+        })
+    }
+
     pub(super) fn matches_with_columns(
         &self,
         row: &dyn Record,
@@ -638,7 +736,8 @@ impl ScanQuery<'_> {
 
     fn matches(&self, i: usize, row: &dyn Record, scratch: &mut String) -> Result<bool, Error> {
         if let Some(Some(table)) = self.filter.tables.get(i) {
-            return table.matches(row, scratch);
+            let local = self.local_bindings.get(i).and_then(Option::as_ref);
+            return table.matches_bound(row, local, scratch);
         }
         match &self.bindings[i] {
             BoundTerm::Predicate(p) if p.has_metadata() => {
@@ -652,18 +751,21 @@ impl ScanQuery<'_> {
         row: &dyn Record,
         mut term: impl FnMut(usize) -> Result<bool, Error>,
     ) -> Result<ScanResult, Error> {
-        if !matches!(self.sort, ScanSort::SuffixOnly(_))
-            && !self
-                .filter
-                .expr
-                .matches(
-                    &mut |i| match self.filter.evidence[self.segment][i].truth(self.slot) {
-                        Some(yes) => Ok(yes),
-                        None => term(i),
-                    },
-                )?
-        {
-            return Ok(ScanResult(None));
+        if !matches!(self.sort, ScanSort::SuffixOnly(_)) {
+            let matched =
+                if let Some(selected) = &self.filter.selected {
+                    selected[self.segment].contains(self.slot)
+                } else {
+                    self.filter.expr.matches(
+                        &mut |i| match self.filter.evidence[self.segment][i].truth(self.slot) {
+                            Some(yes) => Ok(yes),
+                            None => term(i),
+                        },
+                    )?
+                };
+            if !matched {
+                return Ok(ScanResult(None));
+            }
         }
         let sorts = match self.sort {
             ScanSort::None => &[][..],

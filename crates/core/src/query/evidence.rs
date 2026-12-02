@@ -233,6 +233,42 @@ impl Collector {
         }
         Ok(matched)
     }
+    #[cfg(feature = "file-ingestion")]
+    fn relation_leaf(
+        &mut self,
+        row: &Row,
+        index: usize,
+        collect: bool,
+    ) -> Result<Option<bool>, Error> {
+        let Some(rel) = row.relations else {
+            return Ok(None);
+        };
+        let Some(Some(table)) = rel.tables.get(index) else {
+            return Ok(None);
+        };
+        let handle = row
+            .file
+            .expect("relation evidence has a file handle")
+            .1
+            .handle;
+        let proofs = rel.evidence[index].as_ref().expect("relation proofs");
+        let matched = match proofs[handle.segment].truth(handle.slot) {
+            Some(b) => b,
+            None => table.matches(row.data, &mut self.scratch)?,
+        };
+        if collect && matched {
+            self.push(
+                Target::Data(table.path.clone()),
+                index,
+                MatchKind::Predicate,
+                None,
+                Vec::new(),
+                false,
+            );
+        }
+        Ok(Some(matched))
+    }
+
     fn leaf(
         &mut self,
         leaf: &BoundTerm,
@@ -241,29 +277,7 @@ impl Collector {
         collect: bool,
     ) -> Result<bool, Error> {
         #[cfg(feature = "file-ingestion")]
-        if let Some(rel) = row.relations
-            && let Some(Some(table)) = rel.tables.get(index)
-        {
-            let handle = row
-                .file
-                .expect("relation evidence has a file handle")
-                .1
-                .handle;
-            let proofs = rel.evidence[index].as_ref().expect("relation proofs");
-            let matched = match proofs[handle.segment].truth(handle.slot) {
-                Some(b) => b,
-                None => table.matches(row.data, &mut self.scratch)?,
-            };
-            if collect && matched {
-                self.push(
-                    Target::Data(table.path.clone()),
-                    index,
-                    MatchKind::Predicate,
-                    None,
-                    Vec::new(),
-                    false,
-                );
-            }
+        if let Some(matched) = self.relation_leaf(row, index, collect)? {
             return Ok(matched);
         }
         if let BoundTerm::Predicate(p) = leaf {

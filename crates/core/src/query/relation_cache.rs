@@ -1,27 +1,41 @@
 //! Query-scoped reads for comparisons and ordering that need actual related values.
 use super::{
+    collation::CompiledSort,
     execute::{self, SegmentHits},
-    file_filter::FileFilter,
+    file_filter::{FileFilter, ResolvedRelations},
 };
 use crate::{
-    CancelToken, Error, FileIndex, IndexLoader, Path, PathStep, Record, Value,
+    CancelToken, Comparison, Error, Event, FileCollection, FileIndex, IndexLoader, Path, PathStep,
+    Quantifier, Record, Target, Term, Value,
     ingestion::{
-        CollectionId,
+        CollectionId, FileHit,
         scan::{ScanOutput, compare_key_slices},
     },
     model::ScalarKey,
 };
-use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc};
+use std::{
+    cmp::Ordering,
+    collections::{BinaryHeap, HashMap},
+    future::Future,
+    ops::ControlFlow::{Break, Continue},
+    pin::Pin,
+    sync::Arc,
+};
 
 const TARGET_CACHE_BYTES_MAX: usize = 64 * 1024 * 1024;
+const TOPK_HEAP_MAX: usize = 4096;
 const _: () = assert!(TARGET_CACHE_BYTES_MAX >= 1024 * 1024);
+const _: () = assert!(TOPK_HEAP_MAX > 0);
 
 /// Decoded targets are keyed by identity within a single immutable index snapshot.
 pub(super) struct TargetValueCache<'a, L: IndexLoader> {
     index: &'a FileIndex<L>,
+    name_cache: Vec<(Box<str>, Option<CollectionId>)>,
+    live_cache: HashMap<CollectionId, HashMap<Box<str>, Arc<[usize]>>>,
     entries: HashMap<(CollectionId, usize), Arc<Value>>,
     bytes: usize,
-    files: u64,
+    pub(super) scanned: u64,
+    pub(super) files: u64,
 }
 
 fn estimate(v: &Value) -> usize {
@@ -39,22 +53,56 @@ impl<'a, L: IndexLoader> TargetValueCache<'a, L> {
     pub(super) fn new(index: &'a FileIndex<L>) -> Self {
         Self {
             index,
+            name_cache: Vec::new(),
+            live_cache: HashMap::new(),
             entries: HashMap::new(),
             bytes: 0,
+            scanned: 0,
             files: 0,
         }
     }
 
-    fn live(&self, name: &str, id: &str) -> Option<(CollectionId, Vec<usize>)> {
-        let target = self.index.collection_id(name)?;
+    fn resolve_collection(&mut self, name: &str) -> Option<CollectionId> {
+        if let Some((_, id)) = self.name_cache.iter().find(|(n, _)| n.as_ref() == name) {
+            return *id;
+        }
+        let id = self.index.collection_id(name);
+        self.name_cache.push((name.into(), id));
+        id
+    }
+
+    fn live(&mut self, name: &str, id: &str) -> Option<(CollectionId, Arc<[usize]>)> {
+        let target = self.resolve_collection(name)?;
+        if let Some(cached) = self.live_cache.get(&target).and_then(|m| m.get(id)) {
+            return Some((target, cached.clone()));
+        }
         let col = self.index.collection_by_id(target)?;
         let mut rows = col.catalog.rows_for_id(id);
         rows.retain(|n| {
             let h = col.catalog.sources.handle(*n);
             !col.catalog.is_raw_fallback(h) && !col.catalog.tombstones.is_deleted(h)
         });
-        rows.sort_unstable_by_key(|n| col.catalog.hit(*n).ordinal);
-        Some((target, rows))
+        if rows.len() > 1 {
+            rows.sort_unstable_by_key(|n| col.catalog.hit(*n).ordinal);
+        }
+        let arc: Arc<[usize]> = rows.into();
+        let entry_bytes = id.len() + arc.len() * size_of::<usize>() + 64;
+        if entry_bytes <= TARGET_CACHE_BYTES_MAX - self.bytes {
+            self.live_cache
+                .entry(target)
+                .or_default()
+                .insert(id.into(), arc.clone());
+            self.bytes += entry_bytes;
+        }
+        Some((target, arc))
+    }
+
+    fn insert_decoded(&mut self, target: CollectionId, n: usize, v: &Arc<Value>) {
+        let bytes = estimate(v) + 64;
+        if bytes <= TARGET_CACHE_BYTES_MAX - self.bytes {
+            self.entries.insert((target, n), v.clone());
+            self.bytes += bytes;
+        }
     }
 
     async fn load(
@@ -69,13 +117,38 @@ impl<'a, L: IndexLoader> TargetValueCache<'a, L> {
         }
         let col = self.index.collection_by_id(target).expect("loaded target");
         let v = Arc::new(col.load_value(col.catalog.sources.handle(n)).await?);
+        self.scanned += 1;
         self.files += u64::from(!col.catalog.is_inline_ordinal(n));
-        let bytes = estimate(&v) + 64;
-        if bytes <= TARGET_CACHE_BYTES_MAX - self.bytes {
-            self.entries.insert((target, n), v.clone());
-            self.bytes += bytes;
-        }
+        self.insert_decoded(target, n, &v);
         Ok(v)
+    }
+
+    /// Prefetch uncached target ordinals in parallel per target collection.
+    async fn prefetch(
+        &mut self,
+        by_target: HashMap<CollectionId, Vec<usize>>,
+        cancel: &CancelToken,
+    ) -> Result<(), Error> {
+        for (target, mut ordinals) in by_target {
+            ordinals.sort_unstable();
+            ordinals.dedup();
+            ordinals.retain(|n| !self.entries.contains_key(&(target, *n)));
+            if ordinals.is_empty() {
+                continue;
+            }
+            let col = self.index.collection_by_id(target).expect("loaded target");
+            let (rows, scanned, opened) = col
+                .map_ordinals_parallel(ordinals, cancel, |n, _, row| {
+                    Ok(Some((n, Value::from_record(row)?)))
+                })
+                .await?;
+            self.scanned += scanned;
+            self.files += opened;
+            for (n, v) in rows {
+                self.insert_decoded(target, n, &Arc::new(v));
+            }
+        }
+        Ok(())
     }
 
     async fn extract(
@@ -121,13 +194,73 @@ fn check_depth(depth: usize) -> Result<(), Error> {
     }
 }
 
+/// Reusable query-scoped extractor sharing a bounded target cache across merged page hits.
+pub struct FieldExtractor<'a, L: IndexLoader> {
+    cache: TargetValueCache<'a, L>,
+}
+
+impl<'a, L: IndexLoader> FieldExtractor<'a, L> {
+    /// Extract a sort/display field through loaded relations, reusing cached targets.
+    pub fn extract<'b>(
+        &'b mut self,
+        collection: &str,
+        record: &dyn Record,
+        path: &'b Path,
+        cancel: &'b CancelToken,
+    ) -> impl Future<Output = Result<Option<Value>, Error>> + Send + 'b {
+        let prepared = self
+            .cache
+            .index
+            .is_relation_path(collection, path)
+            .and_then(|related| {
+                if related {
+                    Ok((Value::from_record(record).map(Some)?, true))
+                } else {
+                    Ok((crate::extract_field(record, path)?, false))
+                }
+            });
+        async move {
+            match prepared? {
+                (Some(row), true) => self.cache.extract(&row, &path.0, 0, cancel).await,
+                (value, _) => Ok(value),
+            }
+        }
+    }
+
+    pub fn candidates_scanned(&self) -> u64 {
+        self.cache.scanned
+    }
+
+    pub fn files_opened(&self) -> u64 {
+        self.cache.files
+    }
+}
+
 impl<L: IndexLoader> FileIndex<L> {
+    /// Create a reusable extractor sharing a bounded target cache across multiple records.
+    pub fn field_extractor(&self) -> FieldExtractor<'_, L> {
+        FieldExtractor {
+            cache: TargetValueCache::new(self),
+        }
+    }
+
     /// Extract a sort field through loaded relations, resolving duplicate IDs in input order.
     pub fn extract_field<'a>(
         &'a self,
         collection: &str,
         record: &dyn Record,
         path: &'a Path,
+    ) -> impl Future<Output = Result<Option<Value>, Error>> + Send + 'a {
+        self.extract_field_cancellable(collection, record, path, CancelToken::none())
+    }
+
+    /// Cancellable single-record relation field extraction.
+    pub fn extract_field_cancellable<'a>(
+        &'a self,
+        collection: &str,
+        record: &dyn Record,
+        path: &'a Path,
+        cancel: CancelToken,
     ) -> impl Future<Output = Result<Option<Value>, Error>> + Send + 'a {
         let prepared = self.is_relation_path(collection, path).and_then(|related| {
             if related {
@@ -140,7 +273,7 @@ impl<L: IndexLoader> FileIndex<L> {
             match prepared? {
                 (Some(row), true) => {
                     TargetValueCache::new(self)
-                        .extract(&row, &path.0, 0, &CancelToken::none())
+                        .extract(&row, &path.0, 0, &cancel)
                         .await
                 }
                 (value, _) => Ok(value),
@@ -149,11 +282,97 @@ impl<L: IndexLoader> FileIndex<L> {
     }
 }
 
+/// One extracted sort-key cell before target resolution, avoiding full-record DOM allocation.
+enum SortCell {
+    Ready(Option<ScalarKey>),
+    Hop {
+        collection: Box<str>,
+        id: Box<str>,
+        tail_start: usize,
+    },
+}
+
+/// Walk `steps` on a borrowed record without allocating a full `Value` DOM.
+fn extract_sort_cell(
+    row: &dyn Record,
+    steps: &[PathStep],
+    offset: usize,
+    ordinal: u64,
+) -> Result<SortCell, Error> {
+    if offset == steps.len() {
+        let scalar = ScalarKey::sort_key(row)?;
+        if scalar.is_container() {
+            return Err(Error::ContainerSortKey { ordinal });
+        }
+        return Ok(SortCell::Ready(Some(scalar)));
+    }
+    let step = &steps[offset];
+    let mut result = SortCell::Ready(None);
+    let mut index = 0u64;
+    row.read(&mut |event| {
+        match (event, step) {
+            (Event::Relation { collection, id }, _) => {
+                result = SortCell::Hop {
+                    collection: collection.into(),
+                    id: id.into(),
+                    tail_start: offset,
+                };
+                return Ok(Break(()));
+            }
+            (Event::Field(name, child), PathStep::Key(key)) if name == key => {
+                result = extract_sort_cell(child, steps, offset + 1, ordinal)?;
+                return Ok(Break(()));
+            }
+            (Event::Array, PathStep::Key(_)) => return Ok(Break(())),
+            (Event::Element(child), PathStep::Index(i)) => {
+                if index == u64::from(*i) {
+                    result = extract_sort_cell(child, steps, offset + 1, ordinal)?;
+                    return Ok(Break(()));
+                }
+                index += 1;
+            }
+            (_, PathStep::Each) => return Err(Error::WildcardSort),
+            _ => {}
+        }
+        Ok(Continue(()))
+    })?;
+    Ok(result)
+}
+
+/// Heap entry ordered so the worst admitted rank sits at the top for bounded top-k selection.
+struct TopEntry {
+    keys: Box<[Option<ScalarKey>]>,
+    logical: u64,
+    physical: usize,
+    compiled: Arc<[CompiledSort]>,
+}
+
+impl Ord for TopEntry {
+    fn cmp(&self, other: &Self) -> Ordering {
+        compare_key_slices(&self.keys, &other.keys, &self.compiled)
+            .then_with(|| self.logical.cmp(&other.logical))
+    }
+}
+
+impl PartialOrd for TopEntry {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for TopEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for TopEntry {}
+
 /// Relation-aware ordering is available only on a multi-collection snapshot.
 pub(super) struct RelationPageContext<'a, L: IndexLoader> {
     pub(super) index: &'a FileIndex<L>,
     pub(super) sort: bool,
-    pub(super) source: &'a crate::FileCollection<L>,
+    pub(super) source: &'a FileCollection<L>,
 }
 
 type OrderedPage = Result<(u64, Vec<usize>), Error>;
@@ -161,7 +380,7 @@ pub(super) trait RelationPage: Sync {
     fn orders(&self) -> bool;
     fn complete_evidence<'a>(
         &'a self,
-        relations: &'a mut super::file_filter::ResolvedRelations,
+        relations: &'a mut ResolvedRelations,
         page: &'a [usize],
         cancel: &'a CancelToken,
     ) -> Pin<Box<dyn Future<Output = Result<(), Error>> + Send + 'a>>;
@@ -180,7 +399,7 @@ impl<L: IndexLoader> RelationPage for RelationPageContext<'_, L> {
     }
     fn complete_evidence<'a>(
         &'a self,
-        relations: &'a mut super::file_filter::ResolvedRelations,
+        relations: &'a mut ResolvedRelations,
         page: &'a [usize],
         cancel: &'a CancelToken,
     ) -> Pin<Box<dyn Future<Output = Result<(), Error>> + Send + 'a>> {
@@ -192,7 +411,7 @@ impl<L: IndexLoader> RelationPage for RelationPageContext<'_, L> {
             for &n in page {
                 let hit = self.source.catalog.hit(n);
                 let h = hit.handle;
-                if !deferred.certain[h.segment].contains(h.slot) {
+                if hit.is_raw_fallback || !deferred.certain[h.segment].contains(h.slot) {
                     continue;
                 }
                 cancel.check()?;
@@ -205,6 +424,7 @@ impl<L: IndexLoader> RelationPage for RelationPageContext<'_, L> {
                     }
                 }
             }
+            relations.scanned += cache.scanned;
             relations.opened += cache.files;
             Ok(())
         })
@@ -228,52 +448,157 @@ impl<L: IndexLoader> RelationPageContext<'_, L> {
         scan: &mut ScanOutput,
     ) -> OrderedPage {
         let total = hits.iter().map(|h| h.slots.len()).sum::<u64>();
-        let start = filter.query.offset.min(total);
-        let count = filter.query.limit.unwrap_or(total).min(total - start);
+        let start = filter.query.offset.min(total) as usize;
+        let count = filter
+            .query
+            .limit
+            .unwrap_or(total)
+            .min(total - start as u64) as usize;
         if count == 0 {
             return Ok((total, Vec::new()));
         }
-        let mut cache = TargetValueCache::new(self.index);
-        let mut ranks = Vec::with_capacity(total as usize);
-        for n in execute::input_order(hits) {
-            filter.cancel.check()?;
-            let hit = self.source.catalog.hit(n);
-            let row = self.source.load_value(hit.handle).await?;
-            scan.files_opened += u64::from(!self.source.catalog.is_inline_ordinal(n));
-            let mut keys = Vec::with_capacity(filter.query.sort.len());
-            for sort in &filter.query.sort {
-                let key = match &sort.path {
-                    crate::Target::Metadata(f) => filter.metadata.key(*f, &hit)?,
-                    crate::Target::Data(p) => cache
-                        .extract(&row, &p.0, 0, &filter.cancel)
-                        .await?
-                        .map(|v| ScalarKey::sort_key(&v))
-                        .transpose()?,
+        let ordinals = execute::input_order(hits).collect::<Vec<_>>();
+        let query = filter.query.clone();
+        let meta_name = filter.metadata.name.clone();
+        let meta_root = filter.metadata.root.clone();
+        let (rows, src_scanned, src_opened) = self
+            .source
+            .map_ordinals_parallel(ordinals, &filter.cancel, move |n, hit, row| {
+                let meta = super::metadata::Metadata {
+                    name: meta_name.clone(),
+                    root: meta_root.clone(),
                 };
-                if key.as_ref().is_some_and(ScalarKey::is_container) {
-                    return Err(Error::ContainerSortKey {
-                        ordinal: hit.ordinal,
-                    });
+                let mut cells = Vec::with_capacity(query.sort.len());
+                for sort in &query.sort {
+                    let cell = match &sort.path {
+                        Target::Metadata(f) => SortCell::Ready(meta.key(*f, hit)?),
+                        Target::Data(p) => extract_sort_cell(row, &p.0, 0, hit.ordinal)?,
+                    };
+                    cells.push(cell);
                 }
-                keys.push(key);
-            }
-            ranks.push((keys, hit.ordinal, n));
-        }
+                Ok(Some((n, hit.ordinal, cells)))
+            })
+            .await?;
+        scan.candidates_scanned += src_scanned;
+        scan.files_opened += src_opened;
+
+        let mut cache = TargetValueCache::new(self.index);
+        self.prefetch_sort_targets(&rows, &mut cache, &filter.cancel)
+            .await?;
+        let page = self
+            .select_top_page(filter, rows, &mut cache, start, count)
+            .await?;
+        scan.candidates_scanned += cache.scanned;
         scan.files_opened += cache.files;
-        ranks.sort_unstable_by(|a, b| {
-            compare_key_slices(&a.0, &b.0, &filter.compiled).then(a.1.cmp(&b.1))
-        });
-        filter.cancel.check()?;
-        Ok((
-            total,
-            ranks
-                .into_iter()
-                .skip(start as usize)
-                .take(count as usize)
-                .map(|r| r.2)
-                .collect(),
-        ))
+        Ok((total, page))
     }
+
+    async fn prefetch_sort_targets(
+        &self,
+        rows: &[(usize, u64, Vec<SortCell>)],
+        cache: &mut TargetValueCache<'_, L>,
+        cancel: &CancelToken,
+    ) -> Result<(), Error> {
+        let mut by_target: HashMap<CollectionId, Vec<usize>> = HashMap::new();
+        for (i, (_, _, cells)) in rows.iter().enumerate() {
+            cancel.check_stride(i)?;
+            for cell in cells {
+                if let SortCell::Hop { collection, id, .. } = cell
+                    && let Some((target, live)) = cache.live(collection, id)
+                    && let Some(&first) = live.first()
+                {
+                    by_target.entry(target).or_default().push(first);
+                }
+            }
+        }
+        cache.prefetch(by_target, cancel).await
+    }
+
+    async fn select_top_page(
+        &self,
+        filter: &FileFilter,
+        rows: Vec<(usize, u64, Vec<SortCell>)>,
+        cache: &mut TargetValueCache<'_, L>,
+        start: usize,
+        count: usize,
+    ) -> Result<Vec<usize>, Error> {
+        let end = start + count;
+        let use_heap = end <= TOPK_HEAP_MAX;
+        let mut heap = BinaryHeap::with_capacity(if use_heap { end + 1 } else { 0 });
+        let mut all = Vec::with_capacity(if use_heap { 0 } else { rows.len() });
+        for (idx, (physical, logical, cells)) in rows.into_iter().enumerate() {
+            filter.cancel.check_stride(idx)?;
+            let keys =
+                resolve_sort_cells(cells, &filter.query.sort, logical, cache, &filter.cancel)
+                    .await?;
+            let entry = TopEntry {
+                keys,
+                logical,
+                physical,
+                compiled: filter.compiled.clone(),
+            };
+            if use_heap {
+                if heap.len() < end {
+                    heap.push(entry);
+                } else if entry < *heap.peek().expect("nonempty heap") {
+                    heap.pop();
+                    heap.push(entry);
+                }
+            } else {
+                all.push(entry);
+            }
+        }
+        filter.cancel.check()?;
+        let mut winners = if use_heap { heap.into_vec() } else { all };
+        winners.sort_unstable();
+        Ok(winners
+            .into_iter()
+            .skip(start)
+            .take(count)
+            .map(|e| e.physical)
+            .collect())
+    }
+}
+
+async fn resolve_sort_cells<L: IndexLoader>(
+    cells: Vec<SortCell>,
+    sorts: &[crate::Sort],
+    ordinal: u64,
+    cache: &mut TargetValueCache<'_, L>,
+    cancel: &CancelToken,
+) -> Result<Box<[Option<ScalarKey>]>, Error> {
+    let mut keys = Vec::with_capacity(cells.len());
+    for (cell, sort) in cells.into_iter().zip(sorts) {
+        let key = match cell {
+            SortCell::Ready(k) => k,
+            SortCell::Hop {
+                collection,
+                id,
+                tail_start,
+            } => {
+                check_depth(0)?;
+                let Target::Data(path) = &sort.path else {
+                    unreachable!("hop came from data sort")
+                };
+                match cache.live(&collection, &id) {
+                    Some((target, live)) if let Some(&first) = live.first() => {
+                        let target_val = cache.load(target, first, cancel).await?;
+                        let extracted = cache
+                            .extract(&target_val, &path.0[tail_start..], 1, cancel)
+                            .await?;
+                        let scalar = extracted.map(|v| ScalarKey::sort_key(&v)).transpose()?;
+                        if scalar.as_ref().is_some_and(ScalarKey::is_container) {
+                            return Err(Error::ContainerSortKey { ordinal });
+                        }
+                        scalar
+                    }
+                    _ => None,
+                }
+            }
+        };
+        keys.push(key);
+    }
+    Ok(keys.into_boxed_slice())
 }
 
 impl<L: IndexLoader> TargetValueCache<'_, L> {
@@ -288,9 +613,11 @@ impl<L: IndexLoader> TargetValueCache<'_, L> {
         cancel.check()?;
         let Some((step, rest)) = steps.split_first() else {
             if let Value::Array(a) = v {
-                out.extend(a.iter().cloned())
+                for item in a {
+                    Box::pin(self.values(item, &[], depth, cancel, out)).await?;
+                }
             } else {
-                out.push(v.clone())
+                out.push(v.clone());
             }
             return Ok(());
         };
@@ -298,7 +625,7 @@ impl<L: IndexLoader> TargetValueCache<'_, L> {
             (Value::Relation { collection, id }, _) => {
                 check_depth(depth)?;
                 if let Some((target, rows)) = self.live(collection, id) {
-                    for n in rows {
+                    for &n in rows.iter() {
                         let row = self.load(target, n, cancel).await?;
                         Box::pin(self.values(&row, steps, depth + 1, cancel, out)).await?;
                     }
@@ -329,17 +656,66 @@ impl<L: IndexLoader> TargetValueCache<'_, L> {
         Ok(())
     }
 
+    /// Collect scoped sub-records at a shared explicit `[*]` prefix before pairing siblings.
+    async fn scoped_items(
+        &mut self,
+        v: &Value,
+        steps: &[PathStep],
+        depth: usize,
+        cancel: &CancelToken,
+        out: &mut Vec<Value>,
+    ) -> Result<(), Error> {
+        cancel.check()?;
+        let Some((step, rest)) = steps.split_first() else {
+            out.push(v.clone());
+            return Ok(());
+        };
+        match (v, step) {
+            (Value::Relation { collection, id }, _) => {
+                check_depth(depth)?;
+                if let Some((target, rows)) = self.live(collection, id) {
+                    for &n in rows.iter() {
+                        let row = self.load(target, n, cancel).await?;
+                        Box::pin(self.scoped_items(&row, steps, depth + 1, cancel, out)).await?;
+                    }
+                }
+            }
+            (Value::Object(o), PathStep::Key(k)) => {
+                if let Some(item) = o.get(k) {
+                    Box::pin(self.scoped_items(item, rest, depth, cancel, out)).await?;
+                }
+            }
+            (Value::Array(a), PathStep::Index(i)) => {
+                if let Some(item) = a.get(*i as usize) {
+                    Box::pin(self.scoped_items(item, rest, depth, cancel, out)).await?;
+                }
+            }
+            (Value::Array(a), PathStep::Each) => {
+                for item in a {
+                    Box::pin(self.scoped_items(item, rest, depth, cancel, out)).await?;
+                }
+            }
+            (Value::Array(a), PathStep::Key(_)) => {
+                for item in a {
+                    Box::pin(self.scoped_items(item, steps, depth, cancel, out)).await?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     async fn operand(
         &mut self,
-        col: &crate::FileCollection<L>,
-        hit: &crate::ingestion::FileHit<'_>,
+        col: &FileCollection<L>,
+        hit: &FileHit<'_>,
         row: &Value,
-        target: &crate::Target,
+        target: &Target,
         cancel: &CancelToken,
     ) -> Result<Vec<Value>, Error> {
         match target {
-            crate::Target::Metadata(f) => Ok(vec![col.metadata_value(*f, hit)?]),
-            crate::Target::Data(p) => {
+            Target::Metadata(f) => Ok(vec![col.metadata_value(*f, hit)?]),
+            Target::Data(p) => {
                 let mut out = Vec::new();
                 self.values(row, &p.0, 0, cancel, &mut out).await?;
                 Ok(out)
@@ -347,15 +723,36 @@ impl<L: IndexLoader> TargetValueCache<'_, L> {
         }
     }
 
+    async fn compare_slices(
+        &mut self,
+        left: &[Value],
+        right: &[Value],
+        comparison: Comparison,
+        quantifier: Quantifier,
+        cancel: &CancelToken,
+        scratch: &mut String,
+    ) -> Result<bool, Error> {
+        let universal = quantifier == Quantifier::All;
+        for a in left {
+            for (i, b) in right.iter().enumerate() {
+                cancel.check_stride(i)?;
+                if compare_pair(a, b, comparison, scratch)? != universal {
+                    return Ok(!universal);
+                }
+            }
+        }
+        Ok(universal && !left.is_empty() && !right.is_empty())
+    }
+
     async fn compare(
         &mut self,
-        col: &crate::FileCollection<L>,
-        hit: &crate::ingestion::FileHit<'_>,
+        col: &FileCollection<L>,
+        hit: &FileHit<'_>,
         row: &Value,
-        term: &crate::Term<'_>,
+        term: &Term<'_>,
         cancel: &CancelToken,
     ) -> Result<bool, Error> {
-        let crate::Term::Predicate {
+        let Term::Predicate {
             path,
             comparison,
             quantifier,
@@ -364,29 +761,96 @@ impl<L: IndexLoader> TargetValueCache<'_, L> {
         else {
             unreachable!("relation field comparison")
         };
-        let left = self.operand(col, hit, row, path, cancel).await?;
-        let right = self.operand(col, hit, row, rhs, cancel).await?;
-        let universal = *quantifier == crate::Quantifier::All;
         let mut scratch = String::new();
-        for a in &left {
-            for (i, b) in right.iter().enumerate() {
-                cancel.check_stride(i)?;
-                if compare_pair(a, b, *comparison, &mut scratch)? != universal {
-                    return Ok(!universal);
-                }
+        if let (Target::Data(lp), Target::Data(rp)) = (path, rhs) {
+            let shared = shared_wildcard_prefix(&lp.0, &rp.0)?;
+            if shared > 0 {
+                return self
+                    .compare_scoped(
+                        row,
+                        &lp.0,
+                        &rp.0,
+                        shared,
+                        *comparison,
+                        *quantifier,
+                        cancel,
+                        &mut scratch,
+                    )
+                    .await;
             }
         }
-        Ok(universal && !left.is_empty() && !right.is_empty())
+        let left = self.operand(col, hit, row, path, cancel).await?;
+        let right = self.operand(col, hit, row, rhs, cancel).await?;
+        self.compare_slices(
+            &left,
+            &right,
+            *comparison,
+            *quantifier,
+            cancel,
+            &mut scratch,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn compare_scoped(
+        &mut self,
+        row: &Value,
+        lp: &[PathStep],
+        rp: &[PathStep],
+        shared: usize,
+        comparison: Comparison,
+        quantifier: Quantifier,
+        cancel: &CancelToken,
+        scratch: &mut String,
+    ) -> Result<bool, Error> {
+        let mut items = Vec::new();
+        self.scoped_items(row, &lp[..shared], 0, cancel, &mut items)
+            .await?;
+        let universal = quantifier == Quantifier::All;
+        let mut pairs = 0usize;
+        for item in &items {
+            let mut left = Vec::new();
+            let mut right = Vec::new();
+            self.values(item, &lp[shared..], 0, cancel, &mut left)
+                .await?;
+            self.values(item, &rp[shared..], 0, cancel, &mut right)
+                .await?;
+            if left.is_empty() || right.is_empty() {
+                continue;
+            }
+            pairs += 1;
+            let matched = self
+                .compare_slices(&left, &right, comparison, quantifier, cancel, scratch)
+                .await?;
+            if matched != universal {
+                return Ok(!universal);
+            }
+        }
+        Ok(universal && pairs > 0)
     }
 }
 
-fn compare_pair(
-    a: &Value,
-    b: &Value,
-    op: crate::Comparison,
-    scratch: &mut String,
-) -> Result<bool, Error> {
-    use std::ops::ControlFlow::Break;
+fn shared_wildcard_prefix(left: &[PathStep], right: &[PathStep]) -> Result<usize, Error> {
+    let scope = |steps: &[PathStep]| {
+        steps
+            .iter()
+            .rposition(|s| *s == PathStep::Each)
+            .map_or(0, |i| i + 1)
+    };
+    let (l, r) = (scope(left), scope(right));
+    if l == 0 || r == 0 {
+        Ok(0)
+    } else if left[..l] == right[..r] {
+        Ok(l)
+    } else {
+        Err(Error::InvalidPredicate(
+            "multivalued field operands require a shared explicit [*] scope or fixed indexes",
+        ))
+    }
+}
+
+fn compare_pair(a: &Value, b: &Value, op: Comparison, scratch: &mut String) -> Result<bool, Error> {
     let mut matched = false;
     a.read(&mut |ha| {
         b.read(&mut |hb| {
@@ -398,15 +862,21 @@ fn compare_pair(
     Ok(matched)
 }
 
+/// Classification of one pending source ordinal after evaluating cheaper non-column terms.
+enum PendingOutcome {
+    Certain(usize),
+    NeedsCompare(usize, Value),
+}
+
 impl<L: IndexLoader> FileIndex<L> {
-    /// Only unresolved source slots require async comparisons. Their proofs can then be
-    /// shared by selection workers and page evidence without reading a target again.
+    /// Filter pending records in parallel on cheaper local/relation terms before loading targets
+    /// for cross-relation `Operand::Field` comparisons.
     pub(super) async fn compare_columns(
         &self,
-        col: &crate::FileCollection<L>,
+        col: &FileCollection<L>,
         q: &crate::Query<'static>,
-        relations: &mut super::file_filter::ResolvedRelations,
-        terms: &[(usize, &crate::Term<'_>)],
+        relations: &mut ResolvedRelations,
+        terms: &[(usize, &Term<'_>)],
         evidence: bool,
         cancel: &CancelToken,
     ) -> Result<(), Error> {
@@ -414,73 +884,150 @@ impl<L: IndexLoader> FileIndex<L> {
         let q = Arc::new(q.clone());
         let bound = super::plan::bind_file(&q)?;
         let (_, filter) = col.plan_bound_query(&q, &bound, relations, cancel)?;
-        let bindings = filter.bindings()?;
         let (certain, pending) = col.collect_segment_bounds(&filter)?;
-        if evidence {
-            relations.deferred = Some(DeferredComparisons {
-                certain: certain.iter().map(|h| h.slots.clone()).collect(),
-                terms: terms
-                    .iter()
-                    .map(|(i, t)| Ok((*i, t.owned_filter_term(0)?)))
-                    .collect::<Result<_, Error>>()?,
-            });
-        }
+        let mut deferred_certain = certain.iter().map(|h| h.slots.clone()).collect::<Vec<_>>();
         let mut selected = certain.into_iter().map(|h| h.slots).collect::<Vec<_>>();
-        let mut truth = vec![None; bound.terms.len()];
-        let mut scratch = String::new();
-        for (i, _) in terms {
-            relations.evidence[*i] = Some(
+        let mut is_column = vec![false; bound.terms.len()];
+        for &(i, _) in terms {
+            is_column[i] = true;
+            relations.evidence[i] = Some(
                 col.segments
                     .iter()
                     .map(|_| Evidence::Exact(Default::default()))
                     .collect(),
             );
         }
+        let (outcomes, src_scanned, src_opened) =
+            filter_pending_non_columns(col, &filter, pending, is_column, cancel).await?;
+        relations.scanned += src_scanned;
+        relations.opened += src_opened;
+
         let mut cache = TargetValueCache::new(self);
-        for n in pending {
-            cancel.check()?;
-            let hit = col.catalog.hit(n);
-            let row = col.load_value(hit.handle).await?;
-            relations.scanned += 1;
-            relations.opened += u64::from(!col.catalog.is_inline_ordinal(n));
-            for (i, term) in terms {
-                let matched =
-                    !hit.is_raw_fallback && cache.compare(col, &hit, &row, term, cancel).await?;
-                truth[*i] = Some(matched);
-                if matched {
-                    insert_proof(relations, *i, hit.handle);
-                }
-            }
-            let handle = hit.handle;
-            let scan = super::file_filter::ScanQuery {
-                filter: &filter,
-                bindings: &bindings,
-                segment: handle.segment,
-                slot: handle.slot,
-                sort: super::file_filter::ScanSort::None,
-                hit,
-            };
-            if scan.matches_with_columns(&row, &truth, &mut scratch)? {
-                selected[handle.segment].insert(handle.slot);
-            }
+        self.evaluate_column_outcomes(
+            col,
+            &filter,
+            relations,
+            terms,
+            outcomes,
+            &mut selected,
+            evidence.then_some(&mut deferred_certain),
+            &mut cache,
+            cancel,
+        )
+        .await?;
+        if evidence {
+            relations.deferred = Some(DeferredComparisons {
+                certain: deferred_certain,
+                terms: terms
+                    .iter()
+                    .map(|(i, t)| Ok((*i, t.owned_filter_term(0)?)))
+                    .collect::<Result<_, Error>>()?,
+            });
         }
         relations.selected = Some(selected.into());
+        relations.scanned += cache.scanned;
         relations.opened += cache.files;
         Ok(())
     }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn evaluate_column_outcomes(
+        &self,
+        col: &FileCollection<L>,
+        filter: &FileFilter,
+        relations: &mut ResolvedRelations,
+        terms: &[(usize, &Term<'_>)],
+        outcomes: Vec<PendingOutcome>,
+        selected: &mut [crate::storage::Slots],
+        mut deferred_certain: Option<&mut Vec<crate::storage::Slots>>,
+        cache: &mut TargetValueCache<'_, L>,
+        cancel: &CancelToken,
+    ) -> Result<(), Error> {
+        let bindings = filter.bindings()?;
+        let local_bindings = filter.local_bindings()?;
+        let mut truth = vec![None; bindings.len()];
+        let mut scratch = String::new();
+        for outcome in outcomes {
+            match outcome {
+                PendingOutcome::Certain(n) => {
+                    let h = col.catalog.sources.handle(n);
+                    selected[h.segment].insert(h.slot);
+                    if let Some(deferred) = deferred_certain.as_deref_mut() {
+                        deferred[h.segment].insert(h.slot);
+                    }
+                }
+                PendingOutcome::NeedsCompare(n, row) => {
+                    cancel.check()?;
+                    let hit = col.catalog.hit(n);
+                    for (i, term) in terms {
+                        let matched = !hit.is_raw_fallback
+                            && cache.compare(col, &hit, &row, term, cancel).await?;
+                        truth[*i] = Some(matched);
+                        if matched {
+                            insert_proof(relations, *i, hit.handle);
+                        }
+                    }
+                    let handle = hit.handle;
+                    let scan = super::file_filter::ScanQuery {
+                        filter,
+                        bindings: &bindings,
+                        local_bindings: &local_bindings,
+                        segment: handle.segment,
+                        slot: handle.slot,
+                        sort: super::file_filter::ScanSort::None,
+                        hit,
+                    };
+                    if scan.matches_with_columns(&row, &truth, &mut scratch)? {
+                        selected[handle.segment].insert(handle.slot);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+async fn filter_pending_non_columns<L: IndexLoader>(
+    col: &FileCollection<L>,
+    filter: &Arc<FileFilter>,
+    pending: Vec<usize>,
+    is_column: Vec<bool>,
+    cancel: &CancelToken,
+) -> Result<(Vec<PendingOutcome>, u64, u64), Error> {
+    let is_column = Arc::new(is_column);
+    let filter_ref = filter.clone();
+    col.map_ordinals_parallel(pending, cancel, move |n, hit, row| {
+        let bindings = filter_ref.bindings()?;
+        let local_bindings = filter_ref.local_bindings()?;
+        let mut scratch = String::new();
+        let scan = super::file_filter::ScanQuery {
+            filter: &filter_ref,
+            bindings: &bindings,
+            local_bindings: &local_bindings,
+            segment: hit.handle.segment,
+            slot: hit.handle.slot,
+            sort: super::file_filter::ScanSort::None,
+            hit: hit.clone(),
+        };
+        match scan.matches_non_columns(row, &is_column, &mut scratch)? {
+            Some(false) => Ok(None),
+            Some(true) => Ok(Some(PendingOutcome::Certain(n))),
+            None => Ok(Some(PendingOutcome::NeedsCompare(
+                n,
+                Value::from_record(row)?,
+            ))),
+        }
+    })
+    .await
 }
 
 /// Certain OR winners need their comparison truth only when the page requests evidence.
 pub(super) struct DeferredComparisons {
     certain: Vec<crate::storage::Slots>,
-    terms: Vec<(usize, crate::Term<'static>)>,
+    terms: Vec<(usize, Term<'static>)>,
 }
 
-fn insert_proof(
-    relations: &mut super::file_filter::ResolvedRelations,
-    i: usize,
-    h: crate::ingestion::RecordHandle,
-) {
+fn insert_proof(relations: &mut ResolvedRelations, i: usize, h: crate::ingestion::RecordHandle) {
     let segments = relations.evidence[i].as_mut().expect("column proof");
     let super::file_filter::Evidence::Exact(slots) = &mut segments[h.segment] else {
         unreachable!()

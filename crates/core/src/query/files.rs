@@ -436,10 +436,17 @@ impl<L: FileLoader> FileCollection<L> {
             )
             .await?;
         if let (Some(ctx), Some(rel)) = (order, relations.as_deref_mut())
-            && prepared.is_some()
+            && (prepared.is_some() || raw_evidence.is_some())
             && rel.deferred.is_some()
         {
-            ctx.complete_evidence(rel, &page, cancel).await?;
+            let mut delivered = Vec::new();
+            if prepared.is_some() {
+                delivered.extend_from_slice(&page);
+            }
+            if raw_evidence.is_some() {
+                delivered.extend_from_slice(&raw_page);
+            }
+            ctx.complete_evidence(rel, &delivered, cancel).await?;
         }
         let relations = relations.as_deref();
         if let Some(rel) = relations {

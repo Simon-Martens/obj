@@ -772,3 +772,54 @@ fn relation_filters_and_sort_work_in_selected_and_merged_cli_queries() {
         assert_eq!(hits[0]["matches"][0]["target"], "entry");
     }
 }
+
+#[test]
+fn merged_relation_sort_reuses_extractor_cache_and_reports_io() {
+    let tmp = TempDir::new("merged-rel-sort-cache");
+    for name in ["a", "b", "entries"] {
+        fs::create_dir(tmp.0.join(name)).unwrap();
+    }
+    for i in 0..4 {
+        fs::write(tmp.0.join(format!("a/a{i}.json")), r#"{"entry":"shared"}"#).unwrap();
+        fs::write(tmp.0.join(format!("b/b{i}.json")), r#"{"entry":"shared"}"#).unwrap();
+    }
+    fs::write(
+        tmp.0.join("entries/shared.json"),
+        r#"{"year":1800,"title":"Almanach"}"#,
+    )
+    .unwrap();
+    fs::write(
+        tmp.0.join("obj.json"),
+        r#"{"collections":{
+        "a":{"path":"a","fields":["entry"],"relations":{"entry":"entries"}},
+        "b":{"path":"b","fields":["entry"],"relations":{"entry":"entries"}},
+        "entries":{"path":"entries","fields":["year","title"]}}}"#,
+    )
+    .unwrap();
+    let args = Arguments::try_parse_from(["obj", "--no-cache", "--tui"]).unwrap();
+    let cfg = WorkspaceConfig::resolve(&args, &tmp.0).unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread().build().unwrap();
+    let ws = rt
+        .block_on(OpenedWorkspace::open_or_build(cfg, false, false, false))
+        .unwrap();
+    let query = Query::parse("SORT BY entry.year ASC, entry.title ASC").unwrap();
+    let res = rt
+        .block_on(ws.execute(&["a".into(), "b".into()], &query, FileDelivery::Locator))
+        .unwrap();
+    assert_eq!(res.total, 8);
+    assert_eq!(res.hits.len(), 8);
+    // 2 per-collection sorts (4 docs + 1 target each) + 1 cached target load in merge extractor.
+    assert!(res.io.candidates_scanned >= 11);
+    // Without shared FieldExtractor caching, merge alone would open `shared.json` 16 times (8 hits * 2 keys).
+    assert!(res.io.scan_files_opened > 0);
+    assert!(res.io.scan_files_opened <= 12);
+
+    // Unindexed target predicate on real disk files also propagates target scan_files_opened.
+    let unindexed = Query::parse(r#"entry.title:lower = "almanach""#).unwrap();
+    let target_scan = rt
+        .block_on(ws.execute(&["a".into()], &unindexed, FileDelivery::Locator))
+        .unwrap();
+    assert_eq!(target_scan.total, 4);
+    assert!(target_scan.io.candidates_scanned > 0);
+    assert!(target_scan.io.scan_files_opened > 0);
+}
