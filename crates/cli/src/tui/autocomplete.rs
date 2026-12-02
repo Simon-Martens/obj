@@ -177,31 +177,7 @@ impl AutocompleteState {
         self.range = ctx.range;
         match ctx.kind {
             CompletionKind::Field if explicit || was_open => {
-                let mut fields = BTreeMap::new();
-                let prefix: String = ctx.prefix.case_fold().collect();
-                for name in selected {
-                    if let Some(col) = index.collection(name) {
-                        complete_fields(index, col, "", "", &prefix, 0, &mut fields);
-                    }
-                }
-                let mut fields = fields.into_iter().collect::<Vec<_>>();
-                fields.sort_by_key(|(_, (indexed, _))| !*indexed);
-                self.items = fields
-                    .into_iter()
-                    .map(|(name, (indexed, target))| {
-                        let hint = match (indexed, target.is_empty()) {
-                            (true, true) => "[idx]".into(),
-                            (false, true) => String::new(),
-                            (true, false) => format!("[idx rel->{target}]"),
-                            (false, false) => format!("[rel->{target}]"),
-                        };
-                        Item {
-                            display: name.clone(),
-                            insert: name,
-                            hint,
-                        }
-                    })
-                    .collect();
+                self.items = field_items(index, selected, &ctx.prefix);
             }
             CompletionKind::Field => {}
             CompletionKind::Value(path) => {
@@ -215,10 +191,15 @@ impl AutocompleteState {
                     value_targets(index, name, &path, 0, &mut targets);
                 }
                 let mut pages = Vec::new();
+                let local_limit = if targets.len() == 1 {
+                    req.limit
+                } else {
+                    usize::MAX
+                };
                 for (name, path) in targets {
                     let local = FacetRequest {
                         path,
-                        limit: usize::MAX,
+                        limit: local_limit,
                         ..req.clone()
                     };
                     if let Ok(page) = index
@@ -250,6 +231,34 @@ impl AutocompleteState {
             }
         }
     }
+}
+
+fn field_items(index: &JsonIndex, selected: &[String], prefix: &str) -> Vec<Item> {
+    let mut fields = BTreeMap::new();
+    let prefix: String = prefix.case_fold().collect();
+    for name in selected {
+        if let Some(col) = index.collection(name) {
+            complete_fields(index, col, "", "", &prefix, 0, &mut fields);
+        }
+    }
+    let mut fields = fields.into_iter().collect::<Vec<_>>();
+    fields.sort_by_key(|(_, (indexed, _))| !*indexed);
+    fields
+        .into_iter()
+        .map(|(name, (indexed, target))| {
+            let hint = match (indexed, target.is_empty()) {
+                (true, true) => "[idx]".into(),
+                (false, true) => String::new(),
+                (true, false) => format!("[idx rel->{target}]"),
+                (false, false) => format!("[rel->{target}]"),
+            };
+            Item {
+                display: name.clone(),
+                insert: name,
+                hint,
+            }
+        })
+        .collect()
 }
 
 /// Expand only the branch being typed so cyclic schemas cannot flood the menu.

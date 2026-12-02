@@ -15,13 +15,14 @@ use crate::{
 use std::{collections::HashSet, sync::Arc};
 
 pub(super) const RELATION_HOP_MAX: usize = 8;
+const _: () = assert!(RELATION_HOP_MAX > 0 && RELATION_HOP_MAX <= 16);
 const REVERSE_DISQUALIFY_CAP: usize = 1024;
 
 /// The first relation encountered along a traversal; the tail always consumes another key.
 struct Hop<'a> {
     prefix: &'a [PathStep],
     tail: &'a [PathStep],
-    names: &'a [String],
+    names: Vec<&'a str>,
     field: Option<usize>,
     mixed: bool,
     positional: bool,
@@ -44,14 +45,30 @@ fn split<'a, L: IndexLoader>(col: &'a FileCollection<L>, path: &'a [PathStep]) -
         if !matches!(tail[0], PathStep::Key(_)) {
             continue;
         }
-        let Some((_, names)) = col.relations().find(|(p, _)| keys(&p.0).eq(keys(prefix))) else {
+        let matches = |p: &Path| keys(&p.0).eq(keys(prefix));
+        let mut observed = col.relations().filter(|(p, _)| matches(p));
+        let Some((_, first)) = observed.next() else {
             continue;
         };
+        let mut names = first.iter().map(String::as_str).collect::<Vec<_>>();
+        for (_, targets) in observed {
+            names.extend(targets.iter().map(String::as_str));
+        }
+        names.sort_unstable();
+        names.dedup();
         let field = col.indexes.iter().position(|idx| {
+            let IndexTarget::Field(p) = &idx.info.target else {
+                return false;
+            };
+            let implicit = p.0.iter().all(|s| matches!(s, PathStep::Key(_)));
             idx.info.covered_segments as usize == col.segments.len()
-                && matches!(&idx.info.target, IndexTarget::Field(p)
-                    if keys(&p.0).eq(keys(prefix)) && (!positional(&p.0) || p.0 == prefix))
+                && matches(p)
+                && (implicit || p.0 == prefix)
         });
+        let explicit_array = prefix.contains(&PathStep::Each)
+            && field.is_some_and(
+                |i| matches!(&col.indexes[i].info.target,IndexTarget::Field(p) if p.0!=prefix),
+            );
         let mixed = field.map_or_else(
             || {
                 !col.settings().auto_fts
@@ -69,7 +86,7 @@ fn split<'a, L: IndexLoader>(col: &'a FileCollection<L>, path: &'a [PathStep]) -
             names,
             field,
             mixed,
-            positional: positional(prefix),
+            positional: positional(prefix) || explicit_array,
         });
     }
     None
@@ -92,6 +109,15 @@ fn visit_leaves<'a>(
         }
     }
     Ok(())
+}
+
+fn query_leaves<'a>(query: &'a Query<'_>) -> Result<Vec<&'a Term<'a>>, Error> {
+    let mut leaves = Vec::new();
+    visit_leaves(&query.terms, 0, &mut |t| {
+        leaves.push(t);
+        Ok(())
+    })?;
+    Ok(leaves)
 }
 
 fn operands<'a>(term: &'a Term<'_>) -> (Option<&'a Path>, Option<&'a Path>) {
@@ -254,11 +280,6 @@ fn nonempty(path: &[PathStep], whole: bool) -> Term<'static> {
 }
 
 impl<L: IndexLoader> FileIndex<L> {
-    pub(super) fn named(&self, name: &str) -> Result<&FileCollection<L>, Error> {
-        self.collection(name)
-            .ok_or(Error::InvalidPredicate("collection is not loaded"))
-    }
-
     pub(super) fn validate_path(
         &self,
         col: &FileCollection<L>,
@@ -273,7 +294,7 @@ impl<L: IndexLoader> FileIndex<L> {
                 "relation path exceeds maximum hop depth",
             ));
         }
-        for name in hop.names {
+        for &name in &hop.names {
             if let Some(target) = self.collection(name) {
                 self.validate_path(target, hop.tail, depth + 1)?;
             }
@@ -283,14 +304,15 @@ impl<L: IndexLoader> FileIndex<L> {
 
     /// Whether a data path traverses a known relation in this snapshot.
     pub fn is_relation_path(&self, name: &str, path: &Path) -> Result<bool, Error> {
-        self.validate_path(self.named(name)?, &path.0, 0)
+        let (col, related) = self.query_source(name)?;
+        if related {
+            self.validate_path(col, &path.0, 0)
+        } else {
+            Ok(false)
+        }
     }
 
-    pub(super) fn relation_query(
-        &self,
-        col: &FileCollection<L>,
-        query: &Query,
-    ) -> Result<bool, Error> {
+    fn relation_filters(&self, col: &FileCollection<L>, query: &Query) -> Result<bool, Error> {
         let mut related = false;
         visit_leaves(&query.terms, 0, &mut |term| {
             let (left, right) = operands(term);
@@ -299,6 +321,11 @@ impl<L: IndexLoader> FileIndex<L> {
             }
             Ok(())
         })?;
+        Ok(related)
+    }
+
+    fn relation_query(&self, col: &FileCollection<L>, query: &Query) -> Result<bool, Error> {
+        let mut related = self.relation_filters(col, query)?;
         for sort in &query.sort {
             if let Some(p) = sort.path.data() {
                 related |= self.validate_path(col, &p.0, 0)?;
@@ -313,9 +340,9 @@ impl<L: IndexLoader> FileIndex<L> {
         name: &str,
         query: &Query,
     ) -> Result<crate::diagnostics::Explanation, Error> {
-        let col = self.named(name)?;
+        let (col, has_relations) = self.query_source(name)?;
         let mut explanation = col.explain(query)?;
-        if !self.relation_query(col, query)? {
+        if !has_relations || !self.relation_query(col, query)? {
             return Ok(explanation);
         }
         let mut terms = explanation.terms.iter_mut();
@@ -334,13 +361,7 @@ impl<L: IndexLoader> FileIndex<L> {
                         ..
                     }
                 );
-                explained.route = match hop.field {
-                    Some(index) if !cmp && !hop.mixed && !hop.positional => {
-                        AccessRoute::RelationExact { index }
-                    }
-                    Some(index) if !cmp && !hop.mixed => AccessRoute::RelationCandidates { index },
-                    _ => AccessRoute::RelationScan,
-                };
+                explained.route = self.describe_hop(col, &hop, term, cmp);
                 explained.covered_segments = if explained.route.index().is_some() {
                     col.segments.len() as u32
                 } else {
@@ -359,6 +380,56 @@ impl<L: IndexLoader> FileIndex<L> {
         Ok(explanation)
     }
 
+    fn describe_hop(
+        &self,
+        col: &FileCollection<L>,
+        hop: &Hop,
+        term: &Term,
+        cmp: bool,
+    ) -> AccessRoute {
+        let Some(index) = hop.field.filter(|_| !cmp && !hop.mixed) else {
+            return AccessRoute::RelationScan;
+        };
+        let presence = matches!(
+            term,
+            Term::ModifiedPredicate {
+                modifier: Modifier::Exists | Modifier::Null,
+                ..
+            }
+        );
+        let negative = matches!(term,Term::ModifiedPredicate{operand:Operand::Literal(Literal::Bool(b)),
+            comparison,..} if *b != (*comparison==Comparison::Eq));
+        if hop.positional && presence && negative {
+            return AccessRoute::RelationScan;
+        }
+        let universal = matches!(
+            term,
+            Term::Predicate {
+                quantifier: Quantifier::All,
+                ..
+            } | Term::ModifiedPredicate {
+                quantifier: Quantifier::All,
+                ..
+            }
+        );
+        // Before lookup, the live target count upper-bounds the exclusion dictionary.
+        let may_verify = universal
+            && !presence
+            && col.indexes[index].field_index().unwrap().is_multivalued()
+            && hop
+                .names
+                .iter()
+                .filter_map(|n| self.collection(n))
+                .map(|c| c.catalog.len())
+                .sum::<usize>()
+                > REVERSE_DISQUALIFY_CAP;
+        if hop.positional || may_verify {
+            AccessRoute::RelationCandidates { index }
+        } else {
+            AccessRoute::RelationExact { index }
+        }
+    }
+
     pub(super) async fn resolve(
         &self,
         col: &FileCollection<L>,
@@ -367,16 +438,11 @@ impl<L: IndexLoader> FileIndex<L> {
         evidence: bool,
         cancel: &CancelToken,
     ) -> Result<ResolvedRelations, Error> {
-        let mut leaves = Vec::new();
-        visit_leaves(&query.terms, 0, &mut |t| {
-            leaves.push(t);
-            Ok(())
-        })?;
+        let leaves = query_leaves(query)?;
         let mut relations = ResolvedRelations {
-            scanned: 0,
-            opened: 0,
             tables: vec![None; leaves.len()],
             evidence: vec![None; leaves.len()],
+            ..Default::default()
         };
         let mut columns = Vec::new();
         let positive = !query.terms.iter().any(contains_branch);
@@ -411,53 +477,19 @@ impl<L: IndexLoader> FileIndex<L> {
                         "relation path exceeds maximum hop depth",
                     ));
                 }
-                let group = if positive && self.can_group(col, &hop, term) {
-                    leaves[i + 1..]
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(j, other)| {
-                            let p = operands(other).0?;
-                            let sibling = split(col, &p.0)?;
-                            (sibling.prefix == hop.prefix && self.can_group(col, &sibling, other))
-                                .then_some((i + 1 + j, *other, sibling.tail))
-                        })
-                        .collect::<Vec<_>>()
-                } else {
-                    Vec::new()
-                };
-                let now = plan::clock(query);
-                let (proof, table) = if group.is_empty() {
-                    self.resolve_literal(col, hop, term, now, depth, cancel)
-                        .await?
-                } else {
-                    let mut terms = vec![tail_same_quant(term, hop.tail)?];
-                    for (j, other, tail) in group {
-                        terms.push(tail_same_quant(other, tail)?);
-                        relations.evidence[j] = Some(
-                            col.segments
-                                .iter()
-                                .map(|s| Evidence::Exact(Slots::all(s.count())))
-                                .collect(),
-                        );
-                        relations.tables[j] =
-                            Some(Arc::new(RelationTruthTable::empty(hop.prefix, now)));
-                    }
-                    let mut table = RelationTruthTable::empty(hop.prefix, now);
-                    for name in hop.names {
-                        if let Some(id) = self.collection_id(name) {
-                            let hits = self
-                                .target_hits(id, Term::And(terms.clone()), now, depth, cancel)
-                                .await?;
-                            let pass = hit_ids(self.collection_by_id(id).unwrap(), &hits, cancel)?;
-                            table.targets.intern(name)?;
-                            table.matches.push(IdMatches {
-                                pass,
-                                ..Default::default()
-                            });
-                        }
-                    }
-                    (source_evidence(col, &hop, &table, cancel)?, table)
-                };
+                let (proof, table) = self
+                    .resolve_group(
+                        col,
+                        hop,
+                        i,
+                        &leaves,
+                        positive,
+                        plan::clock(query),
+                        depth,
+                        cancel,
+                        &mut relations,
+                    )
+                    .await?;
                 relations.evidence[i] = Some(proof);
                 relations.tables[i] = Some(Arc::new(table));
             }
@@ -467,6 +499,68 @@ impl<L: IndexLoader> FileIndex<L> {
                 .await?;
         }
         Ok(relations)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn resolve_group(
+        &self,
+        col: &FileCollection<L>,
+        hop: Hop<'_>,
+        i: usize,
+        leaves: &[&Term<'_>],
+        positive: bool,
+        now: i128,
+        depth: usize,
+        cancel: &CancelToken,
+        relations: &mut ResolvedRelations,
+    ) -> Result<(Vec<Evidence>, RelationTruthTable), Error> {
+        let term = leaves[i];
+        let group = if positive && self.can_group(col, &hop, term) {
+            leaves[i + 1..]
+                .iter()
+                .enumerate()
+                .filter_map(|(j, other)| {
+                    let p = operands(other).0?;
+                    let sibling = split(col, &p.0)?;
+                    (sibling.prefix == hop.prefix && self.can_group(col, &sibling, other))
+                        .then_some((i + 1 + j, *other, sibling.tail))
+                })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+
+        if group.is_empty() {
+            self.resolve_literal(col, hop, term, now, depth, cancel)
+                .await
+        } else {
+            let mut terms = vec![tail_same_quant(term, hop.tail)?];
+            for (j, other, tail) in group {
+                terms.push(tail_same_quant(other, tail)?);
+                relations.evidence[j] = Some(
+                    col.segments
+                        .iter()
+                        .map(|s| Evidence::Exact(Slots::all(s.count())))
+                        .collect(),
+                );
+                relations.tables[j] = Some(Arc::new(RelationTruthTable::empty(hop.prefix, now)));
+            }
+            let mut table = RelationTruthTable::empty(hop.prefix, now);
+            for &name in &hop.names {
+                if let Some(id) = self.collection_id(name) {
+                    let hits = self
+                        .target_hits(id, Term::And(terms.clone()), now, depth, cancel)
+                        .await?;
+                    let pass = hit_ids(self.collection_by_id(id).unwrap(), &hits, cancel)?;
+                    table.targets.intern(name)?;
+                    table.matches.push(IdMatches {
+                        pass,
+                        ..Default::default()
+                    });
+                }
+            }
+            Ok((source_evidence(col, &hop, &table, cancel)?, table))
+        }
     }
 
     fn can_group(&self, col: &FileCollection<L>, hop: &Hop, term: &Term) -> bool {
@@ -531,48 +625,16 @@ impl<L: IndexLoader> FileIndex<L> {
         depth: usize,
         cancel: &CancelToken,
     ) -> Result<(Vec<Evidence>, RelationTruthTable), Error> {
-        let BoundTerm::Predicate(pred) = BoundTerm::bind_with(term, now)? else {
-            unreachable!()
-        };
-        let presence = match (pred.modifier, pred.literal()) {
-            (Some(Modifier::Exists | Modifier::Null), Some(super::term::BoundValue::Bool(b))) => {
-                Some(*b == (pred.comparison == Comparison::Eq))
-            }
-            _ => None,
-        };
-        let mut any = tail_term(term, hop.tail, Quantifier::Any)?;
-        if presence.is_some()
-            && let Term::ModifiedPredicate {
-                operand,
-                comparison,
-                ..
-            } = &mut any
-        {
-            *operand = Operand::Literal(Literal::Bool(true));
-            *comparison = Comparison::Eq;
-        }
-        let all = tail_term(term, hop.tail, Quantifier::All)?;
-        let whole = pred.modifier == Some(Modifier::Length)
-            || matches!(pred.literal(), Some(super::term::BoundValue::Container(_)));
-        let selected = nonempty(hop.tail, whole);
-        let mut table = RelationTruthTable {
-            path: Path(hop.prefix.to_vec()),
-            targets: Default::default(),
-            matches: Vec::new(),
-            local: None,
-            now,
-            quant: pred.quantifier,
-            presence,
-        };
-        for name in hop.names {
+        let (mut table, any, all, selected) = prepare_literal(&hop, term, now)?;
+        let single = hop
+            .field
+            .is_some_and(|i| !col.indexes[i].field_index().unwrap().is_multivalued());
+        let universal = table.quant == Quantifier::All && table.presence.is_none();
+        for &name in &hop.names {
             let Some(id) = self.collection_id(name) else {
                 continue;
             };
             let target = self.collection_by_id(id).expect("loaded target");
-            let single = hop
-                .field
-                .is_some_and(|i| !col.indexes[i].field_index().unwrap().is_multivalued());
-            let universal = pred.quantifier == Quantifier::All && presence.is_none();
             let disqualify = universal && (!single || target.catalog.has_duplicate_ids());
             let probe = if universal && !disqualify { &all } else { &any };
             let pass = self
@@ -590,9 +652,14 @@ impl<L: IndexLoader> FileIndex<L> {
                     .target_hits(id, selected.clone(), now, depth, cancel)
                     .await?;
                 for (n, h) in values.iter_mut().enumerate() {
+                    cancel.check_stride(n)?;
                     h.slots.subtract(&all[n].slots);
                 }
                 ids.fail = hit_ids(target, &values, cancel)?;
+                if single && !hop.mixed && !hop.positional {
+                    ids.pass.retain(|id| !ids.fail.contains(id));
+                    ids.fail.clear();
+                }
             }
             let slot = table.targets.intern(name)?;
             assert_eq!(slot as usize, table.matches.len());
@@ -602,6 +669,51 @@ impl<L: IndexLoader> FileIndex<L> {
         let proof = source_evidence(col, &hop, &table, cancel)?;
         Ok((proof, table))
     }
+}
+
+type TailTerms = (
+    RelationTruthTable,
+    Term<'static>,
+    Term<'static>,
+    Term<'static>,
+);
+
+fn prepare_literal(hop: &Hop, term: &Term, now: i128) -> Result<TailTerms, Error> {
+    let (tail, prefix) = (hop.tail, hop.prefix);
+    let BoundTerm::Predicate(pred) = BoundTerm::bind_with(term, now)? else {
+        unreachable!()
+    };
+    let presence = match (pred.modifier, pred.literal()) {
+        (Some(Modifier::Exists | Modifier::Null), Some(super::term::BoundValue::Bool(b))) => {
+            Some(*b == (pred.comparison == Comparison::Eq))
+        }
+        _ => None,
+    };
+    let mut any = tail_term(term, tail, Quantifier::Any)?;
+    if presence.is_some()
+        && let Term::ModifiedPredicate {
+            operand,
+            comparison,
+            ..
+        } = &mut any
+    {
+        *operand = Operand::Literal(Literal::Bool(true));
+        *comparison = Comparison::Eq;
+    }
+    let all = tail_term(term, tail, Quantifier::All)?;
+    let whole = pred.modifier == Some(Modifier::Length)
+        || matches!(pred.literal(), Some(super::term::BoundValue::Container(_)));
+    let selected = nonempty(tail, whole);
+    let table = RelationTruthTable {
+        path: Path(prefix.to_vec()),
+        targets: Default::default(),
+        matches: Vec::new(),
+        local: None,
+        now,
+        quant: pred.quantifier,
+        presence,
+    };
+    Ok((table, any, all, selected))
 }
 
 fn hit_ids<L: IndexLoader>(
@@ -649,24 +761,24 @@ fn source_evidence<L: IndexLoader>(
         return Ok(vec![Evidence::Scan; n]);
     }
     let mut pass = empty();
-    let mut fail = empty();
+    let mut fail = if !candidates && fails > 0 {
+        empty()
+    } else {
+        Vec::new()
+    };
     for (name, matched) in table.targets.names().iter().zip(&table.matches) {
-        for (ids, out) in [(&matched.pass, &mut pass), (&matched.fail, &mut fail)] {
-            if ids.is_empty() || (candidates && std::ptr::eq(ids, &matched.fail)) {
-                continue;
-            }
-            let ids: Vec<_> = ids.iter().collect();
-            let rows = col.relation_slots_cancellable(path, name, &ids, cancel)?;
-            for (dest, rows) in out.iter_mut().zip(rows) {
-                dest.union(&rows);
-            }
+        union_references(col, path, name, &matched.pass, &mut pass, cancel)?;
+        if !fail.is_empty() {
+            union_references(col, path, name, &matched.fail, &mut fail, cancel)?;
         }
     }
-    if candidates {
+    if candidates && pass.iter().any(|s| !s.is_empty()) {
         return Ok(pass.into_iter().map(Evidence::Candidates).collect());
     }
     for (i, s) in pass.iter_mut().enumerate() {
-        s.subtract(&fail[i]);
+        if let Some(excluded) = fail.get(i) {
+            s.subtract(excluded);
+        }
         if table.presence == Some(false) {
             let mut complement = Slots::all(col.segments[i].count());
             complement.subtract(s);
@@ -674,6 +786,27 @@ fn source_evidence<L: IndexLoader>(
         }
     }
     Ok(exact(pass))
+}
+
+fn union_references<L: IndexLoader>(
+    col: &FileCollection<L>,
+    path: &Path,
+    name: &str,
+    ids: &HashSet<Box<str>>,
+    out: &mut [Slots],
+    cancel: &CancelToken,
+) -> Result<(), Error> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let mut sorted = ids.iter().collect::<Vec<_>>();
+    sorted.sort_unstable();
+    let rows = col.relation_slots_cancellable(path, name, &sorted, cancel)?;
+    assert_eq!(out.len(), rows.len());
+    for (dest, rows) in out.iter_mut().zip(rows) {
+        dest.union(&rows);
+    }
+    Ok(())
 }
 
 use crate::{ExecuteError, FileDelivery, FileQuerySummary, FileResult};
@@ -700,27 +833,9 @@ impl<L: IndexLoader> FileIndex<L> {
         cancel: &crate::CancelToken,
         emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
     ) -> Result<FileQuerySummary, ExecuteError<E>> {
-        cancel.check()?;
-        let col = self.named(name)?;
-        let mut query = query.into();
-        if !self.relation_query(col, &query)? {
-            return col.execute_cancellable(query, delivery, cancel, emit).await;
-        }
-        let now = plan::clock(&query);
-        Arc::make_mut(&mut query).now_utc_ns = Some(now);
-        let relations = self.resolve(col, &query, 0, false, cancel).await?;
-        let order = super::relation_cache::RelationOrder {
-            index: self,
-            source: col,
-        };
-        let related_sort = query
-            .sort
-            .iter()
-            .any(|s| s.path.data().is_some_and(|p| split(col, &p.0).is_some()));
-        col.execute_sections_with_relations(
-            query,
-            Some(&relations),
-            related_sort.then_some(&order),
+        self.execute_sections(
+            name,
+            query.into(),
             delivery,
             None,
             None,
@@ -741,29 +856,9 @@ impl<L: IndexLoader> FileIndex<L> {
         cancel: &crate::CancelToken,
         emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
     ) -> Result<FileQuerySummary, ExecuteError<E>> {
-        cancel.check()?;
-        let col = self.named(name)?;
-        let mut query = query.into();
-        if !self.relation_query(col, &query)? {
-            return col
-                .execute_with_evidence_cancellable(query, delivery, options, cancel, emit)
-                .await;
-        }
-        let now = plan::clock(&query);
-        Arc::make_mut(&mut query).now_utc_ns = Some(now);
-        let relations = self.resolve(col, &query, 0, true, cancel).await?;
-        let order = super::relation_cache::RelationOrder {
-            index: self,
-            source: col,
-        };
-        let related_sort = query
-            .sort
-            .iter()
-            .any(|s| s.path.data().is_some_and(|p| split(col, &p.0).is_some()));
-        col.execute_sections_with_relations(
-            query,
-            Some(&relations),
-            related_sort.then_some(&order),
+        self.execute_sections(
+            name,
+            query.into(),
             delivery,
             Some(options),
             None,
@@ -786,13 +881,39 @@ impl<L: IndexLoader> FileIndex<L> {
         emit_structured: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
         emit_raw: impl for<'b> FnMut(crate::RawFallbackResult<'a, 'b>) -> Result<(), E>,
     ) -> Result<FileQuerySummary, ExecuteError<E>> {
+        self.execute_sections(
+            name,
+            query.into(),
+            delivery,
+            evidence,
+            Some(raw_options),
+            cancel,
+            emit_structured,
+            emit_raw,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn execute_sections<'a, E>(
+        &'a self,
+        name: &str,
+        mut query: Arc<Query<'static>>,
+        delivery: FileDelivery,
+        evidence: Option<crate::EvidenceOptions>,
+        raw_options: Option<crate::RawQueryOptions>,
+        cancel: &crate::CancelToken,
+        emit_structured: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
+        emit_raw: impl for<'b> FnMut(crate::RawFallbackResult<'a, 'b>) -> Result<(), E>,
+    ) -> Result<FileQuerySummary, ExecuteError<E>> {
         cancel.check()?;
-        let col = self.named(name)?;
-        let mut query = query.into();
-        if !self.relation_query(col, &query)? {
+        let (col, has_relations) = self.query_source(name)?;
+        if !has_relations || !self.relation_query(col, &query)? {
             return col
-                .execute_with_raw_cancellable(
+                .execute_sections_with_relations(
                     query,
+                    None,
+                    None,
                     delivery,
                     evidence,
                     raw_options,
@@ -802,37 +923,37 @@ impl<L: IndexLoader> FileIndex<L> {
                 )
                 .await;
         }
-        let now = plan::clock(&query);
-        Arc::make_mut(&mut query).now_utc_ns = Some(now);
-        let relations = self
-            .resolve(
-                col,
-                &query,
-                0,
-                evidence.is_some() || raw_options.evidence.is_some(),
-                cancel,
-            )
-            .await?;
-        let order = super::relation_cache::RelationOrder {
-            index: self,
-            source: col,
-        };
+        let started = std::time::Instant::now();
+        Arc::make_mut(&mut query).now_utc_ns = Some(plan::clock(&query));
+        let with_evidence =
+            evidence.is_some() || raw_options.as_ref().is_some_and(|r| r.evidence.is_some());
+        let mut relations = self.resolve(col, &query, 0, with_evidence, cancel).await?;
         let related_sort = query
             .sort
             .iter()
             .any(|s| s.path.data().is_some_and(|p| split(col, &p.0).is_some()));
-        col.execute_sections_with_relations(
-            query,
-            Some(&relations),
-            related_sort.then_some(&order),
-            delivery,
-            evidence,
-            Some(raw_options),
-            cancel,
-            emit_structured,
-            emit_raw,
-        )
-        .await
+        let context = super::relation_cache::RelationPageContext {
+            index: self,
+            source: col,
+            sort: related_sort,
+        };
+        let resolved = started.elapsed().as_nanos();
+        let mut summary = col
+            .execute_sections_with_relations(
+                query,
+                Some(&mut relations),
+                Some(&context),
+                delivery,
+                evidence,
+                raw_options,
+                cancel,
+                emit_structured,
+                emit_raw,
+            )
+            .await?;
+        summary.elapsed_ns = started.elapsed().as_nanos();
+        summary.first_hit_ns = summary.first_hit_ns.map(|n| n + resolved);
+        Ok(summary)
     }
 }
 
@@ -845,11 +966,11 @@ impl<L: IndexLoader> FileIndex<L> {
         cancel: &CancelToken,
     ) -> Result<crate::FacetPage, Error> {
         cancel.check()?;
-        let col = self.named(name)?;
+        let (col, has_relations) = self.query_source(name)?;
         let Some(query) = req.query else {
             return col.facets_cancellable(req, cancel).await;
         };
-        if !self.relation_query(col, query)? {
+        if !has_relations || !self.relation_filters(col, query)? {
             return col.facets_cancellable(req, cancel).await;
         }
         let field = super::facet::resolve(&col.indexes, col.segments.len(), &req.path)?;
@@ -877,3 +998,7 @@ impl<L: IndexLoader> FileIndex<L> {
         )
     }
 }
+
+#[cfg(test)]
+#[path = "relation.test.rs"]
+mod tests;

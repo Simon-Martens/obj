@@ -281,7 +281,8 @@ impl FieldIndex {
     pub(crate) fn is_multivalued(&self) -> bool {
         self.is_multivalued
     }
-    #[allow(dead_code)]
+    /// Mixed inline objects require evaluating the suffix on the source record too.
+    #[cfg_attr(not(feature = "file-ingestion"), allow(dead_code))]
     pub(crate) fn has_non_empty_object(&self) -> bool {
         self.has_non_empty_object
     }

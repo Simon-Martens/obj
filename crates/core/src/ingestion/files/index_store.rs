@@ -56,7 +56,9 @@ pub trait IndexLoader: FileLoader + Sized {
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) struct CollectionId(u32);
 
+/// One named snapshot and whether it can require relation-aware planning.
 struct CollectionEntry<L> {
+    has_relations: std::sync::OnceLock<bool>,
     name: Arc<str>,
     collection: FileCollection<L>,
 }
@@ -66,6 +68,7 @@ impl<L> Clone for CollectionEntry<L> {
         Self {
             name: self.name.clone(),
             collection: self.collection.clone(),
+            has_relations: self.has_relations.clone(),
         }
     }
 }
@@ -346,6 +349,7 @@ impl<L: IndexLoader> FileIndex<L> {
             let slot = self.entries[id.0 as usize]
                 .as_mut()
                 .expect("mapped collection id is occupied");
+            slot.has_relations.take();
             let prev = std::mem::replace(&mut slot.collection, collection);
             return (id, Some(prev));
         }
@@ -357,6 +361,7 @@ impl<L: IndexLoader> FileIndex<L> {
             CollectionId(next)
         };
         self.entries[id.0 as usize] = Some(CollectionEntry {
+            has_relations: Default::default(),
             name: name.clone(),
             collection,
         });
@@ -552,6 +557,17 @@ impl<L: IndexLoader> FileIndex<L> {
         Some(entry.collection)
     }
 
+    pub(crate) fn query_source(&self, name: &str) -> Result<(&FileCollection<L>, bool), Error> {
+        let entry = self
+            .collection_id(name)
+            .and_then(|id| self.entry(id))
+            .ok_or(Error::InvalidPredicate("collection is not loaded"))?;
+        let related = *entry
+            .has_relations
+            .get_or_init(|| entry.collection.relations().next().is_some());
+        Ok((&entry.collection, related))
+    }
+
     pub fn collection(&self, name: &str) -> Option<&FileCollection<L>> {
         self.collection_id(name)
             .and_then(|id| self.collection_by_id(id))
@@ -559,9 +575,10 @@ impl<L: IndexLoader> FileIndex<L> {
 
     pub fn collection_mut(&mut self, name: &str) -> Option<&mut FileCollection<L>> {
         let id = self.collection_id(name)?;
-        self.entries[id.0 as usize]
-            .as_mut()
-            .map(|e| &mut e.collection)
+        self.entries[id.0 as usize].as_mut().map(|e| {
+            e.has_relations.take();
+            &mut e.collection
+        })
     }
 
     pub fn collections(&self) -> impl Iterator<Item = (&str, &FileCollection<L>)> {

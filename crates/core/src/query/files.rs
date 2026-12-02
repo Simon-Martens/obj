@@ -16,6 +16,8 @@ use crate::{
 };
 use std::{sync::Arc, time::Instant};
 
+type SelectedPages = (Vec<usize>, Vec<usize>, ScanOutput, FileQuerySummary);
+
 impl<L: FileLoader> FileCollection<L> {
     /// Enumerate observed and configured paths in path order.
     pub fn known_fields(&self) -> Vec<crate::KnownField> {
@@ -398,14 +400,14 @@ impl<L: FileLoader> FileCollection<L> {
     pub(super) async fn execute_sections_with_relations<'a, E>(
         &'a self,
         mut query: Arc<Query<'static>>,
-        relations: Option<&ResolvedRelations>,
-        order: Option<&dyn super::relation_cache::OrderPage>,
+        mut relations: Option<&mut ResolvedRelations>,
+        order: Option<&dyn super::relation_cache::RelationPage>,
         delivery: FileDelivery,
         evidence: Option<crate::EvidenceOptions>,
         raw: Option<crate::RawQueryOptions>,
         cancel: &crate::CancelToken,
-        mut emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
-        mut emit_raw: impl for<'b> FnMut(crate::RawFallbackResult<'a, 'b>) -> Result<(), E>,
+        emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
+        emit_raw: impl for<'b> FnMut(crate::RawFallbackResult<'a, 'b>) -> Result<(), E>,
     ) -> Result<FileQuerySummary, ExecuteError<E>> {
         cancel.check()?;
         let started = Instant::now();
@@ -416,29 +418,64 @@ impl<L: FileLoader> FileCollection<L> {
         let raw_evidence = raw_opts.map(prepare).transpose()?;
         let internal = evidence_delivery(
             delivery,
-            prepared
-                .as_ref()
-                .filter(|p| !relations.is_some_and(|r| p.catalog_with_relations(r))),
+            prepared.as_ref().filter(|p| {
+                !relations
+                    .as_deref()
+                    .is_some_and(|r| p.catalog_with_relations(r))
+            }),
         );
-        let (route, filter) = if let Some(p) = prepared.as_ref().or(raw_evidence.as_ref()) {
-            self.plan_bound_query(
-                &query,
-                &p.bound,
-                relations.unwrap_or(&ResolvedRelations::default()),
-                cancel,
-            )?
-        } else if let Some(rel) = relations {
-            self.plan_bound_query(&query, &plan::bind_file(&query)?, rel, cancel)?
-        } else {
-            self.plan_file_query(query.clone(), cancel)?
-        };
-        let (page, raw_page, mut scan, mut summary) = self
-            .select_sections(route, filter, internal, raw.as_ref(), order)
+        let bound = prepared.as_ref().or(raw_evidence.as_ref());
+        let (route, filter) = self.section_filter(&query, bound, relations.as_deref(), cancel)?;
+        let (page, raw_page, scan, mut summary) = self
+            .select_sections(
+                route,
+                filter,
+                internal,
+                raw.as_ref(),
+                order.filter(|p| p.orders()),
+            )
             .await?;
+        if let (Some(ctx), Some(rel)) = (order, relations.as_deref_mut())
+            && prepared.is_some()
+            && rel.deferred.is_some()
+        {
+            ctx.complete_evidence(rel, &page, cancel).await?;
+        }
+        let relations = relations.as_deref();
         if let Some(rel) = relations {
             summary.scan_files_opened += rel.opened;
             summary.candidates_scanned += rel.scanned;
         }
+        self.deliver_sections(
+            cancel,
+            (page, raw_page, scan, summary),
+            started,
+            delivery,
+            internal,
+            prepared.as_ref(),
+            raw_evidence.as_ref(),
+            relations,
+            emit,
+            emit_raw,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn deliver_sections<'a, E>(
+        &'a self,
+        cancel: &crate::CancelToken,
+        selection: SelectedPages,
+        started: Instant,
+        delivery: FileDelivery,
+        internal: FileDelivery,
+        prepared: Option<&super::evidence::PreparedEvidence<'_>>,
+        raw_evidence: Option<&super::evidence::PreparedEvidence<'_>>,
+        relations: Option<&ResolvedRelations>,
+        mut emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
+        mut emit_raw: impl for<'b> FnMut(crate::RawFallbackResult<'a, 'b>) -> Result<(), E>,
+    ) -> Result<FileQuerySummary, ExecuteError<E>> {
+        let (page, raw_page, mut scan, mut summary) = selection;
         let meta = self.metadata_context();
         let mut first = None;
         let raw_scan = if page.is_empty() {
@@ -448,17 +485,7 @@ impl<L: FileLoader> FileCollection<L> {
         };
         self.deliver_page(cancel, &page, scan, internal, &mut summary, |mut result| {
             first.get_or_insert_with(|| started.elapsed().as_nanos());
-            if let Some(p) = &prepared {
-                result.evidence = Some(p.file_with_relations(
-                    result.record.unwrap_or(&Value::Null),
-                    &meta,
-                    &result.hit,
-                    relations,
-                )?);
-                if !delivery.needs_record() {
-                    result.record = None;
-                }
-            }
+            attach_evidence(&mut result, prepared, relations, &meta, delivery)?;
             emit(result).map_err(ExecuteError::Callback)
         })
         .await
@@ -469,7 +496,7 @@ impl<L: FileLoader> FileCollection<L> {
                 &raw_page,
                 raw_scan,
                 delivery,
-                raw_evidence.as_ref(),
+                raw_evidence,
                 relations,
                 &mut summary,
                 |hit| {
@@ -498,7 +525,10 @@ impl<L: FileLoader> FileCollection<L> {
         mut emit_raw: impl for<'b> FnMut(crate::RawFallbackResult<'a, 'b>) -> Result<(), E>,
     ) -> Result<(), ExecuteError<E>> {
         let meta = self.metadata_context();
-        let bytes = delivery.needs_bytes() || raw_evidence.is_some_and(|p| !p.catalog_only());
+        let bytes = delivery.needs_bytes()
+            || raw_evidence.is_some_and(|p| {
+                !relations.map_or_else(|| p.catalog_only(), |r| p.catalog_with_relations(r))
+            });
         let mode = if bytes {
             FileDelivery::Bytes
         } else {
@@ -531,8 +561,8 @@ impl<L: FileLoader> FileCollection<L> {
         filter: Arc<FileFilter>,
         delivery: FileDelivery,
         raw: Option<&crate::RawQueryOptions>,
-        order: Option<&dyn super::relation_cache::OrderPage>,
-    ) -> Result<(Vec<usize>, Vec<usize>, ScanOutput, FileQuerySummary), Error> {
+        order: Option<&dyn super::relation_cache::RelationPage>,
+    ) -> Result<SelectedPages, Error> {
         let (mut hits, mut pending) = self.collect_segment_bounds(&filter)?;
         let mut raw_hits = Vec::new();
         let collect_raw = raw.is_some_and(|options| options.limit != Some(0));
@@ -543,20 +573,8 @@ impl<L: FileLoader> FileCollection<L> {
         }
         let certain: u64 = hits.iter().map(|hit| hit.slots.len()).sum();
         let query = &filter.query;
-        let page_possible = query.limit != Some(0) && certain + pending.len() as u64 > query.offset;
-        let sort = if order.is_none() && route == SortRoute::Computed && page_possible {
-            ScanSort::All
-        } else {
-            ScanSort::None
-        };
-        // When the certain hits alone cannot fill the offset, wait for the exact count
-        // before opening them just to compute sort keys.
-        let mut deferred = Vec::new();
-        if sort == ScanSort::All && certain > query.offset {
-            pending.extend(super::execute::input_order(&hits));
-        } else if sort == ScanSort::All {
-            deferred.extend(super::execute::input_order(&hits));
-        }
+        let (sort, deferred) =
+            scan_order(query, route, order.is_some(), certain, &hits, &mut pending);
         let strategy = if order.is_some() {
             RetainStrategy::None
         } else {
@@ -572,22 +590,12 @@ impl<L: FileLoader> FileCollection<L> {
             )
             .await?;
         if has_raw {
-            scan.verified.retain(|(ordinal, _)| {
-                if self
-                    .catalog
-                    .is_raw_fallback(self.catalog.sources.handle(*ordinal))
-                {
-                    raw_total += 1;
-                    if collect_raw {
-                        raw_hits.push(*ordinal);
-                    }
-                    false
-                } else {
-                    true
-                }
-            });
+            self.partition_verified(
+                &mut scan,
+                &mut raw_total,
+                collect_raw.then_some(&mut raw_hits),
+            );
         }
-
         let raw_page = match raw {
             Some(options) if !raw_hits.is_empty() => self.raw_page(raw_hits, &filter, options)?,
             _ => Vec::new(),
@@ -606,6 +614,28 @@ impl<L: FileLoader> FileCollection<L> {
         summary.raw_total = raw_total;
         summary.raw_emitted = raw_page.len() as u64;
         Ok((page, raw_page, scan, summary))
+    }
+
+    fn partition_verified(
+        &self,
+        scan: &mut ScanOutput,
+        raw_total: &mut u64,
+        mut raw_hits: Option<&mut Vec<usize>>,
+    ) {
+        scan.verified.retain(|(ordinal, _)| {
+            if self
+                .catalog
+                .is_raw_fallback(self.catalog.sources.handle(*ordinal))
+            {
+                *raw_total += 1;
+                if let Some(rows) = raw_hits.as_mut() {
+                    rows.push(*ordinal);
+                }
+                false
+            } else {
+                true
+            }
+        });
     }
 
     fn partition_certain(
@@ -791,6 +821,27 @@ impl<L: FileLoader> FileCollection<L> {
             })
             .await?;
         Ok(())
+    }
+
+    fn section_filter(
+        &self,
+        query: &Arc<Query<'static>>,
+        prepared: Option<&super::evidence::PreparedEvidence<'_>>,
+        relations: Option<&ResolvedRelations>,
+        cancel: &crate::CancelToken,
+    ) -> Result<(SortRoute, Arc<FileFilter>), Error> {
+        if let Some(p) = prepared {
+            self.plan_bound_query(
+                query,
+                &p.bound,
+                relations.unwrap_or(&ResolvedRelations::default()),
+                cancel,
+            )
+        } else if let Some(rel) = relations {
+            self.plan_bound_query(query, &plan::bind_file(query)?, rel, cancel)
+        } else {
+            self.plan_file_query(query.clone(), cancel)
+        }
     }
 
     fn plan_file_query(
@@ -1174,6 +1225,52 @@ fn freeze_evidence_clock(query: &mut Arc<Query<'static>>, options: Option<crate:
         Arc::make_mut(query).now_utc_ns =
             Some(crate::DatetimeKey::from_system_time(std::time::SystemTime::now()).0);
     }
+}
+
+fn scan_order(
+    query: &Query,
+    route: SortRoute,
+    related: bool,
+    certain: u64,
+    hits: &[SegmentHits],
+    pending: &mut Vec<usize>,
+) -> (ScanSort, Vec<usize>) {
+    let page_possible = query.limit != Some(0) && certain + pending.len() as u64 > query.offset;
+    let sort = if !related && route == SortRoute::Computed && page_possible {
+        ScanSort::All
+    } else {
+        ScanSort::None
+    };
+    // When the certain hits alone cannot fill the offset, wait for the exact count
+    // before opening them just to compute sort keys.
+    let mut deferred = Vec::new();
+    if sort == ScanSort::All && certain > query.offset {
+        pending.extend(super::execute::input_order(hits));
+    } else if sort == ScanSort::All {
+        deferred.extend(super::execute::input_order(hits));
+    }
+    (sort, deferred)
+}
+
+fn attach_evidence(
+    result: &mut FileResult,
+    prepared: Option<&super::evidence::PreparedEvidence<'_>>,
+    relations: Option<&ResolvedRelations>,
+    meta: &super::metadata::Metadata,
+    delivery: FileDelivery,
+) -> Result<(), Error> {
+    if let Some(p) = prepared {
+        result.evidence = Some(p.file_with_relations(
+            result.record.unwrap_or(&Value::Null),
+            meta,
+            &result.hit,
+            relations,
+        )?);
+        if !delivery.needs_record() {
+            result.record = None;
+        }
+    }
+    Ok(())
 }
 
 fn evidence_delivery(

@@ -14,6 +14,7 @@ use crate::{
 use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc};
 
 const TARGET_CACHE_BYTES_MAX: usize = 64 * 1024 * 1024;
+const _: () = assert!(TARGET_CACHE_BYTES_MAX >= 1024 * 1024);
 
 /// Decoded targets are keyed by identity within a single immutable index snapshot.
 pub(super) struct TargetValueCache<'a, L: IndexLoader> {
@@ -149,13 +150,22 @@ impl<L: IndexLoader> FileIndex<L> {
 }
 
 /// Relation-aware ordering is available only on a multi-collection snapshot.
-pub(super) struct RelationOrder<'a, L: IndexLoader> {
+pub(super) struct RelationPageContext<'a, L: IndexLoader> {
     pub(super) index: &'a FileIndex<L>,
+    pub(super) sort: bool,
     pub(super) source: &'a crate::FileCollection<L>,
 }
 
 type OrderedPage = Result<(u64, Vec<usize>), Error>;
-pub(super) trait OrderPage: Sync {
+pub(super) trait RelationPage: Sync {
+    fn orders(&self) -> bool;
+    fn complete_evidence<'a>(
+        &'a self,
+        relations: &'a mut super::file_filter::ResolvedRelations,
+        page: &'a [usize],
+        cancel: &'a CancelToken,
+    ) -> Pin<Box<dyn Future<Output = Result<(), Error>> + Send + 'a>>;
+
     fn page<'a>(
         &'a self,
         filter: &'a FileFilter,
@@ -164,7 +174,42 @@ pub(super) trait OrderPage: Sync {
     ) -> Pin<Box<dyn Future<Output = OrderedPage> + Send + 'a>>;
 }
 
-impl<L: IndexLoader> OrderPage for RelationOrder<'_, L> {
+impl<L: IndexLoader> RelationPage for RelationPageContext<'_, L> {
+    fn orders(&self) -> bool {
+        self.sort
+    }
+    fn complete_evidence<'a>(
+        &'a self,
+        relations: &'a mut super::file_filter::ResolvedRelations,
+        page: &'a [usize],
+        cancel: &'a CancelToken,
+    ) -> Pin<Box<dyn Future<Output = Result<(), Error>> + Send + 'a>> {
+        Box::pin(async move {
+            let Some(deferred) = relations.deferred.take() else {
+                return Ok(());
+            };
+            let mut cache = TargetValueCache::new(self.index);
+            for &n in page {
+                let hit = self.source.catalog.hit(n);
+                let h = hit.handle;
+                if !deferred.certain[h.segment].contains(h.slot) {
+                    continue;
+                }
+                cancel.check()?;
+                let row = self.source.load_value(h).await?;
+                relations.scanned += 1;
+                relations.opened += u64::from(!self.source.catalog.is_inline_ordinal(n));
+                for (i, t) in &deferred.terms {
+                    if cache.compare(self.source, &hit, &row, t, cancel).await? {
+                        insert_proof(relations, *i, h);
+                    }
+                }
+            }
+            relations.opened += cache.files;
+            Ok(())
+        })
+    }
+
     fn page<'a>(
         &'a self,
         filter: &'a FileFilter,
@@ -175,7 +220,7 @@ impl<L: IndexLoader> OrderPage for RelationOrder<'_, L> {
     }
 }
 
-impl<L: IndexLoader> RelationOrder<'_, L> {
+impl<L: IndexLoader> RelationPageContext<'_, L> {
     async fn rank(
         &self,
         filter: &FileFilter,
@@ -369,10 +414,20 @@ impl<L: IndexLoader> FileIndex<L> {
         let q = Arc::new(q.clone());
         let bound = super::plan::bind_file(&q)?;
         let (_, filter) = col.plan_bound_query(&q, &bound, relations, cancel)?;
-        let (certain, mut pending) = col.collect_segment_bounds(&filter)?;
+        let bindings = filter.bindings()?;
+        let (certain, pending) = col.collect_segment_bounds(&filter)?;
         if evidence {
-            pending.extend(execute::input_order(&certain));
+            relations.deferred = Some(DeferredComparisons {
+                certain: certain.iter().map(|h| h.slots.clone()).collect(),
+                terms: terms
+                    .iter()
+                    .map(|(i, t)| Ok((*i, t.owned_filter_term(0)?)))
+                    .collect::<Result<_, Error>>()?,
+            });
         }
+        let mut selected = certain.into_iter().map(|h| h.slots).collect::<Vec<_>>();
+        let mut truth = vec![None; bound.terms.len()];
+        let mut scratch = String::new();
         for (i, _) in terms {
             relations.evidence[*i] = Some(
                 col.segments
@@ -385,23 +440,50 @@ impl<L: IndexLoader> FileIndex<L> {
         for n in pending {
             cancel.check()?;
             let hit = col.catalog.hit(n);
-            if hit.is_raw_fallback {
-                continue;
-            }
             let row = col.load_value(hit.handle).await?;
             relations.scanned += 1;
             relations.opened += u64::from(!col.catalog.is_inline_ordinal(n));
             for (i, term) in terms {
-                if cache.compare(col, &hit, &row, term, cancel).await? {
-                    let segments = relations.evidence[*i].as_mut().expect("column proof");
-                    let Evidence::Exact(slots) = &mut segments[hit.handle.segment] else {
-                        unreachable!()
-                    };
-                    slots.insert(hit.handle.slot);
+                let matched =
+                    !hit.is_raw_fallback && cache.compare(col, &hit, &row, term, cancel).await?;
+                truth[*i] = Some(matched);
+                if matched {
+                    insert_proof(relations, *i, hit.handle);
                 }
             }
+            let handle = hit.handle;
+            let scan = super::file_filter::ScanQuery {
+                filter: &filter,
+                bindings: &bindings,
+                segment: handle.segment,
+                slot: handle.slot,
+                sort: super::file_filter::ScanSort::None,
+                hit,
+            };
+            if scan.matches_with_columns(&row, &truth, &mut scratch)? {
+                selected[handle.segment].insert(handle.slot);
+            }
         }
+        relations.selected = Some(selected.into());
         relations.opened += cache.files;
         Ok(())
     }
+}
+
+/// Certain OR winners need their comparison truth only when the page requests evidence.
+pub(super) struct DeferredComparisons {
+    certain: Vec<crate::storage::Slots>,
+    terms: Vec<(usize, crate::Term<'static>)>,
+}
+
+fn insert_proof(
+    relations: &mut super::file_filter::ResolvedRelations,
+    i: usize,
+    h: crate::ingestion::RecordHandle,
+) {
+    let segments = relations.evidence[i].as_mut().expect("column proof");
+    let super::file_filter::Evidence::Exact(slots) = &mut segments[h.segment] else {
+        unreachable!()
+    };
+    slots.insert(h.slot);
 }

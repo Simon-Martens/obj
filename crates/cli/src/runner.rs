@@ -692,6 +692,39 @@ pub(crate) async fn execute_on_index_with_options(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn collect_sections(
+    index: &JsonIndex,
+    name: &str,
+    query: Arc<Query<'static>>,
+    delivery: FileDelivery,
+    evidence: SectionEvidence,
+    raw: obj_core::RawQueryOptions,
+    cancel: &obj_core::CancelToken,
+    hits: &mut Vec<OwnedHit>,
+    raw_hits: &mut Vec<OwnedRawHit>,
+) -> Result<FileQuerySummary, RunError> {
+    index
+        .execute_with_raw_cancellable(
+            name,
+            query,
+            delivery,
+            evidence.structured(),
+            raw,
+            cancel,
+            |res| {
+                hits.push(OwnedHit::from_result(name, res)?);
+                Ok(())
+            },
+            |r| {
+                raw_hits.push(OwnedRawHit::from_result(name, r));
+                Ok(())
+            },
+        )
+        .await
+        .map_err(|err| collection_error(name, err))
+}
+
 async fn execute_single(
     cancel: &obj_core::CancelToken,
     name: &str,
@@ -711,25 +744,18 @@ async fn execute_single(
         limit: query.limit,
         evidence: evidence.raw(),
     };
-    let summary = index
-        .execute_with_raw_cancellable(
-            name,
-            shared,
-            delivery,
-            evidence.structured(),
-            raw,
-            cancel,
-            |res| {
-                hits.push(OwnedHit::from_result(name, res)?);
-                Ok(())
-            },
-            |r| {
-                raw_hits.push(OwnedRawHit::from_result(name, r));
-                Ok(())
-            },
-        )
-        .await
-        .map_err(|err| collection_error(name, err))?;
+    let summary = collect_sections(
+        index,
+        name,
+        shared,
+        delivery,
+        evidence,
+        raw,
+        cancel,
+        &mut hits,
+        &mut raw_hits,
+    )
+    .await?;
     let mut io = AggregatedIo::default();
     io.add_summary(&summary);
     Ok(ExecutedQuery {
@@ -767,36 +793,26 @@ async fn execute_multi_unsorted(
         limit: query.limit,
         evidence: evidence.raw(),
     };
-    let mut remaining_offset = query.offset;
-    let mut remaining_limit = query.limit;
+    let mut remaining = query.clone();
     let mut complete = true;
     let mut first_hit_ns = None;
     let mut io = AggregatedIo::default();
 
     for &(name, _) in collections {
         check_query(cancel)?;
-        let mut sub_query = query.clone();
-        sub_query.offset = remaining_offset;
-        sub_query.limit = remaining_limit;
-        let summary = workspace
-            .execute_with_raw_cancellable(
-                name,
-                Arc::new(sub_query),
-                delivery,
-                evidence.structured(),
-                raw.clone(),
-                cancel,
-                |res| {
-                    hits.push(OwnedHit::from_result(name, res)?);
-                    Ok(())
-                },
-                |r| {
-                    raw_hits.push(OwnedRawHit::from_result(name, r));
-                    Ok(())
-                },
-            )
-            .await
-            .map_err(|err| collection_error(name, err))?;
+
+        let summary = collect_sections(
+            workspace,
+            name,
+            Arc::new(remaining.clone()),
+            delivery,
+            evidence,
+            raw.clone(),
+            cancel,
+            &mut hits,
+            &mut raw_hits,
+        )
+        .await?;
         if summary.first_hit_ns.is_some() {
             first_hit_ns.get_or_insert_with(|| started.elapsed().as_nanos());
         }
@@ -806,8 +822,8 @@ async fn execute_multi_unsorted(
         total += summary.total;
         complete &= summary.complete;
         io.add_summary(&summary);
-        remaining_offset = remaining_offset.saturating_sub(summary.total);
-        if let Some(limit) = remaining_limit.as_mut() {
+        remaining.offset = remaining.offset.saturating_sub(summary.total);
+        if let Some(limit) = remaining.limit.as_mut() {
             *limit = limit.saturating_sub(summary.emitted);
         }
     }
@@ -859,6 +875,89 @@ fn ranked_sort_keys(
         .map_err(|e| e.to_string())
 }
 
+fn relation_sort_fields(
+    workspace: &JsonIndex,
+    name: &str,
+    sorts: &[Sort],
+) -> Result<Vec<bool>, RunError> {
+    sorts
+        .iter()
+        .map(|s| match &s.path {
+            obj_core::Target::Data(p) => workspace.is_relation_path(name, p),
+            _ => Ok(false),
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| RunError::from(e.to_string()))
+}
+
+fn merge_delivery(query: &Query, delivery: FileDelivery) -> FileDelivery {
+    let sorts = &query.sort;
+    if query.limit == Some(0) {
+        FileDelivery::Locator
+    } else if sorts.iter().all(|s| s.path.metadata().is_some()) {
+        delivery
+    } else if matches!(delivery, FileDelivery::Bytes | FileDelivery::BytesAndRecord) {
+        FileDelivery::BytesAndRecord
+    } else {
+        FileDelivery::Record
+    }
+}
+
+async fn resolve_merge_keys(
+    workspace: &JsonIndex,
+    name: &str,
+    sorts: &[Sort],
+    related: &[bool],
+    hits: &mut [Ranked<OwnedHit>],
+    keep_value: bool,
+    cancel: &obj_core::CancelToken,
+) -> Result<(), RunError> {
+    if related.contains(&true) {
+        for (keys, _, _, hit) in hits {
+            check_query(cancel)?;
+            let row = hit.value.as_ref().expect("data sort delivered record");
+            for (i, s) in sorts.iter().enumerate() {
+                if related[i]
+                    && let obj_core::Target::Data(p) = &s.path
+                {
+                    keys[i] = workspace
+                        .extract_field(name, row, p)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+            if !keep_value {
+                hit.value = None;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn rank_structured(
+    col: &FileCollection<JsonLoader>,
+    sorts: &[Sort],
+    name: &str,
+    index: usize,
+    mut res: obj_core::FileResult<'_, '_>,
+    keep_value: bool,
+    keep_bytes: bool,
+) -> Result<Ranked<OwnedHit>, String> {
+    let keys = ranked_sort_keys(col, sorts, &res.hit, res.record)?;
+    if !keep_value {
+        res.record = None;
+    }
+    if !keep_bytes {
+        res.payload = None;
+    }
+    Ok((
+        keys,
+        index,
+        res.hit.ordinal,
+        OwnedHit::from_result(name, res)?,
+    ))
+}
+
 impl Candidates {
     #[allow(clippy::too_many_arguments)]
     async fn collect(
@@ -878,25 +977,9 @@ impl Candidates {
             FileDelivery::Record | FileDelivery::BytesAndRecord
         );
         let sorts = &query.sort;
-        let fetch = if query.limit == Some(0) {
-            FileDelivery::Locator
-        } else if sorts.iter().all(|s| s.path.metadata().is_some()) {
-            delivery
-        } else if keep_bytes {
-            FileDelivery::BytesAndRecord
-        } else {
-            FileDelivery::Record
-        };
+        let fetch = merge_delivery(&query, delivery);
         let first = self.hits.len();
-        let related = query
-            .sort
-            .iter()
-            .map(|s| match &s.path {
-                obj_core::Target::Data(p) => workspace.is_relation_path(name, p),
-                _ => Ok(false),
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?;
+        let related = relation_sort_fields(workspace, name, sorts)?;
         let related_sort = related.contains(&true);
         let raw_options = obj_core::RawQueryOptions {
             evidence: evidence.raw(),
@@ -911,20 +994,17 @@ impl Candidates {
                 evidence.structured(),
                 raw_options,
                 cancel,
-                |mut res| {
-                    let keys = ranked_sort_keys(col, sorts, &res.hit, res.record)?;
-                    if !keep_value && !related_sort {
-                        res.record = None;
-                    }
-                    if !keep_bytes {
-                        res.payload = None;
-                    }
-                    self.hits.push((
-                        keys,
+                |res| {
+                    let ranked = rank_structured(
+                        col,
+                        sorts,
+                        name,
                         index,
-                        res.hit.ordinal,
-                        OwnedHit::from_result(name, res)?,
-                    ));
+                        res,
+                        keep_value || related_sort,
+                        keep_bytes,
+                    )?;
+                    self.hits.push(ranked);
                     Ok(())
                 },
                 |mut res| {
@@ -943,24 +1023,16 @@ impl Candidates {
             )
             .await
             .map_err(|e| collection_error(name, e))?;
-        if related_sort {
-            for (keys, _, _, hit) in &mut self.hits[first..] {
-                let row = hit.value.as_ref().expect("data sort delivered record");
-                for (i, s) in sorts.iter().enumerate() {
-                    if related[i]
-                        && let obj_core::Target::Data(p) = &s.path
-                    {
-                        keys[i] = workspace
-                            .extract_field(name, row, p)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                    }
-                }
-                if !keep_value {
-                    hit.value = None;
-                }
-            }
-        }
+        resolve_merge_keys(
+            workspace,
+            name,
+            sorts,
+            &related,
+            &mut self.hits[first..],
+            keep_value,
+            cancel,
+        )
+        .await?;
         Ok(summary)
     }
 }
@@ -1054,10 +1126,18 @@ async fn merge_page_evidence(
     query: &Query<'static>,
     hits: &mut [OwnedHit],
     raw: &mut [OwnedRawHit],
-    options: obj_core::EvidenceOptions,
+    mode: SectionEvidence,
     cancel: &obj_core::CancelToken,
     io: &mut AggregatedIo,
 ) -> Result<(), RunError> {
+    let Some(options) = mode.raw() else {
+        return Ok(());
+    };
+    let hits = if mode.structured().is_some() {
+        hits
+    } else {
+        &mut []
+    };
     for &(name, col) in collections {
         let winners = hits
             .iter_mut()
@@ -1085,6 +1165,35 @@ async fn merge_page_evidence(
     Ok(())
 }
 
+fn merge_collators(query: &Query) -> Result<Vec<Option<obj_core::CompiledCollation>>, RunError> {
+    query
+        .sort
+        .iter()
+        .map(|s| {
+            s.collation
+                .as_ref()
+                .map(obj_core::CompiledCollation::compile)
+                .transpose()
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| RunError::from(e.to_string()))
+}
+
+fn relation_evidence(explanation: &Explanation, evidence: SectionEvidence) -> SectionEvidence {
+    if explanation.terms.iter().any(|term| {
+        matches!(
+            term.route,
+            obj_core::diagnostics::AccessRoute::RelationScan
+                | obj_core::diagnostics::AccessRoute::RelationCandidates { .. }
+                | obj_core::diagnostics::AccessRoute::RelationExact { .. }
+        )
+    }) {
+        evidence
+    } else {
+        None.into()
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn execute_multi_sorted(
     workspace: &JsonIndex,
@@ -1096,17 +1205,7 @@ async fn execute_multi_sorted(
     explanations: Vec<(String, Explanation)>,
     started: Instant,
 ) -> Result<ExecutedQuery, RunError> {
-    let collators = query
-        .sort
-        .iter()
-        .map(|s| {
-            s.collation
-                .as_ref()
-                .map(obj_core::CompiledCollation::compile)
-                .transpose()
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
+    let collators = merge_collators(query)?;
     let sub_query = Arc::new(Query {
         offset: 0,
         limit: query.limit.map(|lim| query.offset.saturating_add(lim)),
@@ -1122,18 +1221,7 @@ async fn execute_multi_sorted(
         let summary = candidates
             .collect(
                 workspace,
-                if explanations[index].1.terms.iter().any(|term| {
-                    matches!(
-                        term.route,
-                        obj_core::diagnostics::AccessRoute::RelationScan
-                            | obj_core::diagnostics::AccessRoute::RelationCandidates { .. }
-                            | obj_core::diagnostics::AccessRoute::RelationExact { .. }
-                    )
-                }) {
-                    evidence
-                } else {
-                    None.into()
-                },
+                relation_evidence(&explanations[index].1, evidence),
                 index,
                 name,
                 col,
@@ -1152,22 +1240,16 @@ async fn execute_multi_sorted(
     validate_tied_keys(&candidates.hits, query, collators[0].as_ref(), cancel)?;
     let mut hits = merged_page(candidates.hits, query);
     let mut raw_hits = merged_page(candidates.raw, query);
-    if let Some(options) = evidence.raw() {
-        merge_page_evidence(
-            collections,
-            query,
-            if evidence.structured().is_some() {
-                &mut hits
-            } else {
-                &mut []
-            },
-            &mut raw_hits,
-            options,
-            cancel,
-            &mut io,
-        )
-        .await?;
-    }
+    merge_page_evidence(
+        collections,
+        query,
+        &mut hits,
+        &mut raw_hits,
+        evidence,
+        cancel,
+        &mut io,
+    )
+    .await?;
     let elapsed_ns = started.elapsed().as_nanos();
     Ok(ExecutedQuery {
         first_hit_ns: (!hits.is_empty() || !raw_hits.is_empty()).then_some(elapsed_ns),

@@ -1,0 +1,704 @@
+//! Compare index execution to a decoded snapshot. The oracle follows actual relation values
+//! and enumerates live target rows without consulting any posting, planner or relation table.
+use super::*;
+use crate::{
+    BuildOptions, FieldBackend, FileLoader, Settings, Value,
+    ingestion::{Discovery, FileHit, FileInput},
+};
+use serde_json::{Value as Json, json};
+use std::{
+    collections::BTreeMap,
+    convert::Infallible,
+    ops::Range,
+    path::{Path as FsPath, PathBuf},
+};
+
+/// Inline fixture format. A string starting with @collection/id denotes a typed relation.
+struct Loader(PathBuf);
+
+fn decode(v: Json) -> Value {
+    match v {
+        Json::String(s) if s.starts_with('@') => {
+            let (c, id) = s[1..].split_once('/').unwrap();
+            Value::Relation {
+                collection: c.to_owned().into(),
+                id: id.to_owned().into(),
+            }
+        }
+        Json::Array(a) => Value::Array(a.into_iter().map(decode).collect()),
+        Json::Object(o) => Value::Object(o.into_iter().map(|(k, v)| (k, decode(v))).collect()),
+        other => Value::from_record(&other).unwrap(),
+    }
+}
+
+impl FileLoader for Loader {
+    type Scratch = ();
+    async fn discover(&self, out: Discovery) -> Result<(), Error> {
+        out.ordered(std::iter::empty()).await
+    }
+    async fn records(
+        &self,
+        input: FileInput<'_>,
+        _: &mut (),
+        mut emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+    ) -> Result<(), Error> {
+        let row: Json = serde_json::from_slice(input.bytes).unwrap();
+        emit(
+            0..input.bytes.len() as u64,
+            row["id"].as_str().unwrap(),
+            &decode(row.clone()),
+        )
+    }
+    fn decode(
+        &self,
+        _: FileHit<'_>,
+        bytes: &[u8],
+        _: &mut (),
+        emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        emit(&decode(serde_json::from_slice(bytes).unwrap()))
+    }
+}
+impl IndexLoader for Loader {
+    fn source_dir(&self) -> &FsPath {
+        &self.0
+    }
+    fn encode_config(&self, _: &mut Vec<u8>) -> Result<(), Error> {
+        Ok(())
+    }
+    fn decode_config(dir: PathBuf, _: &[u8]) -> Result<Self, Error> {
+        Ok(Self(dir))
+    }
+}
+
+async fn collection(
+    index: &mut FileIndex<Loader>,
+    name: &str,
+    fields: &[&str],
+    rows: &[Json],
+    backend: FieldBackend,
+) {
+    let settings = Settings {
+        auto_fts: true,
+        fields: fields.iter().map(|p| p.parse().unwrap()).collect(),
+    };
+    let build = BuildOptions {
+        field_backend: backend,
+        ..Default::default()
+    };
+    let col = index
+        .build_collection(name, Loader(std::env::temp_dir()), settings, build)
+        .await
+        .unwrap();
+    for row in rows {
+        col.add_record(
+            row["id"].as_str().unwrap(),
+            serde_json::to_vec(row).unwrap(),
+            &decode(row.clone()),
+        )
+        .unwrap();
+    }
+}
+
+async fn fixture(indexed: bool, backend: FieldBackend) -> FileIndex<Loader> {
+    let mut index = FileIndex::new();
+    collection(
+        &mut index,
+        "places",
+        &["name"],
+        &[
+            json!({"id":"b","name":"Berlin"}),
+            json!({"id":"w","name":"Weimar"}),
+            json!({"id":"none"}),
+            json!({"id":"dup","name":"Berlin"}),
+            json!({"id":"dup","name":"Weimar"}),
+        ],
+        backend,
+    )
+    .await;
+    collection(&mut index,"entries",&["year","title","places","tags","next"],&[
+        json!({"id":"e","year":1805,"title":"Faust","tags":[1,2],"places":["@places/b","@places/w"],"next":"@entries/e"}),
+        json!({"id":"x","year":"unknown","title":null,"places":["@places/b","@places/none"]}),
+    ],backend).await;
+    collection(&mut index,"docs",if indexed{&["entry","places","agents.agent","kind","poly"]}else{&["kind"]},&[
+        json!({"id":"d","year":1805,"entry":"@entries/e","other":"@entries/e","kind":"x","places":["@places/b","@places/w"],"poly":"@places/b","agents":[{"agent":"@places/b"}]}),
+        json!({"id":"a","year":1800,"entry":"@entries/x","places":["@places/b","@places/none"],"poly":"@entries/e"}),
+        json!({"id":"mixed","entry":{"title":"Inline"},"places":["@places/b","@places/b"]}),
+        json!({"id":"plain","entry":123,"places":[]}),
+        json!({"id":"dangling","entry":"@absent/z","places":["@places/dup"]}),
+        json!({"id":"both","entry":["@entries/e","@entries/x"]}),
+        json!({"id":"empty","entry":null}),
+    ],backend).await;
+    index
+}
+
+/// Physical rows decoded in logical input order, including multiple records with the same ID.
+#[derive(Default)]
+struct Oracle(BTreeMap<String, Vec<(String, Value)>>);
+impl Oracle {
+    async fn read(index: &FileIndex<Loader>) -> Self {
+        let mut model = Self::default();
+        for (name, col) in index.collections() {
+            let mut rows = Vec::new();
+            for n in 0..col.catalog.physical_len() {
+                let h = col.catalog.hit(n);
+                if col.catalog.tombstones.is_deleted(h.handle) || h.is_raw_fallback {
+                    continue;
+                }
+                rows.push((
+                    h.ordinal,
+                    h.id.to_string(),
+                    col.load_value(h.handle).await.unwrap(),
+                ));
+            }
+            rows.sort_by_key(|r| r.0);
+            model.0.insert(
+                name.into(),
+                rows.into_iter().map(|(_, id, v)| (id, v)).collect(),
+            );
+        }
+        model
+    }
+
+    fn values<'a>(&'a self, v: &'a Value, path: &[PathStep], sort: bool, out: &mut Vec<&'a Value>) {
+        let Some((step, rest)) = path.split_first() else {
+            out.push(v);
+            return;
+        };
+        match (v, step) {
+            (Value::Relation { collection, id }, _) => {
+                for (_, v) in self
+                    .0
+                    .get(collection.as_ref())
+                    .into_iter()
+                    .flatten()
+                    .filter(|(k, _)| k == id)
+                {
+                    self.values(v, path, sort, out);
+                    if sort {
+                        break;
+                    }
+                }
+            }
+            (Value::Object(o), PathStep::Key(k)) => {
+                if let Some(v) = o.get(k) {
+                    self.values(v, rest, sort, out)
+                }
+            }
+            (Value::Array(a), PathStep::Index(n)) => {
+                if let Some(v) = a.get(*n as usize) {
+                    self.values(v, rest, sort, out)
+                }
+            }
+            (Value::Array(a), _) if !sort => {
+                for v in a {
+                    self.values(
+                        v,
+                        if *step == PathStep::Each { rest } else { path },
+                        sort,
+                        out,
+                    )
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn operand(&self, row: &Value, t: &Target, id: &str) -> Vec<Value> {
+        if let Target::Data(p) = t {
+            let mut out = Vec::new();
+            self.values(row, &p.0, false, &mut out);
+            out.into_iter().cloned().collect()
+        } else {
+            vec![Value::String(id.to_owned().into())]
+        }
+    }
+
+    fn test(&self, row: &Value, term: &Term, id: &str) -> bool {
+        let (p, op, q, r, m) = match term {
+            Term::And(ts) => return ts.iter().all(|t| self.test(row, t, id)),
+            Term::Or(ts) => return ts.iter().any(|t| self.test(row, t, id)),
+            Term::Not(t) => return !self.test(row, t, id),
+            Term::Predicate {
+                path,
+                comparison,
+                quantifier,
+                operand,
+            } => (path, *comparison, *quantifier, operand, None),
+            Term::ModifiedPredicate {
+                path,
+                comparison,
+                quantifier,
+                operand,
+                modifier,
+            } => (path, *comparison, *quantifier, operand, Some(*modifier)),
+            _ => unreachable!("fixture predicates"),
+        };
+        let left = self.operand(row, p, id);
+        let right = match r {
+            Operand::Literal(v) => vec![v.clone()],
+            Operand::Field(t) => self.operand(row, t, id),
+        };
+        if m == Some(Modifier::Exists) || m == Some(Modifier::Null) {
+            let found = if m == Some(Modifier::Exists) {
+                !left.is_empty()
+            } else {
+                flat(&left).iter().any(|v| matches!(v, Value::Null))
+            };
+            return (right[0] == Literal::Bool(found)) == (op == Comparison::Eq);
+        }
+        let left = if m == Some(Modifier::Length) {
+            left.iter()
+                .map(|v| {
+                    let n = match v {
+                        Value::Array(a) => a.len(),
+                        Value::String(s) => s.chars().count(),
+                        Value::Object(o) => o.len(),
+                        _ => 0,
+                    };
+                    Value::Number(n.to_string().into())
+                })
+                .collect()
+        } else {
+            flat(&left).into_iter().cloned().collect::<Vec<_>>()
+        };
+        if left.is_empty() || right.is_empty() {
+            return false;
+        }
+        let mut pairs = left
+            .iter()
+            .flat_map(|l| right.iter().map(move |r| compare(l, r, op, m)));
+        if q == Quantifier::Any {
+            pairs.any(|b| b)
+        } else {
+            pairs.all(|b| b)
+        }
+    }
+
+    fn page(&self, name: &str, q: &Query) -> Vec<String> {
+        let mut rows = self.0[name]
+            .iter()
+            .filter(|(id, v)| q.terms.iter().all(|t| self.test(v, t, id)))
+            .collect::<Vec<_>>();
+        rows.sort_by(|(_, a), (_, b)| {
+            for sort in &q.sort {
+                let p = sort.path.data().unwrap();
+                let (mut va, mut vb) = (Vec::new(), Vec::new());
+                self.values(a, &p.0, true, &mut va);
+                self.values(b, &p.0, true, &mut vb);
+                let ord = match (va.first(), vb.first()) {
+                    (Some(a), Some(b)) => {
+                        let ord = order(a, b);
+                        if sort.direction == crate::SortDirection::Descending {
+                            ord.reverse()
+                        } else {
+                            ord
+                        }
+                    }
+                    _ => vb.len().cmp(&va.len()),
+                };
+                if !ord.is_eq() {
+                    return ord;
+                }
+            }
+            std::cmp::Ordering::Equal
+        });
+        rows.into_iter()
+            .skip(q.offset as usize)
+            .take(q.limit.unwrap_or(u64::MAX) as usize)
+            .map(|r| r.0.clone())
+            .collect()
+    }
+}
+
+fn flat(values: &[Value]) -> Vec<&Value> {
+    let mut out = Vec::new();
+    for v in values {
+        if let Value::Array(a) = v {
+            out.extend(flat(a));
+        } else {
+            out.push(v)
+        }
+    }
+    out
+}
+
+fn order(a: &Value, b: &Value) -> std::cmp::Ordering {
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) => a.parse::<i64>().unwrap().cmp(&b.parse().unwrap()),
+        (Value::String(a), Value::String(b)) => a.cmp(b),
+        (Value::Null, Value::Null) => std::cmp::Ordering::Equal,
+        (Value::Null, _) | (Value::Number(_), Value::String(_)) => std::cmp::Ordering::Less,
+        _ => std::cmp::Ordering::Greater,
+    }
+}
+fn compare(a: &Value, b: &Literal<'_>, op: Comparison, m: Option<Modifier>) -> bool {
+    if let (Value::String(a), Literal::String(b)) = (a, b) {
+        if m == Some(Modifier::Lower) {
+            return a.to_lowercase() == b.to_lowercase();
+        }
+        if op == Comparison::ContainsInsensitive {
+            return a
+                .to_lowercase()
+                .contains(b.trim_matches('%').to_lowercase().as_str());
+        }
+    }
+    match op {
+        Comparison::Eq => a == b,
+        Comparison::Ne => {
+            (std::mem::discriminant(a) == std::mem::discriminant(b) || matches!(b, Literal::Null))
+                && a != b
+        }
+        _ if matches!((a, b), (Value::Number(_), Literal::Number(_))) => {
+            let (Value::Number(a), Literal::Number(b)) = (a, b) else {
+                unreachable!()
+            };
+            op.matches_order(a.parse::<i64>().unwrap().cmp(&b.parse().unwrap()))
+        }
+        _ => false,
+    }
+}
+
+#[tokio::test]
+async fn relation_execution_agrees_with_decoded_oracle() {
+    for backend in [FieldBackend::Flat, FieldBackend::BTree] {
+        for indexed in [true, false] {
+            let index = fixture(indexed, backend).await;
+            let model = Oracle::read(&index).await;
+            for expr in CASES {
+                let query = Query::parse(expr).unwrap();
+                let expected = model.page("docs", &query);
+                let mut ids = Vec::new();
+                let summary = index
+                    .execute("docs", query, FileDelivery::Locator, |r| {
+                        ids.push(r.hit.id.to_owned());
+                        Ok::<_, Infallible>(())
+                    })
+                    .await
+                    .unwrap();
+                assert_eq!(ids, expected, "{expr}, indexed={indexed}");
+                assert_eq!(summary.total, expected.len() as u64);
+            }
+        }
+    }
+}
+
+const CASES: &[&str] = &[
+    r#"entry.title = "Faust""#,
+    r#"entry.title = "Inline""#,
+    r#"entry.title != "Other""#,
+    r#"entry.title ~i "%faus%""#,
+    "entry.year >= 1800 && entry.year <= 1810",
+    r#"places.name ?= "Berlin" && places.name ?= "Weimar""#,
+    r#"places.name = "Berlin""#,
+    r#"places[0].name = "Berlin""#,
+    r#"places[1].name = "Weimar""#,
+    r#"agents.agent.name ?= "Berlin""#,
+    r#"agents[*].agent.name ?= "Berlin""#,
+    r#"entry.places.name ?= "Berlin""#,
+    r#"entry.next.places.name ?= "Berlin""#,
+    "entry.title:exists = false",
+    "entry.title:exists = true",
+    "entry.title:null = false",
+    "entry.title:null = true",
+    "entry.tags:length >= 2",
+    r#"entry.title:lower = "faust""#,
+    r#"!(entry.year >= 1800) || places.name ?= "Berlin""#,
+    "entry.year = year",
+    "year = entry.year",
+    "entry.year = other.year",
+    "entry.title = @record.id",
+    "!(entry.year = year)",
+    r#"kind = "x" && entry.year = year"#,
+    r#"poly.name = "Berlin" || poly.year:exists = false"#,
+    "SORT BY entry.year DESC",
+    "SORT BY places[0].name",
+    "SORT BY places.name",
+    "SORT BY entry.year DESC, entry.title ASC",
+    "SORT BY entry.next.title",
+];
+
+async fn ids(
+    index: &FileIndex<Loader>,
+    name: &str,
+    query: Query<'static>,
+) -> Result<(Vec<String>, FileQuerySummary), Error> {
+    let mut ids = Vec::new();
+    let result = index
+        .execute(name, query, FileDelivery::Locator, |r| {
+            ids.push(r.hit.id.to_owned());
+            Ok::<_, Infallible>(())
+        })
+        .await;
+    match result {
+        Ok(summary) => Ok((ids, summary)),
+        Err(ExecuteError::Query(e)) => Err(e),
+        Err(ExecuteError::Callback(impossible)) => match impossible {},
+    }
+}
+
+#[tokio::test]
+async fn relation_guards_evidence_and_scoped_facets() {
+    let index = fixture(true, FieldBackend::Flat).await;
+    let q = Query::parse(r#""x" && places.name ?= "Berlin""#).unwrap();
+    let mut matches = Vec::new();
+    index
+        .execute_with_evidence_cancellable(
+            "docs",
+            q,
+            FileDelivery::Locator,
+            Default::default(),
+            &CancelToken::none(),
+            |r| {
+                matches.extend(r.evidence.unwrap().matches);
+                Ok::<_, Infallible>(())
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        matches
+            .iter()
+            .any(|m| m.kind == crate::MatchKind::Fts && !m.spans.is_empty())
+    );
+    assert!(
+        matches
+            .iter()
+            .any(|m| m.target == Target::Data("places".parse().unwrap())
+                && m.spans.is_empty()
+                && m.value.is_none())
+    );
+    let q = Query::parse(r#"places.name ?= "Berlin""#).unwrap();
+    let req = crate::FacetRequest {
+        query: Some(&q),
+        ..crate::FacetRequest::new("kind".parse().unwrap())
+    };
+    let facets = index
+        .facets_cancellable("docs", &req, &CancelToken::none())
+        .await
+        .unwrap();
+    assert_eq!(facets.buckets[0].count, 1);
+    assert_eq!(facets.scanned_candidates, 0);
+    for links in [8, 9] {
+        let q = Query::parse(&format!("{}year = 1805", "next.".repeat(links))).unwrap();
+        assert_eq!(index.explain("entries", &q).is_ok(), links == 8);
+        let result = ids(&index, "entries", q).await;
+        if links == 8 {
+            assert_eq!(result.unwrap().0, ["e"]);
+        } else {
+            assert!(matches!(result, Err(Error::InvalidPredicate(_))));
+        }
+    }
+    for (sort, wild) in [("places[*].name", true), ("entry.tags", false)] {
+        let q = Query::parse(&format!("SORT BY {sort}")).unwrap();
+        let err = ids(&index, "docs", q).await.unwrap_err();
+        assert!(if wild {
+            matches!(err, Error::WildcardSort)
+        } else {
+            matches!(err, Error::ContainerSortKey { .. })
+        });
+    }
+    let source = crate::CancelSource::new();
+    source.cancel();
+    assert_eq!(
+        index
+            .facets_cancellable("docs", &req, &source.token())
+            .await
+            .unwrap_err(),
+        Error::Cancelled
+    );
+}
+
+#[tokio::test]
+async fn universal_relation_prunes_then_verifies_when_exclusions_exceed_cap() {
+    let mut index = FileIndex::new();
+    let mut targets = vec![json!({"id":"yes","v":1})];
+    targets.extend((0..=REVERSE_DISQUALIFY_CAP).map(|i| json!({"id":i.to_string(),"v":"unknown"})));
+    collection(&mut index, "targets", &["v"], &targets, FieldBackend::Flat).await;
+    collection(
+        &mut index,
+        "docs",
+        &["r"],
+        &[
+            json!({"id":"one","r":["@targets/yes"]}),
+            json!({"id":"both","r":["@targets/yes","@targets/0"]}),
+            json!({"id":"no","r":["@targets/1"]}),
+        ],
+        FieldBackend::Flat,
+    )
+    .await;
+    let q = Query::parse("r.v >= 1").unwrap();
+    assert!(matches!(
+        index.explain("docs", &q).unwrap().terms[0].route,
+        AccessRoute::RelationCandidates { .. }
+    ));
+    let (hits, s) = ids(&index, "docs", q).await.unwrap();
+    assert_eq!(hits, ["one"]);
+    assert_eq!(s.candidates_scanned, 2);
+}
+
+#[tokio::test]
+async fn duplicate_and_polymorphic_identities_are_qualified_and_live() {
+    let mut index = FileIndex::new();
+    for (name, rows) in [
+        (
+            "people",
+            vec![json!({"id":"42","v":1}), json!({"id":"42","v":2})],
+        ),
+        ("orgs", vec![json!({"id":"42","v":3})]),
+        (
+            "docs",
+            vec![
+                json!({"id":"a","ref":"@people/42"}),
+                json!({"id":"b","ref":"@orgs/42"}),
+            ],
+        ),
+    ] {
+        collection(&mut index, name, &["v", "ref"], &rows, FieldBackend::BTree).await;
+    }
+    for (q, want) in [
+        ("ref.v ?= 1", vec!["a"]),
+        ("ref.v = 1", vec![]),
+        ("ref.v = 3", vec!["b"]),
+        ("ref.v ?= 1 && ref.v ?= 2", vec!["a"]),
+        ("SORT BY ref.v DESC", vec!["b", "a"]),
+    ] {
+        assert_eq!(
+            ids(&index, "docs", Query::parse(q).unwrap())
+                .await
+                .unwrap()
+                .0,
+            want
+        );
+    }
+    let q = Query::parse("ref.v:exists = false").unwrap();
+    index.remove_collection("orgs");
+    assert_eq!(ids(&index, "docs", q.clone()).await.unwrap().0, ["b"]);
+    assert_eq!(
+        index.collection_mut("people").unwrap().delete_by_id("42"),
+        2
+    );
+    assert_eq!(ids(&index, "docs", q).await.unwrap().0, ["a", "b"]);
+}
+
+#[tokio::test]
+async fn indexed_presence_and_duplicate_sort_resolve_without_source_verification() {
+    let mut index = FileIndex::new();
+    collection(
+        &mut index,
+        "target",
+        &["title"],
+        &[
+            json!({"id":"dup","title":"Z"}),
+            json!({"id":"dup","title":"A"}),
+            json!({"id":"mid","title":"M"}),
+            json!({"id":"nil","title":null}),
+        ],
+        FieldBackend::Flat,
+    )
+    .await;
+    collection(
+        &mut index,
+        "docs",
+        &["r"],
+        &[
+            json!({"id":"d","r":"@target/dup"}),
+            json!({"id":"m","r":"@target/mid"}),
+            json!({"id":"n","r":"@target/nil"}),
+            json!({"id":"z","r":"@absent/z"}),
+        ],
+        FieldBackend::Flat,
+    )
+    .await;
+    for (filter, want) in [
+        ("r.title:exists = false", vec!["z"]),
+        ("r.title:exists = true", vec!["d", "m", "n"]),
+        ("r.title:null = false", vec!["d", "m", "z"]),
+        ("r.title:null = true", vec!["n"]),
+    ] {
+        let (found, s) = ids(&index, "docs", Query::parse(filter).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(found, want);
+        assert_eq!(s.candidates_scanned, 0);
+    }
+    let (sorted, _) = ids(&index, "docs", Query::parse("SORT BY r.title ASC").unwrap())
+        .await
+        .unwrap();
+    assert_eq!(sorted, ["n", "m", "d", "z"]);
+}
+
+#[tokio::test]
+async fn certain_or_winners_verify_field_comparisons_only_for_delivered_evidence() {
+    let index = fixture(true, FieldBackend::Flat).await;
+    let mut q = Query::parse(r#"@record.collection = "docs" || year = entry.year"#).unwrap();
+    q.limit = Some(1);
+    let mut matches = Vec::new();
+    let summary = index
+        .execute_with_evidence_cancellable(
+            "docs",
+            q.clone(),
+            FileDelivery::Locator,
+            Default::default(),
+            &CancelToken::none(),
+            |r| {
+                matches.extend(r.evidence.unwrap().matches);
+                Ok::<_, Infallible>(())
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(summary.total, 7);
+    assert_eq!(summary.candidates_scanned, 1);
+    assert!(
+        matches
+            .iter()
+            .any(|m| m.target == Target::Data("entry".parse().unwrap()))
+    );
+    q.limit = Some(0);
+    let summary = index
+        .execute_with_evidence_cancellable(
+            "docs",
+            q,
+            FileDelivery::Locator,
+            Default::default(),
+            &CancelToken::none(),
+            |_| Ok::<_, Infallible>(()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(summary.candidates_scanned, 0);
+}
+
+#[cfg(feature = "locale-sort")]
+#[tokio::test]
+async fn relation_order_uses_compiled_collation_before_pagination() {
+    let mut index = FileIndex::new();
+    collection(
+        &mut index,
+        "targets",
+        &["name"],
+        &[
+            json!({"id":"a","name":"Äpfel"}),
+            json!({"id":"z","name":"Zug"}),
+        ],
+        FieldBackend::Flat,
+    )
+    .await;
+    collection(
+        &mut index,
+        "docs",
+        &["r"],
+        &[
+            json!({"id":"z","r":"@targets/z"}),
+            json!({"id":"a","r":"@targets/a"}),
+        ],
+        FieldBackend::Flat,
+    )
+    .await;
+    let mut q = Query::parse(r#"SORT BY r.name COLLATE "de""#).unwrap();
+    q.limit = Some(1);
+    let (page, summary) = ids(&index, "docs", q).await.unwrap();
+    assert_eq!(page, ["a"]);
+    assert_eq!(summary.total, 2);
+}

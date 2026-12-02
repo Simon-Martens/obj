@@ -136,8 +136,10 @@ impl Expr {
 }
 
 /// Per-leaf segment facts obtained by querying the related collections.
-#[derive(Default, Clone)]
+#[derive(Default)]
 pub(super) struct ResolvedRelations {
+    pub(super) selected: Option<Arc<[Slots]>>,
+    pub(super) deferred: Option<super::relation_cache::DeferredComparisons>,
     pub(super) scanned: u64,
     pub(super) opened: u64,
     pub(super) tables: Vec<Option<Arc<super::relation::RelationTruthTable>>>,
@@ -147,6 +149,7 @@ pub(super) struct ResolvedRelations {
 /// Query-wide immutable state owned by the asynchronous scan workers.
 pub(crate) struct FileFilter {
     pub(super) tables: Vec<Option<Arc<super::relation::RelationTruthTable>>>,
+    selected: Option<Arc<[Slots]>>,
     now: i128,
     pub(super) compiled: Arc<[super::collation::CompiledSort]>,
     pub(crate) cancel: crate::CancelToken,
@@ -214,6 +217,7 @@ impl FileFilter {
         let finders = build_finders(plan)?;
         assert!(collection_excluded || evidence.len() == collection.segments.len());
         Ok(Self {
+            selected: relations.selected.clone(),
             tables: relations.tables.clone(),
             compiled: plan.compiled.clone(),
             now: plan.now,
@@ -262,6 +266,9 @@ impl FileFilter {
     }
 
     pub fn bounds(&self, s: usize, count: u32) -> (Slots, Slots) {
+        if let Some(selected) = &self.selected {
+            return (selected[s].clone(), selected[s].clone());
+        }
         self.expr.bounds(&self.evidence[s], count)
     }
 }
@@ -378,22 +385,21 @@ fn segment_evidence<L: crate::FileLoader>(
     assert_eq!(ids.len(), plan.terms.len());
     let mut terms = Vec::with_capacity(plan.terms.len());
     let mut prefix = 0;
+    let raw = collection
+        .catalog
+        .raw_slots(range.index() as usize)
+        .is_some();
     let segment = range.index() as usize;
     let mut scratch = String::new();
     for (i, term) in plan.terms.iter().enumerate() {
         cancel.check()?;
-        let proof = match &term.access {
+        let indexed = term.access.as_ref().ok().filter(|(index, _)| {
+            segment < collection.indexes[*index].info.covered_segments as usize
+        });
+        let proof = match indexed {
             _ if let Some(Some(segments)) = relations.evidence.get(i) => segments[segment].clone(),
-            // Fallback rows have a text root, but deliberately contribute no field postings.
-            Ok(_)
-                if collection.catalog.raw_slots(segment).is_some()
-                    && is_root_data_predicate(term.predicate) =>
-            {
-                Evidence::Scan
-            }
-            Ok((index, prepared))
-                if segment < collection.indexes[*index].info.covered_segments as usize =>
-            {
+            Some(_) if raw && is_root_data_predicate(term.predicate) => Evidence::Scan,
+            Some((_, prepared)) => {
                 let Some(ev) = indexed_term_evidence(
                     prepared,
                     segment,
@@ -425,9 +431,7 @@ fn segment_evidence<L: crate::FileLoader>(
                     range,
                     positive_conjunction,
                     metadata,
-                    &terms[prefix..],
-                    &mut prefix,
-                    terms.len(),
+                    (&terms[prefix..], &mut prefix, terms.len()),
                     &mut scratch,
                 )?
             }
@@ -457,9 +461,7 @@ fn catalog_term_evidence<L: crate::FileLoader>(
     range: crate::segmentation::SegmentRange,
     positive_conjunction: bool,
     metadata: &super::metadata::Metadata,
-    prior: &[Evidence],
-    prefix: &mut usize,
-    term_pos: usize,
+    (prior, prefix, term_pos): (&[Evidence], &mut usize, usize),
     scratch: &mut String,
 ) -> Result<Evidence, Error> {
     let input = positive_conjunction
@@ -617,6 +619,23 @@ impl ScanQuery<'_> {
             None => self.matches(i, row, scratch),
         })
     }
+    pub(super) fn matches_with_columns(
+        &self,
+        row: &dyn Record,
+        columns: &[Option<bool>],
+        scratch: &mut String,
+    ) -> Result<bool, Error> {
+        self.filter.expr.matches(&mut |i| {
+            if let Some(b) =
+                columns[i].or_else(|| self.filter.evidence[self.segment][i].truth(self.slot))
+            {
+                Ok(b)
+            } else {
+                self.matches(i, row, scratch)
+            }
+        })
+    }
+
     fn matches(&self, i: usize, row: &dyn Record, scratch: &mut String) -> Result<bool, Error> {
         if let Some(Some(table)) = self.filter.tables.get(i) {
             return table.matches(row, scratch);

@@ -1309,6 +1309,22 @@ fn unindexed_relations_survive_seen_paths_persistence_and_incremental_refresh() 
     });
 }
 
+async fn relation_page(
+    index: &JsonIndex,
+    name: &str,
+    query: Query<'static>,
+) -> (Vec<String>, FileQuerySummary) {
+    let mut ids = Vec::new();
+    let summary = index
+        .execute(name, query, FileDelivery::Locator, |r| {
+            ids.push(r.hit.id.to_owned());
+            Ok::<_, Infallible>(())
+        })
+        .await
+        .unwrap();
+    (ids, summary)
+}
+
 #[test]
 fn dotted_relations_filter_indexed_and_unindexed_sources() {
     runtime().block_on(async {
@@ -1352,34 +1368,15 @@ fn dotted_relations_filter_indexed_and_unindexed_sources() {
                     .unwrap();
             }
             for filter in ["entry.year = year", "year = entry.year"] {
-                let mut ids = Vec::new();
-                index
-                    .execute(
-                        "docs",
-                        Query::parse(filter).unwrap(),
-                        FileDelivery::Locator,
-                        |r| {
-                            ids.push(r.hit.id.to_owned());
-                            Ok::<_, Infallible>(())
-                        },
-                    )
-                    .await
-                    .unwrap();
+                let (ids, _) = relation_page(&index, "docs", Query::parse(filter).unwrap()).await;
                 assert_eq!(ids, ["song"]);
             }
-            let mut ids = Vec::new();
-            index
-                .execute(
-                    "docs",
-                    Query::parse("SORT BY entry.year DESC").unwrap(),
-                    FileDelivery::Locator,
-                    |r| {
-                        ids.push(r.hit.id.to_owned());
-                        Ok::<_, Infallible>(())
-                    },
-                )
-                .await
-                .unwrap();
+            let (ids, _) = relation_page(
+                &index,
+                "docs",
+                Query::parse("SORT BY entry.year DESC").unwrap(),
+            )
+            .await;
             assert_eq!(ids, ["song", "missing"]);
             for (filter, want) in [
                 ("entry.year >= 1800", "song"),
@@ -1387,19 +1384,8 @@ fn dotted_relations_filter_indexed_and_unindexed_sources() {
                 ("entry.title:exists = false", "missing"),
                 ("!(entry.year >= 1800)", "missing"),
             ] {
-                let mut ids = Vec::new();
-                let summary = index
-                    .execute(
-                        "docs",
-                        Query::parse(filter).unwrap(),
-                        FileDelivery::Locator,
-                        |r| {
-                            ids.push(r.hit.id.to_owned());
-                            Ok::<_, Infallible>(())
-                        },
-                    )
-                    .await
-                    .unwrap();
+                let (ids, summary) =
+                    relation_page(&index, "docs", Query::parse(filter).unwrap()).await;
                 assert_eq!(ids, [want], "{filter}");
                 if indexed {
                     assert_eq!(summary.candidates_scanned, 0);
@@ -1407,4 +1393,133 @@ fn dotted_relations_filter_indexed_and_unindexed_sources() {
             }
         }
     });
+}
+
+#[test]
+fn relation_filters_sort_and_temporal_bounds_follow_refreshed_mmap_targets() {
+    runtime().block_on(async {
+        let ws = Workspace::new("relation-refresh");
+        for (dir, id, target) in [
+            ("indexed", "a", "live"),
+            ("indexed", "b", "broken"),
+            ("indexed", "c", "new"),
+            ("unindexed", "a", "live"),
+            ("unindexed", "b", "broken"),
+            ("unindexed", "c", "new"),
+        ] {
+            ws.write(
+                &format!("{dir}/{id}.json"),
+                &json!({"r":target}).to_string(),
+            );
+        }
+        let live = ws.write(
+            "targets/live.json",
+            r#"{"title":"Z","date":"2024-02-29T12:00:00Z"}"#,
+        );
+        ws.write("targets/broken.json", "{malformed");
+        let build = BuildOptions {
+            index_failed_as_raw_text: true,
+            ..Default::default()
+        };
+        let mut index = reopen_relation_fixture(&ws, build).await;
+        for stage in 0..3 {
+            for name in ["indexed", "unindexed"] {
+                for filter in [
+                    "r.date >= @today",
+                    "r.date >= @now - 30d",
+                    "r.title:exists = true",
+                ] {
+                    let mut query = Query::parse(&format!("{filter} SORT BY r.title ASC")).unwrap();
+                    query.now_utc_ns = Some(
+                        obj_core::DatetimeKey::parse("2024-02-29T00:00:00Z")
+                            .unwrap()
+                            .0,
+                    );
+                    let (ids, _) = relation_page(&index, name, query).await;
+                    assert_eq!(
+                        ids,
+                        match stage {
+                            0 => vec!["a"],
+                            1 => vec!["c", "a"],
+                            _ => vec!["c"],
+                        },
+                        "{filter}"
+                    );
+                }
+            }
+            if stage == 0 {
+                ws.write(
+                    "targets/new.json",
+                    r#"{"title":"A","date":"2024-03-01T12:00:00Z"}"#,
+                );
+                ws.write(
+                    "targets/live.json",
+                    r#"{"title":"Revised","date":"2024-03-02T12:00:00Z"}"#,
+                );
+            } else if stage == 1 {
+                fs::remove_file(&live).unwrap();
+            } else {
+                break;
+            }
+            index
+                .collection_mut("targets")
+                .unwrap()
+                .refresh()
+                .await
+                .unwrap();
+        }
+    });
+}
+
+async fn reopen_relation_fixture(ws: &Workspace, build: BuildOptions) -> JsonIndex {
+    let mut index = JsonIndex::new();
+    for name in ["indexed", "unindexed"] {
+        let loader = JsonLoader::new(ws.path(name))
+            .unwrap()
+            .with_relation(field("r"), Some("targets"))
+            .unwrap();
+        let fields = if name == "indexed" {
+            vec![field("r")]
+        } else {
+            vec![]
+        };
+        index
+            .build_collection(
+                name,
+                loader,
+                Settings {
+                    fields,
+                    auto_fts: true,
+                },
+                build,
+            )
+            .await
+            .unwrap();
+    }
+    let loader = JsonLoader::new(ws.path("targets"))
+        .unwrap()
+        .with_field_type(field("date"), obj_core::FieldType::Datetime)
+        .unwrap();
+    index
+        .build_collection(
+            "targets",
+            loader,
+            Settings {
+                fields: vec![field("date"), field("title")],
+                auto_fts: true,
+            },
+            build,
+        )
+        .await
+        .unwrap();
+    index.save(ws.path("cache")).unwrap();
+    JsonIndex::open(
+        ws.path("cache"),
+        build,
+        CacheOptions {
+            use_mmap: true,
+            ..Default::default()
+        },
+    )
+    .unwrap()
 }

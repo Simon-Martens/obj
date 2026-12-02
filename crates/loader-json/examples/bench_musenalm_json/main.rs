@@ -11,6 +11,7 @@
 
 #[path = "../musenalm/fixture.rs"]
 mod fixture;
+mod relations;
 use obj_core::{
     BuildOptions, CacheOptions, CaseSensitivity, CompactPolicy, CompactSummary, DiscoveredFile,
     Error, FieldBackend, FileCollection, FileDelivery, FileLoader, FileMutation, FileQuerySummary,
@@ -846,6 +847,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = benchmark_options()?;
     let started = Instant::now();
     let runtime = tokio::runtime::Builder::new_multi_thread().build()?;
+    if options.relations {
+        return runtime.block_on(relations::run(options.build));
+    }
     let cases = benchmark_cases(options.scan_comparison)?;
     let counts: Value = serde_json::from_str(include_str!("counts.json"))?;
     let setup_ms = ms(started.elapsed());
@@ -2234,6 +2238,7 @@ fn run_relocate_check(
 
 /// Command-line benchmark mode and index build options.
 struct BenchOptions {
+    relations: bool,
     build_only: bool,
     delete_bench: bool,
     refresh_bench: bool,
@@ -2245,6 +2250,7 @@ struct BenchOptions {
 
 fn benchmark_options() -> Result<BenchOptions, Box<dyn std::error::Error>> {
     let mut opts = BenchOptions {
+        relations: false,
         build_only: false,
         delete_bench: false,
         refresh_bench: false,
@@ -2256,6 +2262,7 @@ fn benchmark_options() -> Result<BenchOptions, Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--relations" => opts.relations = true,
             "--build-only" => opts.build_only = true,
             "--delete-bench" => opts.delete_bench = true,
             "--refresh-bench" => opts.refresh_bench = true,
@@ -2302,7 +2309,7 @@ fn benchmark_options() -> Result<BenchOptions, Box<dyn std::error::Error>> {
 
 fn usage_error() -> Box<dyn std::error::Error> {
     concat!(
-        "usage: bench_musenalm_json [--build-only|--delete-bench|--refresh-bench|--scan-client|",
+        "usage: bench_musenalm_json [--relations|--build-only|--delete-bench|--refresh-bench|--scan-client|",
         "--scan-bytes|--save-cache DIR|--open-cache DIR|--persist-incremental-bench DIR|",
         "--m5-bench DIR|--relocate-check] ",
         "[--field-backend flat|btree] [--fts-backend packed|btree] ",
