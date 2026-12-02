@@ -158,7 +158,16 @@ impl<L: FileLoader> FileCollection<L> {
     }
     /// Read the exact, version-checked byte range of a live record.
     pub async fn load_raw_bytes(&self, handle: RecordHandle) -> Result<Vec<u8>, Error> {
-        Ok(self.catalog.read_handle_bytes(handle).await?.1)
+        Ok(self.load_raw_bytes_with_io(handle).await?.0)
+    }
+
+    /// Read one live range and report whether its source required opening a file.
+    pub async fn load_raw_bytes_with_io(
+        &self,
+        handle: RecordHandle,
+    ) -> Result<(Vec<u8>, bool), Error> {
+        let (ordinal, bytes) = self.catalog.read_handle_bytes(handle).await?;
+        Ok((bytes, !self.catalog.is_inline_ordinal(ordinal)))
     }
 
     /// Read and decode one live record by [`RecordHandle`] into an owned format-independent [`Value`].

@@ -227,6 +227,17 @@ impl<'a, L: IndexLoader> FieldExtractor<'a, L> {
         }
     }
 
+    /// Resolve the remaining path from a projected relation without retaining its source record.
+    pub async fn resolve_projected(
+        &mut self,
+        relation: &Value,
+        tail: &[PathStep],
+        cancel: &CancelToken,
+    ) -> Result<Option<Value>, Error> {
+        cancel.check()?;
+        self.cache.extract(relation, tail, 0, cancel).await
+    }
+
     pub fn candidates_scanned(&self) -> u64 {
         self.cache.scanned
     }

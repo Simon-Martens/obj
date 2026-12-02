@@ -12,9 +12,11 @@ pub enum OutputFormat {
     /// Versioned newline-delimited JSON events (`run_start`, `hit`, `query_done`, `run_done`).
     #[default]
     Ndjson,
+    /// Single valid RFC 8259 JSON array of structured records (or hit envelopes with `--envelope`/`--evidence`).
+    Json,
     /// Human-readable aligned columns with a summary footer.
     Table,
-    /// One compact JSON record payload per line.
+    /// Newline-delimited compact JSON records (one structured record per line).
     Compact,
     /// Tab-separated `<collection>\t<id>\t<path>` per hit.
     Ids,
@@ -178,6 +180,22 @@ pub struct Arguments {
     #[arg(long, value_enum, default_value_t = OutputFormat::Ndjson)]
     pub format: OutputFormat,
 
+    /// Pretty-print `--format json` output with 2-space indentation.
+    #[arg(long)]
+    pub pretty: bool,
+
+    /// Wrap exported hits in metadata envelopes (`collection`, `id`, `path`, `data`, ...).
+    #[arg(long)]
+    pub envelope: bool,
+
+    /// Export `Event::Relation` values as plain ID strings instead of `{"collection","id"}` objects.
+    #[arg(long = "relations-as-id")]
+    pub relations_as_id: bool,
+
+    /// Write primary query output to `FILE` (`-` writes to stdout).
+    #[arg(short = 'o', long = "output", value_name = "FILE")]
+    pub output: Option<PathBuf>,
+
     /// Report query plans (`Explanation`) and I/O counters in output and stderr.
     #[arg(long = "diagnostic", visible_alias = "diagnostics")]
     pub diagnostic: bool,
@@ -188,6 +206,15 @@ pub struct Arguments {
 }
 
 impl Arguments {
+    /// Relation encoding mode requested by CLI flags.
+    pub fn relation_json_mode(&self) -> obj_core::RelationJsonMode {
+        if self.relations_as_id {
+            obj_core::RelationJsonMode::IdString
+        } else {
+            obj_core::RelationJsonMode::Object
+        }
+    }
+
     /// Apply CLI prefix and pagination settings independently of the membership query.
     pub(crate) fn facet_request<'a>(
         &self,
@@ -224,6 +251,7 @@ impl Arguments {
 
     /// Validate mutually exclusive modes and required inputs before opening collections.
     pub fn validate(&self) -> Result<(), String> {
+        self.validate_export()?;
         if self.facets.is_none()
             && (self.facet_null || self.facet_prefix.is_some() || self.facet_order.is_some())
         {
@@ -273,6 +301,30 @@ impl Arguments {
         Ok(())
     }
 
+    fn validate_export(&self) -> Result<(), String> {
+        if self.pretty && self.format != OutputFormat::Json {
+            return Err("--pretty is only valid with `--format json`".into());
+        }
+        if self.envelope && !matches!(self.format, OutputFormat::Json | OutputFormat::Compact) {
+            return Err(
+                "--envelope is only valid with `--format json` or `--format compact`".into(),
+            );
+        }
+        if self.relations_as_id
+            && !matches!(self.format, OutputFormat::Json | OutputFormat::Compact)
+        {
+            return Err(
+                "--relations-as-id is only valid with `--format json` or `--format compact`".into(),
+            );
+        }
+        if self.format == OutputFormat::Json && self.query_file.is_some() {
+            return Err("--format json cannot be combined with --query-file (use --format ndjson or --format compact)".into());
+        }
+        if self.tui && self.output.is_some() {
+            return Err("--output cannot be combined with --tui".into());
+        }
+        Ok(())
+    }
     /// Parse the optional `--sort` flag into ordered sort keys.
     pub fn parsed_sort(&self) -> Result<Vec<Sort>, String> {
         self.sort

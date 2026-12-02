@@ -72,6 +72,21 @@ pub fn explanation_json(explanation: &Explanation) -> JsonValue {
     })
 }
 
+/// Borrowed record payload serialized directly into an NDJSON `hit` event's `data` field.
+enum NdjsonData<'a> {
+    Record(obj_core::SerializableRecord<'a>),
+    Value(SerializableValue<'a, 'static>),
+}
+
+impl Serialize for NdjsonData<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Record(rec) => rec.serialize(serializer),
+            Self::Value(val) => val.serialize(serializer),
+        }
+    }
+}
+
 /// Wire representation of one NDJSON `hit` event streamed directly without intermediate `JsonValue`.
 #[derive(Serialize)]
 struct NdjsonHit<'a> {
@@ -90,7 +105,7 @@ struct NdjsonHit<'a> {
     size: u64,
     modified_ms: u128,
     #[serde(skip_serializing_if = "Option::is_none")]
-    data: Option<SerializableValue<'a, 'static>>,
+    data: Option<NdjsonData<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     raw: Option<Cow<'a, str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -118,20 +133,50 @@ fn failure_kind_name(kind: obj_core::ingestion::FailureKind) -> &'static str {
         InvalidRange => "invalid_range",
     }
 }
+/// Formatting flags controlling CLI output serialization.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct OutputOptions {
+    pub format: OutputFormat,
+    pub diagnostic: bool,
+    pub pretty: bool,
+    pub envelope: bool,
+    pub relations: obj_core::RelationJsonMode,
+}
+
 /// Stateful output sink formatting CLI run and query results.
 pub struct OutputWriter<W: Write> {
     writer: W,
     format: OutputFormat,
     diagnostic: bool,
     sequence: u64,
+    pretty: bool,
+    envelope: bool,
+    relations: obj_core::RelationJsonMode,
+    json_fields: Vec<JsonValue>,
+    fields_mode: bool,
 }
 
 impl<W: Write> OutputWriter<W> {
     pub fn new(writer: W, format: OutputFormat, diagnostic: bool) -> Self {
+        Self::with_options(
+            writer,
+            OutputOptions {
+                format,
+                diagnostic,
+                ..Default::default()
+            },
+        )
+    }
+    pub fn with_options(writer: W, opts: OutputOptions) -> Self {
         Self {
             writer,
-            format,
-            diagnostic,
+            format: opts.format,
+            diagnostic: opts.diagnostic,
+            pretty: opts.pretty,
+            relations: opts.relations,
+            envelope: opts.envelope,
+            json_fields: Vec::new(),
+            fields_mode: false,
             sequence: 0,
         }
     }
@@ -143,7 +188,8 @@ impl<W: Write> OutputWriter<W> {
         id_fields: impl Iterator<Item = &'a obj_core::Path>,
         relations: impl Iterator<Item = (&'a obj_core::Path, &'a [String])>,
     ) -> io::Result<()> {
-        if self.format != OutputFormat::Ndjson {
+        self.fields_mode = true;
+        if !matches!(self.format, OutputFormat::Ndjson | OutputFormat::Json) {
             writeln!(
                 self.writer,
                 "{collection}  PATH | INDEXED | SCALAR ORDER | MULTIVALUED | KIND"
@@ -162,7 +208,10 @@ impl<W: Write> OutputWriter<W> {
                 ("", &[][..])
             };
             let path = crate::runner::format_field_path(&field.path);
-            if self.format == OutputFormat::Ndjson {
+            if self.format == OutputFormat::Json {
+                self.json_fields.push(json!({"collection":collection,"path":path,"indexed":field.indexed,
+                    "scalar_order":field.scalar_order,"kind":kind,"targets":names,"is_multivalued":field.is_multivalued}));
+            } else if self.format == OutputFormat::Ndjson {
                 self.emit_ndjson(json!({
                     "type":"field","collection":collection,"path":path,
                     "indexed":field.indexed,"scalar_order":field.scalar_order,
@@ -191,6 +240,17 @@ impl<W: Write> OutputWriter<W> {
         page: obj_core::FacetPage,
     ) -> io::Result<()> {
         let field = crate::runner::format_field_path(path);
+        if self.format == OutputFormat::Json {
+            let buckets = page
+                .buckets
+                .iter()
+                .map(|b| json!({"value":b.value.as_serializable(),"count":b.count}))
+                .collect::<Vec<_>>();
+            return self.json_document(
+                &json!({"field":field,"buckets":buckets,"distinct_total":page.distinct_total,
+                "truncated":page.truncated,"scanned_candidates":page.scanned_candidates}),
+            );
+        }
         if self.format == OutputFormat::Ndjson {
             for bucket in page.buckets {
                 self.emit_ndjson(json!({
@@ -277,7 +337,7 @@ impl<W: Write> OutputWriter<W> {
         match self.format {
             OutputFormat::Ndjson => self.write_ndjson_query(query_id, query_text, result),
             OutputFormat::Table => self.write_table_query(result, table_columns),
-            OutputFormat::Compact => self.write_compact_query(result),
+            OutputFormat::Compact | OutputFormat::Json => self.write_json_query(result),
             OutputFormat::Ids => self.write_ids_query(result),
         }
     }
@@ -308,6 +368,10 @@ impl<W: Write> OutputWriter<W> {
         queries_err: u64,
         total_ns: u128,
     ) -> io::Result<()> {
+        if self.format == OutputFormat::Json && self.fields_mode {
+            let fields = std::mem::take(&mut self.json_fields);
+            self.json_document(&fields)?;
+        }
         if self.format == OutputFormat::Ndjson {
             self.emit_ndjson(json!({
                 "type": "run_done",
@@ -319,6 +383,15 @@ impl<W: Write> OutputWriter<W> {
         self.writer.flush()
     }
 
+    fn json_document(&mut self, value: &impl Serialize) -> io::Result<()> {
+        if self.pretty {
+            serde_json::to_writer_pretty(&mut self.writer, value)?;
+        } else {
+            serde_json::to_writer(&mut self.writer, value)?;
+        }
+        self.writer.write_all(b"\n")
+    }
+
     fn emit_ndjson(&mut self, mut value: JsonValue) -> io::Result<()> {
         self.sequence += 1;
         let map = value
@@ -326,7 +399,7 @@ impl<W: Write> OutputWriter<W> {
             .expect("NDJSON event must be a JSON object");
         map.insert("protocol_version".into(), json!(PROTOCOL_VERSION));
         map.insert("sequence".into(), json!(self.sequence));
-        serde_json::to_writer(&mut self.writer, &value).map_err(io::Error::other)?;
+        serde_json::to_writer(&mut self.writer, &value)?;
         self.writer.write_all(b"\n")
     }
 
@@ -342,6 +415,14 @@ impl<W: Write> OutputWriter<W> {
         for (pos, hit) in result.raw_hits.iter().enumerate() {
             self.write_raw_hit(query_id, pos, hit)?;
         }
+        self.write_ndjson_query_done(query_id, query_text, &result.into())
+    }
+    pub fn write_ndjson_query_done(
+        &mut self,
+        query_id: u64,
+        query_text: &str,
+        result: &crate::runner::StreamQuerySummary,
+    ) -> io::Result<()> {
         let mut done = json!({
             "type": "query_done",
             "query_id": query_id,
@@ -386,15 +467,59 @@ impl<W: Write> OutputWriter<W> {
     }
 
     fn write_ndjson_hit(&mut self, query_id: u64, pos: usize, hit: &OwnedHit) -> io::Result<()> {
+        let data = hit
+            .value
+            .as_ref()
+            .map(|v| NdjsonData::Value(v.as_serializable()));
+        self.write_hit_event(
+            query_id,
+            pos,
+            &hit.collection,
+            &hit.file_hit(),
+            hit.evidence.as_ref(),
+            hit.payload.as_deref(),
+            data,
+        )
+    }
+
+    /// Write a versioned hit event directly from a borrowed engine result.
+    pub fn write_stream_ndjson_hit(
+        &mut self,
+        query_id: u64,
+        pos: usize,
+        collection: &str,
+        res: &obj_core::FileResult<'_, '_>,
+    ) -> io::Result<()> {
+        self.write_hit_event(
+            query_id,
+            pos,
+            collection,
+            &res.hit,
+            res.evidence.as_ref(),
+            res.payload,
+            res.serializable_record().map(NdjsonData::Record),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn write_hit_event(
+        &mut self,
+        query_id: u64,
+        pos: usize,
+        collection: &str,
+        hit: &obj_core::ingestion::FileHit<'_>,
+        evidence: Option<&obj_core::MatchEvidence>,
+        payload: Option<&[u8]>,
+        data: Option<NdjsonData<'_>>,
+    ) -> io::Result<()> {
         self.sequence += 1;
         let modified_ms = hit
             .version
             .modified
             .duration_since(UNIX_EPOCH)
             .map_or(0u128, |d| d.as_millis());
-        let data = hit.value.as_ref().map(Value::as_serializable);
         let raw = if data.is_none() {
-            hit.payload.as_deref().map(String::from_utf8_lossy)
+            payload.map(String::from_utf8_lossy)
         } else {
             None
         };
@@ -404,29 +529,31 @@ impl<W: Write> OutputWriter<W> {
             kind: "hit",
             query_id,
             position: pos,
-            collection: &hit.collection,
-            id: &hit.id,
+            collection,
+            id: hit.id,
             ordinal: hit.ordinal,
-            path: &hit.path,
+            path: hit.path,
             byte_start: hit.range.start,
             byte_end: hit.range.end,
             size: hit.version.len,
             modified_ms,
-            matches: hit.evidence.as_ref().map(|e| e.matches.as_slice()),
-            matches_truncated: hit.evidence.as_ref().map(|e| e.truncated),
+            matches: evidence.map(|e| e.matches.as_slice()),
+            matches_truncated: evidence.map(|e| e.truncated),
             data,
             raw,
         };
-        serde_json::to_writer(&mut self.writer, &event).map_err(io::Error::other)?;
+        serde_json::to_writer(&mut self.writer, &event)?;
         self.writer.write_all(b"\n")
     }
 
-    fn write_raw_hit(
+    pub fn write_stream_ndjson_raw_hit(
         &mut self,
         query_id: u64,
         position: usize,
-        hit: &OwnedRawHit,
+        collection: &str,
+        res: &obj_core::RawFallbackResult<'_, '_>,
     ) -> io::Result<()> {
+        let hit = &res.hit;
         self.sequence += 1;
         let event = NdjsonRawHit {
             hit: NdjsonHit {
@@ -435,10 +562,10 @@ impl<W: Write> OutputWriter<W> {
                 kind: "raw_hit",
                 query_id,
                 position,
-                collection: &hit.collection,
-                id: &hit.id,
+                collection,
+                id: hit.id,
                 ordinal: hit.ordinal,
-                path: &hit.path,
+                path: hit.path,
                 byte_start: hit.range.start,
                 byte_end: hit.range.end,
                 size: hit.version.len,
@@ -448,60 +575,66 @@ impl<W: Write> OutputWriter<W> {
                     .duration_since(UNIX_EPOCH)
                     .map_or(0, |v| v.as_millis()),
                 data: None,
-                raw: hit.payload.as_deref().map(String::from_utf8_lossy),
-                matches: hit.evidence.as_ref().map(|e| e.matches.as_slice()),
-                matches_truncated: hit.evidence.as_ref().map(|e| e.truncated),
+                raw: res.payload.map(String::from_utf8_lossy),
+                matches: res.evidence.as_ref().map(|e| e.matches.as_slice()),
+                matches_truncated: res.evidence.as_ref().map(|e| e.truncated),
             },
-            error: hit.error.as_deref(),
-            failure_kind: hit.failure_kind.map(failure_kind_name),
+            error: res.error,
+            failure_kind: res.failure_kind.map(failure_kind_name),
         };
         serde_json::to_writer(&mut self.writer, &event)?;
         self.writer.write_all(b"\n")
     }
 
-    fn write_compact_query(&mut self, result: &ExecutedQuery) -> io::Result<()> {
+    fn write_raw_hit(
+        &mut self,
+        query_id: u64,
+        position: usize,
+        hit: &OwnedRawHit,
+    ) -> io::Result<()> {
+        self.write_stream_ndjson_raw_hit(
+            query_id,
+            position,
+            &hit.collection,
+            &obj_core::RawFallbackResult {
+                hit: hit.file_hit(),
+                payload: hit.payload.as_deref(),
+                error: hit.error.as_deref(),
+                failure_kind: hit.failure_kind,
+                evidence: hit.evidence.clone(),
+            },
+        )
+    }
+    fn write_json_query(&mut self, result: &ExecutedQuery) -> io::Result<()> {
+        let format = self.stream_format();
+        let mut stream = obj_core::JsonStreamWriter::new(&mut self.writer, format, self.relations);
         for hit in &result.hits {
-            if let Some(e) = &hit.evidence {
-                write!(self.writer, "{{\"collection\":")?;
-                serde_json::to_writer(&mut self.writer, &hit.collection)?;
-                write!(self.writer, ",\"id\":")?;
-                serde_json::to_writer(&mut self.writer, &hit.id)?;
-                write!(self.writer, ",\"data\":")?;
-                if let Some(v) = &hit.value {
-                    serde_json::to_writer(&mut self.writer, &v.as_serializable())?;
-                } else if let Some(bytes) = &hit.payload {
-                    compact_json(bytes, &mut self.writer)?;
-                } else {
-                    self.writer.write_all(b"null")?;
-                }
-                write!(self.writer, ",\"matches\":")?;
-                serde_json::to_writer(&mut self.writer, &e.matches)?;
-                writeln!(self.writer, ",\"matches_truncated\":{}}}", e.truncated)?;
-            } else if let Some(bytes) = &hit.payload {
-                compact_json(bytes, &mut self.writer)?;
-                self.writer.write_all(b"\n")?;
-            } else if let Some(val) = &hit.value {
-                serde_json::to_writer(&mut self.writer, &val.as_serializable())
-                    .map_err(io::Error::other)?;
-                self.writer.write_all(b"\n")?;
-            } else {
-                writeln!(
-                    self.writer,
-                    "{}",
-                    json!({"collection": hit.collection, "id": hit.id, "path": hit.path})
-                )?;
-            }
+            let item = obj_core::FileResult {
+                hit: hit.file_hit(),
+                record: hit.value.as_ref().map(|r| r as &dyn obj_core::Record),
+                payload: hit.payload.as_deref(),
+                evidence: hit.evidence.clone(),
+            };
+            let metadata = self.envelope || item.evidence.is_some() || item.record.is_none();
+            stream
+                .write_file_result(Some(&hit.collection), &item, metadata)
+                .map_err(export_io_error)?;
         }
-        if result.raw_total > 0 {
-            eprintln!(
-                concat!(
-                    "note: {} raw fallback match(es) omitted from compact JSON; ",
-                    "use --format ndjson or --format table to view"
-                ),
-                result.raw_total
-            );
+        stream.finish().map_err(export_io_error)?;
+        if format == obj_core::JsonStreamFormat::JsonArray {
+            self.writer.write_all(b"\n")?;
         }
+        raw_note(result.raw_total);
         Ok(())
+    }
+    fn stream_format(&self) -> obj_core::JsonStreamFormat {
+        use obj_core::JsonStreamFormat::*;
+        match (self.format, self.pretty) {
+            (OutputFormat::Compact, _) => Ndjson,
+            (OutputFormat::Json, true) => JsonArrayPretty,
+            (OutputFormat::Json, false) => JsonArray,
+            _ => unreachable!("record stream format"),
+        }
     }
 
     fn write_ids_query(&mut self, result: &ExecutedQuery) -> io::Result<()> {
@@ -638,6 +771,9 @@ impl<W: Write> OutputWriter<W> {
 
 /// Format a concise diagnostic line for stderr (`--diagnostic`).
 pub fn format_diagnostic_line(result: &ExecutedQuery) -> String {
+    format_stream_diagnostic_line(&result.into())
+}
+pub fn format_stream_diagnostic_line(result: &crate::runner::StreamQuerySummary) -> String {
     let routes = result
         .explanations
         .iter()
@@ -737,35 +873,6 @@ pub fn compact_scalar(value: &Value) -> String {
     }
 }
 
-/// Write raw JSON bytes with insignificant ASCII whitespace stripped while preserving string tokens.
-pub fn compact_json<W: Write>(bytes: &[u8], writer: &mut W) -> io::Result<()> {
-    let mut in_string = false;
-    let mut escaped = false;
-    let mut start = 0usize;
-    for (idx, &byte) in bytes.iter().enumerate() {
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if byte == b'\\' {
-                escaped = true;
-            } else if byte == b'"' {
-                in_string = false;
-            }
-        } else if byte == b'"' {
-            in_string = true;
-        } else if byte.is_ascii_whitespace() {
-            if start < idx {
-                writer.write_all(&bytes[start..idx])?;
-            }
-            start = idx + 1;
-        }
-    }
-    if start < bytes.len() {
-        writer.write_all(&bytes[start..])?;
-    }
-    Ok(())
-}
-
 /// Truncate a string to at most `max_chars` Unicode scalar values, adding `…` when clipped.
 pub fn truncate(text: &str, max_chars: usize) -> String {
     if max_chars == 0 {
@@ -809,3 +916,105 @@ pub fn hit_display_path(hit: &OwnedHit) -> String {
 #[cfg(test)]
 #[path = "output.test.rs"]
 mod tests;
+
+fn export_io_error(e: obj_core::JsonExportError) -> io::Error {
+    match e {
+        obj_core::JsonExportError::Io(e) => e,
+        obj_core::JsonExportError::Record(e) => io::Error::other(e),
+    }
+}
+fn raw_note(raw: u64) {
+    if raw > 0 {
+        eprintln!(
+            concat!(
+                "note: {} raw fallback match(es) omitted from JSON output; ",
+                "use --format ndjson or --format table to view"
+            ),
+            raw
+        );
+    }
+}
+
+impl<W: Write> OutputWriter<W> {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn stream_query(
+        &mut self,
+        ws: &OpenedWorkspace,
+        names: &[String],
+        query: &obj_core::Query<'static>,
+        delivery: obj_core::FileDelivery,
+        evidence: crate::runner::SectionEvidence,
+        cancel: &obj_core::CancelToken,
+        query_id: u64,
+        query_text: &str,
+    ) -> Result<crate::runner::StreamQuerySummary, crate::runner::StreamError<io::Error>> {
+        use crate::runner::{StreamError, stream_on_index_with_options};
+        let names = names.iter().map(String::as_str).collect::<Vec<_>>();
+        if self.format == OutputFormat::Ndjson {
+            use std::cell::RefCell;
+            let out = RefCell::new(&mut *self);
+            let mut pos = 0;
+            let mut raw_pos = 0;
+            let summary = stream_on_index_with_options(
+                &ws.index,
+                &names,
+                query,
+                delivery,
+                evidence,
+                cancel,
+                |col, r| {
+                    let i = pos;
+                    pos += 1;
+                    out.borrow_mut()
+                        .write_stream_ndjson_hit(query_id, i, col, &r)
+                },
+                |col, r| {
+                    let i = raw_pos;
+                    raw_pos += 1;
+                    out.borrow_mut()
+                        .write_stream_ndjson_raw_hit(query_id, i, col, &r)
+                },
+            )
+            .await?;
+            self.write_ndjson_query_done(query_id, query_text, &summary)
+                .map_err(StreamError::Sink)?;
+            return Ok(summary);
+        }
+        let format = self.stream_format();
+        let meta = self.envelope
+            || evidence.structured().is_some()
+            || delivery == obj_core::FileDelivery::Locator;
+        let mut stream = obj_core::JsonStreamWriter::new(&mut self.writer, format, self.relations);
+        let summary = stream_on_index_with_options(
+            &ws.index,
+            &names,
+            query,
+            delivery,
+            evidence,
+            cancel,
+            |col, r| stream.write_file_result(Some(col), &r, meta),
+            |_, _| Ok(()),
+        )
+        .await
+        .map_err(map_export_error)?;
+        stream
+            .finish()
+            .map_err(|e| map_export_error(StreamError::Sink(e)))?;
+        if format == obj_core::JsonStreamFormat::JsonArray {
+            self.writer.write_all(b"\n").map_err(StreamError::Sink)?;
+        }
+        raw_note(summary.raw_total);
+        Ok(summary)
+    }
+}
+fn map_export_error(
+    e: crate::runner::StreamError<obj_core::JsonExportError>,
+) -> crate::runner::StreamError<io::Error> {
+    use crate::runner::StreamError::*;
+    match e {
+        Cancelled => Cancelled,
+        Failed(s) => Failed(s),
+        Sink(obj_core::JsonExportError::Io(e)) => Sink(e),
+        Sink(obj_core::JsonExportError::Record(e)) => Failed(e.to_string()),
+    }
+}

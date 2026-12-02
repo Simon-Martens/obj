@@ -2,6 +2,7 @@
 
 pub mod args;
 pub mod config;
+mod export_io;
 pub mod output;
 pub mod runner;
 #[cfg(feature = "tui")]
@@ -34,6 +35,39 @@ pub async fn run_cli<W: Write>(args: &Arguments, cwd: &Path, writer: W) -> ExitC
 
 /// Run the CLI with cooperative request cancellation.
 pub async fn run_cli_with_cancel<W: Write>(
+    args: &Arguments,
+    cwd: &Path,
+    writer: W,
+    cancel: &obj_core::CancelToken,
+) -> ExitCode {
+    if let Err(e) = args.validate() {
+        eprintln!("obj: {e}");
+        return ExitCode::Arguments;
+    }
+    if let Some(path) = args.output.as_deref().filter(|p| *p != Path::new("-")) {
+        let target = cwd.join(path);
+        let mut atomic = match export_io::AtomicFileWriter::create(&target) {
+            Ok(w) => w,
+            Err(e) => {
+                eprintln!("obj: {}: {e}", target.display());
+                return ExitCode::Operation;
+            }
+        };
+        let exit = run_pipeline(args, cwd, &mut atomic, cancel).await;
+        if cancel.is_cancelled() {
+            return ExitCode::Cancelled;
+        }
+        if exit == ExitCode::Success
+            && let Err(e) = atomic.commit()
+        {
+            eprintln!("obj: {}: {e}", target.display());
+            return ExitCode::Operation;
+        }
+        return exit;
+    }
+    run_pipeline(args, cwd, writer, cancel).await
+}
+async fn run_pipeline<W: Write>(
     args: &Arguments,
     cwd: &Path,
     writer: W,
@@ -113,8 +147,6 @@ pub async fn run_cli_with_cancel<W: Write>(
 
     let delivery = if args.locator_only || args.format == OutputFormat::Ids {
         FileDelivery::Locator
-    } else if args.format == OutputFormat::Compact {
-        FileDelivery::Bytes
     } else {
         FileDelivery::Record
     };
@@ -125,10 +157,15 @@ pub async fn run_cli_with_cancel<W: Write>(
             .filter(|s| selected.contains(&s.name)),
     );
     let table_cols = default_table_columns(&ws, &selected);
-    let mut out = OutputWriter::new(
+    let mut out = OutputWriter::with_options(
         BufWriter::with_capacity(64 * 1024, writer),
-        args.format,
-        args.diagnostic,
+        output::OutputOptions {
+            format: args.format,
+            diagnostic: args.diagnostic,
+            pretty: args.pretty,
+            envelope: args.envelope,
+            relations: args.relation_json_mode(),
+        },
     );
     if let Err(err) = out.write_run_start(&ws, &selected) {
         return io_exit(err);
@@ -216,6 +253,41 @@ pub async fn run_cli_with_cancel<W: Write>(
                     .then(obj_core::EvidenceOptions::default)
                     .into()
             };
+        if matches!(
+            args.format,
+            OutputFormat::Ndjson | OutputFormat::Compact | OutputFormat::Json
+        ) {
+            match out
+                .stream_query(
+                    &ws,
+                    &selected,
+                    &query,
+                    delivery,
+                    evidence,
+                    cancel,
+                    query_id,
+                    &req.display,
+                )
+                .await
+            {
+                Ok(summary) => {
+                    queries_ok += 1;
+                    if args.diagnostic {
+                        eprintln!("obj: {}", output::format_stream_diagnostic_line(&summary));
+                    }
+                }
+                Err(runner::StreamError::Sink(e)) => return io_exit(e),
+                Err(runner::StreamError::Cancelled) => return ExitCode::Cancelled,
+                Err(runner::StreamError::Failed(e)) => {
+                    eprintln!("obj: query {query_id}: {e}");
+                    if let Err(err) = out.write_query_error(query_id, &req.display, &e) {
+                        return io_exit(err);
+                    }
+                    queries_err += 1;
+                }
+            }
+            continue;
+        }
         match ws
             .execute_sections(&selected, &query, delivery, evidence, cancel)
             .await

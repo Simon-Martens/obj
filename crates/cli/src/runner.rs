@@ -1,11 +1,15 @@
 //! Workspace opening/building, query construction, and single/multi-collection execution.
 
+mod stream;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
+#[cfg(feature = "tui")]
+pub(crate) use stream::deliver_winner;
+pub use stream::{StreamError, StreamQuerySummary, stream_on_index_with_options};
 
 use obj_core::diagnostics::Explanation;
 use obj_core::ingestion::{FileVersion, RecordHandle};
@@ -333,13 +337,13 @@ pub struct OpenedWorkspace {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum SectionEvidence {
+pub enum SectionEvidence {
     All(Option<obj_core::EvidenceOptions>),
     RawTable,
 }
 
 impl SectionEvidence {
-    fn structured(self) -> Option<obj_core::EvidenceOptions> {
+    pub(crate) fn structured(self) -> Option<obj_core::EvidenceOptions> {
         match self {
             Self::All(options) => options,
             Self::RawTable => None,
@@ -1071,8 +1075,8 @@ fn order_candidates<T>(
     })
 }
 
-fn validate_tied_keys(
-    ranked: &[Ranked<OwnedHit>],
+fn validate_tied_keys<T>(
+    ranked: &[Ranked<T>],
     query: &Query<'_>,
     collator: Option<&obj_core::CompiledCollation>,
     cancel: &obj_core::CancelToken,
@@ -1098,7 +1102,7 @@ fn validate_tied_keys(
         }) {
             let group_end = group_start + group.len();
             if group_start < page_end && group_end > start && group.len() > 1 {
-                for (i, (keys, _, _, hit)) in group.iter().enumerate() {
+                for (i, (keys, _, ordinal, _)) in group.iter().enumerate() {
                     if i.is_multiple_of(64) {
                         check_query(cancel)?;
                     }
@@ -1107,11 +1111,9 @@ fn validate_tied_keys(
                         .skip(1)
                         .any(|key| matches!(key, Some(Value::Array(_) | Value::Object(_))))
                     {
-                        return Err(obj_core::Error::ContainerSortKey {
-                            ordinal: hit.ordinal,
-                        }
-                        .to_string()
-                        .into());
+                        return Err(obj_core::Error::ContainerSortKey { ordinal: *ordinal }
+                            .to_string()
+                            .into());
                     }
                 }
             }

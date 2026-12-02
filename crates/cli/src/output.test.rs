@@ -9,20 +9,6 @@ use super::*;
 use crate::runner::AggregatedIo;
 
 #[test]
-fn compact_json_strips_whitespace_outside_strings_only() {
-    let mut out = Vec::new();
-    compact_json(
-        b"{ \"a\" : \"hello   world\" , \n \"b\" : [ 1 , 2 ] }",
-        &mut out,
-    )
-    .unwrap();
-    assert_eq!(
-        String::from_utf8(out).unwrap(),
-        r#"{"a":"hello   world","b":[1,2]}"#
-    );
-}
-
-#[test]
 fn ndjson_and_ids_output_emit_expected_events() {
     let result = sample_result();
     let mut ndjson_buf = Vec::new();
@@ -208,4 +194,78 @@ fn raw_matches_have_a_distinct_protocol_and_never_enter_compact_json() {
         serde_json::from_str::<JsonValue>(&render(OutputFormat::Compact)).unwrap()["name"],
         "Goethe"
     );
+}
+
+#[test]
+fn json_format_emits_compact_pretty_envelope_and_empty_array() {
+    for pretty in [false, true] {
+        for envelope in [false, true] {
+            let mut result = sample_result();
+            let opts = OutputOptions {
+                format: OutputFormat::Json,
+                pretty,
+                envelope,
+                ..Default::default()
+            };
+            for empty in [false, true] {
+                if empty {
+                    result.hits.clear();
+                }
+                let mut out = Vec::new();
+                OutputWriter::with_options(&mut out, opts)
+                    .write_query_result(1, "", &result, &[])
+                    .unwrap();
+                let rows: JsonValue = serde_json::from_slice(&out).unwrap();
+                assert!(out.ends_with(b"\n"));
+                if empty {
+                    assert_eq!(rows, json!([]));
+                    continue;
+                }
+                assert_eq!(out.contains(&b' '), pretty);
+                let row = if envelope { &rows[0]["data"] } else { &rows[0] };
+                assert_eq!(row["name"], "Goethe");
+            }
+        }
+    }
+}
+
+#[test]
+fn json_format_supports_fields_and_facets() {
+    let path = obj_core::Path(vec![obj_core::PathStep::Key("name".into())]);
+    let mut buf = Vec::new();
+    let mut out = OutputWriter::new(&mut buf, OutputFormat::Json, false);
+    out.write_fields(
+        "a",
+        vec![obj_core::KnownField {
+            path: path.clone(),
+            indexed: true,
+            scalar_order: true,
+            is_multivalued: false,
+        }],
+        std::iter::once(&path),
+        std::iter::empty(),
+    )
+    .unwrap();
+    out.write_run_done(0, 0, 0).unwrap();
+    let fields: JsonValue = serde_json::from_slice(&buf).unwrap();
+    assert_eq!(fields[0]["kind"], "Id");
+    buf.clear();
+    let mut out = OutputWriter::new(&mut buf, OutputFormat::Json, false);
+    out.write_facets(
+        1,
+        &path,
+        obj_core::FacetPage {
+            buckets: vec![obj_core::FacetBucket {
+                value: Value::Bool(true),
+                count: 4,
+            }],
+            distinct_total: 1,
+            truncated: false,
+            scanned_candidates: 2,
+        },
+    )
+    .unwrap();
+    let page: JsonValue = serde_json::from_slice(&buf).unwrap();
+    assert_eq!(page["buckets"], json!([{"value":true,"count":4}]));
+    assert_eq!(page["field"], "name");
 }

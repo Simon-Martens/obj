@@ -139,7 +139,8 @@ impl Target {
         }
     }
 
-    pub(crate) fn data(&self) -> Option<&Path> {
+    /// Return the record path of a data field.
+    pub fn data(&self) -> Option<&Path> {
         match self {
             Self::Data(path) => Some(path),
             _ => None,

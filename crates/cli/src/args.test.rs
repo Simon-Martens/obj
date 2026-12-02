@@ -83,3 +83,67 @@ fn compound_sort_flag_preserves_quoted_delimiters() {
     assert_eq!(sorts[1], parse_sort_flag(r#"["a,b:c"]:asc"#).unwrap());
     assert!(parse_sort_flags("year,").is_err());
 }
+
+#[test]
+fn parses_json_format_pretty_envelope_relations_as_id_and_output() {
+    let a = Arguments::try_parse_from([
+        "obj",
+        "--format",
+        "json",
+        "--pretty",
+        "--envelope",
+        "--relations-as-id",
+        "-o",
+        "out.json",
+        "--fts",
+        "foo",
+    ])
+    .unwrap();
+    a.validate().unwrap();
+    assert!(a.pretty && a.envelope && a.relations_as_id);
+    assert_eq!(a.output.unwrap(), std::path::Path::new("out.json"));
+}
+
+#[test]
+fn rejects_pretty_without_json_format() {
+    assert!(
+        Arguments::try_parse_from(["obj", "--pretty", "--fts", "x"])
+            .unwrap()
+            .validate()
+            .is_err()
+    );
+}
+
+#[test]
+fn rejects_envelope_and_relations_as_id_for_table_ids_and_ndjson() {
+    for format in ["table", "ids", "ndjson"] {
+        for flag in ["--relations-as-id", "--envelope"] {
+            assert!(
+                Arguments::try_parse_from(["obj", "--format", format, flag, "--fts", "x"])
+                    .unwrap()
+                    .validate()
+                    .is_err()
+            );
+        }
+    }
+}
+
+#[test]
+fn rejects_json_format_with_query_file() {
+    assert!(
+        Arguments::try_parse_from(["obj", "--format", "json", "--query-file", "q"])
+            .unwrap()
+            .validate()
+            .is_err()
+    );
+}
+
+#[test]
+fn rejects_output_with_tui() {
+    assert!(
+        Arguments::try_parse_from(["obj", "--tui", "-o", "-"])
+            .unwrap()
+            .validate()
+            .is_err()
+    );
+}

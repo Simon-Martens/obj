@@ -823,3 +823,198 @@ fn merged_relation_sort_reuses_extractor_cache_and_reports_io() {
     assert!(target_scan.io.candidates_scanned > 0);
     assert!(target_scan.io.scan_files_opened > 0);
 }
+
+fn export_args(args: &[&str]) -> Arguments {
+    Arguments::try_parse_from(std::iter::once("obj").chain(args.iter().copied())).unwrap()
+}
+
+fn run_export(dir: &std::path::Path, args: &[&str], out: impl std::io::Write) -> crate::ExitCode {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(crate::run_cli(&export_args(args), dir, out))
+}
+
+#[test]
+fn cli_format_json_compact_and_pretty_preserve_domain_types_and_exact_decimals() {
+    let dir = TempDir::new("export-types");
+    fs::create_dir(dir.0.join("a")).unwrap();
+    fs::write(dir.0.join("a/info.json"),r#"{"id":"001","date":"2026-03-01","ts":"2026-03-01T00:00:00+02:00","ip":"2001:0db8::1","ref":"002","x":1.20,"big":1e500}"#).unwrap();
+    fs::write(dir.0.join("obj.json"),r#"{"collections":{"a":{"path":"a","field_types":{"date":"date","ts":"datetime","ip":"ip","id":"id"},"relations":{"ref":"a"}}}}"#).unwrap();
+    for (format, flag) in [
+        ("json", None),
+        ("json", Some("--pretty")),
+        ("json", Some("--envelope")),
+        ("json", Some("--evidence")),
+        ("json", Some("--relations-as-id")),
+        ("compact", None),
+    ] {
+        let mut args = vec!["--format", format, "id = '001'"];
+        args.extend(flag);
+        let mut out = Vec::new();
+        assert_eq!(
+            run_export(&dir.0, &args, &mut out),
+            crate::ExitCode::Success
+        );
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("1.20") && text.contains("1e500"), "{text}");
+        let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let hit = if format == "json" { &doc[0] } else { &doc };
+        let row = hit.get("data").unwrap_or(hit);
+        assert_eq!(row["id"], "001");
+        assert_eq!(row["date"], "2026-03-01");
+        assert_eq!(row["ip"], "2001:db8::1");
+        assert_eq!(
+            row["ts"],
+            obj_core::DatetimeKey::parse("2026-02-28T22:00:00Z")
+                .unwrap()
+                .format()
+        );
+        if flag == Some("--relations-as-id") {
+            assert_eq!(row["ref"], "002");
+        } else {
+            assert_eq!(row["ref"]["id"], "002");
+        }
+        if flag == Some("--evidence") {
+            assert!(hit["matches"].is_array());
+        }
+    }
+}
+
+#[test]
+fn cli_output_flag_writes_valid_json_file_and_cleans_up_on_error() {
+    let dir = TempDir::new("export-file");
+    fs::create_dir(dir.0.join("data")).unwrap();
+    fs::write(dir.0.join("data/doc.json"), r#"{"x":1}"#).unwrap();
+    let dest = dir.0.join("out.json");
+    let path = dir.0.join("data");
+    let mut args = vec![
+        "--format",
+        "json",
+        "--pretty",
+        "-p",
+        path.to_str().unwrap(),
+        "-o",
+        "out.json",
+        "x = 1",
+    ];
+    let mut out = Vec::new();
+    assert_eq!(
+        run_export(&dir.0, &args, &mut out),
+        crate::ExitCode::Success
+    );
+    assert!(out.is_empty());
+    let saved = fs::read(&dest).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&saved).unwrap()[0]["x"],
+        1
+    );
+    *args.last_mut().unwrap() = "x = ";
+    assert_ne!(
+        run_export(&dir.0, &args, &mut out),
+        crate::ExitCode::Success
+    );
+    assert_eq!(saved, fs::read(dest).unwrap());
+    assert!(
+        !dir.0
+            .read_dir()
+            .unwrap()
+            .flatten()
+            .any(|e| e.path().extension().is_some_and(|x| x == "tmp"))
+    );
+}
+
+#[test]
+fn cli_streaming_broken_pipe_exits_with_success() {
+    struct Pipe(usize);
+    impl std::io::Write for Pipe {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.0 == 0 {
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
+            let n = self.0.min(buf.len());
+            self.0 -= n;
+            Ok(n)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let dir = TempDir::new("pipe");
+    fs::write(
+        dir.0.join("a.json"),
+        r#"{"x":1,"name":"long enough to fill pipe"}"#,
+    )
+    .unwrap();
+    for f in ["json", "compact", "ndjson"] {
+        assert_eq!(
+            run_export(
+                &dir.0,
+                &["-p", dir.0.to_str().unwrap(), "--format", f, "x = 1"],
+                Pipe(10)
+            ),
+            crate::ExitCode::Success
+        );
+    }
+}
+
+#[test]
+fn cli_streaming_multi_collection_unsorted_and_sorted_export_matches_oracle() {
+    let dir = TempDir::new("export-merge");
+    for name in ["a", "b", "targets"] {
+        fs::create_dir(dir.0.join(name)).unwrap();
+    }
+    for (i, n) in [3, 0, 4, 2, 1, 5].into_iter().enumerate() {
+        let col = if i < 3 { "a" } else { "b" };
+        fs::write(
+            dir.0.join(format!("{col}/{i}.json")),
+            format!(r#"{{"n":{n},"link":"{i}"}}"#),
+        )
+        .unwrap();
+        fs::write(
+            dir.0.join(format!("targets/{i}.json")),
+            format!(r#"{{"rev":{}}}"#, 5 - n),
+        )
+        .unwrap();
+    }
+    fs::write(dir.0.join("obj.json"),r#"{"collections":{"a":{"path":"a","relations":{"link":"targets"}},"b":{"path":"b","relations":{"link":"targets"}},"targets":{"path":"targets"}}}"#).unwrap();
+    for (query, ids) in [
+        ("n >= 0", [1, 2, 3]),
+        ("n >= 0 SORT BY n DESC", [2, 0, 3]),
+        ("n >= 0 SORT BY link.rev DESC", [4, 3, 0]),
+    ] {
+        for format in ["json", "compact", "ndjson"] {
+            for locator in [false, true] {
+                let mut args = vec!["--offset", "1", "--limit", "3", "--format", format, query];
+                if locator {
+                    args.push("--locator-only");
+                } else if format != "ndjson" {
+                    args.push("--envelope");
+                }
+                let mut out = Vec::new();
+                assert_eq!(
+                    run_export(&dir.0, &args, &mut out),
+                    crate::ExitCode::Success
+                );
+                let rows: Vec<serde_json::Value> = if format == "json" {
+                    serde_json::from_slice(&out).unwrap()
+                } else {
+                    std::str::from_utf8(&out)
+                        .unwrap()
+                        .lines()
+                        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+                        .filter(|v| format != "ndjson" || v["type"] == "hit")
+                        .collect()
+                };
+                assert_eq!(
+                    rows.iter()
+                        .map(|v| v["id"].as_str().unwrap().parse::<i32>().unwrap())
+                        .collect::<Vec<_>>(),
+                    ids
+                );
+                assert!(rows.iter().all(|v| v.get("data").is_none() == locator));
+            }
+        }
+    }
+}
