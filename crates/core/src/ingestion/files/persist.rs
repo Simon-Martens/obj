@@ -458,6 +458,7 @@ fn build_mapped_indexes(
     field_dirs: Vec<FieldDirEntry>,
     fts_dirs: Option<[FtsDirEntry; 3]>,
     targets: Arc<crate::storage::relations::RelationTargets>,
+    verify_keys: bool,
 ) -> Result<SegmentIndexes, Error> {
     let mut fields = Vec::with_capacity(field_dirs.len());
     for entry in field_dirs {
@@ -469,7 +470,11 @@ fn build_mapped_indexes(
             entry.posting_ends_rel as usize,
             entry.posting_data_rel as usize,
         )?;
-        store.validate_typed_keys(&targets, entry.domain_flags)?;
+        // Only scan dictionary key pages when checksum verification is opted in so lazy mmap opens
+        // do not fault every key page off disk.
+        if verify_keys {
+            store.validate_typed_keys(&targets)?;
+        }
         fields.push(FieldSegment::from_persisted(
             store,
             entry.flags,
@@ -610,6 +615,7 @@ fn open_mapped_segment(
         field_dirs,
         fts_dirs,
         Arc::new(targets),
+        cache_options.verify_segment_checksums,
     )?;
     indexes.raw_fallback = raw;
     assert_eq!(rows.len(), indexes.count as usize);

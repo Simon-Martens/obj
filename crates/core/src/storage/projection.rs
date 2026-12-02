@@ -5,10 +5,12 @@ use crate::{
     model::{NumberKey, ScalarKey},
 };
 
+use std::sync::Arc;
+
 /// Cold-path data kept out of the hot field-operation array for ordinary JSON records.
 pub(super) struct DynamicScalar {
     pub(super) path: crate::Path,
-    pub(super) collection: Option<Box<str>>,
+    pub(super) collection: Option<Arc<str>>,
     pub(super) id: Box<str>,
     pub(super) element: bool,
     pub(super) repeated: bool,
@@ -18,7 +20,7 @@ pub(super) struct DynamicScalar {
 pub(super) enum FieldOp {
     Dynamic(Box<DynamicScalar>),
     Implicit(usize),
-    Relation(usize, Box<str>, String, bool),
+    Relation(usize, Arc<str>, String, bool),
     Shape(usize, ScalarKey, bool),
     Scalar(usize, ScalarKey, bool),
 }
@@ -101,15 +103,7 @@ impl Projection {
     ) -> Result<(), Error> {
         let key = match event {
             Event::Id(id) => ScalarKey::Id(id.into()),
-            Event::Relation { collection, id } => {
-                self.fields.push(FieldOp::Relation(
-                    field,
-                    collection.into(),
-                    id.into(),
-                    element,
-                ));
-                return Ok(());
-            }
+            Event::Relation { .. } => unreachable!("relations are interned by ProjectSink"),
             Event::Null => ScalarKey::Null,
             Event::Bool(value) => ScalarKey::Bool(value),
             Event::Number(number) => ScalarKey::Number(NumberKey::parse(number)?),

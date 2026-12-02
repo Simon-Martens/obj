@@ -964,16 +964,12 @@ impl FlatFieldStore {
         })
     }
 
-    /// Check persisted typed payloads before range probes can decode their segment-local IDs.
+    /// Check every persisted key payload so tampered flags cannot hide invalid IDs or targets.
     #[cfg(feature = "file-ingestion")]
     pub(crate) fn validate_typed_keys(
         &self,
         targets: &super::relations::RelationTargets,
-        flags: u8,
     ) -> Result<(), Error> {
-        if flags & (super::field::DOMAIN_ID | super::field::DOMAIN_RELATION) == 0 {
-            return Ok(());
-        }
         let bytes = self.bytes.as_slice();
         let data = &bytes[self.key_data_start..self.posting_ends_start];
         let mut start = 0;
@@ -1001,6 +997,7 @@ impl FlatFieldStore {
             }
             start = end;
         }
+        assert_eq!(start, data.len());
         Ok(())
     }
 

@@ -135,6 +135,9 @@ impl FieldSegment {
     /// Local integers for the same collection can differ between dictionary segments.
     fn contains_target(&self, i: usize) -> Result<bool, Error> {
         let (lo, hi) = relation_bounds(u32::try_from(i).expect("segment target"));
+        if let Store::Flat(store) = self.store.as_ref() {
+            return Ok(store.raw_range((lo.as_ref(), hi.as_ref())).next().is_some());
+        }
         Ok(self
             .store
             .range((lo.as_ref(), hi.as_ref()))?
@@ -544,31 +547,29 @@ impl FieldIndex {
         let Some(seg) = self.stores.get(segment) else {
             return Ok(None);
         };
+        if input.is_some_and(Slots::is_empty) {
+            return Ok(Some(Cow::Owned(Slots::default())));
+        }
         let positive = matches!(
             comparison,
             Comparison::Contains | Comparison::ContainsInsensitive
         );
-        let mut scratch = String::new();
-        let mut good = Slots::default();
-        let mut bad = Slots::default();
-        for entry in seg.store.range((Unbounded, Unbounded))? {
-            let entry = entry?;
-            let matched = match entry.key.as_ref() {
-                ScalarKey::Id(id) | ScalarKey::Relation { id, .. } => {
-                    pattern.matches(id, &mut scratch) == positive
-                }
-                ScalarKey::EmptyArray | ScalarKey::NonEmptyArray => continue,
-                _ => false,
-            };
-            if matched {
-                good.union(&entry.slots);
-            } else if universal {
-                bad.union(&entry.slots);
-            }
-        }
-        let mut rows = selected_slots(seg, &good, true);
+        let (good, bad) = match seg.store.as_ref() {
+            Store::Flat(store) => scan_flat_pattern(store, pattern, positive, universal),
+            _ => scan_store_pattern(seg, pattern, positive, universal)?,
+        };
+        let mut rows = if seg.has_terminal_array {
+            selected_slots(seg, &good, true)
+        } else {
+            good
+        };
         if universal {
-            rows.subtract(&selected_slots(seg, &bad, true));
+            let excluded = if seg.has_terminal_array {
+                selected_slots(seg, &bad, true)
+            } else {
+                bad
+            };
+            rows.subtract(&excluded);
         }
         if let Some(input) = input {
             rows.intersect(input);
@@ -656,7 +657,11 @@ impl FieldIndex {
                         rows.union(&posting?.slots);
                     }
                 }
-                Ok(selected_slots(seg, &rows, true))
+                if seg.has_terminal_array {
+                    Ok(selected_slots(seg, &rows, true))
+                } else {
+                    Ok(rows)
+                }
             })
             .collect()
     }
@@ -906,6 +911,71 @@ fn array_shape_suffices(p: &crate::query::predicate::Predicate<'_>) -> bool {
     };
     let one = crate::model::NumberKey::cmp_u64_with(1, n);
     one.is_gt() || one.is_eq() && matches!(p.comparison, Comparison::Lt | Comparison::Ge)
+}
+
+fn scan_flat_pattern(
+    store: &super::flat::FlatFieldStore,
+    pattern: &crate::query::predicate::Pattern,
+    positive: bool,
+    universal: bool,
+) -> (Slots, Slots) {
+    let mut scratch = String::new();
+    let mut good = Slots::default();
+    let mut bad = Slots::default();
+    let start = ScalarKey::Id(String::new());
+    let bounds = if universal {
+        (Unbounded, Unbounded)
+    } else {
+        (Bound::Included(&start), Unbounded)
+    };
+    for (key, posting) in store.raw_range(bounds) {
+        let matched = match key[0] {
+            super::flat::TAG_ID => {
+                let id = std::str::from_utf8(&key[1..]).expect("validated id key");
+                pattern.matches(id, &mut scratch) == positive
+            }
+            super::flat::TAG_RELATION => {
+                let id = std::str::from_utf8(&key[super::flat::RELATION_HEADER_BYTES..])
+                    .expect("validated relation id");
+                pattern.matches(id, &mut scratch) == positive
+            }
+            super::flat::TAG_EMPTY_ARRAY | super::flat::TAG_NON_EMPTY_ARRAY => continue,
+            _ => false,
+        };
+        if matched {
+            good.union(&super::flat::decode_slots(posting));
+        } else if universal {
+            bad.union(&super::flat::decode_slots(posting));
+        }
+    }
+    (good, bad)
+}
+
+fn scan_store_pattern(
+    seg: &FieldSegment,
+    pattern: &crate::query::predicate::Pattern,
+    positive: bool,
+    universal: bool,
+) -> Result<(Slots, Slots), Error> {
+    let mut scratch = String::new();
+    let mut good = Slots::default();
+    let mut bad = Slots::default();
+    for entry in seg.store.range((Unbounded, Unbounded))? {
+        let entry = entry?;
+        let matched = match entry.key.as_ref() {
+            ScalarKey::Id(id) | ScalarKey::Relation { id, .. } => {
+                pattern.matches(id, &mut scratch) == positive
+            }
+            ScalarKey::EmptyArray | ScalarKey::NonEmptyArray => continue,
+            _ => false,
+        };
+        if matched {
+            good.union(&entry.slots);
+        } else if universal {
+            bad.union(&entry.slots);
+        }
+    }
+    Ok((good, bad))
 }
 
 pub(crate) fn relation_bounds(target: u32) -> (Bound<ScalarKey>, Bound<ScalarKey>) {

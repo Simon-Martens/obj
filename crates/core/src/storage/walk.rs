@@ -521,6 +521,8 @@ pub(crate) struct Projector<'a> {
     routes: Routes<'a>,
     auto_fts: bool,
     discover: bool,
+    // Intern relation target collection names once per worker to avoid per-record allocations.
+    collections: std::collections::HashSet<std::sync::Arc<str>>,
 }
 
 #[cfg(feature = "file-ingestion")]
@@ -531,6 +533,7 @@ impl<'a> Projector<'a> {
             routes: Routes::new(settings),
             auto_fts: settings.auto_fts,
             discover: settings.auto_fts,
+            collections: Default::default(),
         }
     }
 
@@ -575,6 +578,7 @@ impl<'a> Projector<'a> {
             auto_fts: self.auto_fts,
             out: &mut out,
             seen: &mut self.seen,
+            collections: &mut self.collections,
         };
         visit_record(
             &mut self.routes,
@@ -598,6 +602,19 @@ struct ProjectSink<'a> {
     seen: &'a mut SeenPathTrie,
     auto_fts: bool,
     out: &'a mut Projection,
+    collections: &'a mut std::collections::HashSet<std::sync::Arc<str>>,
+}
+
+#[cfg(feature = "file-ingestion")]
+impl ProjectSink<'_> {
+    fn intern_collection(&mut self, name: &str) -> std::sync::Arc<str> {
+        if let Some(existing) = self.collections.get(name) {
+            return existing.clone();
+        }
+        let interned: std::sync::Arc<str> = std::sync::Arc::from(name);
+        self.collections.insert(interned.clone());
+        interned
+    }
 }
 
 #[cfg(feature = "file-ingestion")]
@@ -608,7 +625,7 @@ impl VisitSink for ProjectSink<'_> {
     fn dynamic(&mut self, loc: Location<'_>, event: Event<'_>) -> Result<(), Error> {
         let (collection, id) = match event {
             Event::Id(id) => (None, id),
-            Event::Relation { collection, id } => (Some(collection.into()), id),
+            Event::Relation { collection, id } => (Some(self.intern_collection(collection)), id),
             _ => unreachable!("typed dynamic posting"),
         };
         self.out.fields.push(FieldOp::Dynamic(Box::new(
@@ -648,6 +665,13 @@ impl VisitSink for ProjectSink<'_> {
     }
 
     fn scalar(&mut self, field: usize, scalar: Event<'_>, element: bool) -> Result<(), Error> {
+        if let Event::Relation { collection, id } = scalar {
+            let collection = self.intern_collection(collection);
+            self.out
+                .fields
+                .push(FieldOp::Relation(field, collection, id.into(), element));
+            return Ok(());
+        }
         self.out.scalar(field, scalar, element)
     }
 

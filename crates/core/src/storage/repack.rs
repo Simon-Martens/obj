@@ -304,28 +304,72 @@ fn slices(parts: &[IndexSlice]) -> impl Iterator<Item = (&SegmentIndexes, &Range
     })
 }
 
-/// Borrowed canonical wire key with numeric and scalar ordering.
+/// Borrowed canonical wire key with inline remapped relation target and scalar ordering.
 #[derive(Clone, Copy)]
-struct EncodedKey<'a>(&'a [u8]);
+struct RemappedKey<'a> {
+    bytes: &'a [u8],
+    // Meaningfully set only when `bytes[0] == flat::TAG_RELATION`.
+    target: u32,
+}
 
-impl PartialEq for EncodedKey<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        // Canonical NumberKey encoding gives equal bytes exactly when cmp_encoded returns Equal.
-        self.0 == other.0
+impl<'a> RemappedKey<'a> {
+    fn from_raw(bytes: &'a [u8], remap: &[u32]) -> Self {
+        let target = if bytes[0] == flat::TAG_RELATION {
+            let local = u32::from_be_bytes(
+                bytes[1..flat::RELATION_HEADER_BYTES]
+                    .try_into()
+                    .expect("relation target bytes"),
+            ) as usize;
+            assert!(local < remap.len());
+            remap[local]
+        } else {
+            0
+        };
+        Self { bytes, target }
+    }
+
+    fn write_to(self, out: &mut Vec<u8>) {
+        if self.bytes[0] == flat::TAG_RELATION {
+            out.push(flat::TAG_RELATION);
+            out.extend_from_slice(&self.target.to_be_bytes());
+            out.extend_from_slice(&self.bytes[flat::RELATION_HEADER_BYTES..]);
+        } else {
+            out.extend_from_slice(self.bytes);
+        }
     }
 }
 
-impl Eq for EncodedKey<'_> {}
+impl PartialEq for RemappedKey<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        if self.bytes[0] == flat::TAG_RELATION && other.bytes[0] == flat::TAG_RELATION {
+            self.target == other.target
+                && self.bytes[flat::RELATION_HEADER_BYTES..]
+                    == other.bytes[flat::RELATION_HEADER_BYTES..]
+        } else {
+            // Canonical NumberKey encoding gives equal bytes exactly when cmp_encoded returns Equal.
+            self.bytes == other.bytes
+        }
+    }
+}
 
-impl PartialOrd for EncodedKey<'_> {
+impl Eq for RemappedKey<'_> {}
+
+impl PartialOrd for RemappedKey<'_> {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }
 }
 
-impl Ord for EncodedKey<'_> {
+impl Ord for RemappedKey<'_> {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        super::flat::cmp_encoded(self.0, other.0)
+        if self.bytes[0] == flat::TAG_RELATION && other.bytes[0] == flat::TAG_RELATION {
+            self.target.cmp(&other.target).then_with(|| {
+                self.bytes[flat::RELATION_HEADER_BYTES..]
+                    .cmp(&other.bytes[flat::RELATION_HEADER_BYTES..])
+            })
+        } else {
+            super::flat::cmp_encoded(self.bytes, other.bytes)
+        }
     }
 }
 
@@ -337,12 +381,20 @@ struct ObservedKeys {
 }
 
 impl ObservedKeys {
-    fn observe(&mut self, tag: u8, first_slot: u32) {
+    fn observe(&mut self, tag: u8, first_slot: u32, last_slot: u32) {
+        assert!(first_slot <= last_slot);
         self.domain_flags |= flat::domain_flag(tag);
-        if tag == flat::TAG_STRING && first_slot < ELEMENT_BASE {
-            self.flags |= 1 << 5;
+        if tag == flat::TAG_STRING {
+            if first_slot < ELEMENT_BASE {
+                self.flags |= 1 << 5;
+            }
+            if last_slot >= ELEMENT_BASE {
+                self.flags |= 1 << 7;
+            }
         }
-        if matches!(tag, flat::TAG_EMPTY_ARRAY | flat::TAG_NON_EMPTY_ARRAY) {
+        if matches!(tag, flat::TAG_EMPTY_ARRAY | flat::TAG_NON_EMPTY_ARRAY)
+            || last_slot >= ELEMENT_BASE
+        {
             self.flags |= 1 << 2;
         }
     }
@@ -353,26 +405,37 @@ fn repack_flat_field(
     field: usize,
     count: u32,
     observed: &mut ObservedKeys,
+    targets: &super::relations::RelationTargets,
 ) -> FlatFieldStore {
     assert!(!parts.is_empty());
     assert!(count > 0);
     let mut entries = Vec::new();
+    let mut remap = Vec::new();
     for (index, range, base) in slices(parts) {
+        remap.clear();
+        remap.extend(
+            index
+                .relation_targets
+                .names()
+                .iter()
+                .map(|name| targets.lookup(name).expect("merged relation target")),
+        );
         let Store::Flat(store) = index.fields_slice()[field].store_ref() else {
             unreachable!()
         };
         store.visit_raw(|key, posting| {
+            let remapped = RemappedKey::from_raw(key, &remap);
             if index.fields_slice()[field].flags_byte() & 4 != 0 {
                 flat::window_posting_each(
                     posting,
                     &(range.start + ELEMENT_BASE..range.end + ELEMENT_BASE),
                     base + ELEMENT_BASE,
-                    |slot| entries.push((EncodedKey(key), slot)),
+                    |slot| entries.push((remapped, slot)),
                 );
             }
             flat::window_posting_each(posting, range, base, |slot| {
                 assert!(slot < count);
-                entries.push((EncodedKey(key), slot));
+                entries.push((remapped, slot));
             })
         });
     }
@@ -387,9 +450,10 @@ fn repack_flat_field(
     let mut posting_ends = Vec::new();
     let mut slots = Vec::new();
     for group in entries.chunk_by(|a, b| a.0 == b.0) {
-        let (EncodedKey(key), first_slot) = group[0];
-        observed.observe(key[0], first_slot);
-        key_data.extend_from_slice(key);
+        let (key, first_slot) = group[0];
+        let last_slot = group[group.len() - 1].1;
+        observed.observe(key.bytes[0], first_slot, last_slot);
+        key.write_to(&mut key_data);
         key_ends.push(u32::try_from(key_data.len()).expect("segment keys exceed u32"));
         slots.clear();
         slots.extend(group.iter().map(|(_, slot)| slot));
@@ -414,13 +478,10 @@ fn repack_one_field(
     for part in parts {
         let field = &part.index.fields_slice()[field];
         let source = field.flags_byte();
-        flags = (flags & source & 1) | ((flags | source) & 0b1101_0010);
-        if field.partial_presence && field.has_terminal_array {
-            flags |= 4;
-        }
-        all_flat &= matches!(field.store_ref(), Store::Flat(_))
-            && (field.domain_flags & super::field::DOMAIN_RELATION == 0
-                || field.relation_targets.as_ref() == targets);
+        // Recompute bits 2 (has_terminal_array), 3 (all_present), 5 (direct_strings), and 7
+        // (element_strings) from the surviving postings rather than inheriting dead flags.
+        flags = (flags & source & 1) | ((flags | source) & 0b0101_0010);
+        all_flat &= matches!(field.store_ref(), Store::Flat(_));
     }
     let mut present = Slots::default();
     for (index, range, base) in slices(parts) {
@@ -434,7 +495,13 @@ fn repack_one_field(
     flags |= u8::from(present.is_none()) << 3;
     let mut observed = ObservedKeys::default();
     let store = if all_flat {
-        Store::Flat(repack_flat_field(parts, field, count, &mut observed))
+        Store::Flat(repack_flat_field(
+            parts,
+            field,
+            count,
+            &mut observed,
+            targets,
+        ))
     } else {
         repack_field_map(parts, field, backend, &mut observed, targets)?
     };
@@ -479,10 +546,10 @@ fn repack_field_map(
         }
     }
     for (key, slots) in &map {
-        observed.observe(
-            flat::key_tag(key),
-            slots.iter().next().expect("nonempty posting"),
-        );
+        let mut iter = slots.iter();
+        let first = iter.next().expect("nonempty posting");
+        let last = iter.last().unwrap_or(first);
+        observed.observe(flat::key_tag(key), first, last);
     }
     Ok(match backend {
         FieldBackend::Flat => Store::Flat(FlatFieldStore::from_memory_map(&map)),
