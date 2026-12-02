@@ -924,3 +924,21 @@ task validation and build jobs finished. Q056 improved in both series.
 
 All requested checks ran. The integration branch is ready for merge. No subordinate worktrees
 or open task issues remain.
+
+### Full 480-query Musenalm validation
+
+On 2026-12-02, the default release command
+`./target/release/examples/bench_musenalm_json` ran Q001–Q480 on base
+`7c32ea504c` and integration `eab2a4759a`. Each revision had one warm-up and three
+timed runs, alternating base and integration. All 480 IDs were present exactly once in
+every run. All counts matched their recorded expectations, and all applicable page-size,
+zero-scan and evidence checks passed.
+
+| Query pass | Base median ms | Integration median ms |
+| --- | ---: | ---: |
+| Q001–Q150 | 672.22 | 664.86 |
+| Q151–Q480 | 1416.27 | 1438.77 |
+| All 480 | 2105.88 | 2102.80 |
+
+The combined timing is the median of each run’s two query-pass times added together.
+It excludes setup, index builds and ancillary benchmark cases.
