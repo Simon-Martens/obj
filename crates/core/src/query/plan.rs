@@ -1,7 +1,7 @@
 use crate::{
     Collection, IndexTarget,
     diagnostics::{AccessRoute, ExplainedTerm, Explanation, ScanReason, SortRoute},
-    storage::Prepared,
+    storage::{Prepared, SortBounds},
 };
 
 use super::{Error, Query, sort, term::BoundTerm};
@@ -18,6 +18,7 @@ pub(crate) struct Plan<'query> {
     #[cfg(feature = "file-ingestion")]
     pub(super) now: i128,
     pub(super) terms: Vec<PlannedTerm<'query>>,
+    pub(super) sort_bounds: SortBounds,
     pub(super) sort: SortRoute,
     pub(super) compiled: std::sync::Arc<[super::collation::CompiledSort]>,
     pub(super) program: &'query [Instruction],
@@ -30,6 +31,15 @@ pub(super) struct PlannedTerm<'query> {
 }
 
 impl PlannedTerm<'_> {
+    fn sort_bounds(&self, index: usize) -> Option<SortBounds> {
+        let (source, prepared) = self.access.as_ref().ok()?;
+        if *source == index {
+            prepared.sort_bounds()
+        } else {
+            None
+        }
+    }
+
     pub(super) fn route(&self) -> AccessRoute {
         if let BoundTerm::Predicate(p) = self.predicate
             && p.catalog_only()
@@ -219,7 +229,7 @@ pub(super) fn plan_indexes<'a>(
     query: &Query,
     bindings: &'a Bindings<'a>,
 ) -> Result<Plan<'a>, Error> {
-    let terms = bindings
+    let terms: Vec<_> = bindings
         .terms
         .iter()
         .map(|predicate| PlannedTerm {
@@ -249,7 +259,9 @@ pub(super) fn plan_indexes<'a>(
             }
         }
     };
+    let sort_bounds = derive_sort_bounds(sort, &terms, &bindings.program);
     Ok(Plan {
+        sort_bounds,
         #[cfg(feature = "file-ingestion")]
         has_macros: bindings.has_macros,
         #[cfg(feature = "file-ingestion")]
@@ -259,6 +271,37 @@ pub(super) fn plan_indexes<'a>(
         sort,
         program: &bindings.program,
     })
+}
+
+/// NOT and OR enclose their leaves in Save..Complement, so only depth zero implies a bound.
+fn derive_sort_bounds(
+    sort: SortRoute,
+    terms: &[PlannedTerm<'_>],
+    program: &[Instruction],
+) -> SortBounds {
+    let (SortRoute::Indexed { index } | SortRoute::IndexedPrefix { index }) = sort else {
+        return SortBounds::Unbounded;
+    };
+    let mut bounds = SortBounds::Unbounded;
+    let mut depth: usize = 0;
+    for instruction in program {
+        match *instruction {
+            Instruction::Save => depth += 1,
+            Instruction::Complement => {
+                assert!(depth > 0);
+                depth -= 1;
+            }
+            Instruction::Leaf(leaf)
+                if depth == 0
+                    && let Some(term_bounds) = terms[leaf].sort_bounds(index) =>
+            {
+                bounds = bounds.intersect(term_bounds);
+            }
+            Instruction::Leaf(_) => {}
+        }
+    }
+    assert_eq!(depth, 0);
+    bounds
 }
 
 fn choose_access<'a>(

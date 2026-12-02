@@ -112,9 +112,13 @@ impl Backend {
         }
     }
 
-    pub(crate) fn ordered(&self, segment: usize) -> Result<Cursor<'_, ScalarKey>, Error> {
+    pub(crate) fn ordered_range(
+        &self,
+        segment: usize,
+        bounds: super::KeyBounds<'_, ScalarKey>,
+    ) -> Result<Cursor<'_, ScalarKey>, Error> {
         match self {
-            Self::Field(index) => index.ordered(segment),
+            Self::Field(index) => index.ordered_range(segment, bounds),
             _ => Err(Error::Storage(
                 "backend does not provide ordered reads".into(),
             )),
@@ -136,6 +140,31 @@ impl Backend {
 }
 
 impl<'a> Prepared<'a> {
+    /// Conservative scalar key bounds implied when this leaf evaluates to true.
+    pub(crate) fn sort_bounds(&self) -> Option<super::SortBounds> {
+        match self {
+            Self::Field {
+                comparison,
+                value,
+                key,
+                verify,
+                ..
+            } => super::field::field_sort_bounds(*comparison, value, key, *verify),
+            Self::Domain {
+                ranges, universal, ..
+            } => (!universal).then(|| super::SortBounds::convex_hull(ranges)),
+            Self::TextDomain {
+                index,
+                comparison,
+                value,
+                universal,
+            } => index.text_domain_sort_bounds(*comparison, value, *universal),
+            Self::TypedPattern { .. } | Self::Modifier { .. } | Self::Text { .. } => None,
+            #[cfg(test)]
+            Self::Stub { .. } => None,
+        }
+    }
+
     pub(crate) fn needs_verify(&self) -> bool {
         match self {
             Self::TypedPattern { .. }

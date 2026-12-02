@@ -193,11 +193,13 @@ impl Routes {
     }
 }
 
-/// Snapshot input order and each file's first logical ordinal; only files are sorted.
+/// Logical file ordering, cumulative record bases, and physical monotonicity flag.
 pub(super) struct FileOrder {
     pub files: Vec<usize>,
     pub bases: Vec<usize>,
+    pub is_monotonic: bool,
 }
+
 /// Snapshot clones pin the initialized prefix of shared, append-only source pages.
 #[derive(Default, Clone)]
 pub(super) struct FileTable {
@@ -307,12 +309,27 @@ impl FileTable {
         }
         let mut bases = vec![0; self.len];
         let mut next = 0;
+        let mut prev_physical_end = 0;
+        let mut is_monotonic = true;
         for &i in &files {
+            let placement = self[i].placed.get().unwrap();
             bases[i] = next;
-            next += self[i].placed.get().unwrap().count;
+            next += placement.count;
+            if placement.count > 0 {
+                // Nonempty files occupy disjoint physical ranges [first, first + count).
+                // Physical order equals logical order iff nonempty placements never move backward.
+                if placement.first < prev_physical_end {
+                    is_monotonic = false;
+                }
+                prev_physical_end = placement.first + placement.count;
+            }
         }
         assert_eq!(bases.len(), self.len);
-        Arc::new(FileOrder { files, bases })
+        Arc::new(FileOrder {
+            files,
+            bases,
+            is_monotonic,
+        })
     }
 
     fn sort_by_path(&self, files: &mut Vec<usize>) {
@@ -604,6 +621,11 @@ impl FileCatalog {
             return None;
         }
         Some(self.hit(range.ordinal(h.slot)))
+    }
+
+    /// True when ascending physical ordinals already match logical input order.
+    pub(crate) fn is_monotonic(&self) -> bool {
+        self.order().is_monotonic
     }
 
     pub(crate) fn ordinal(&self, physical: usize) -> usize {

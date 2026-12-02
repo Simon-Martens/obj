@@ -55,6 +55,16 @@ enum Expr {
     Leaf(usize),
 }
 impl Expr {
+    fn conjunction(terms: &[Term]) -> Self {
+        let mut next = 0;
+        Self::All(
+            terms
+                .iter()
+                .map(|term| Self::compile(term, &mut next))
+                .collect(),
+        )
+    }
+
     fn compile(term: &Term, next: &mut usize) -> Self {
         match term {
             Term::And(terms) => Self::All(terms.iter().map(|t| Self::compile(t, next)).collect()),
@@ -183,6 +193,7 @@ pub(crate) struct FileFilter {
     pub(super) tables: Vec<Option<Arc<super::relation::RelationTruthTable>>>,
     selected: Option<Arc<[Slots]>>,
     now: i128,
+    pub(super) sort_bounds: crate::storage::SortBounds,
     pub(super) compiled: Arc<[super::collation::CompiledSort]>,
     pub(crate) cancel: crate::CancelToken,
     pub query: Arc<Query<'static>>,
@@ -208,14 +219,7 @@ impl FileFilter {
             freeze_operands(&mut Arc::make_mut(&mut query).terms, &mut leaves);
             debug_assert!(leaves.next().is_none());
         }
-        let mut next = 0;
-        let expr = Expr::All(
-            query
-                .terms
-                .iter()
-                .map(|t| Expr::compile(t, &mut next))
-                .collect(),
-        );
+        let expr = Expr::conjunction(&query.terms);
         let positive_conjunction = plan
             .program
             .iter()
@@ -255,6 +259,7 @@ impl FileFilter {
         Ok(Self {
             selected: relations.selected.clone(),
             tables: relations.tables.clone(),
+            sort_bounds: plan.sort_bounds.clone(),
             compiled: plan.compiled.clone(),
             now: plan.now,
             cancel: cancel.clone(),

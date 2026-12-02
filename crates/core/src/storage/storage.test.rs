@@ -211,3 +211,55 @@ fn parallel_finish_without_text_preserves_every_field_dictionary() {
     assert_eq!(serial, seal(2));
     assert_eq!(serial, seal(4));
 }
+
+#[test]
+fn sort_bounds_intersect_and_empty() {
+    use super::SortBounds::{self, Empty, Unbounded};
+    use Bound::{Excluded, Included};
+    let inc = |n| Included(num_key(n));
+    let exc = |n| Excluded(num_key(n));
+    let range = SortBounds::from_range;
+    let left = range(inc("10"), exc("20"));
+    assert_eq!(Unbounded.intersect(left.clone()), left);
+    assert_eq!(
+        left.clone().intersect(range(inc("15"), inc("25"))),
+        range(inc("15"), exc("20"))
+    );
+    assert_eq!(left.intersect(range(inc("20"), inc("30"))), Empty);
+    let point = range(inc("10"), inc("10"));
+    assert_eq!(
+        point.as_key_bounds(),
+        Some((Included(&num_key("10")), Included(&num_key("10"))))
+    );
+    assert_eq!(range(exc("10"), exc("20")).intersect(point), Empty);
+    for (low, high) in [
+        (exc("10"), exc("10")),
+        (inc("10"), exc("10")),
+        (exc("10"), inc("10")),
+        (inc("20"), inc("10")),
+    ] {
+        assert_eq!(range(low, high).as_key_bounds(), None);
+    }
+    let open = range(exc("10"), exc("20"));
+    let closed = range(inc("10"), inc("20"));
+    assert_eq!(open.clone().intersect(closed.clone()), open);
+    assert_eq!(closed.intersect(open.clone()), open);
+}
+
+#[test]
+fn sort_bounds_convex_hull() {
+    use super::SortBounds;
+    use Bound::{Excluded, Included, Unbounded};
+    let a = (Included(num_key("1")), Included(num_key("3")));
+    let b = (Included(num_key("10")), Excluded(num_key("20")));
+    assert_eq!(SortBounds::convex_hull(&[]), SortBounds::Empty);
+    assert_eq!(
+        SortBounds::convex_hull(&[b.clone(), a.clone()]),
+        SortBounds::from_range(a.0, b.1)
+    );
+    let sides = [
+        (Unbounded, Excluded(num_key("3"))),
+        (Included(num_key("10")), Unbounded),
+    ];
+    assert_eq!(SortBounds::convex_hull(&sides), SortBounds::Unbounded);
+}

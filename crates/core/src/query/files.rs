@@ -952,8 +952,10 @@ impl<L: FileLoader> FileCollection<L> {
             SortRoute::Indexed { index } => merge::file_page(
                 &filter.cancel,
                 &self.indexes[index],
+                &filter.sort_bounds,
                 hits,
                 query.sort[0].direction,
+                self.catalog.is_monotonic(),
                 |ordinal| self.catalog.ordinal(ordinal),
                 start,
                 count,
@@ -962,6 +964,7 @@ impl<L: FileLoader> FileCollection<L> {
                 let buckets = merge::prefix_buckets(
                     &filter.cancel,
                     &self.indexes[index],
+                    &filter.sort_bounds,
                     hits,
                     query.sort[0].direction,
                     start,
@@ -1033,19 +1036,61 @@ impl<L: FileLoader> FileCollection<L> {
         start: usize,
         count: usize,
     ) -> Vec<usize> {
-        if total >= self.catalog.physical_len().div_ceil(8) {
-            self.catalog
-                .input_record_handles()
-                .filter(|&(_, handle)| hits[handle.segment].slots.contains(handle.slot))
-                .map(|(physical, _)| physical)
-                .skip(start)
-                .take(count)
-                .collect()
-        } else {
-            let mut rows = super::execute::input_order(hits).collect::<Vec<_>>();
-            rows.sort_by_cached_key(|&ordinal| self.catalog.ordinal(ordinal));
-            rows.into_iter().skip(start).take(count).collect()
+        assert!(count > 0);
+        let end = start + count;
+        assert!(end <= total);
+        if self.catalog.is_monotonic() {
+            let page = monotonic_input_page(hits, start, count);
+            debug_assert!(page.is_sorted_by_key(|&p| self.catalog.ordinal(p)));
+            return page;
         }
+        let physical_len = self.catalog.physical_len();
+        if total >= physical_len.div_ceil(8) {
+            return self
+                .try_stream_input_page(hits, start, count, None)
+                .expect("unbounded stream collects full page");
+        }
+        // Estimate probes needed to find `end` matches when walking logical catalog order.
+        let expected_probes = (end as u128).saturating_mul(physical_len as u128) / (total as u128);
+        if expected_probes < (total as u128) / 2 {
+            // Cap probes so late-clustered matches bail out and fall back to O(total) selection.
+            let budget = (total / 2).max(end.saturating_mul(4)).min(physical_len);
+            if let Some(page) = self.try_stream_input_page(hits, start, count, Some(budget)) {
+                return page;
+            }
+        }
+        let physical = super::execute::input_order(hits);
+        merge::select_logical_page(physical, total, start, count, |p| self.catalog.ordinal(p))
+    }
+
+    fn try_stream_input_page(
+        &self,
+        hits: &[SegmentHits],
+        start: usize,
+        count: usize,
+        budget: Option<usize>,
+    ) -> Option<Vec<usize>> {
+        assert!(count > 0);
+        let mut page = Vec::with_capacity(count);
+        let mut skipped = 0usize;
+        for (step, (physical, handle)) in self.catalog.input_record_handles().enumerate() {
+            if budget.is_some_and(|limit| step >= limit) {
+                return None;
+            }
+            if !hits[handle.segment].slots.contains(handle.slot) {
+                continue;
+            }
+            if skipped < start {
+                skipped += 1;
+                continue;
+            }
+            page.push(physical);
+            if page.len() == count {
+                return Some(page);
+            }
+        }
+        assert_eq!(page.len(), count);
+        Some(page)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1298,4 +1343,26 @@ fn flatten_callback<E>(err: ExecuteError<ExecuteError<E>>) -> ExecuteError<E> {
         ExecuteError::Query(e) => ExecuteError::Query(e),
         ExecuteError::Callback(e) => e,
     }
+}
+
+fn monotonic_input_page(hits: &[SegmentHits], start: usize, count: usize) -> Vec<usize> {
+    assert!(count > 0);
+    let mut page = Vec::with_capacity(count);
+    let mut skip = start;
+    for seg in hits {
+        let len = seg.slots.len() as usize;
+        if skip >= len {
+            skip -= len;
+            continue;
+        }
+        for slot in seg.slots.iter().skip(skip) {
+            page.push(seg.segment.ordinal(slot));
+            if page.len() == count {
+                return page;
+            }
+        }
+        skip = 0;
+    }
+    assert_eq!(page.len(), count);
+    page
 }

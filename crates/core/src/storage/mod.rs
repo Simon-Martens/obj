@@ -36,6 +36,169 @@ pub(crate) use slots::{SlotIter, Slots};
 
 pub(crate) type KeyBounds<'key, Key> = (Bound<&'key Key>, Bound<&'key Key>);
 
+/// Validated scalar key interval derived from top-level conjunctive filters on a sort index.
+///
+/// `Range` always satisfies `BTreeMap::range` preconditions (never inverted, never equal excluded).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) enum SortBounds {
+    #[default]
+    Unbounded,
+    Range {
+        low: Bound<ScalarKey>,
+        high: Bound<ScalarKey>,
+    },
+    Empty,
+}
+
+impl SortBounds {
+    /// Construct validated bounds, collapsing inverted or empty intervals to `Empty`.
+    pub(crate) fn from_range(low: Bound<ScalarKey>, high: Bound<ScalarKey>) -> Self {
+        if !bounds_non_empty(&low, &high) {
+            return Self::Empty;
+        }
+        if matches!((&low, &high), (Bound::Unbounded, Bound::Unbounded)) {
+            return Self::Unbounded;
+        }
+        Self::Range { low, high }
+    }
+
+    /// Return the tightest interval containing keys present in both `self` and `other`.
+    pub(crate) fn intersect(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Empty, _) | (_, Self::Empty) => Self::Empty,
+            (Self::Unbounded, other) | (other, Self::Unbounded) => other,
+            (Self::Range { low: l1, high: h1 }, Self::Range { low: l2, high: h2 }) => {
+                Self::from_range(max_lower(l1, l2), min_upper(h1, h2))
+            }
+        }
+    }
+
+    /// Return the smallest single interval covering all intervals in `ranges`.
+    pub(crate) fn convex_hull(ranges: &[(Bound<ScalarKey>, Bound<ScalarKey>)]) -> Self {
+        let mut iter = ranges.iter().filter(|(l, h)| bounds_non_empty(l, h));
+        let Some((first_low, first_high)) = iter.next() else {
+            return Self::Empty;
+        };
+        let mut low = first_low.clone();
+        let mut high = first_high.clone();
+        for (l, h) in iter {
+            low = min_lower(low, l.clone());
+            high = max_upper(high, h.clone());
+        }
+        Self::from_range(low, high)
+    }
+
+    /// Borrow bounds for `Store::range`. Returns `None` when the interval is `Empty`.
+    pub(crate) fn as_key_bounds(&self) -> Option<KeyBounds<'_, ScalarKey>> {
+        match self {
+            Self::Unbounded => Some((Bound::Unbounded, Bound::Unbounded)),
+            Self::Range { low, high } => {
+                debug_assert!(bounds_non_empty(low, high));
+                Some((low.as_ref(), high.as_ref()))
+            }
+            Self::Empty => None,
+        }
+    }
+}
+
+fn bounds_non_empty(low: &Bound<ScalarKey>, high: &Bound<ScalarKey>) -> bool {
+    match (low, high) {
+        (Bound::Unbounded, _) | (_, Bound::Unbounded) => true,
+        (Bound::Included(a), Bound::Included(b)) => a <= b,
+        (Bound::Included(a), Bound::Excluded(b))
+        | (Bound::Excluded(a), Bound::Included(b))
+        | (Bound::Excluded(a), Bound::Excluded(b)) => a < b,
+    }
+}
+
+fn max_lower(a: Bound<ScalarKey>, b: Bound<ScalarKey>) -> Bound<ScalarKey> {
+    match (a, b) {
+        (Bound::Unbounded, other) | (other, Bound::Unbounded) => other,
+        (Bound::Included(x), Bound::Included(y)) => Bound::Included(if x >= y { x } else { y }),
+        (Bound::Excluded(x), Bound::Excluded(y)) => Bound::Excluded(if x >= y { x } else { y }),
+        (Bound::Included(x), Bound::Excluded(y)) => {
+            if x > y {
+                Bound::Included(x)
+            } else {
+                Bound::Excluded(y)
+            }
+        }
+        (Bound::Excluded(x), Bound::Included(y)) => {
+            if y > x {
+                Bound::Included(y)
+            } else {
+                Bound::Excluded(x)
+            }
+        }
+    }
+}
+
+fn min_upper(a: Bound<ScalarKey>, b: Bound<ScalarKey>) -> Bound<ScalarKey> {
+    match (a, b) {
+        (Bound::Unbounded, other) | (other, Bound::Unbounded) => other,
+        (Bound::Included(x), Bound::Included(y)) => Bound::Included(if x <= y { x } else { y }),
+        (Bound::Excluded(x), Bound::Excluded(y)) => Bound::Excluded(if x <= y { x } else { y }),
+        (Bound::Included(x), Bound::Excluded(y)) => {
+            if x < y {
+                Bound::Included(x)
+            } else {
+                Bound::Excluded(y)
+            }
+        }
+        (Bound::Excluded(x), Bound::Included(y)) => {
+            if y < x {
+                Bound::Included(y)
+            } else {
+                Bound::Excluded(x)
+            }
+        }
+    }
+}
+
+fn min_lower(a: Bound<ScalarKey>, b: Bound<ScalarKey>) -> Bound<ScalarKey> {
+    match (a, b) {
+        (Bound::Unbounded, _) | (_, Bound::Unbounded) => Bound::Unbounded,
+        (Bound::Included(x), Bound::Included(y)) => Bound::Included(if x <= y { x } else { y }),
+        (Bound::Excluded(x), Bound::Excluded(y)) => Bound::Excluded(if x <= y { x } else { y }),
+        (Bound::Included(x), Bound::Excluded(y)) => {
+            if x <= y {
+                Bound::Included(x)
+            } else {
+                Bound::Excluded(y)
+            }
+        }
+        (Bound::Excluded(x), Bound::Included(y)) => {
+            if y <= x {
+                Bound::Included(y)
+            } else {
+                Bound::Excluded(x)
+            }
+        }
+    }
+}
+
+fn max_upper(a: Bound<ScalarKey>, b: Bound<ScalarKey>) -> Bound<ScalarKey> {
+    match (a, b) {
+        (Bound::Unbounded, _) | (_, Bound::Unbounded) => Bound::Unbounded,
+        (Bound::Included(x), Bound::Included(y)) => Bound::Included(if x >= y { x } else { y }),
+        (Bound::Excluded(x), Bound::Excluded(y)) => Bound::Excluded(if x >= y { x } else { y }),
+        (Bound::Included(x), Bound::Excluded(y)) => {
+            if x >= y {
+                Bound::Included(x)
+            } else {
+                Bound::Excluded(y)
+            }
+        }
+        (Bound::Excluded(x), Bound::Included(y)) => {
+            if y >= x {
+                Bound::Included(y)
+            } else {
+                Bound::Excluded(x)
+            }
+        }
+    }
+}
+
 /// Ordered posting cursor over one segment dictionary.
 pub(crate) enum Cursor<'store, Key: Clone = ScalarKey> {
     Memory(std::collections::btree_map::Range<'store, Key, Slots>),

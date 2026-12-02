@@ -816,12 +816,45 @@ impl FieldIndex {
         Ok(Some(rows))
     }
 
-    pub(super) fn ordered(&self, segment: usize) -> Result<Cursor<'_, ScalarKey>, Error> {
+    pub(super) fn ordered_range(
+        &self,
+        segment: usize,
+        bounds: KeyBounds<'_, ScalarKey>,
+    ) -> Result<Cursor<'_, ScalarKey>, Error> {
         let store = self
             .stores
             .get(segment)
             .ok_or_else(|| Error::Storage("missing dictionary in covered segment".into()))?;
-        Ok(store.store.range((Unbounded, Unbounded))?)
+        Ok(store.store.range(bounds)?)
+    }
+
+    /// Derive dictionary bounds for a `Prepared::TextDomain` probe on a pure `Id` index.
+    ///
+    /// `Relation` keys carry segment-local `target: u32` IDs and must not be bounded globally.
+    pub(super) fn text_domain_sort_bounds(
+        &self,
+        comparison: Comparison,
+        text: &str,
+        universal: bool,
+    ) -> Option<super::SortBounds> {
+        if universal || self.domain_flags != DOMAIN_ID {
+            return None;
+        }
+        let exact = ScalarKey::Id(text.into());
+        let first = Bound::Included(ScalarKey::Id(String::new()));
+        let last = Bound::Excluded(ScalarKey::Relation {
+            target: 0,
+            id: String::new(),
+        });
+        let (low, high) = match comparison {
+            Comparison::Eq => (Bound::Included(exact.clone()), Bound::Included(exact)),
+            Comparison::Lt => (first, Bound::Excluded(exact)),
+            Comparison::Le => (first, Bound::Included(exact)),
+            Comparison::Gt => (Bound::Excluded(exact), last),
+            Comparison::Ge => (Bound::Included(exact), last),
+            _ => return None,
+        };
+        Some(super::SortBounds::from_range(low, high))
     }
 
     pub(super) fn tally(&self, inventory: &mut IndexInventory) -> Result<(), Error> {
@@ -1104,6 +1137,33 @@ fn field_probe<'index>(
     }
     assert!(input.is_none_or(|mask| slots.len() <= mask.len()));
     Ok(Cow::Owned(slots))
+}
+
+/// Derive scalar dictionary bounds for an exact or range `Prepared::Field` probe.
+pub(super) fn field_sort_bounds(
+    comparison: Comparison,
+    value: &BoundValue<'_>,
+    key: &std::sync::OnceLock<ScalarKey>,
+    verify: bool,
+) -> Option<super::SortBounds> {
+    if verify {
+        return None;
+    }
+    let key = key.get_or_init(|| posting_key(value));
+    if key.is_container() {
+        return None;
+    }
+    if comparison == Comparison::Eq {
+        return Some(super::SortBounds::from_range(
+            Bound::Included(key.clone()),
+            Bound::Included(key.clone()),
+        ));
+    }
+    if comparison.is_range() {
+        let (low, high) = range_bounds(key, comparison);
+        return Some(super::SortBounds::from_range(low.cloned(), high.cloned()));
+    }
+    None
 }
 
 fn range_bounds(key: &ScalarKey, comparison: Comparison) -> KeyBounds<'_, ScalarKey> {

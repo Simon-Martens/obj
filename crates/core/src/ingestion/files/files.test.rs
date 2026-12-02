@@ -65,6 +65,7 @@ struct JsonLoader {
     reject_scan: bool,
     recover_lines: bool,
     path_order: bool,
+    ordered_discovery: bool,
     scanned: Mutex<Vec<u64>>,
 }
 impl FileLoader for JsonLoader {
@@ -77,7 +78,7 @@ impl FileLoader for JsonLoader {
             .filter(|(path, _)| seen.insert(path))
             .map(|(p, _)| p.clone())
             .collect();
-        if self.path_order {
+        if self.path_order && !self.ordered_discovery {
             for chunk in paths.chunks(2) {
                 sender.send(chunk.to_vec()).await?;
             }
@@ -1527,5 +1528,221 @@ fn raw_root_predicates_work_with_a_configured_root_dictionary() {
             .unwrap();
         assert_eq!(col.catalog().len(), 1);
         assert!(col.known_fields().is_empty());
+    });
+}
+
+/// Build ten multi-record files in controlled physical order, with sortable numeric record IDs.
+async fn page_fixture(dir: &Folder, per_file: usize, reverse: bool) -> FileCollection<JsonLoader> {
+    use std::fmt::Write;
+    let mut loader = JsonLoader {
+        path_order: true,
+        ordered_discovery: true,
+        reject_scan: true,
+        ..Default::default()
+    };
+    for index in 0..10 {
+        let file = if reverse { 9 - index } else { index };
+        let path = dir.0.join(file.to_string());
+        let mut bytes = String::new();
+        for x in file * per_file..(file + 1) * per_file {
+            let start = bytes.len() as u64;
+            let sample = x.is_multiple_of(10);
+            writeln!(
+                bytes,
+                r#"{{"id":"{x}","x":{x},"sample":{sample},"group":1}}"#
+            )
+            .unwrap();
+            loader
+                .locations
+                .push((path.clone(), start..bytes.len() as u64));
+        }
+        fs::write(path, bytes).unwrap();
+    }
+    let settings = Settings {
+        fields: ["x", "sample", "group"].map(field).into(),
+        auto_fts: false,
+    };
+    let options = BuildOptions {
+        segment_records: Some(64),
+        ..workers(1)
+    };
+    FileCollection::build(loader, settings, options)
+        .await
+        .unwrap()
+}
+
+/// Compare returned locators with a full sort of the live, matching physical ordinals.
+async fn assert_file_page(
+    files: &FileCollection<JsonLoader>,
+    filter: &str,
+    offset: usize,
+    limit: Option<usize>,
+    matches: impl Fn(usize) -> bool,
+    rank: impl Fn(usize) -> usize,
+) {
+    let catalog = files.catalog();
+    let mut expected = Vec::new();
+    for physical in 0..catalog.physical_len() {
+        let hit = catalog.hit(physical);
+        let x = hit.id.parse().unwrap();
+        if !catalog.tombstones.is_deleted(hit.handle) && matches(x) {
+            expected.push((rank(x), catalog.ordinal(physical), x));
+        }
+    }
+    expected.sort_unstable();
+    let mut query = if filter.is_empty() {
+        Query::default()
+    } else {
+        Query::parse(filter).unwrap()
+    };
+    query.offset = offset as u64;
+    query.limit = limit.map(|n| n as u64);
+    let mut page = Vec::new();
+    let summary = files
+        .execute(query, FileDelivery::Locator, |row| {
+            page.push((
+                row.hit.ordinal as usize,
+                row.hit.id.parse::<usize>().unwrap(),
+            ));
+            Ok::<_, ()>(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(summary.total as usize, expected.len(), "{filter}");
+    assert_eq!(summary.scan_files_opened, 0);
+    assert!(
+        page.into_iter().eq(expected
+            .into_iter()
+            .skip(offset)
+            .take(limit.unwrap_or(usize::MAX))
+            .map(|(_, ordinal, id)| (ordinal, id))),
+        "{filter}, offset {offset}, limit {limit:?}"
+    );
+}
+
+async fn update_early_page_file(files: &mut FileCollection<JsonLoader>, dir: &Folder) {
+    let path = dir.0.join("0");
+    let bytes = fs::read_to_string(&path)
+        .unwrap()
+        .replacen("\"x\":0", "\"x\":9", 1);
+    fs::write(&path, bytes).unwrap();
+    let delta = files
+        .apply_changes(FileMutation {
+            updated: vec![path],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(delta.files_updated, 1);
+    assert!(!files.catalog().is_monotonic());
+}
+
+#[test]
+fn file_order_monotonic_detection() {
+    runtime().block_on(async {
+        let dir = Folder::new();
+        let mut files = page_fixture(&dir, 3, false).await;
+        assert!(files.catalog().is_monotonic());
+        assert_eq!(files.remove_file(dir.0.join("2")), Some(3));
+        assert!(files.catalog().is_monotonic());
+        assert_file_page(&files, "", 3, None, |_| true, |_| 0).await;
+        update_early_page_file(&mut files, &dir).await;
+        assert_file_page(&files, "", 1, None, |_| true, |_| 0).await;
+        assert!(!page_fixture(&dir, 3, true).await.catalog().is_monotonic());
+    });
+}
+
+#[test]
+fn input_order_page_matches_full_sort_oracle() {
+    runtime().block_on(async {
+        let dir = Folder::new();
+        let mut files = page_fixture(&dir, 32, false).await;
+        assert!(files.catalog().is_monotonic());
+        assert_eq!(files.remove_file(dir.0.join("1")), Some(32));
+        for (start, count) in [(0, Some(1)), (52, Some(50)), (63, None)] {
+            assert_file_page(&files, "", start, count, |_| true, |_| 0).await;
+        }
+        let files = page_fixture(&dir, 5000, true).await;
+        assert!(!files.catalog().is_monotonic());
+        assert_file_page(&files, "", 17, Some(50), |_| true, |_| 0).await;
+        // Every tenth row satisfies the streaming estimate. Large offsets force selection.
+        for (start, count) in [
+            (0, Some(50)),
+            (800, Some(50)),
+            (0, Some(4100)),
+            (4090, Some(50)),
+            (4500, None),
+        ] {
+            assert_file_page(
+                &files,
+                "sample = true",
+                start,
+                count,
+                |x| x % 10 == 0,
+                |_| 0,
+            )
+            .await;
+        }
+        // The small estimated page exhausts its probe budget before the final 5% of paths.
+        assert_file_page(&files, "x >= 47500", 0, Some(5), |x| x >= 47500, |_| 0).await;
+    });
+}
+
+#[test]
+fn indexed_sort_file_page_large_tie_bucket() {
+    runtime().block_on(async {
+        let dir = Folder::new();
+        let mut files = page_fixture(&dir, 600, false).await;
+        for updated in [false, true] {
+            if updated {
+                update_early_page_file(&mut files, &dir).await;
+            }
+            assert_eq!(files.catalog().is_monotonic(), !updated);
+            for desc in [false, true] {
+                let sort = if desc {
+                    "SORT BY group DESC"
+                } else {
+                    "SORT BY group ASC"
+                };
+                assert_file_page(&files, sort, 10, Some(25), |_| true, |_| 0).await;
+            }
+        }
+    });
+}
+
+#[test]
+fn indexed_sort_range_seek_on_file_collection() {
+    runtime().block_on(async {
+        let dir = Folder::new();
+        let cache = Folder::new();
+        let files = page_fixture(&dir, 64, true).await;
+        files.save(&cache.0).unwrap();
+        let reopened = FileCollection::open(
+            JsonLoader {
+                path_order: true,
+                reject_scan: true,
+                ..Default::default()
+            },
+            files.settings.clone(),
+            files.options,
+            &cache.0,
+            CacheOptions::default(),
+        )
+        .unwrap();
+        for col in [&files, &reopened] {
+            assert!(col.segments.len() > 1);
+            for desc in [false, true] {
+                let order = if desc { "DESC" } else { "ASC" };
+                assert_file_page(
+                    col,
+                    &format!("x >= 100 && x < 200 SORT BY x {order}"),
+                    5,
+                    Some(20),
+                    |x| (100..200).contains(&x),
+                    |x| if desc { usize::MAX - x } else { x },
+                )
+                .await;
+            }
+        }
     });
 }

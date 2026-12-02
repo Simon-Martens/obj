@@ -602,3 +602,188 @@ fn indexed_prefix_reads_container_suffix_only_for_overlapping_ties() {
         Err(ExecuteError::Query(Error::ContainerSortKey { ordinal: 1 }))
     );
 }
+
+#[test]
+fn indexed_sort_range_bounds_skip_out_of_range_keys() {
+    let records: Vec<_> = (0..1000).map(|n| json!({"n": n})).collect();
+    let mut col = Collection::build(
+        &records,
+        Settings {
+            fields: vec![path("n")],
+            auto_fts: false,
+        },
+    )
+    .unwrap();
+    let (index, store) = col.indexes[0]
+        .field_index()
+        .unwrap()
+        .counting_index(path("n"));
+    col.indexes[0] = index;
+    let filter = "n >= 400 && n < 410";
+    let query = Query::parse(filter).unwrap();
+    assert_eq!(run(&col, &query).1, (400..410).collect::<Vec<_>>());
+    let filter_visits = store.take_visits();
+    for (direction, expected) in [
+        ("ASC", [400, 401, 402, 403, 404]),
+        ("DESC", [409, 408, 407, 406, 405]),
+    ] {
+        let mut query = Query::parse(&format!("{filter} SORT BY n {direction}")).unwrap();
+        query.limit = Some(5);
+        let (summary, page) = run(&col, &query);
+        assert_eq!(summary.total, 10);
+        assert_eq!(page, expected);
+        let sort_visits = store.take_visits() - filter_visits;
+        assert!(
+            (5..=10).contains(&sort_visits),
+            "{direction}: {sort_visits}"
+        );
+    }
+}
+
+#[test]
+fn indexed_sort_bounds_soundness_matrix() {
+    let mut rows: Vec<_> = (0..2000)
+        .rev()
+        .map(|i| json!({"n": i % 1000, "label": i}))
+        .collect();
+    rows.extend([json!({"n":"missing?"}), json!({"n":null}), json!({})]);
+    let oracle = scan(&rows);
+    for field_backend in [crate::FieldBackend::BTree, crate::FieldBackend::Flat] {
+        let col = Collection::build_with_options(
+            &rows,
+            Settings {
+                fields: vec![path("n")],
+                auto_fts: false,
+            },
+            crate::BuildOptions {
+                field_backend,
+                segment_records: Some(64),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for filter in [
+            "n = 42",
+            "n > 10 && n <= 20",
+            "n > 20 && n < 10",
+            "n < 5 || n > 990",
+            "!(n >= 10 && n <= 20)",
+            "n:null = true",
+            "n = null",
+            "n >= 10",
+            "n >= 10 && n <= 20",
+        ] {
+            for order in ["n ASC", "n DESC", "n ASC, label DESC"] {
+                let query = Query::parse(&format!("{filter} SORT BY {order}")).unwrap();
+                assert_eq!(
+                    run(&col, &query),
+                    run(&oracle, &query),
+                    "{filter} / {order}"
+                );
+            }
+        }
+    }
+}
+
+fn typed_sort_records() -> Vec<crate::Literal<'static>> {
+    use crate::{DateKey, DatetimeKey, IpKey, Literal, TimeKey};
+    (0..192)
+        .map(|i| {
+            let n = (i * 13) % 31;
+            let id = format!("{n:02}");
+            let target = if i / 64 == 1 { "cities" } else { "people" };
+            Literal::Object(
+                [
+                    ("date", Literal::Date(DateKey(n))),
+                    ("datetime", Literal::Datetime(DatetimeKey(i128::from(n)))),
+                    ("time", Literal::Time(TimeKey(n as u64))),
+                    ("ip", Literal::Ip(IpKey::V4(n as u32))),
+                    ("id", Literal::Id(id.clone().into())),
+                    (
+                        "single_target",
+                        Literal::Relation {
+                            collection: "people".into(),
+                            id: id.clone().into(),
+                        },
+                    ),
+                    (
+                        "relation",
+                        Literal::Relation {
+                            collection: target.into(),
+                            id: id.into(),
+                        },
+                    ),
+                ]
+                .into_iter()
+                .map(|(key, value)| (key.to_owned(), value))
+                .collect(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn indexed_sort_bounds_on_typed_fields() {
+    use crate::{DateKey, DatetimeKey, IpKey, Literal, TimeKey};
+    let rows = typed_sort_records();
+    for name in [
+        "date",
+        "datetime",
+        "time",
+        "ip",
+        "id",
+        "relation",
+        "single_target",
+    ] {
+        let build = |fields| {
+            Collection::build_with_options(
+                &rows,
+                Settings {
+                    fields,
+                    auto_fts: false,
+                },
+                crate::BuildOptions {
+                    segment_records: Some(64),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        // Include the preceding relation field so segment-local target IDs can differ.
+        let fields = if name == "single_target" {
+            vec![path("relation"), path(name)]
+        } else {
+            vec![path(name)]
+        };
+        let col = build(fields);
+        let oracle = build(vec![]);
+        let value = match name {
+            "date" => Literal::Date(DateKey(10)),
+            "datetime" => Literal::Datetime(DatetimeKey(10)),
+            "time" => Literal::Time(TimeKey(10)),
+            "ip" => Literal::Ip(IpKey::V4(10)),
+            _ => Literal::String("10".into()),
+        };
+        for direction in ["ASC", "DESC"] {
+            let mut query = Query::parse(&format!("SORT BY {name} {direction}")).unwrap();
+            query.terms.push(Term::Predicate {
+                path: path(name).into(),
+                comparison: Comparison::Ge,
+                quantifier: crate::Quantifier::Any,
+                operand: crate::Operand::Literal(value.clone()),
+            });
+            let hits = |c: &Collection<'_, Literal<'_>>| {
+                let mut hits = vec![];
+                c.execute(&query, |h| {
+                    hits.push(h.ordinal);
+                    Ok::<_, ()>(())
+                })
+                .unwrap();
+                hits
+            };
+            let expected = hits(&oracle);
+            assert!(!expected.is_empty());
+            assert_eq!(hits(&col), expected, "{name} {direction}");
+        }
+    }
+}

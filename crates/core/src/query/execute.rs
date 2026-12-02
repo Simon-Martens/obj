@@ -150,14 +150,20 @@ impl<'a, R> Collection<'a, R> {
             }
             SortRoute::Indexed { index } => {
                 let direction = query.sort[0].direction;
-                let ordinals =
-                    merge::indexed_order(cancel, &self.indexes[index], matches, direction)?;
+                let ordinals = merge::indexed_order(
+                    cancel,
+                    &self.indexes[index],
+                    &plan.sort_bounds,
+                    matches,
+                    direction,
+                )?;
                 self.emit_page(cancel, page, total, ordinals, emit)
             }
             SortRoute::IndexedPrefix { index } => {
                 let ordinals = self.prefix_ordinals(
                     cancel,
                     index,
+                    &plan.sort_bounds,
                     matches,
                     &query.sort,
                     &plan.compiled,
@@ -188,6 +194,7 @@ impl<'a, R> Collection<'a, R> {
         &self,
         cancel: &crate::CancelToken,
         index: usize,
+        sort_bounds: &crate::storage::SortBounds,
         matches: Vec<SegmentHits>,
         sorts: &[crate::Sort],
         compiled: &[super::collation::CompiledSort],
@@ -198,6 +205,7 @@ impl<'a, R> Collection<'a, R> {
         for bucket in merge::prefix_buckets(
             cancel,
             &self.indexes[index],
+            sort_bounds,
             matches,
             sorts[0].direction,
             start,

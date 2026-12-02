@@ -95,3 +95,27 @@ fn bounded_range_cursor_stops_after_matching_every_requested_slot() {
         assert_eq!(store.take_visits(), expected_visits);
     }
 }
+
+impl super::FieldIndex {
+    /// Copy the built fixture postings into a counting store without changing planner capabilities.
+    pub(crate) fn counting_index(
+        &self,
+        path: Path,
+    ) -> (crate::index::Index, std::sync::Arc<super::Store>) {
+        use std::{ops::Bound::Unbounded, sync::Arc};
+        let [segment] = self.segments() else {
+            panic!("expected one test segment")
+        };
+        let mut counting = super::Store::counting();
+        for entry in segment.store.range((Unbounded, Unbounded)).unwrap() {
+            let entry = entry.unwrap();
+            for slot in entry.slots.iter() {
+                counting.insert(entry.key.as_ref().clone(), slot).unwrap();
+            }
+        }
+        let store = Arc::new(counting);
+        let mut field = self.clone();
+        field.stores[0].store = store.clone();
+        (field.seal(path, u64::from(segment.count)), store)
+    }
+}

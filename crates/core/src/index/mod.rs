@@ -63,9 +63,13 @@ impl Index {
         self.backend.prepare(term)
     }
 
-    pub(crate) fn ordered(&self, segment: usize) -> Result<Cursor<'_, ScalarKey>, Error> {
+    pub(crate) fn ordered_range(
+        &self,
+        segment: usize,
+        bounds: crate::storage::KeyBounds<'_, ScalarKey>,
+    ) -> Result<Cursor<'_, ScalarKey>, Error> {
         assert!(self.info.scalar_order);
-        self.backend.ordered(segment)
+        self.backend.ordered_range(segment, bounds)
     }
 
     pub(crate) fn inventory(&self) -> Result<IndexInventory, Error> {
