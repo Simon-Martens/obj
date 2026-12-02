@@ -127,7 +127,7 @@ impl<'col, 'rec, 'q, R> CollectionQuery<'col, 'rec, 'q, R> {
 
     /// Count all matching records without emitting any page hits.
     pub fn count(self) -> Result<u64, Error> {
-        let summary = self.limit(0).for_each(|_| {})?;
+        let summary = self.limit(0).evidence_opt(None).for_each(|_| {})?;
         assert_eq!(summary.emitted, 0);
         Ok(summary.total)
     }

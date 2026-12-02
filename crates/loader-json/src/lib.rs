@@ -54,6 +54,9 @@ impl JsonLoader {
     }
 
     /// Borrow the collection index settings carried by this loader.
+    ///
+    /// Loaders decoded from a persisted [`JsonIndex`] carry default settings; inspect
+    /// [`FileCollection::settings`] for the active settings of a built or reopened collection.
     pub fn configured_settings(&self) -> &Settings {
         &self.settings
     }

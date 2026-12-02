@@ -538,7 +538,12 @@ fn decode_rejects_multiple_emits_in_execute_and_load_value() {
             assert_eq!(count, 1);
         }
         let mut handle = None;
-        files.query(Query::default()).delivery(FileDelivery::Locator).for_each(|res| handle = Some(res.hit.handle)).await.unwrap();
+        files
+            .query(Query::default())
+            .delivery(FileDelivery::Locator)
+            .for_each(|res| handle = Some(res.hit.handle))
+            .await
+            .unwrap();
         assert!(matches!(files.load_value(handle.unwrap()).await, Err(Error::Reader(msg)) if msg == "loader decode emitted multiple records"));
     });
 }

@@ -220,6 +220,7 @@ impl<'col, L: FileLoader> FileQuery<'col, L> {
         let summary = self
             .delivery(FileDelivery::Locator)
             .limit(0)
+            .evidence_opt(None)
             .raw_opt(None)
             .for_each(|_| {})
             .await?;

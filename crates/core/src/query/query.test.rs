@@ -938,6 +938,25 @@ fn collection_query_builder_collect_for_each_count_and_diagnostics() {
     col.query(&q).for_each(|h| ids.push(h.ordinal)).unwrap();
     assert_eq!(ids, [0, 1, 2]);
     assert_eq!(col.query(&q).offset(9).count().unwrap(), 3);
+    assert_eq!(
+        col.query(&q).evidence(Default::default()).count().unwrap(),
+        3
+    );
+    let built = Query::default()
+        .with_fts("faust", CaseSensitivity::Insensitive)
+        .with_sort(Sort {
+            path: Path::field("year").into(),
+            direction: SortDirection::Descending,
+            collation: None,
+        })
+        .offset(0)
+        .limit(1)
+        .limit_opt(None)
+        .now_utc_ns(123);
+    assert_eq!(built.offset, 0);
+    assert_eq!(built.limit, None);
+    assert_eq!(built.now_utc_ns, Some(123));
+    assert_eq!(col.query(&built).count().unwrap(), 1);
     let evidence = col
         .query(&q)
         .evidence(Default::default())

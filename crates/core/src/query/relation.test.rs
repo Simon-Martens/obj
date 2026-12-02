@@ -1004,5 +1004,21 @@ async fn index_query_builder_collect_count_and_relations() {
     assert_eq!(page.hits.len(), 1);
     assert_eq!(page.hits[0].hit.id, "source");
     assert!(page.hits[0].record.is_some());
-    assert_eq!(query().count().await.unwrap(), 1);
+    assert_eq!(
+        query().evidence(Default::default()).count().await.unwrap(),
+        1
+    );
+    // Verify yielded FileHit borrows the index lifetime independently of the collection name str.
+    let mut borrowed_hits = Vec::new();
+    {
+        let local_name = String::from("contents");
+        index
+            .parse_query(&local_name, "entry.year >= 1800")
+            .unwrap()
+            .for_each(|res| borrowed_hits.push(res.hit))
+            .await
+            .unwrap();
+    }
+    assert_eq!(borrowed_hits.len(), 1);
+    assert_eq!(borrowed_hits[0].id, "source");
 }

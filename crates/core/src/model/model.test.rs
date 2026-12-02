@@ -335,6 +335,13 @@ fn path_and_settings_ergonomic_builders() {
         .parse_fields(["a.b", "a[*].b[0]"])
         .unwrap()
         .auto_fts(false);
-    assert_eq!(settings.fields, [literal, nested, array]);
+    assert_eq!(
+        settings.fields,
+        [literal.clone(), nested.clone(), array.clone()]
+    );
     assert!(!settings.auto_fts);
+    let from_iter =
+        crate::Settings::with_fields([literal.clone(), nested.clone(), literal.clone()]);
+    assert_eq!(from_iter.fields, [literal, nested]);
+    assert!(from_iter.auto_fts);
 }

@@ -276,7 +276,7 @@ impl<'a> LightCandidates<'a> {
     async fn collect(
         &mut self,
         index: &'a JsonIndex,
-        name: &'a str,
+        name: &str,
         ci: usize,
         q: Arc<Query<'static>>,
         evidence: SectionEvidence,

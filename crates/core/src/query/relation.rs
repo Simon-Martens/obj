@@ -315,9 +315,9 @@ fn nonempty(path: &[PathStep], whole: bool) -> Term<'static> {
 }
 
 /// Fluent query runner bound to one named collection inside a [`FileIndex`].
-pub struct IndexQuery<'idx, L: IndexLoader> {
+pub struct IndexQuery<'idx, 'name, L: IndexLoader> {
     index: &'idx FileIndex<L>,
-    collection: &'idx str,
+    collection: &'name str,
     query: Arc<Query<'static>>,
     delivery: FileDelivery,
     evidence: Option<crate::EvidenceOptions>,
@@ -328,11 +328,11 @@ pub struct IndexQuery<'idx, L: IndexLoader> {
 impl<L: IndexLoader> FileIndex<L> {
     /// Start a fluent query execution against this file-backed collection.
     /// Defaults to [`FileDelivery::Locator`].
-    pub fn query<'a>(
-        &'a self,
-        collection: &'a str,
+    pub fn query<'idx, 'name>(
+        &'idx self,
+        collection: &'name str,
         query: impl Into<Arc<Query<'static>>>,
-    ) -> IndexQuery<'a, L> {
+    ) -> IndexQuery<'idx, 'name, L> {
         IndexQuery {
             index: self,
             collection,
@@ -345,16 +345,16 @@ impl<L: IndexLoader> FileIndex<L> {
     }
 
     /// Parse a query string and start a fluent query execution against this collection.
-    pub fn parse_query<'a>(
-        &'a self,
-        collection: &'a str,
+    pub fn parse_query<'idx, 'name>(
+        &'idx self,
+        collection: &'name str,
         input: &str,
-    ) -> Result<IndexQuery<'a, L>, Error> {
+    ) -> Result<IndexQuery<'idx, 'name, L>, Error> {
         Ok(self.query(collection, Query::parse(input)?))
     }
 }
 
-impl<'idx, L: IndexLoader> IndexQuery<'idx, L> {
+impl<'idx, L: IndexLoader> IndexQuery<'idx, '_, L> {
     /// Set the number of matching records to skip.
     pub fn offset(mut self, offset: u64) -> Self {
         Arc::make_mut(&mut self.query).offset = offset;
@@ -498,6 +498,7 @@ impl<'idx, L: IndexLoader> IndexQuery<'idx, L> {
         let summary = self
             .delivery(FileDelivery::Locator)
             .limit(0)
+            .evidence_opt(None)
             .raw_opt(None)
             .for_each(|_| {})
             .await?;
