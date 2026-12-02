@@ -829,3 +829,12 @@ Implemented and verified on branch `integration/id-and-relation-scalar-keys` in 
 - Release Musenalm JSON benchmark (`bench_musenalm_json`, 5 alternating rounds on the same host and fixture; all query counts and page sizes matched):
   - Base (`15481ae19d`): median total `1128.6 ms`, query pass `687.2 ms`, summed builds `293.8 ms`
   - Integration (`26964fb033`): median total `1117.4 ms` (`-1.0%`), query pass `670.3 ms` (`-2.5%`), summed builds `306.0 ms`
+
+### Follow-up Simplification (`e9f6d3283f`)
+
+Per user decision, removed dynamic auto-index discovery and collapsed `IndexTarget::Id`/`IndexTarget::Relation` back into normal `IndexTarget::Field(Path)` postings (`+269 / -1487`, net `-1218` lines across 30 files):
+
+- `Settings.fields` is now the sole source of field posting indexes (no dynamic auto-creation, no `FileLoader::declared_indexes()`, no `FileLoader::has_dynamic_indexes()`, no `partial_presence`, no `FacetScanner`, and no `manifest.bin` target-table format change).
+- `FieldIndex` caches its observed sorted `relation_targets: Vec<String>` directly from its segments' postings at seal time; `Collection`/`FileCollection::relations()`, `id_fields()`, `relation_slots()`, `relation_target_slots()`, `FileIndex::relations()`, and CLI `--fields` `KIND` column all continue to work over normal `IndexTarget::Field(Path)` postings.
+- Verified with `cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-targets --all-features` (`obj-core`: 307, `obj-loader-json`: 38, `obj-cli`: 34), `cargo test -p obj-core --no-default-features` (166 + 2 doctests), `cargo test --workspace --doc --all-features` (6 doctests), and 5 alternating same-fixture release runs of `bench_musenalm_json` (`after_discovery`: `140.7 ms` vs `142.8 ms` on `ff7d41fae7`).
+
