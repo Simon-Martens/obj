@@ -1746,6 +1746,12 @@ fn encode_multi_forward(
     out
 }
 impl FlatFieldStore {
+    /// True when every record slot holds at most one indexed dictionary key.
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn is_single_valued_forward(&self) -> bool {
+        self.count == 0 || self.bytes.as_slice()[self.forward_start] == FWD_SINGLE_BITPACKED
+    }
+
     /// Dictionary symbol for a single-valued column, including zero for missing.
     pub(crate) fn forward_symbol(&self, slot: u32) -> u32 {
         if self.count == 0 {

@@ -303,6 +303,19 @@ pub(crate) struct FieldIndex {
 }
 
 impl FieldIndex {
+    /// True when every segment has a single-valued flat forward column (at most one key per slot).
+    ///
+    /// Rejects multivalued/array fields, legacy BTree stores, and duplicate JSON object keys
+    /// whose segment encoded `FWD_MULTI_CSR`.
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn is_single_valued_forward(&self) -> bool {
+        !self.is_multivalued
+            && !self.has_terminal_array
+            && self.stores.iter().all(|seg| {
+                matches!(seg.store.as_ref(), Store::Flat(store) if store.is_single_valued_forward())
+            })
+    }
+
     #[cfg(feature = "file-ingestion")]
     /// Read one single-valued sort key for `(segment, slot)` directly from the forward column.
     ///

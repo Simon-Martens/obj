@@ -55,7 +55,7 @@ impl<L: FileLoader> FileCollection<L> {
             return None;
         }
         let field = self.field_column(path)?.field;
-        (!field.is_multivalued() && !field.has_terminal_array).then_some(field)
+        field.is_single_valued_forward().then_some(field)
     }
 
     /// Covering single-valued relation `FieldIndex` with no inline non-empty objects.

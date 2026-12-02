@@ -1982,3 +1982,80 @@ fn scanned_filter_retains_bytes_while_collation_uses_indexed_keys() {
         assert!(summary.payload_bytes_reused > 0);
     });
 }
+
+/// Test record emitting a duplicate object key (`rank` twice) as streaming JSON parsers do.
+struct DupRankRecord {
+    group: u32,
+    first_rank: u32,
+    second_rank: u32,
+}
+
+impl Record for DupRankRecord {
+    fn read(&self, emit: &mut crate::Visitor<'_>) -> Result<(), Error> {
+        let g = crate::Value::Number(self.group.to_string().into());
+        let r1 = crate::Value::Number(self.first_rank.to_string().into());
+        let r2 = crate::Value::Number(self.second_rank.to_string().into());
+        if emit(crate::Event::Object)?.is_break() {
+            return Ok(());
+        }
+        if emit(crate::Event::Field("group", &g))?.is_break() {
+            return Ok(());
+        }
+        if emit(crate::Event::Field("rank", &r1))?.is_break() {
+            return Ok(());
+        }
+        let _ = emit(crate::Event::Field("rank", &r2))?;
+        Ok(())
+    }
+}
+
+#[test]
+fn duplicate_object_key_falls_back_from_forward_sort() {
+    runtime().block_on(async {
+        let dir = Folder::new();
+        let mut col = FileCollection::build(
+            fixture(&dir, &[r#"{"id":"seed","group":1,"rank":5}"#]),
+            Settings {
+                fields: vec![field("group"), field("rank")],
+                auto_fts: false,
+            },
+            workers(1),
+        )
+        .await
+        .unwrap();
+        assert!(
+            col.indexes[1]
+                .field_index()
+                .unwrap()
+                .is_single_valued_forward()
+        );
+        let dup = DupRankRecord {
+            group: 1,
+            first_rank: 1,
+            second_rank: 9,
+        };
+        col.add_record("dup", br#"{"id":"dup","group":1,"rank":9}"#, &dup)
+            .unwrap();
+        assert!(
+            !col.indexes[1]
+                .field_index()
+                .unwrap()
+                .is_single_valued_forward()
+        );
+        let mut ids = Vec::new();
+        let summary = col
+            .execute(
+                Query::parse("SORT BY group ASC, rank DESC").unwrap(),
+                FileDelivery::Locator,
+                |r| {
+                    ids.push(r.hit.id.to_owned());
+                    Ok::<_, ()>(())
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(ids, ["dup", "seed"]);
+        assert_eq!(summary.total, 2);
+        assert!(summary.candidates_scanned > 0);
+    });
+}
