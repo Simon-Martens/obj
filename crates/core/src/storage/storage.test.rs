@@ -130,7 +130,8 @@ fn projection_flat_bytes_matches_each_staged_delta() {
             .into(),
         auto_fts: true,
     };
-    let mut projector = Projector::new(&settings);
+    let shared_targets = crate::storage::relations::SharedRelationTargets::default();
+    let mut projector = Projector::new(&settings, shared_targets.clone());
     let mut builder = SegmentBuilder::new(&settings, DictionaryBackend::Flat, FtsBackend::Packed);
     let mut batch = builder.start();
     for token in [
@@ -160,7 +161,9 @@ fn projection_flat_bytes_matches_each_staged_delta() {
         assert!(expected > 0);
         assert_eq!(projection.flat_bytes(FieldBackend::BTree), 0);
         let before = builder.staging_bytes();
-        builder.apply(&mut batch, projection).unwrap();
+        builder
+            .apply(&mut batch, projection, &shared_targets)
+            .unwrap();
         assert_eq!(builder.staging_bytes() - before, expected);
     }
 }

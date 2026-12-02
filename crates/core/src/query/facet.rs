@@ -145,22 +145,34 @@ pub(super) fn resolve<'a>(
         .expect("field target uses a field index"))
 }
 
-/// Relation target integers only have meaning within their source segment.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum FacetKey {
-    Scalar(ScalarKey),
-    Relation { collection: String, id: String },
+/// Remap a segment-local relation target ID into the field's sorted target ID space.
+fn remap_key(mut key: ScalarKey, remap: &[Option<u32>]) -> ScalarKey {
+    if let ScalarKey::Relation { ref mut target, .. } = key {
+        *target = remap[*target as usize].expect("relation target present in field");
+    }
+    key
 }
 
-impl FacetKey {
-    fn resolve(key: ScalarKey, seg: &FieldSegment) -> Self {
-        match key {
-            ScalarKey::Relation { target, id } => Self::Relation {
-                collection: seg.relation_targets.name(target).into(),
-                id,
+/// Compare two facet keys using resolved target collection names when target IDs are not sorted.
+fn cmp_facet_key<'a>(
+    a: &ScalarKey,
+    b: &ScalarKey,
+    target_name: &impl Fn(u32) -> &'a str,
+) -> std::cmp::Ordering {
+    match (a, b) {
+        (
+            ScalarKey::Relation {
+                target: left_target,
+                id: left_id,
             },
-            other => Self::Scalar(other),
-        }
+            ScalarKey::Relation {
+                target: right_target,
+                id: right_id,
+            },
+        ) => target_name(*left_target)
+            .cmp(target_name(*right_target))
+            .then_with(|| left_id.cmp(right_id)),
+        _ => a.cmp(b),
     }
 }
 
@@ -261,10 +273,11 @@ pub(crate) enum SegmentScope<'a> {
 }
 fn segment_counts(
     seg: &FieldSegment,
+    remap: &[Option<u32>],
     scope: SegmentScope<'_>,
     req: &FacetRequest,
     prefix: &mut Prefix,
-    totals: &mut BTreeMap<FacetKey, u64>,
+    totals: &mut BTreeMap<ScalarKey, u64>,
     cancel: &CancelToken,
 ) -> Result<(), Error> {
     let mask = match scope {
@@ -283,6 +296,7 @@ fn segment_counts(
                 count_flat_range(
                     store,
                     seg,
+                    remap,
                     mask,
                     true,
                     filter,
@@ -290,11 +304,20 @@ fn segment_counts(
                     totals,
                     cancel,
                 )?;
-                count_flat_typed_prefix(store, seg, mask, lower_id, filter, totals, cancel)?;
+                count_flat_typed_prefix(store, seg, remap, mask, lower_id, filter, totals, cancel)?;
             }
             _ => {
-                count_store_range(seg, mask, true, filter, string_bounds, totals, cancel)?;
-                count_store_typed_prefix(seg, mask, lower_id, filter, totals, cancel)?;
+                count_store_range(
+                    seg,
+                    remap,
+                    mask,
+                    true,
+                    filter,
+                    string_bounds,
+                    totals,
+                    cancel,
+                )?;
+                count_store_typed_prefix(seg, remap, mask, lower_id, filter, totals, cancel)?;
             }
         }
         return Ok(());
@@ -313,6 +336,7 @@ fn segment_counts(
             count_flat_range(
                 store,
                 seg,
+                remap,
                 mask,
                 false,
                 &mut prefix.filter,
@@ -321,7 +345,16 @@ fn segment_counts(
                 cancel,
             )?;
         } else {
-            count_store_range(seg, mask, false, &mut prefix.filter, bounds, totals, cancel)?;
+            count_store_range(
+                seg,
+                remap,
+                mask,
+                false,
+                &mut prefix.filter,
+                bounds,
+                totals,
+                cancel,
+            )?;
         }
     }
     Ok(())
@@ -331,13 +364,14 @@ fn add_flat_count(
     key: &[u8],
     posting: &[u8],
     seg: &FieldSegment,
+    remap: &[Option<u32>],
     mask: Option<&Slots>,
-    totals: &mut BTreeMap<FacetKey, u64>,
+    totals: &mut BTreeMap<ScalarKey, u64>,
 ) {
     let count = flat::count_posting_records(posting, seg.count, seg.has_terminal_array, mask);
     if count > 0 {
         *totals
-            .entry(FacetKey::resolve(flat::decode_key(key), seg))
+            .entry(remap_key(flat::decode_key(key), remap))
             .or_default() += count;
     }
 }
@@ -346,11 +380,12 @@ fn add_flat_count(
 fn count_flat_range(
     store: &flat::FlatFieldStore,
     seg: &FieldSegment,
+    remap: &[Option<u32>],
     mask: Option<&Slots>,
     has_prefix: bool,
     filter: &mut PrefixFilter,
     bounds: (std::ops::Bound<&ScalarKey>, std::ops::Bound<&ScalarKey>),
-    totals: &mut BTreeMap<FacetKey, u64>,
+    totals: &mut BTreeMap<ScalarKey, u64>,
     cancel: &CancelToken,
 ) -> Result<(), Error> {
     for (i, (key, posting)) in store.raw_range(bounds).enumerate() {
@@ -364,19 +399,21 @@ fn count_flat_range(
                 continue;
             }
         }
-        add_flat_count(key, posting, seg, mask, totals);
+        add_flat_count(key, posting, seg, remap, mask, totals);
     }
     Ok(())
 }
 
 /// Zero-copy prefix scan over `TAG_ID` and `TAG_RELATION` keys in a flat dictionary.
+#[allow(clippy::too_many_arguments)]
 fn count_flat_typed_prefix(
     store: &flat::FlatFieldStore,
     seg: &FieldSegment,
+    remap: &[Option<u32>],
     mask: Option<&Slots>,
     lower_id: &ScalarKey,
     filter: &mut PrefixFilter,
-    totals: &mut BTreeMap<FacetKey, u64>,
+    totals: &mut BTreeMap<ScalarKey, u64>,
     cancel: &CancelToken,
 ) -> Result<(), Error> {
     use crate::storage::field::{DOMAIN_ID, DOMAIN_RELATION, relation_bounds};
@@ -395,7 +432,7 @@ fn count_flat_typed_prefix(
             if !filter.matches_text(s) {
                 continue;
             }
-            add_flat_count(key, posting, seg, mask, totals);
+            add_flat_count(key, posting, seg, remap, mask, totals);
         }
     }
     if seg.domain_flags & DOMAIN_RELATION == 0 {
@@ -417,7 +454,7 @@ fn count_flat_typed_prefix(
                 if !id.starts_with(p) {
                     break;
                 }
-                add_flat_count(key, posting, seg, mask, totals);
+                add_flat_count(key, posting, seg, remap, mask, totals);
             }
         }
         return Ok(());
@@ -433,17 +470,19 @@ fn count_flat_typed_prefix(
         if !filter.matches_relation(seg.relation_targets.name(target), id) {
             continue;
         }
-        add_flat_count(key, posting, seg, mask, totals);
+        add_flat_count(key, posting, seg, remap, mask, totals);
     }
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn count_store_typed_prefix(
     seg: &FieldSegment,
+    remap: &[Option<u32>],
     mask: Option<&Slots>,
     lower_id: &ScalarKey,
     filter: &mut PrefixFilter,
-    totals: &mut BTreeMap<FacetKey, u64>,
+    totals: &mut BTreeMap<ScalarKey, u64>,
     cancel: &CancelToken,
 ) -> Result<(), Error> {
     use crate::storage::field::{DOMAIN_ID, DOMAIN_RELATION, relation_bounds};
@@ -453,7 +492,7 @@ fn count_store_typed_prefix(
             id: String::new(),
         };
         let bounds = (Included(lower_id), Excluded(&hi));
-        count_store_range(seg, mask, true, filter, bounds, totals, cancel)?;
+        count_store_range(seg, remap, mask, true, filter, bounds, totals, cancel)?;
     }
     if seg.domain_flags & DOMAIN_RELATION == 0 {
         return Ok(());
@@ -470,6 +509,7 @@ fn count_store_typed_prefix(
             let (_, hi) = relation_bounds(target);
             count_store_range(
                 seg,
+                remap,
                 mask,
                 true,
                 filter,
@@ -485,6 +525,7 @@ fn count_store_typed_prefix(
         };
         count_store_range(
             seg,
+            remap,
             mask,
             false,
             filter,
@@ -499,11 +540,12 @@ fn count_store_typed_prefix(
 #[allow(clippy::too_many_arguments)]
 fn count_store_range(
     seg: &FieldSegment,
+    remap: &[Option<u32>],
     mask: Option<&Slots>,
     stop_on_mismatch: bool,
     filter: &mut PrefixFilter,
     bounds: (std::ops::Bound<&ScalarKey>, std::ops::Bound<&ScalarKey>),
-    totals: &mut BTreeMap<FacetKey, u64>,
+    totals: &mut BTreeMap<ScalarKey, u64>,
     cancel: &CancelToken,
 ) -> Result<(), Error> {
     for (i, posting) in seg.store.range(bounds)?.enumerate() {
@@ -539,7 +581,7 @@ fn count_store_range(
         let count = mask.map_or_else(|| rows.len(), |m| rows.intersect_len(m));
         if count > 0 {
             *totals
-                .entry(FacetKey::resolve(posting.key.into_owned(), seg))
+                .entry(remap_key(posting.key.into_owned(), remap))
                 .or_default() += count;
         }
     }
@@ -554,27 +596,66 @@ pub(super) fn enumerate_facets<'a>(
 ) -> Result<FacetPage, Error> {
     let mut totals = BTreeMap::new();
     let mut prefix = Prefix::new(req);
+    let field_targets = field.relation_targets();
+    let mut remap = Vec::new();
     for (seg, mask) in field.segments().iter().zip(masks) {
         cancel.check()?;
-        segment_counts(seg, mask, req, &mut prefix, &mut totals, cancel)?;
+        remap.clear();
+        if !field_targets.is_empty() {
+            remap.extend(seg.relation_targets.names().iter().map(|name| {
+                field_targets
+                    .binary_search_by(|t| t.as_str().cmp(name.as_ref()))
+                    .ok()
+                    .map(|pos| pos as u32)
+            }));
+        }
+        segment_counts(seg, &remap, mask, req, &mut prefix, &mut totals, cancel)?;
     }
     cancel.check()?;
-    let result = page(totals, req, scanned);
+    let result = page(
+        totals,
+        req,
+        scanned,
+        |target| field_targets[target as usize].as_str(),
+        true,
+    );
     assert!(result.buckets.len() <= req.limit);
     assert!(result.buckets.len() as u64 <= result.distinct_total);
     cancel.check()?;
     Ok(result)
 }
 
-fn page(totals: BTreeMap<FacetKey, u64>, req: &FacetRequest, scanned_candidates: u64) -> FacetPage {
+fn page<'a>(
+    totals: BTreeMap<ScalarKey, u64>,
+    req: &FacetRequest,
+    scanned_candidates: u64,
+    target_name: impl Fn(u32) -> &'a str,
+    targets_sorted: bool,
+) -> FacetPage {
     let distinct_total = totals.len() as u64;
     let mut entries: Vec<_> = totals.into_iter().collect();
     match req.order {
-        FacetOrder::CountDesc => {
-            entries.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)))
+        FacetOrder::CountDesc => entries.sort_unstable_by(|a, b| {
+            b.1.cmp(&a.1).then_with(|| {
+                if targets_sorted {
+                    a.0.cmp(&b.0)
+                } else {
+                    cmp_facet_key(&a.0, &b.0, &target_name)
+                }
+            })
+        }),
+        FacetOrder::KeyDesc => {
+            if targets_sorted {
+                entries.reverse();
+            } else {
+                entries.sort_unstable_by(|a, b| cmp_facet_key(&b.0, &a.0, &target_name));
+            }
         }
-        FacetOrder::KeyDesc => entries.reverse(),
-        FacetOrder::KeyAsc => {}
+        FacetOrder::KeyAsc => {
+            if !targets_sorted {
+                entries.sort_unstable_by(|a, b| cmp_facet_key(&a.0, &b.0, &target_name));
+            }
+        }
     }
     let buckets: Vec<_> = entries
         .into_iter()
@@ -582,19 +663,17 @@ fn page(totals: BTreeMap<FacetKey, u64>, req: &FacetRequest, scanned_candidates:
         .take(req.limit)
         .map(|(key, count)| {
             let value = match key {
-                FacetKey::Scalar(ScalarKey::Null) => Value::Null,
-                FacetKey::Scalar(ScalarKey::Bool(b)) => Value::Bool(b),
-                FacetKey::Scalar(ScalarKey::Number(n)) => {
-                    Value::Number(n.to_decimal_string().into())
-                }
-                FacetKey::Scalar(ScalarKey::String(s)) => Value::String(s.into()),
-                FacetKey::Scalar(ScalarKey::Date(v)) => Value::Date(v),
-                FacetKey::Scalar(ScalarKey::Time(v)) => Value::Time(v),
-                FacetKey::Scalar(ScalarKey::Datetime(v)) => Value::Datetime(v),
-                FacetKey::Scalar(ScalarKey::Ip(v)) => Value::Ip(v),
-                FacetKey::Scalar(ScalarKey::Id(s)) => Value::Id(s.into()),
-                FacetKey::Relation { collection, id } => Value::Relation {
-                    collection: collection.into(),
+                ScalarKey::Null => Value::Null,
+                ScalarKey::Bool(b) => Value::Bool(b),
+                ScalarKey::Number(n) => Value::Number(n.to_decimal_string().into()),
+                ScalarKey::String(s) => Value::String(s.into()),
+                ScalarKey::Date(v) => Value::Date(v),
+                ScalarKey::Time(v) => Value::Time(v),
+                ScalarKey::Datetime(v) => Value::Datetime(v),
+                ScalarKey::Ip(v) => Value::Ip(v),
+                ScalarKey::Id(s) => Value::Id(s.into()),
+                ScalarKey::Relation { target, id } => Value::Relation {
+                    collection: target_name(target).to_owned().into(),
                     id: id.into(),
                 },
                 _ => unreachable!("facet bounds exclude containers"),
@@ -613,7 +692,8 @@ fn page(totals: BTreeMap<FacetKey, u64>, req: &FacetRequest, scanned_candidates:
 impl FacetPage {
     /// Combine complete collection dictionaries, then apply global ordering and pagination.
     pub fn merge(pages: impl IntoIterator<Item = Self>, req: &FacetRequest) -> Result<Self, Error> {
-        let mut totals = BTreeMap::<FacetKey, u64>::new();
+        let mut totals = BTreeMap::<ScalarKey, u64>::new();
+        let mut targets = crate::storage::relations::RelationTargets::default();
         let mut scanned = 0u64;
         for page in pages {
             if page.distinct_total != page.buckets.len() as u64 {
@@ -626,13 +706,18 @@ impl FacetPage {
                 .ok_or(Error::InvalidPredicate("facet scan count overflow"))?;
             for bucket in page.buckets {
                 let key = match bucket.value {
-                    Value::Relation { collection, id } => FacetKey::Relation {
-                        collection: collection.into_owned(),
-                        id: id.into_owned(),
-                    },
-                    value => FacetKey::Scalar(ScalarKey::from_value(&value)?),
+                    Value::Relation { collection, id } => {
+                        if collection.is_empty() {
+                            return Err(Error::InvalidPredicate("invalid facet bucket"));
+                        }
+                        ScalarKey::Relation {
+                            target: targets.intern(&collection)?,
+                            id: id.into_owned(),
+                        }
+                    }
+                    value => ScalarKey::from_value(&value)?,
                 };
-                if matches!(&key, FacetKey::Scalar(s) if s.is_container()) || bucket.count == 0 {
+                if key.is_container() || bucket.count == 0 {
                     return Err(Error::InvalidPredicate("invalid facet bucket"));
                 }
                 let count = totals.entry(key).or_default();
@@ -641,7 +726,13 @@ impl FacetPage {
                     .ok_or(Error::InvalidPredicate("facet count overflow"))?;
             }
         }
-        Ok(page(totals, req, scanned))
+        Ok(page(
+            totals,
+            req,
+            scanned,
+            |target| targets.name(target),
+            targets.is_empty(),
+        ))
     }
 }
 impl<R> Collection<'_, R> {

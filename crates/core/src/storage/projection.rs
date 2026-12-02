@@ -1,16 +1,16 @@
 //! Owned index contributions for a single borrowed record before its file commits.
-use super::{bigram::BigramBuilder, build::SegmentIndexes, flat::FlatFieldBuilder};
+use super::{
+    bigram::BigramBuilder, build::SegmentIndexes, flat::FlatFieldBuilder,
+    relations::SharedRelationTargets,
+};
 use crate::{
     Error, Event,
     model::{NumberKey, ScalarKey},
 };
 
-use std::sync::Arc;
-
 /// Deferred field index update emitted during record projection.
 pub(super) enum FieldOp {
     Implicit(usize),
-    Relation(usize, Arc<str>, String, bool),
     Shape(usize, ScalarKey, bool),
     Scalar(usize, ScalarKey, bool),
 }
@@ -109,17 +109,11 @@ impl Projection {
         ops: Vec<FieldOp>,
         batch: &mut SegmentIndexes,
         field_builders: &mut [FlatFieldBuilder],
+        shared_targets: &SharedRelationTargets,
+        target_remap: &mut Vec<Option<u32>>,
     ) -> Result<(), Error> {
         for op in ops {
-            let op = if let FieldOp::Relation(field, collection, id, element) = op {
-                let target =
-                    std::sync::Arc::make_mut(&mut batch.relation_targets).intern(&collection)?;
-                FieldOp::Scalar(field, ScalarKey::Relation { target, id }, element)
-            } else {
-                op
-            };
             match op {
-                FieldOp::Relation(..) => unreachable!("target interned above"),
                 FieldOp::Implicit(field) => batch.fields[field].implicit_array(),
                 FieldOp::Shape(field, key, element) => {
                     let slot = super::field::posting_slot(batch.count, element);
@@ -133,7 +127,23 @@ impl Projection {
                         batch.fields[field].container(slot, key)?;
                     }
                 }
-                FieldOp::Scalar(field, key, element) => {
+                FieldOp::Scalar(field, mut key, element) => {
+                    if let ScalarKey::Relation { ref mut target, .. } = key {
+                        let idx = *target as usize;
+                        let local = if let Some(&Some(local)) = target_remap.get(idx) {
+                            local
+                        } else {
+                            if target_remap.len() <= idx {
+                                target_remap.resize(idx + 1, None);
+                            }
+                            let local = shared_targets.with_name(*target, |name| {
+                                std::sync::Arc::make_mut(&mut batch.relation_targets).intern(name)
+                            })?;
+                            target_remap[idx] = Some(local);
+                            local
+                        };
+                        *target = local;
+                    }
                     batch.fields[field].observe_key(&key);
                     batch.fields[field].element_strings |=
                         element && matches!(key, ScalarKey::String(_));
@@ -158,6 +168,8 @@ impl Projection {
         batch: &mut SegmentIndexes,
         field_builders: &mut [FlatFieldBuilder],
         text: &mut Option<BigramBuilder>,
+        shared_targets: &SharedRelationTargets,
+        target_remap: &mut Vec<Option<u32>>,
     ) -> Result<(), Error> {
         assert!(field_builders.is_empty() || field_builders.len() == batch.fields.len());
         assert!(self.text_word.is_none() || text.is_some());
@@ -167,7 +179,13 @@ impl Projection {
             std::sync::Arc::make_mut(batch.raw_fallback.get_or_insert_with(Default::default))
                 .insert(before_count);
         }
-        Self::apply_fields(self.fields, batch, field_builders)?;
+        Self::apply_fields(
+            self.fields,
+            batch,
+            field_builders,
+            shared_targets,
+            target_remap,
+        )?;
         if let Some(text) = text {
             if let Some(word) = self.text_word {
                 text.add_word(
@@ -201,9 +219,6 @@ impl Projection {
         for op in &self.fields {
             match op {
                 FieldOp::Implicit(_) => {}
-                FieldOp::Relation(_, _, id, _) => {
-                    total += super::flat::RELATION_HEADER_BYTES + id.len() + ENTRY_BYTES
-                }
                 FieldOp::Shape(_, key, _) | FieldOp::Scalar(_, key, _) => {
                     total = total
                         .checked_add(encoded_key_len(key) + ENTRY_BYTES)

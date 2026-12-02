@@ -1,3 +1,4 @@
+use super::relations::RelationTargets;
 use crate::{Path, PathStep};
 
 pub(crate) const SEEN_PATHS_MAX: usize = 4096;
@@ -9,16 +10,27 @@ const _: () = assert!(SEEN_CHILDREN_MAX > 0 && SEEN_CHILDREN_MAX <= SEEN_PATHS_M
 #[derive(Clone, Default)]
 struct Node {
     children: Vec<(Box<str>, usize)>,
-    // Sorted target collection names observed at this path, tagged with discovery sequence.
-    relations: Vec<(Box<str>, usize)>,
+    // Sorted interned target collection IDs observed at this path, tagged with discovery sequence.
+    relations: Vec<(u32, usize)>,
     // Sequence number when this node reached the child cap. Zero means open.
     dynamic: usize,
+}
+
+/// Snapshot of trie counters for rolling back paths and relations from a failed file.
+#[cfg(feature = "file-ingestion")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct SeenCheckpoint {
+    nodes: usize,
+    dynamic: usize,
+    relations: usize,
+    targets: usize,
 }
 
 /// A bounded worker-local trie. Node zero denotes the root.
 #[derive(Clone, Default)]
 pub(crate) struct SeenPathTrie {
     nodes: Vec<Node>,
+    relation_targets: RelationTargets,
     dynamic_count: usize,
     relation_count: usize,
 }
@@ -63,13 +75,36 @@ impl SeenPathTrie {
             self.nodes.push(Node::default());
         }
         assert!(node_id < self.nodes.len());
+        if let Some(target) = self.relation_targets.lookup(collection) {
+            self.note_relation_id(node_id, target);
+            return;
+        }
+        if self.nodes[node_id].relations.len() >= SEEN_RELATIONS_PER_PATH_MAX {
+            return;
+        }
+        let target = self
+            .relation_targets
+            .intern(collection)
+            .expect("seen relation target count fits u32");
+        self.relation_count += 1;
         let relations = &mut self.nodes[node_id].relations;
-        match relations.binary_search_by(|(name, _)| name.as_ref().cmp(collection)) {
+        debug_assert!(relations.last().is_none_or(|(last, _)| *last < target));
+        relations.push((target, self.relation_count));
+    }
+
+    fn note_relation_id(&mut self, node_id: usize, target: u32) {
+        if node_id == 0 && self.nodes.is_empty() {
+            self.nodes.push(Node::default());
+        }
+        assert!(node_id < self.nodes.len());
+        assert!((target as usize) < self.relation_targets.len());
+        let relations = &mut self.nodes[node_id].relations;
+        match relations.binary_search_by(|(id, _)| id.cmp(&target)) {
             Ok(_) => {}
             Err(i) => {
                 if relations.len() < SEEN_RELATIONS_PER_PATH_MAX {
                     self.relation_count += 1;
-                    relations.insert(i, (collection.into(), self.relation_count));
+                    relations.insert(i, (target, self.relation_count));
                 }
             }
         }
@@ -81,46 +116,67 @@ impl SeenPathTrie {
     }
 
     #[cfg(feature = "file-ingestion")]
-    pub(crate) fn checkpoint(&self) -> (usize, usize, usize) {
-        (self.nodes.len(), self.dynamic_count, self.relation_count)
+    pub(crate) fn checkpoint(&self) -> SeenCheckpoint {
+        SeenCheckpoint {
+            nodes: self.nodes.len(),
+            dynamic: self.dynamic_count,
+            relations: self.relation_count,
+            targets: self.relation_targets.len(),
+        }
     }
 
     /// Discard just the paths and relations learned from a file whose loader eventually failed.
     #[cfg(feature = "file-ingestion")]
-    pub(crate) fn rollback(&mut self, checkpoint: (usize, usize, usize)) {
+    pub(crate) fn rollback(&mut self, checkpoint: SeenCheckpoint) {
         if checkpoint == self.checkpoint() {
             return;
         }
-        let (count, dynamic_count, relation_count) = checkpoint;
-        let trim_relations = self.relation_count != relation_count;
-        self.nodes.truncate(count);
+        let trim_relations = self.relation_count != checkpoint.relations;
+        self.nodes.truncate(checkpoint.nodes);
         for node in &mut self.nodes {
-            node.children.retain(|(_, child)| *child < count);
-            if node.dynamic > dynamic_count {
+            node.children.retain(|(_, child)| *child < checkpoint.nodes);
+            if node.dynamic > checkpoint.dynamic {
                 node.dynamic = 0;
             }
             if trim_relations {
-                node.relations.retain(|(_, seq)| *seq <= relation_count);
+                node.relations
+                    .retain(|(_, seq)| *seq <= checkpoint.relations);
             }
         }
-        self.dynamic_count = dynamic_count;
-        self.relation_count = relation_count;
+        self.relation_targets.truncate(checkpoint.targets);
+        self.dynamic_count = checkpoint.dynamic;
+        self.relation_count = checkpoint.relations;
+        debug_assert!(self.nodes.iter().all(|n| {
+            n.relations
+                .iter()
+                .all(|(id, _)| (*id as usize) < self.relation_targets.len())
+        }));
     }
 
     pub(crate) fn merge(&mut self, other: &Self) {
         if !other.nodes.is_empty() {
-            self.merge_node(0, other, 0);
+            let remap: Vec<u32> = other
+                .relation_targets
+                .names()
+                .iter()
+                .map(|name| {
+                    self.relation_targets
+                        .intern(name)
+                        .expect("merged seen relation target count fits u32")
+                })
+                .collect();
+            self.merge_node(0, other, 0, &remap);
         }
         assert!(self.nodes.len() <= SEEN_PATHS_MAX + 1);
     }
 
-    fn merge_node(&mut self, parent: usize, other: &Self, i: usize) {
-        for (collection, _) in &other.nodes[i].relations {
-            self.note_relation(parent, collection);
+    fn merge_node(&mut self, parent: usize, other: &Self, i: usize, remap: &[u32]) {
+        for &(target, _) in &other.nodes[i].relations {
+            self.note_relation_id(parent, remap[target as usize]);
         }
         for (key, next) in &other.nodes[i].children {
             if let Some(id) = self.enter(parent, key) {
-                self.merge_node(id, other, *next);
+                self.merge_node(id, other, *next, remap);
             }
         }
         if other.nodes[i].dynamic != 0 && self.nodes[parent].dynamic == 0 {
@@ -160,13 +216,13 @@ impl SeenPathTrie {
     fn collect_relations(&self, id: usize, path: &mut Path, out: &mut Vec<(Path, Vec<String>)>) {
         let node = &self.nodes[id];
         if !node.relations.is_empty() {
-            out.push((
-                path.clone(),
-                node.relations
-                    .iter()
-                    .map(|(name, _)| name.to_string())
-                    .collect(),
-            ));
+            let mut names: Vec<String> = node
+                .relations
+                .iter()
+                .map(|(target, _)| self.relation_targets.name(*target).to_owned())
+                .collect();
+            names.sort();
+            out.push((path.clone(), names));
         }
         for (name, child) in &node.children {
             path.0.push(PathStep::Key(name.to_string()));

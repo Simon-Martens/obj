@@ -51,6 +51,25 @@ pub trait IndexLoader: FileLoader + Sized {
     fn decode_config(source_dir: PathBuf, config: &[u8]) -> Result<Self, Error>;
 }
 
+/// Internal dense identifier for one loaded collection inside a [`FileIndex`].
+/// Never exposed across the public API, which addresses collections strictly by name.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub(crate) struct CollectionId(u32);
+
+struct CollectionEntry<L> {
+    name: Arc<str>,
+    collection: FileCollection<L>,
+}
+
+impl<L> Clone for CollectionEntry<L> {
+    fn clone(&self) -> Self {
+        Self {
+            name: self.name.clone(),
+            collection: self.collection.clone(),
+        }
+    }
+}
+
 /// Multi-collection persistent index holding named [`FileCollection`]s under one directory.
 ///
 /// Cloning a `FileIndex` is an O(1) copy-on-write snapshot (`Arc`-backed per collection), enabling
@@ -62,7 +81,8 @@ pub trait IndexLoader: FileLoader + Sized {
 ///   and schema from stored relative paths and maps all segments via `mmap` without auto-refreshing.
 pub struct FileIndex<L: IndexLoader> {
     root: Option<Arc<Path>>,
-    collections: BTreeMap<String, FileCollection<L>>,
+    by_name: BTreeMap<Arc<str>, CollectionId>,
+    entries: Vec<Option<CollectionEntry<L>>>,
     revision: u64,
 }
 
@@ -70,7 +90,8 @@ impl<L: IndexLoader> Clone for FileIndex<L> {
     fn clone(&self) -> Self {
         Self {
             root: self.root.clone(),
-            collections: self.collections.clone(),
+            by_name: self.by_name.clone(),
+            entries: self.entries.clone(),
             revision: self.revision,
         }
     }
@@ -149,19 +170,25 @@ fn encode_index_entry<L: IndexLoader>(
 }
 
 fn serialize_index_manifest<L: IndexLoader>(
-    collections: &BTreeMap<String, FileCollection<L>>,
-    subdirs: &[(String, String)],
+    index: &FileIndex<L>,
+    subdirs: &[(CollectionId, String)],
     revision: u64,
     index_norm: &Path,
 ) -> Result<Vec<u8>, Error> {
-    assert_eq!(collections.len(), subdirs.len());
+    assert_eq!(index.len(), subdirs.len());
     let mut body = Vec::new();
-    for (name, subdir) in subdirs {
-        let col = &collections[name];
-        encode_index_entry(name, subdir, col, index_norm, &mut body)?;
+    for (id, subdir) in subdirs {
+        let entry = index.entry(*id).expect("live collection id");
+        encode_index_entry(
+            &entry.name,
+            subdir,
+            &entry.collection,
+            index_norm,
+            &mut body,
+        )?;
     }
     let checksum = fnv1a_64(&body);
-    let count = u32::try_from(collections.len())
+    let count = u32::try_from(index.len())
         .map_err(|_| Error::Storage("too many collections in FileIndex".into()))?;
     let mut out = Vec::with_capacity(INDEX_HEADER_BYTES + body.len());
     out.extend_from_slice(INDEX_MAGIC);
@@ -305,17 +332,69 @@ pub struct RelationEdge {
 }
 
 impl<L: IndexLoader> FileIndex<L> {
+    fn entry(&self, id: CollectionId) -> Option<&CollectionEntry<L>> {
+        self.entries.get(id.0 as usize).and_then(Option::as_ref)
+    }
+
+    fn insert_entry(
+        &mut self,
+        name: Arc<str>,
+        collection: FileCollection<L>,
+    ) -> (CollectionId, Option<FileCollection<L>>) {
+        assert!(!name.is_empty(), "collection name must not be empty");
+        if let Some(&id) = self.by_name.get(name.as_ref()) {
+            let slot = self.entries[id.0 as usize]
+                .as_mut()
+                .expect("mapped collection id is occupied");
+            let prev = std::mem::replace(&mut slot.collection, collection);
+            return (id, Some(prev));
+        }
+        let id = if let Some(free) = self.entries.iter().position(Option::is_none) {
+            CollectionId(u32::try_from(free).expect("collection count fits u32"))
+        } else {
+            let next = u32::try_from(self.entries.len()).expect("collection count fits u32");
+            self.entries.push(None);
+            CollectionId(next)
+        };
+        self.entries[id.0 as usize] = Some(CollectionEntry {
+            name: name.clone(),
+            collection,
+        });
+        assert!(self.by_name.insert(name, id).is_none());
+        debug_assert_eq!(
+            self.by_name.len(),
+            self.entries.iter().filter(|e| e.is_some()).count()
+        );
+        (id, None)
+    }
+
+    /// Resolve a collection name to its internal dense [`CollectionId`].
+    pub(crate) fn collection_id(&self, name: &str) -> Option<CollectionId> {
+        self.by_name.get(name).copied()
+    }
+
+    /// Borrow a collection by its internal [`CollectionId`] in O(1).
+    pub(crate) fn collection_by_id(&self, id: CollectionId) -> Option<&FileCollection<L>> {
+        self.entry(id).map(|e| &e.collection)
+    }
+
+    /// Resolve an internal [`CollectionId`] back to its collection name in O(1).
+    #[allow(dead_code)] // Consumed by the next cross-collection planner and unit tests.
+    pub(crate) fn collection_name(&self, id: CollectionId) -> Option<&str> {
+        self.entry(id).map(|e| e.name.as_ref())
+    }
+
     /// Enumerate relation edges against the current set of loaded collections.
     pub fn relations(&self) -> Vec<RelationEdge> {
         let mut edges = Vec::new();
-        for (source, collection) in &self.collections {
+        for (source, collection) in self.collections() {
             for (path, names) in collection.relations() {
                 for target in names {
                     edges.push(RelationEdge {
-                        source: source.clone(),
+                        source: source.to_owned(),
                         path: path.clone(),
                         target: target.clone(),
-                        target_loaded: self.collections.contains_key(target),
+                        target_loaded: self.collection_id(target).is_some(),
                     });
                 }
             }
@@ -328,7 +407,8 @@ impl<L: IndexLoader> FileIndex<L> {
     pub fn new() -> Self {
         Self {
             root: None,
-            collections: BTreeMap::new(),
+            by_name: BTreeMap::new(),
+            entries: Vec::new(),
             revision: 0,
         }
     }
@@ -347,7 +427,12 @@ impl<L: IndexLoader> FileIndex<L> {
         let manifest = parse_index_manifest(&dir.join("index.bin"))?;
         let index_norm = normalize_absolute(dir).map_err(|e| OpenError::Io(e.to_string()))?;
         let collections_dir = index_norm.join("collections");
-        let mut collections = BTreeMap::new();
+        let mut index = Self {
+            root: Some(index_norm.clone().into()),
+            by_name: BTreeMap::new(),
+            entries: Vec::with_capacity(manifest.entries.len()),
+            revision: manifest.revision,
+        };
         for entry in manifest.entries {
             let source_dir = resolve_relative_path(&index_norm, &entry.source_dir_rel);
             let loader = L::decode_config(source_dir.clone(), &entry.loader_meta)
@@ -365,16 +450,12 @@ impl<L: IndexLoader> FileIndex<L> {
                 true,
                 cache_options,
             )?;
-            let col = col
-                .with_name(entry.name.as_str())
-                .with_path_root(&index_norm);
-            assert!(collections.insert(entry.name, col).is_none());
+            let name: Arc<str> = entry.name.into();
+            let col = col.with_name(name.clone()).with_path_root(&index_norm);
+            let (_, prev) = index.insert_entry(name, col);
+            assert!(prev.is_none());
         }
-        Ok(Self {
-            root: Some(index_norm.into()),
-            collections,
-            revision: manifest.revision,
-        })
+        Ok(index)
     }
 
     /// Persist all collections and the top-level `index.bin` into `index_dir` with relative paths
@@ -386,10 +467,11 @@ impl<L: IndexLoader> FileIndex<L> {
         let collections_dir = dir.join("collections");
         fs::create_dir_all(&collections_dir)?;
         let index_norm = normalize_absolute(dir)?;
-        let mut subdirs = Vec::with_capacity(self.collections.len());
-        let mut live_subdirs = HashSet::with_capacity(self.collections.len());
-        let mut lower_seen = HashSet::with_capacity(self.collections.len());
-        for (name, col) in &self.collections {
+        let mut subdirs = Vec::with_capacity(self.len());
+        let mut live_subdirs = HashSet::with_capacity(self.len());
+        let mut lower_seen = HashSet::with_capacity(self.len());
+        for (name, &id) in &self.by_name {
+            let col = self.collection_by_id(id).expect("live collection id");
             let subdir = safe_collection_subdir(name);
             assert!(
                 lower_seen.insert(subdir.to_ascii_lowercase()),
@@ -398,11 +480,10 @@ impl<L: IndexLoader> FileIndex<L> {
             let col_dir = collections_dir.join(&subdir);
             let _saved_at = col.save_with_base(&col_dir, col.loader().source_dir(), true)?;
             live_subdirs.insert(subdir.clone());
-            subdirs.push((name.clone(), subdir));
+            subdirs.push((id, subdir));
         }
         sync_dir(&collections_dir)?;
-        let index_bytes =
-            serialize_index_manifest(&self.collections, &subdirs, self.revision, &index_norm)?;
+        let index_bytes = serialize_index_manifest(self, &subdirs, self.revision, &index_norm)?;
         write_atomic(&dir.join("index.bin"), &index_bytes)?;
         sync_dir(dir)?;
         cleanup_orphan_subdirs(&collections_dir, &live_subdirs)?;
@@ -419,7 +500,7 @@ impl<L: IndexLoader> FileIndex<L> {
         settings: Settings,
         options: BuildOptions,
     ) -> Result<&mut FileCollection<L>, Error> {
-        let name = name.into();
+        let name: Arc<str> = name.into().into();
         if name.is_empty() {
             return Err(Error::Reader("collection name must not be empty".into()));
         }
@@ -428,11 +509,13 @@ impl<L: IndexLoader> FileIndex<L> {
             .root
             .clone()
             .or_else(|| Some(col.loader().source_dir().into()));
-        self.collections
-            .insert(name.clone(), col.with_name(name.as_str()));
+        let col = col.with_name(name.clone());
+        let (id, _) = self.insert_entry(name, col);
         self.revision += 1;
-        assert!(self.collections.contains_key(&name));
-        Ok(self.collections.get_mut(&name).expect("just inserted"))
+        Ok(&mut self.entries[id.0 as usize]
+            .as_mut()
+            .expect("just inserted")
+            .collection)
     }
 
     /// Insert a pre-built collection under `name`, bumping `revision` and returning any prior one.
@@ -441,46 +524,60 @@ impl<L: IndexLoader> FileIndex<L> {
         name: impl Into<String>,
         collection: FileCollection<L>,
     ) -> Option<FileCollection<L>> {
-        let name = name.into();
+        let name: Arc<str> = name.into().into();
         assert!(!name.is_empty(), "collection name must not be empty");
         self.revision += 1;
-        let mut collection = collection.with_name(name.as_str());
+        let mut collection = collection.with_name(name.clone());
         collection.path_root = self
             .root
             .clone()
             .or(collection.path_root.take())
             .or_else(|| Some(collection.loader().source_dir().into()));
-        let prev = self.collections.insert(name, collection);
-        assert!(!self.collections.is_empty());
+        let (_, prev) = self.insert_entry(name, collection);
+        assert!(!self.is_empty());
         prev
     }
 
     /// Remove the named collection from memory (its on-disk subdir is cleaned up on next `save`).
     pub fn remove_collection(&mut self, name: &str) -> Option<FileCollection<L>> {
-        let removed = self.collections.remove(name);
-        if removed.is_some() {
-            self.revision += 1;
-        }
-        removed
+        let id = self.by_name.remove(name)?;
+        let entry = self.entries[id.0 as usize]
+            .take()
+            .expect("mapped collection id is occupied");
+        self.revision += 1;
+        debug_assert_eq!(
+            self.by_name.len(),
+            self.entries.iter().filter(|e| e.is_some()).count()
+        );
+        Some(entry.collection)
     }
 
     pub fn collection(&self, name: &str) -> Option<&FileCollection<L>> {
-        self.collections.get(name)
+        self.collection_id(name)
+            .and_then(|id| self.collection_by_id(id))
     }
 
     pub fn collection_mut(&mut self, name: &str) -> Option<&mut FileCollection<L>> {
-        self.collections.get_mut(name)
+        let id = self.collection_id(name)?;
+        self.entries[id.0 as usize]
+            .as_mut()
+            .map(|e| &mut e.collection)
     }
 
     pub fn collections(&self) -> impl Iterator<Item = (&str, &FileCollection<L>)> {
-        self.collections.iter().map(|(k, v)| (k.as_str(), v))
+        self.by_name.iter().map(|(name, &id)| {
+            (
+                name.as_ref(),
+                self.collection_by_id(id).expect("live collection id"),
+            )
+        })
     }
 
     /// Set the workspace base for existing and subsequently inserted collections.
     pub fn set_path_root(&mut self, root: impl AsRef<Path>) {
         self.root = Some(super::relpath::metadata_root(root.as_ref()));
-        for col in self.collections.values_mut() {
-            col.path_root = self.root.clone();
+        for entry in self.entries.iter_mut().flatten() {
+            entry.collection.path_root = self.root.clone();
         }
     }
 
@@ -489,10 +586,10 @@ impl<L: IndexLoader> FileIndex<L> {
     }
 
     pub fn len(&self) -> usize {
-        self.collections.len()
+        self.by_name.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.collections.is_empty()
+        self.by_name.is_empty()
     }
 }

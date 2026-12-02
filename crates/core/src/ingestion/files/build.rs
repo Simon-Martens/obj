@@ -283,7 +283,7 @@ impl<'a> Worker<'a> {
             publisher,
             text_scratch: None,
             seen_revision: 0,
-            projector: Projector::new(&publisher.settings),
+            projector: Projector::new(&publisher.settings, publisher.relation_targets.clone()),
             sealer: None,
             staging: Staging::new(publisher.options.field_backend, limits),
             local: LocalBatch::default(),
@@ -833,7 +833,7 @@ fn seal_projected<'a>(
     let mut index = builder.start();
     let mut out = Vec::with_capacity(rows.len());
     for (row, projection) in rows {
-        builder.apply(&mut index, projection)?;
+        builder.apply(&mut index, projection, &publisher.relation_targets)?;
         out.push(row);
     }
     let index = builder.finish_with_workers(index, false, workers);

@@ -804,3 +804,77 @@ fn standalone_file_collection_open_rejects_file_index_subdir() {
         assert!(matches!(res, Err(OpenError::CorruptCache(_))));
     });
 }
+
+#[test]
+fn file_index_internal_collection_ids_stay_consistent_across_replace_and_remove() {
+    let ws = TestDir::new("collection-ids");
+    let a = ws.path("a");
+    let b = ws.path("b");
+    let c = ws.path("c");
+    ws.write("a/1.json", make_doc("a-1", "g", 1, "alpha").as_bytes());
+    ws.write("b/1.json", make_doc("b-1", "g", 2, "beta").as_bytes());
+    ws.write("c/1.json", make_doc("c-1", "g", 3, "gamma").as_bytes());
+
+    runtime().block_on(async {
+        let mut index = FileIndex::<TestIndexLoader>::new();
+        index
+            .build_collection(
+                "alpha",
+                TestIndexLoader::new(a.clone(), "json", true),
+                Settings::default(),
+                opts(64),
+            )
+            .await
+            .unwrap();
+        index
+            .build_collection(
+                "beta",
+                TestIndexLoader::new(b, "json", true),
+                Settings::default(),
+                opts(64),
+            )
+            .await
+            .unwrap();
+
+        let alpha_id = index.collection_id("alpha").unwrap();
+        let beta_id = index.collection_id("beta").unwrap();
+        assert_ne!(alpha_id, beta_id);
+        assert_eq!(index.collection_name(alpha_id), Some("alpha"));
+        assert_eq!(index.collection_name(beta_id), Some("beta"));
+        assert_eq!(
+            index.collection_by_id(alpha_id).unwrap().name(),
+            Some("alpha")
+        );
+
+        // Replacing an existing collection preserves its internal CollectionId.
+        let replacement = FileCollection::build(
+            TestIndexLoader::new(a, "json", true),
+            Settings::default(),
+            opts(64),
+        )
+        .await
+        .unwrap();
+        assert!(index.insert_collection("alpha", replacement).is_some());
+        assert_eq!(index.collection_id("alpha"), Some(alpha_id));
+
+        // Removing frees the ID and subsequent insertion reuses the dense slot.
+        assert!(index.remove_collection("alpha").is_some());
+        assert!(index.collection_id("alpha").is_none());
+        assert!(index.collection_by_id(alpha_id).is_none());
+        assert!(index.collection_name(alpha_id).is_none());
+
+        index
+            .build_collection(
+                "gamma",
+                TestIndexLoader::new(c, "json", true),
+                Settings::default(),
+                opts(64),
+            )
+            .await
+            .unwrap();
+        assert_eq!(index.collection_id("gamma"), Some(alpha_id));
+        assert_eq!(index.collection_name(alpha_id), Some("gamma"));
+        let names: Vec<_> = index.collections().map(|(n, _)| n).collect();
+        assert_eq!(names, ["beta", "gamma"]);
+    });
+}

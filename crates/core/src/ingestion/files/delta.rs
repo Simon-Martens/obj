@@ -591,6 +591,7 @@ fn build_inline_segments(
     options: BuildOptions,
     file_id: usize,
     rows: Vec<(Row, crate::storage::Projection)>,
+    shared_targets: &crate::storage::relations::SharedRelationTargets,
 ) -> Result<Vec<Arc<Segment>>, Error> {
     let segment_records = options.resolve_segment_records()?;
     let segment_bytes = options.resolve_segment_bytes()?;
@@ -601,7 +602,7 @@ fn build_inline_segments(
     let mut segments = Vec::new();
     for (mut row, projected) in rows {
         row.loc.file = file_id;
-        builder.apply(&mut index, projected)?;
+        builder.apply(&mut index, projected, shared_targets)?;
         batch_rows.push(row);
         if index.count == segment_records || builder.staging_bytes() >= segment_bytes {
             let finished = std::mem::replace(&mut index, builder.empty_indexes());
@@ -662,7 +663,8 @@ pub(super) async fn build_inline_delta<L: FileLoader>(
         modified: SystemTime::UNIX_EPOCH,
         created: None,
     };
-    let mut projector = crate::storage::Projector::new(settings);
+    let shared_targets = crate::storage::relations::SharedRelationTargets::default();
+    let mut projector = crate::storage::Projector::new(settings, shared_targets.clone());
     let mut scratch = L::Scratch::default();
     let mut staged = Vec::new();
     let input = FileInput {
@@ -692,7 +694,7 @@ pub(super) async fn build_inline_delta<L: FileLoader>(
         .await?;
     let range_order = validate_inline_ranges(&staged)?;
     let count = staged.len();
-    let segments = build_inline_segments(settings, options, file_id, staged)?;
+    let segments = build_inline_segments(settings, options, file_id, staged, &shared_targets)?;
     let source = Source::new_inline(path, bytes);
     assert!(source.version.set(version).is_ok());
     Ok(InlineDelta {

@@ -447,18 +447,23 @@ pub(crate) struct Projector<'a> {
     pub(crate) seen: SeenPathTrie,
     routes: Routes<'a>,
     auto_fts: bool,
-    // Intern relation target collection names once per worker to avoid per-record allocations.
-    collections: std::collections::HashSet<std::sync::Arc<str>>,
+    shared_targets: super::relations::SharedRelationTargets,
+    // Worker-local cache of `(name, shared_target_id)` to avoid lock acquisition on the hot path.
+    local_targets: Vec<(Box<str>, u32)>,
 }
 
 #[cfg(feature = "file-ingestion")]
 impl<'a> Projector<'a> {
-    pub(crate) fn new(settings: &'a Settings) -> Self {
+    pub(crate) fn new(
+        settings: &'a Settings,
+        shared_targets: super::relations::SharedRelationTargets,
+    ) -> Self {
         Self {
             seen: Default::default(),
             routes: Routes::new(settings),
             auto_fts: settings.auto_fts,
-            collections: Default::default(),
+            shared_targets,
+            local_targets: Vec::new(),
         }
     }
 
@@ -497,7 +502,8 @@ impl<'a> Projector<'a> {
             auto_fts: self.auto_fts,
             out: &mut out,
             seen: &mut self.seen,
-            collections: &mut self.collections,
+            shared_targets: &self.shared_targets,
+            local_targets: &mut self.local_targets,
         };
         visit_record(
             &mut self.routes,
@@ -519,18 +525,19 @@ struct ProjectSink<'a> {
     seen: &'a mut SeenPathTrie,
     auto_fts: bool,
     out: &'a mut Projection,
-    collections: &'a mut std::collections::HashSet<std::sync::Arc<str>>,
+    shared_targets: &'a super::relations::SharedRelationTargets,
+    local_targets: &'a mut Vec<(Box<str>, u32)>,
 }
 
 #[cfg(feature = "file-ingestion")]
 impl ProjectSink<'_> {
-    fn intern_collection(&mut self, name: &str) -> std::sync::Arc<str> {
-        if let Some(existing) = self.collections.get(name) {
-            return existing.clone();
+    fn intern_target(&mut self, name: &str) -> Result<u32, Error> {
+        if let Some(&(_, id)) = self.local_targets.iter().find(|(n, _)| n.as_ref() == name) {
+            return Ok(id);
         }
-        let interned: std::sync::Arc<str> = std::sync::Arc::from(name);
-        self.collections.insert(interned.clone());
-        interned
+        let id = self.shared_targets.intern(name)?;
+        self.local_targets.push((name.into(), id));
+        Ok(id)
     }
 }
 
@@ -563,10 +570,15 @@ impl VisitSink for ProjectSink<'_> {
 
     fn scalar(&mut self, field: usize, scalar: Event<'_>, element: bool) -> Result<(), Error> {
         if let Event::Relation { collection, id } = scalar {
-            let collection = self.intern_collection(collection);
-            self.out
-                .fields
-                .push(FieldOp::Relation(field, collection, id.into(), element));
+            let target = self.intern_target(collection)?;
+            self.out.fields.push(FieldOp::Scalar(
+                field,
+                ScalarKey::Relation {
+                    target,
+                    id: id.into(),
+                },
+                element,
+            ));
             return Ok(());
         }
         self.out.scalar(field, scalar, element)

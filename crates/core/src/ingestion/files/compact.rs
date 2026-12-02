@@ -547,7 +547,8 @@ async fn rebuild_inline_sources<L: FileLoader>(
     let backend = DictionaryBackend::from_field_backend(options.field_backend);
     let mut builder = SegmentBuilder::new(settings, backend, options.fts_backend);
     let mut index = builder.start();
-    let mut projector = crate::storage::Projector::new(settings);
+    let shared_targets = crate::storage::relations::SharedRelationTargets::default();
+    let mut projector = crate::storage::Projector::new(settings, shared_targets.clone());
     let mut scratch = L::Scratch::default();
     let mut batch_rows = Vec::new();
     let mut segments = Vec::new();
@@ -560,7 +561,7 @@ async fn rebuild_inline_sources<L: FileLoader>(
         let first = physical;
         let count = staged.len();
         for (row, projected) in staged {
-            builder.apply(&mut index, projected)?;
+            builder.apply(&mut index, projected, &shared_targets)?;
             batch_rows.push(row);
             physical += 1;
             if index.count == segment_records || builder.staging_bytes() >= segment_bytes {

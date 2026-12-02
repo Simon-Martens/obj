@@ -92,6 +92,7 @@ pub(super) struct State {
 /// Shared state owned by the session and its supervised workers.
 pub(super) struct Publisher {
     pub(super) seen: Mutex<crate::storage::paths::SeenPathTrie>,
+    pub(super) relation_targets: crate::storage::relations::SharedRelationTargets,
     /// A consumed session without receivers and internal delta builds have no change-log readers.
     pub(super) unobserved: AtomicBool,
     /// Giant-file collisions that needed previously sealed postings rebased.
@@ -115,6 +116,7 @@ impl Publisher {
             #[cfg(test)]
             repack_calls: Default::default(),
             seen: Default::default(),
+            relation_targets: Default::default(),
             unobserved: AtomicBool::new(false),
             #[cfg(test)]
             tail_growth_files: Mutex::default(),

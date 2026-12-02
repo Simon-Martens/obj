@@ -68,6 +68,8 @@ pub(crate) struct SegmentBuilder<'a> {
     backend: DictionaryBackend,
     field_builders: Vec<FlatFieldBuilder>,
     text: Option<BigramBuilder>,
+    #[cfg(feature = "file-ingestion")]
+    target_remap: Vec<Option<u32>>,
 }
 
 impl<'a> SegmentBuilder<'a> {
@@ -100,6 +102,8 @@ impl<'a> SegmentBuilder<'a> {
             text: settings
                 .auto_fts
                 .then(|| BigramBuilder::with_backend(fts_backend)),
+            #[cfg(feature = "file-ingestion")]
+            target_remap: Vec::new(),
         }
     }
 
@@ -124,6 +128,8 @@ impl<'a> SegmentBuilder<'a> {
         if let Some(text) = &mut self.text {
             text.reset();
         }
+        #[cfg(feature = "file-ingestion")]
+        self.target_remap.clear();
         assert_eq!(self.staging_bytes(), 0);
         let batch = self.empty_indexes();
         assert_eq!(batch.count, 0);
@@ -187,6 +193,7 @@ impl<'a> SegmentBuilder<'a> {
         &mut self,
         batch: &mut SegmentIndexes,
         row: super::Projection,
+        shared_targets: &super::relations::SharedRelationTargets,
     ) -> Result<(), Error> {
         assert_eq!(batch.fields.len(), self.field_count);
         let before = batch.count;
@@ -199,7 +206,13 @@ impl<'a> SegmentBuilder<'a> {
             crate::FieldBackend::BTree
         };
         let expected_cost = row.flat_bytes(field_backend);
-        row.apply(batch, &mut self.field_builders, &mut self.text)?;
+        row.apply(
+            batch,
+            &mut self.field_builders,
+            &mut self.text,
+            shared_targets,
+            &mut self.target_remap,
+        )?;
         assert_eq!(batch.count, before + 1);
         assert_eq!(self.staging_bytes() - before_bytes, expected_cost);
         Ok(())
@@ -279,6 +292,8 @@ impl<'a> SegmentBuilder<'a> {
         for field in &mut batch.fields {
             field.finish_order();
         }
+        #[cfg(feature = "file-ingestion")]
+        self.target_remap.clear();
         batch.finalization_ns = started.map_or(0, |start| start.elapsed().as_nanos());
         assert_eq!(batch.text.is_some(), has_text);
         assert_eq!(self.staging_bytes(), 0);

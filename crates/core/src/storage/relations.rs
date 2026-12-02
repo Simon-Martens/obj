@@ -1,4 +1,6 @@
 use crate::Error;
+#[cfg(feature = "file-ingestion")]
+use std::sync::{Arc, RwLock};
 
 /// Per-segment intern table mapping target collection names to dense local `u32` IDs.
 ///
@@ -52,6 +54,39 @@ impl RelationTargets {
         let name = &self.names[target as usize];
         assert!(!name.is_empty());
         name
+    }
+
+    /// Drop target IDs added after `len` during rollback.
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn truncate(&mut self, len: usize) {
+        assert!(len <= self.names.len());
+        self.names.truncate(len);
+    }
+}
+
+/// Append-only build-scoped intern table mapping collection names to dense `u32` IDs across
+/// projection workers so hot-path `FieldOp`s carry `u32` IDs instead of strings.
+#[cfg(feature = "file-ingestion")]
+#[derive(Clone, Default)]
+pub(crate) struct SharedRelationTargets {
+    inner: Arc<RwLock<RelationTargets>>,
+}
+
+#[cfg(feature = "file-ingestion")]
+impl SharedRelationTargets {
+    /// Intern `collection` once across workers and return its monotonic build-scoped `u32` ID.
+    pub(crate) fn intern(&self, collection: &str) -> Result<u32, Error> {
+        assert!(!collection.is_empty());
+        if let Some(id) = self.inner.read().unwrap().lookup(collection) {
+            return Ok(id);
+        }
+        self.inner.write().unwrap().intern(collection)
+    }
+
+    /// Borrow the collection name for a previously interned build-scoped `u32` ID.
+    pub(crate) fn with_name<R>(&self, target: u32, f: impl FnOnce(&str) -> R) -> R {
+        let guard = self.inner.read().unwrap();
+        f(guard.name(target))
     }
 }
 

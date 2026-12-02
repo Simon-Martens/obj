@@ -26,7 +26,7 @@ pub use path::{Path, PathStep};
 /// Scalar variants appear in ascending sort order. Nonempty container keys identify
 /// candidates for structural comparisons.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub enum ScalarKey {
+pub(crate) enum ScalarKey {
     Null,
     Bool(bool),
     Number(NumberKey),
@@ -44,7 +44,7 @@ pub enum ScalarKey {
 }
 
 impl ScalarKey {
-    pub fn is_container(&self) -> bool {
+    pub(crate) fn is_container(&self) -> bool {
         matches!(
             self,
             Self::EmptyArray | Self::NonEmptyArray | Self::EmptyObject | Self::NonEmptyObject
