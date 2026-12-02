@@ -844,4 +844,14 @@ Per user decision, removed dynamic auto-index discovery and collapsed `IndexTarg
 - Persisted `seen_relations` alongside `seen_paths` in `manifest.bin` (format v10) and exposed them through `Collection::relations()`, `FileCollection::relations()`, `FileIndex::relations()`, and CLI `--fields` for unindexed paths (keeping indexed `FieldIndex` targets authoritative for indexed paths).
 - Verified with `cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-targets --all-features` (`obj-core`: 308, `obj-loader-json`: 39, `obj-cli`: 34), `cargo test -p obj-core --no-default-features` (167 + 2 doctests), and `cargo test --workspace --doc --all-features` (6 doctests).
 
+### Internal Collection IDs & Hot-Path Isolation (`b823f2e87c`)
+
+- Tightened `ScalarKey` visibility to `pub(crate)` in `crates/core/src/model/mod.rs` and audited all public APIs in `obj-core` and `obj-loader-json` to verify collections are addressed strictly by name externally with zero internal IDs leaked.
+- Replaced hot-path collection strings with dense `u32` IDs across ingestion and facet execution:
+  - `SeenPathTrie` (`crates/core/src/storage/paths.rs`) stores a single `RelationTargets` intern table per trie and `Vec<(u32, usize)>` per node (with `SeenCheckpoint` truncating targets cleanly on rollback and O(1) `u32` remapping on merge).
+  - `Projector` / `Projection` (`crates/core/src/storage/{walk.rs, projection.rs, relations.rs, build.rs}`) replaced `Arc<str>` in `FieldOp::Relation` with `SharedRelationTargets` + worker-local cache + `ScalarKey::Relation { target: u32, id }` and O(1) `SegmentBuilder.target_remap` during segment apply.
+  - `query/facet.rs` removed `FacetKey::Relation { collection: String, id: String }`, counting directly into `BTreeMap<ScalarKey, u64>` via per-segment `u32` target remapping and materializing collection names only for final returned page buckets.
+- Keyed `FileIndex` (`crates/core/src/ingestion/files/index_store.rs`) internally by crate-private `CollectionId(u32)` with `by_name` (`name -> id`) and dense `entries` (`id -> CollectionEntry`) lookups while keeping the public `FileIndex` API strictly name-based.
+- Verified with `cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-targets --all-features` (`obj-core`: 309, `obj-loader-json`: 39, `obj-cli`: 34), `cargo test -p obj-core --no-default-features` (167 + 2 doctests), and `cargo test --workspace --doc --all-features` (6 doctests).
+
 
