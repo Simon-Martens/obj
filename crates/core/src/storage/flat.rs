@@ -1746,6 +1746,30 @@ fn encode_multi_forward(
     out
 }
 impl FlatFieldStore {
+    /// Dictionary symbol for a single-valued column, including zero for missing.
+    pub(crate) fn forward_symbol(&self, slot: u32) -> u32 {
+        if self.count == 0 {
+            return 0;
+        }
+        let fwd = &self.bytes.as_slice()[self.forward_start..];
+        assert_eq!(fwd[0], FWD_SINGLE_BITPACKED);
+        assert!((slot as usize) < Self::u32_at(fwd, 2));
+        read_packed(&fwd[FWD_SINGLE_HEADER_BYTES..], slot as usize, fwd[1])
+    }
+    /// Borrow the target and ID of a packed relation without allocating a decoded key.
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn symbol_relation(&self, symbol: u32) -> Option<(u32, &str)> {
+        let index = symbol.checked_sub(1)?;
+        let key = self.key_slice(index as usize);
+        if key[0] != TAG_RELATION {
+            return None;
+        }
+        Some((
+            u32::from_be_bytes(key[1..RELATION_HEADER_BYTES].try_into().unwrap()),
+            std::str::from_utf8(&key[RELATION_HEADER_BYTES..]).expect("valid relation ID"),
+        ))
+    }
+
     /// Read the single or multiple indexed dictionary keys for `slot` in `O(1)` time.
     pub(crate) fn forward_value(
         &self,
@@ -1758,10 +1782,7 @@ impl FlatFieldStore {
         let fwd = &self.bytes.as_slice()[self.forward_start..];
         match fwd[0] {
             FWD_SINGLE_BITPACKED => {
-                let bits = fwd[1];
-                let record_count = Self::u32_at(fwd, 2);
-                assert!((slot as usize) < record_count);
-                let sym = read_packed(&fwd[FWD_SINGLE_HEADER_BYTES..], slot as usize, bits);
+                let sym = self.forward_symbol(slot);
                 if sym == 0 {
                     return crate::IndexedFieldValue::Missing;
                 }
@@ -1791,10 +1812,7 @@ impl FlatFieldStore {
         let fwd = &self.bytes.as_slice()[self.forward_start..];
         match fwd[0] {
             FWD_SINGLE_BITPACKED => {
-                let bits = fwd[1];
-                let record_count = Self::u32_at(fwd, 2);
-                assert!((slot as usize) < record_count);
-                let sym = read_packed(&fwd[FWD_SINGLE_HEADER_BYTES..], slot as usize, bits);
+                let sym = self.forward_symbol(slot);
                 if sym > 0 {
                     out.push(decode_key(self.key_slice((sym - 1) as usize)));
                 }

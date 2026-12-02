@@ -649,7 +649,8 @@ async fn certain_or_winners_verify_field_comparisons_only_for_delivered_evidence
         .await
         .unwrap();
     assert_eq!(summary.total, 7);
-    assert_eq!(summary.candidates_scanned, 2);
+    // Only the delivered source row is decoded. Its target year is indexed.
+    assert_eq!(summary.candidates_scanned, 1);
     assert!(
         matches
             .iter()
@@ -758,7 +759,10 @@ async fn target_scan_and_relation_sort_report_honest_io() {
     let (page, summary) = ids(&index, "docs", sort_q).await.unwrap();
     assert_eq!(summary.total, 10);
     assert_eq!(page, ["d7", "d2", "d5"]);
-    assert!(summary.candidates_scanned >= 13);
+    assert_eq!(
+        (summary.candidates_scanned, summary.scan_files_opened),
+        (0, 0)
+    );
 }
 
 #[tokio::test]
@@ -900,4 +904,89 @@ async fn indexed_universal_relation_with_terminal_arrays_skips_empty_arrays_with
         .unwrap();
     assert_eq!(arr_hits, ["d1"]);
     assert_eq!(arr_summary.candidates_scanned, 2);
+}
+
+#[tokio::test]
+async fn forward_relation_sort_matches_decoded_one_and_two_hop_pages() {
+    let mut index = FileIndex::new();
+    let backend = FieldBackend::Flat;
+    collection(
+        &mut index,
+        "series",
+        &["title"],
+        &[json!({"id":"s","title":"B"}), json!({"id":"t","title":"A"})],
+        backend,
+    )
+    .await;
+    collection(
+        &mut index,
+        "entries",
+        &["series", "year"],
+        &[
+            json!({"id":"a","year":1900,"series":"@series/t"}),
+            json!({"id":"b","year":1800,"series":"@series/s"}),
+            json!({"id":"m"}),
+        ],
+        backend,
+    )
+    .await;
+    let docs: Vec<_> = (0..64)
+        .map(|i| {
+            json!({"id":format!("s{i}"),"entry":
+        (["@entries/a","@entries/b","@entries/m","@entries/absent"][i%4])})
+        })
+        .collect();
+    collection(&mut index, "docs", &["entry", "entry.year"], &docs, backend).await;
+    let oracle = Oracle::read(&index).await;
+    for field in ["entry.year", "entry.series.title"] {
+        for dir in ["ASC", "DESC"] {
+            let mut q = Query::parse(&format!("SORT BY {field} {dir}")).unwrap();
+            q.offset = 5;
+            q.limit = Some(20);
+            let want = oracle.page("docs", &q);
+            let (page, s) = ids(&index, "docs", q).await.unwrap();
+            assert_eq!(page, want);
+            assert_eq!((s.candidates_scanned, s.scan_files_opened), (0, 0));
+        }
+    }
+    let mut extractor = index.field_extractor();
+    let q = "entry.year".parse().unwrap();
+    let got = extractor
+        .extract("docs", &decode(docs[0].clone()), &q, &CancelToken::none())
+        .await
+        .unwrap();
+    assert_eq!(got, Some(Value::Number("1900".into())));
+    assert_eq!(
+        (extractor.files_opened(), extractor.candidates_scanned()),
+        (0, 0)
+    );
+}
+
+#[tokio::test]
+async fn forward_relation_mixed_inline_objects_use_decoded_fallback() {
+    let mut index = FileIndex::new();
+    collection(
+        &mut index,
+        "target",
+        &["year"],
+        &[json!({"id":"a","year":3})],
+        FieldBackend::Flat,
+    )
+    .await;
+    collection(
+        &mut index,
+        "docs",
+        &["r", "r.year"],
+        &[
+            json!({"id":"b","r":"@target/a"}),
+            json!({"id":"a","r":{"year":4}}),
+        ],
+        FieldBackend::Flat,
+    )
+    .await;
+    let q = Query::parse("SORT BY r.year").unwrap();
+    let want = Oracle::read(&index).await.page("docs", &q);
+    let (page, s) = ids(&index, "docs", q).await.unwrap();
+    assert_eq!(page, want);
+    assert!(s.candidates_scanned >= 2);
 }

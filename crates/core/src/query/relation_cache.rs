@@ -151,6 +151,31 @@ impl<'a, L: IndexLoader> TargetValueCache<'a, L> {
         Ok(())
     }
 
+    /// Outer None requests a decoded read for an uncovered path or a structured value.
+    fn forward_terminal_value(
+        &self,
+        target: CollectionId,
+        n: usize,
+        steps: &[PathStep],
+    ) -> Result<Option<Option<Value>>, Error> {
+        let col = self.index.collection_by_id(target).expect("live target");
+        if steps.is_empty() || relation_prefix(col, steps).is_some() {
+            return Ok(None);
+        }
+        let Some(field) = col.sort_field_index(&Path(steps.to_vec())) else {
+            return Ok(None);
+        };
+        if field.domain_flags & crate::storage::field::DOMAIN_RELATION != 0 {
+            return Ok(None);
+        }
+        let h = col.catalog.sources.handle(n);
+        Ok(match field.forward_value(h.segment, h.slot)? {
+            Some(crate::IndexedFieldValue::Missing) => Some(None),
+            Some(crate::IndexedFieldValue::Scalar(v)) => Some(Some(v)),
+            _ => None,
+        })
+    }
+
     async fn extract(
         &mut self,
         v: &Value,
@@ -168,6 +193,10 @@ impl<'a, L: IndexLoader> TargetValueCache<'a, L> {
                 let Some(&first) = rows.first() else {
                     return Ok(None);
                 };
+                cancel.check()?;
+                if let Some(value) = self.forward_terminal_value(target, first, &steps[i..])? {
+                    return Ok(value);
+                }
                 let next = self.load(target, first, cancel).await?;
                 return Box::pin(self.extract(&next, &steps[i..], depth + 1, cancel)).await;
             }
@@ -451,7 +480,143 @@ impl<L: IndexLoader> RelationPage for RelationPageContext<'_, L> {
     }
 }
 
+/// First proper path prefix that can cross a relation on this collection.
+fn relation_prefix<L: crate::FileLoader>(
+    col: &FileCollection<L>,
+    path: &[PathStep],
+) -> Option<usize> {
+    (1..path.len()).find(|&len| {
+        let prefix = &path[..len];
+        // Relation discovery folds array selectors when recording observed paths.
+        col.relations()
+            .any(|(p, _)| super::relation::keys(&p.0).eq(super::relation::keys(prefix)))
+    })
+}
+
+/// Distinct scalar ranks shared across segment-local relation dictionaries.
+#[derive(Default)]
+struct RelationGroups<'a> {
+    by_relation: HashMap<Option<(&'a str, &'a str)>, usize>,
+    keys: std::collections::BTreeMap<Option<ScalarKey>, usize>,
+    rows: Vec<Vec<usize>>,
+}
+impl<'a> RelationGroups<'a> {
+    fn resolve<L: IndexLoader>(
+        &mut self,
+        relation: Option<(&'a str, &'a str)>,
+        cache: &mut TargetValueCache<'_, L>,
+        tail: &[PathStep],
+        ordinal: impl FnOnce() -> u64,
+        scratch: &mut Vec<ScalarKey>,
+    ) -> Result<Option<usize>, Error> {
+        if let Some(group) = self.by_relation.get(&relation) {
+            return Ok(Some(*group));
+        }
+        let key = if let Some((name, id)) = relation
+            && let Some((target, rows)) = cache.live(name, id)
+            && let Some(&first) = rows.first()
+        {
+            let Some(key) =
+                try_forward_target_sort_key(cache, target, first, tail, ordinal(), scratch)?
+            else {
+                return Ok(None);
+            };
+            key
+        } else {
+            None
+        };
+        let group = self.intern(key);
+        self.by_relation.insert(relation, group);
+        Ok(Some(group))
+    }
+
+    fn intern(&mut self, key: Option<ScalarKey>) -> usize {
+        *self.keys.entry(key).or_insert_with(|| {
+            self.rows.push(Vec::new());
+            self.rows.len() - 1
+        })
+    }
+
+    fn page(
+        self,
+        catalog: &crate::FileCatalog,
+        filter: &FileFilter,
+        start: usize,
+        count: usize,
+    ) -> Result<Vec<usize>, Error> {
+        let mut ordered: Vec<_> = self.keys.into_iter().collect();
+        ordered.sort_unstable_by(|a, b| {
+            crate::ingestion::scan::compare_keys(a.0.as_ref(), b.0.as_ref(), &filter.compiled[0])
+        });
+        let mut skip = start;
+        let mut page = Vec::with_capacity(count);
+        for (_, group) in ordered {
+            filter.cancel.check()?;
+            let rows = &self.rows[group];
+            if skip >= rows.len() {
+                skip -= rows.len();
+                continue;
+            }
+            let take = (count - page.len()).min(rows.len() - skip);
+            if catalog.is_monotonic() {
+                page.extend_from_slice(&rows[skip..skip + take]);
+            } else {
+                page.extend(super::merge::select_logical_page(
+                    rows.iter().copied(),
+                    rows.len(),
+                    skip,
+                    take,
+                    |p| catalog.ordinal(p),
+                ));
+            }
+            if page.len() == count {
+                break;
+            }
+            skip = 0;
+        }
+        assert_eq!(page.len(), count);
+        Ok(page)
+    }
+}
+
+/// How one sort term is extracted from the source collection without opening source files.
+enum SourceSortPlan<'a> {
+    Metadata(crate::MetadataField),
+    LocalField(&'a crate::storage::field::FieldIndex),
+    RelationHop {
+        field: &'a crate::storage::field::FieldIndex,
+        tail_start: usize,
+    },
+}
+
 impl<L: IndexLoader> RelationPageContext<'_, L> {
+    fn plan_forward_source_sorts(&self, sorts: &[crate::Sort]) -> Option<Vec<SourceSortPlan<'_>>> {
+        let mut plans = Vec::with_capacity(sorts.len());
+        for sort in sorts {
+            match &sort.path {
+                Target::Metadata(field) => plans.push(SourceSortPlan::Metadata(*field)),
+                Target::Data(path) => {
+                    if path.0.contains(&PathStep::Each) {
+                        return None;
+                    }
+                    if let Some(len) = relation_prefix(self.source, &path.0) {
+                        let field = self
+                            .source
+                            .pure_relation_field(&Path(path.0[..len].to_vec()))?;
+                        plans.push(SourceSortPlan::RelationHop {
+                            field,
+                            tail_start: len,
+                        });
+                    } else {
+                        plans.push(SourceSortPlan::LocalField(
+                            self.source.sort_field_index(path)?,
+                        ));
+                    }
+                }
+            }
+        }
+        Some(plans)
+    }
     async fn rank(
         &self,
         filter: &FileFilter,
@@ -468,12 +633,140 @@ impl<L: IndexLoader> RelationPageContext<'_, L> {
         if count == 0 {
             return Ok((total, Vec::new()));
         }
+        if let Some(page) = self.grouped_relation_page(filter, hits, start, count)? {
+            return Ok((total, page));
+        }
         let ordinals = execute::input_order(hits).collect::<Vec<_>>();
+        let (rows, src_scanned, src_opened) = self.source_sort_rows(filter, ordinals).await?;
+        scan.candidates_scanned += src_scanned;
+        scan.files_opened += src_opened;
+
+        let mut cache = TargetValueCache::new(self.index);
+        self.prefetch_sort_targets(&filter.query.sort, &rows, &mut cache, &filter.cancel)
+            .await?;
+        let page = self
+            .select_top_page(filter, rows, &mut cache, start, count)
+            .await?;
+        scan.candidates_scanned += cache.scanned;
+        scan.files_opened += cache.files;
+        Ok((total, page))
+    }
+
+    /// Rows sharing a source relation symbol resolve to one key in this immutable snapshot.
+    /// Rank distinct keys once and order only the tie groups intersecting the requested page.
+    fn grouped_relation_page(
+        &self,
+        filter: &FileFilter,
+        hits: &[SegmentHits],
+        start: usize,
+        count: usize,
+    ) -> Result<Option<Vec<usize>>, Error> {
+        let [sort] = filter.query.sort.as_slice() else {
+            return Ok(None);
+        };
+        if sort.collation.is_some() {
+            return Ok(None);
+        }
+        let Some(plans) = self.plan_forward_source_sorts(&filter.query.sort) else {
+            return Ok(None);
+        };
+        let [SourceSortPlan::RelationHop { field, tail_start }] = plans.as_slice() else {
+            return Ok(None);
+        };
+        let tail = &sort.path.data().expect("planned relation sort").0[*tail_start..];
+        let mut cache = TargetValueCache::new(self.index);
+        let mut groups = RelationGroups::default();
+        let mut scratch = Vec::new();
+        for hit in hits {
+            filter.cancel.check()?;
+            if hit.slots.is_empty() {
+                continue;
+            }
+            let segment = hit.segment.index() as usize;
+            let crate::storage::Store::Flat(store) = field.segments()[segment].store_ref() else {
+                return Ok(None);
+            };
+            let mut symbols = vec![None; store.len() as usize + 1];
+            for (i, slot) in hit.slots.iter().enumerate() {
+                filter.cancel.check_stride(i)?;
+                let n = hit.segment.ordinal(slot);
+                let symbol = store.forward_symbol(slot);
+                let entry = &mut symbols[symbol as usize];
+                let group = if let Some(group) = *entry {
+                    group
+                } else {
+                    let relation = store.symbol_relation(symbol).map(|(target, id)| {
+                        (field.segments()[segment].relation_targets.name(target), id)
+                    });
+                    let Some(group) = groups.resolve(
+                        relation,
+                        &mut cache,
+                        tail,
+                        || self.source.catalog.ordinal(n) as u64,
+                        &mut scratch,
+                    )?
+                    else {
+                        return Ok(None);
+                    };
+                    *entry = Some(group);
+                    group
+                };
+                groups.rows[group].push(n);
+            }
+        }
+        Ok(Some(groups.page(
+            &self.source.catalog,
+            filter,
+            start,
+            count,
+        )?))
+    }
+
+    async fn source_sort_rows(
+        &self,
+        filter: &FileFilter,
+        ordinals: Vec<usize>,
+    ) -> Result<(Vec<(usize, u64, Vec<SortCell>)>, u64, u64), Error> {
+        if let Some(plans) = self.plan_forward_source_sorts(&filter.query.sort) {
+            let mut rows = Vec::with_capacity(ordinals.len());
+            let mut scratch = Vec::new();
+            for (i, n) in ordinals.into_iter().enumerate() {
+                filter.cancel.check_stride(i)?;
+                let hit = self.source.catalog.hit(n);
+                let h = hit.handle;
+                let mut cells = Vec::with_capacity(plans.len());
+                for plan in &plans {
+                    let cell = match plan {
+                        SourceSortPlan::Metadata(f) => {
+                            SortCell::Ready(filter.metadata.key(*f, &hit)?)
+                        }
+                        SourceSortPlan::LocalField(f) => SortCell::Ready(f.forward_sort_key(
+                            h.segment,
+                            h.slot,
+                            hit.ordinal,
+                            &mut scratch,
+                        )?),
+                        SourceSortPlan::RelationHop { field, tail_start } => {
+                            match field.forward_relation_hop(h.segment, h.slot, &mut scratch)? {
+                                Some((collection, id)) => SortCell::Hop {
+                                    collection: collection.into(),
+                                    id: id.into(),
+                                    tail_start: *tail_start,
+                                },
+                                None => SortCell::Ready(None),
+                            }
+                        }
+                    };
+                    cells.push(cell);
+                }
+                rows.push((n, hit.ordinal, cells));
+            }
+            return Ok((rows, 0, 0));
+        }
         let query = filter.query.clone();
         let meta_name = filter.metadata.name.clone();
         let meta_root = filter.metadata.root.clone();
-        let (rows, src_scanned, src_opened) = self
-            .source
+        self.source
             .map_ordinals_parallel(ordinals, &filter.cancel, move |n, hit, row| {
                 let meta = super::metadata::Metadata {
                     name: meta_name.clone(),
@@ -489,23 +782,12 @@ impl<L: IndexLoader> RelationPageContext<'_, L> {
                 }
                 Ok(Some((n, hit.ordinal, cells)))
             })
-            .await?;
-        scan.candidates_scanned += src_scanned;
-        scan.files_opened += src_opened;
-
-        let mut cache = TargetValueCache::new(self.index);
-        self.prefetch_sort_targets(&rows, &mut cache, &filter.cancel)
-            .await?;
-        let page = self
-            .select_top_page(filter, rows, &mut cache, start, count)
-            .await?;
-        scan.candidates_scanned += cache.scanned;
-        scan.files_opened += cache.files;
-        Ok((total, page))
+            .await
     }
 
     async fn prefetch_sort_targets(
         &self,
+        sorts: &[crate::Sort],
         rows: &[(usize, u64, Vec<SortCell>)],
         cache: &mut TargetValueCache<'_, L>,
         cancel: &CancelToken,
@@ -513,11 +795,26 @@ impl<L: IndexLoader> RelationPageContext<'_, L> {
         let mut by_target: HashMap<CollectionId, Vec<usize>> = HashMap::new();
         for (i, (_, _, cells)) in rows.iter().enumerate() {
             cancel.check_stride(i)?;
-            for cell in cells {
-                if let SortCell::Hop { collection, id, .. } = cell
+            for (sort, cell) in sorts.iter().zip(cells) {
+                if let SortCell::Hop {
+                    collection,
+                    id,
+                    tail_start,
+                } = cell
                     && let Some((target, live)) = cache.live(collection, id)
                     && let Some(&first) = live.first()
                 {
+                    let steps = &sort.path.data().expect("relation data path").0[*tail_start..];
+                    let col = self.index.collection_by_id(target).expect("live target");
+                    let covered = match relation_prefix(col, steps) {
+                        Some(len) => col
+                            .pure_relation_field(&Path(steps[..len].to_vec()))
+                            .is_some(),
+                        None => col.sort_field_index(&Path(steps.to_vec())).is_some(),
+                    };
+                    if covered {
+                        continue;
+                    }
                     by_target.entry(target).or_default().push(first);
                 }
             }
@@ -571,6 +868,55 @@ impl<L: IndexLoader> RelationPageContext<'_, L> {
     }
 }
 
+/// Resolve a relation hop chain purely via target forward columns when every hop and the
+/// terminal field are covered. Returns `Ok(None)` to fall back to `cache.load()`.
+fn try_forward_target_sort_key<L: IndexLoader>(
+    cache: &mut TargetValueCache<'_, L>,
+    mut target: CollectionId,
+    mut physical: usize,
+    mut steps: &[PathStep],
+    ordinal: u64,
+    scratch: &mut Vec<ScalarKey>,
+) -> Result<Option<Option<ScalarKey>>, Error> {
+    let mut depth = 1usize;
+    loop {
+        let Some(col) = cache.index.collection_by_id(target) else {
+            return Ok(Some(None));
+        };
+        let handle = col.catalog.sources.handle(physical);
+        let tail = Path(steps.to_vec());
+        let hop = relation_prefix(col, steps);
+        if hop.is_none()
+            && let Some(field) = col.sort_field_index(&tail)
+        {
+            let key = field.forward_sort_key(handle.segment, handle.slot, ordinal, scratch)?;
+            return Ok(Some(key));
+        }
+        let Some(hop_len) = hop else {
+            return Ok(None);
+        };
+        let Some(field) = col.pure_relation_field(&Path(steps[..hop_len].to_vec())) else {
+            return Ok(None);
+        };
+        check_depth(depth)?;
+        let Some((next_col_name, next_id)) =
+            field.forward_relation_hop(handle.segment, handle.slot, scratch)?
+        else {
+            return Ok(Some(None));
+        };
+        let Some((next_target, live)) = cache.live(next_col_name, &next_id) else {
+            return Ok(Some(None));
+        };
+        let Some(&next_first) = live.first() else {
+            return Ok(Some(None));
+        };
+        target = next_target;
+        physical = next_first;
+        steps = &steps[hop_len..];
+        depth += 1;
+    }
+}
+
 async fn resolve_sort_cells<L: IndexLoader>(
     cells: Vec<SortCell>,
     sorts: &[crate::Sort],
@@ -593,15 +939,26 @@ async fn resolve_sort_cells<L: IndexLoader>(
                 };
                 match cache.live(&collection, &id) {
                     Some((target, live)) if let Some(&first) = live.first() => {
-                        let target_val = cache.load(target, first, cancel).await?;
-                        let extracted = cache
-                            .extract(&target_val, &path.0[tail_start..], 1, cancel)
-                            .await?;
-                        let scalar = extracted.map(|v| ScalarKey::sort_key(&v)).transpose()?;
-                        if scalar.as_ref().is_some_and(ScalarKey::is_container) {
-                            return Err(Error::ContainerSortKey { ordinal });
+                        if let Some(key) = try_forward_target_sort_key(
+                            cache,
+                            target,
+                            first,
+                            &path.0[tail_start..],
+                            ordinal,
+                            &mut Vec::new(),
+                        )? {
+                            key
+                        } else {
+                            let target_val = cache.load(target, first, cancel).await?;
+                            let extracted = cache
+                                .extract(&target_val, &path.0[tail_start..], 1, cancel)
+                                .await?;
+                            let scalar = extracted.map(|v| ScalarKey::sort_key(&v)).transpose()?;
+                            if scalar.as_ref().is_some_and(ScalarKey::is_container) {
+                                return Err(Error::ContainerSortKey { ordinal });
+                            }
+                            scalar
                         }
-                        scalar
                     }
                     _ => None,
                 }
@@ -637,6 +994,11 @@ impl<L: IndexLoader> TargetValueCache<'_, L> {
                 check_depth(depth)?;
                 if let Some((target, rows)) = self.live(collection, id) {
                     for &n in rows.iter() {
+                        cancel.check()?;
+                        if let Some(value) = self.forward_terminal_value(target, n, steps)? {
+                            out.extend(value);
+                            continue;
+                        }
                         let row = self.load(target, n, cancel).await?;
                         Box::pin(self.values(&row, steps, depth + 1, cancel, out)).await?;
                     }

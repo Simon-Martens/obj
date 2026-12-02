@@ -47,23 +47,32 @@ pub(crate) struct FieldSegment {
 }
 
 impl FieldSegment {
-    /// Resolve all indexed values for `slot` in this segment (`O(1)` on `Flat`, scan fallback on `BTree`).
-    pub(crate) fn forward_value(&self, slot: u32) -> Result<crate::IndexedFieldValue, Error> {
+    /// Append all indexed `ScalarKey`s for `slot` (ascending key order) into `out`.
+    pub(crate) fn forward_keys(&self, slot: u32, out: &mut Vec<ScalarKey>) -> Result<(), Error> {
         assert!(slot < self.count);
         if let Store::Flat(store) = self.store.as_ref() {
-            return Ok(store.forward_value(slot, &self.relation_targets));
+            store.forward_keys(slot, out);
+            return Ok(());
         }
-        // Legacy BTree/Counting test backend fallback: scan dictionary keys for `slot`.
         let element_slot = ELEMENT_BASE + slot;
-        let mut keys = Vec::new();
         for entry in self.store.range((Unbounded, Unbounded))? {
             let entry = entry?;
             if entry.slots.contains(slot)
                 || (self.has_terminal_array && entry.slots.contains(element_slot))
             {
-                keys.push(entry.key.into_owned());
+                out.push(entry.key.into_owned());
             }
         }
+        Ok(())
+    }
+    /// Resolve indexed values by slot, scanning the dictionary on BTree backends.
+    pub(crate) fn forward_value(&self, slot: u32) -> Result<crate::IndexedFieldValue, Error> {
+        assert!(slot < self.count);
+        if let Store::Flat(store) = self.store.as_ref() {
+            return Ok(store.forward_value(slot, &self.relation_targets));
+        }
+        let mut keys = Vec::new();
+        self.forward_keys(slot, &mut keys)?;
         Ok(classify_indexed_keys(&keys, &self.relation_targets))
     }
     #[cfg(feature = "file-ingestion")]
@@ -294,6 +303,70 @@ pub(crate) struct FieldIndex {
 }
 
 impl FieldIndex {
+    #[cfg(feature = "file-ingestion")]
+    /// Read one single-valued sort key for `(segment, slot)` directly from the forward column.
+    ///
+    /// Caller must verify `!self.is_multivalued() && !self.has_terminal_array` first so implicit
+    /// arrays cannot leak element values as direct sort keys.
+    pub(crate) fn forward_sort_key(
+        &self,
+        segment: usize,
+        slot: u32,
+        logical_ordinal: u64,
+        scratch: &mut Vec<ScalarKey>,
+    ) -> Result<Option<ScalarKey>, Error> {
+        assert!(!self.is_multivalued);
+        assert!(!self.has_terminal_array);
+        let seg = self
+            .stores
+            .get(segment)
+            .ok_or_else(|| Error::Storage("missing segment for forward sort key".into()))?;
+        scratch.clear();
+        seg.forward_keys(slot, scratch)?;
+        assert!(scratch.len() <= 1);
+        let Some(key) = scratch.pop() else {
+            return Ok(None);
+        };
+        if key.is_container() {
+            return Err(Error::ContainerSortKey {
+                ordinal: logical_ordinal,
+            });
+        }
+        Ok(Some(match key {
+            ScalarKey::Id(id) | ScalarKey::Relation { id, .. } => ScalarKey::String(id),
+            other => other,
+        }))
+    }
+
+    /// Read a single-valued relation target `(collection_name, id)` for `(segment, slot)`.
+    ///
+    /// Requires a single-valued field without terminal arrays or non-empty inline objects.
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn forward_relation_hop<'a>(
+        &'a self,
+        segment: usize,
+        slot: u32,
+        scratch: &mut Vec<ScalarKey>,
+    ) -> Result<Option<(&'a str, String)>, Error> {
+        assert!(!self.is_multivalued);
+        assert!(!self.has_terminal_array);
+        assert!(!self.has_non_empty_object);
+        let seg = self
+            .stores
+            .get(segment)
+            .ok_or_else(|| Error::Storage("missing segment for relation hop".into()))?;
+        scratch.clear();
+        seg.forward_keys(slot, scratch)?;
+        assert!(scratch.len() <= 1);
+        match scratch.pop() {
+            Some(ScalarKey::Relation { target, id }) => {
+                Ok(Some((seg.relation_targets.name(target), id)))
+            }
+            // Missing or any non-Relation scalar (null, bool, number, string, empty container)
+            // produces no hop; `!has_non_empty_object` guarantees no inline object child exists.
+            _ => Ok(None),
+        }
+    }
     /// Read the indexed field value(s) for `(segment, slot)`, or `Ok(None)` if `segment` is uncovered.
     pub(crate) fn forward_value(
         &self,
@@ -638,6 +711,7 @@ impl FieldIndex {
         ids: Option<&[S]>,
         cancel: &crate::CancelToken,
     ) -> Result<Vec<Slots>, Error> {
+        let mut membership = None;
         let mut probe = Vec::new();
         self.stores
             .iter()
@@ -647,6 +721,19 @@ impl FieldIndex {
                     return Ok(Slots::default());
                 };
                 let mut rows = Slots::default();
+                // For broad joins a dictionary pass visits each encoded posting at most once.
+                if let Some(ids) = ids
+                    && let Store::Flat(store) = seg.store.as_ref()
+                    && !ids.is_empty()
+                    && ids.len() >= (store.len() as usize).div_ceil(4)
+                {
+                    let ids = membership.get_or_insert_with(|| {
+                        ids.iter()
+                            .map(AsRef::as_ref)
+                            .collect::<std::collections::HashSet<&str>>()
+                    });
+                    return matching_relation_rows(store, target, ids, cancel);
+                }
                 if let Some(ids) = ids {
                     for (i, id) in ids.iter().enumerate() {
                         cancel.check_stride(i)?;
@@ -1057,6 +1144,31 @@ fn scan_store_pattern(
         }
     }
     Ok((good, bad))
+}
+
+fn matching_relation_rows(
+    store: &super::flat::FlatFieldStore,
+    target: u32,
+    ids: &std::collections::HashSet<&str>,
+    cancel: &crate::CancelToken,
+) -> Result<Slots, Error> {
+    let (lo, hi) = relation_bounds(target);
+    let mut rows = Slots::default();
+    for (i, (key, posting)) in store.raw_range((lo.as_ref(), hi.as_ref())).enumerate() {
+        cancel.check_stride(i)?;
+        let id = std::str::from_utf8(&key[super::flat::RELATION_HEADER_BYTES..])
+            .expect("validated relation ID");
+        if ids.contains(id) {
+            super::flat::visit_posting_slots(posting, |slot| {
+                rows.insert(if slot >= ELEMENT_BASE {
+                    slot - ELEMENT_BASE
+                } else {
+                    slot
+                });
+            });
+        }
+    }
+    Ok(rows)
 }
 
 pub(crate) fn relation_bounds(target: u32) -> (Bound<ScalarKey>, Bound<ScalarKey>) {

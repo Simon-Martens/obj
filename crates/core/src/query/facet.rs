@@ -271,6 +271,50 @@ pub(crate) enum SegmentScope<'a> {
     All,
     Mask(&'a Slots),
 }
+#[allow(clippy::too_many_arguments)]
+fn count_flat_forward_masked(
+    store: &flat::FlatFieldStore,
+    seg: &FieldSegment,
+    remap: &[Option<u32>],
+    mask: &Slots,
+    req: &FacetRequest,
+    filter: &mut PrefixFilter,
+    totals: &mut BTreeMap<ScalarKey, u64>,
+    cancel: &CancelToken,
+) -> Result<(), Error> {
+    assert!(!mask.is_empty());
+    assert!(store.len() > 0);
+    let has_prefix = req.prefix.is_some();
+    let mut keys = Vec::new();
+    for (i, slot) in mask.iter().enumerate() {
+        cancel.check_stride(i)?;
+        keys.clear();
+        store.forward_keys(slot, &mut keys);
+        for key in keys.drain(..) {
+            if key.is_container() {
+                continue;
+            }
+            if !req.include_null && matches!(key, ScalarKey::Null) {
+                continue;
+            }
+            if has_prefix {
+                let matched = match &key {
+                    ScalarKey::String(s) | ScalarKey::Id(s) => filter.matches_text(s),
+                    ScalarKey::Relation { target, id } => {
+                        filter.matches_relation(seg.relation_targets.name(*target), id)
+                    }
+                    _ => false,
+                };
+                if !matched {
+                    continue;
+                }
+            }
+            *totals.entry(remap_key(key, remap)).or_default() += 1;
+        }
+    }
+    Ok(())
+}
+
 fn segment_counts(
     seg: &FieldSegment,
     remap: &[Option<u32>],
@@ -287,40 +331,22 @@ fn segment_counts(
     if seg.count == 0 || mask.is_some_and(Slots::is_empty) {
         return Ok(());
     }
+    if let (Store::Flat(store), Some(mask)) = (seg.store.as_ref(), mask)
+        && mask.len() <= u64::from(store.len()) / 4
+    {
+        return count_flat_forward_masked(
+            store,
+            seg,
+            remap,
+            mask,
+            req,
+            &mut prefix.filter,
+            totals,
+            cancel,
+        );
+    }
     if req.prefix.is_some() {
-        let string_bounds = (Included(&prefix.lower), Excluded(&ScalarKey::EmptyArray));
-        let lower_id = &prefix.lower_id;
-        let filter = &mut prefix.filter;
-        match seg.store.as_ref() {
-            Store::Flat(store) => {
-                count_flat_range(
-                    store,
-                    seg,
-                    remap,
-                    mask,
-                    true,
-                    filter,
-                    string_bounds,
-                    totals,
-                    cancel,
-                )?;
-                count_flat_typed_prefix(store, seg, remap, mask, lower_id, filter, totals, cancel)?;
-            }
-            _ => {
-                count_store_range(
-                    seg,
-                    remap,
-                    mask,
-                    true,
-                    filter,
-                    string_bounds,
-                    totals,
-                    cancel,
-                )?;
-                count_store_typed_prefix(seg, remap, mask, lower_id, filter, totals, cancel)?;
-            }
-        }
-        return Ok(());
+        return count_prefixed_segment(seg, remap, mask, prefix, totals, cancel);
     }
     let low = if req.include_null {
         Unbounded
@@ -355,6 +381,49 @@ fn segment_counts(
                 totals,
                 cancel,
             )?;
+        }
+    }
+    Ok(())
+}
+
+fn count_prefixed_segment(
+    seg: &FieldSegment,
+    remap: &[Option<u32>],
+    mask: Option<&Slots>,
+    prefix: &mut Prefix,
+    totals: &mut BTreeMap<ScalarKey, u64>,
+    cancel: &CancelToken,
+) -> Result<(), Error> {
+    let string_bounds = (Included(&prefix.lower), Excluded(&ScalarKey::EmptyArray));
+    let lower_id = &prefix.lower_id;
+    let filter = &mut prefix.filter;
+    match seg.store.as_ref() {
+        Store::Flat(store) => {
+            count_flat_range(
+                store,
+                seg,
+                remap,
+                mask,
+                true,
+                filter,
+                string_bounds,
+                totals,
+                cancel,
+            )?;
+            count_flat_typed_prefix(store, seg, remap, mask, lower_id, filter, totals, cancel)?;
+        }
+        _ => {
+            count_store_range(
+                seg,
+                remap,
+                mask,
+                true,
+                filter,
+                string_bounds,
+                totals,
+                cancel,
+            )?;
+            count_store_typed_prefix(seg, remap, mask, lower_id, filter, totals, cancel)?;
         }
     }
     Ok(())

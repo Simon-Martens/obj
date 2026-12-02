@@ -28,7 +28,7 @@ struct Hop<'a> {
     positional: bool,
 }
 
-fn keys(steps: &[PathStep]) -> impl Iterator<Item = &str> {
+pub(super) fn keys(steps: &[PathStep]) -> impl Iterator<Item = &str> {
     steps.iter().filter_map(|s| match s {
         PathStep::Key(name) => Some(name.as_str()),
         _ => None,

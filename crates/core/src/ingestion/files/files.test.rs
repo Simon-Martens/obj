@@ -1831,3 +1831,154 @@ fn check_raw_envelope(mut raw: RawFallbackResult, broken: &str) {
     assert_eq!(arr[0]["error"], "broken line");
     assert_eq!(arr[0]["raw"], broken);
 }
+
+/// Execute identical requests against indexed and unindexed snapshots and retain page order.
+async fn forward_test_page(
+    col: &FileCollection<JsonLoader>,
+    query: &str,
+    delivery: FileDelivery,
+) -> Result<(Vec<String>, FileQuerySummary), ExecuteError<()>> {
+    let mut q = Query::parse(query).unwrap();
+    q.offset = 5;
+    q.limit = Some(20);
+    let mut ids = Vec::new();
+    let summary = col
+        .execute(q, delivery, |row| {
+            ids.push(row.hit.id.to_owned());
+            Ok(())
+        })
+        .await?;
+    Ok((ids, summary))
+}
+
+#[test]
+fn forward_prefix_collated_and_small_set_sorts_match_scanned_pages() {
+    runtime().block_on(async {
+        let dir = Folder::new();
+        let rows: Vec<_> = (0..640)
+            .map(|i| {
+                let mut row = serde_json::json!({"id":i.to_string(),"group":i%3,
+                "sample":i%25==0,"name":(["Ä","a","Z","á"][i%4])});
+                if i % 7 != 0 {
+                    row["rank"] = (i % 11).into();
+                }
+                row.to_string()
+            })
+            .collect();
+        let lines: Vec<_> = rows.iter().map(String::as_str).collect();
+        let settings = Settings {
+            fields: ["group", "rank", "sample", "name"].map(field).into(),
+            auto_fts: false,
+        };
+        let build = BuildOptions {
+            segment_records: Some(64),
+            ..workers(1)
+        };
+        let mut loader = fixture(&dir, &lines);
+        let oracle_loader = fixture(&dir, &lines);
+        loader.reject_scan = true;
+        let indexed = FileCollection::build(loader, settings, build)
+            .await
+            .unwrap();
+        assert_eq!(indexed.segments.len(), 10);
+        let oracle = FileCollection::build(oracle_loader, Settings::default(), build)
+            .await
+            .unwrap();
+        let queries = [
+            "SORT BY group ASC, rank DESC",
+            "SORT BY @file.size ASC, rank ASC",
+            "sample = true SORT BY rank ASC",
+            "sample = true SORT BY rank DESC",
+            #[cfg(feature = "locale-sort")]
+            r#"SORT BY name COLLATE "und-u-ks-level1" ASC"#,
+            #[cfg(feature = "locale-sort")]
+            r#"SORT BY name COLLATE "und-u-ks-level1" DESC"#,
+        ];
+        for query in queries {
+            for delivery in [FileDelivery::Locator, FileDelivery::Bytes] {
+                let (want, base) = forward_test_page(&oracle, query, delivery).await.unwrap();
+                let (got, s) = forward_test_page(&indexed, query, delivery).await.unwrap();
+                assert_eq!((got, s.total), (want, base.total), "{query}");
+                assert_eq!(s.scan_files_opened, 0, "{query}");
+            }
+        }
+    });
+}
+
+#[test]
+fn forward_sort_preserves_container_errors_and_implicit_array_fallback() {
+    runtime().block_on(async {
+        let dir = Folder::new();
+        let lines = [
+            r#"{"id":"a","group":1,"rank":{},"items":[{"val":8}]}"#,
+            r#"{"id":"b","group":1,"rank":1,"items":[{"val":2}]}"#,
+        ];
+        for fields in [
+            vec![],
+            vec![field("group"), field("rank"), "items.val".parse().unwrap()],
+        ] {
+            let col = FileCollection::build(
+                fixture(&dir, &lines),
+                Settings {
+                    fields,
+                    auto_fts: false,
+                },
+                workers(1),
+            )
+            .await
+            .unwrap();
+            let bad = Query::parse("SORT BY group, rank").unwrap();
+            assert!(matches!(
+                col.execute(bad, FileDelivery::Locator, |_| Ok::<_, ()>(()))
+                    .await,
+                Err(ExecuteError::Query(Error::ContainerSortKey { ordinal: 0 }))
+            ));
+            let mut ids = Vec::new();
+            let s = col
+                .execute(
+                    Query::parse("SORT BY items.val").unwrap(),
+                    FileDelivery::Locator,
+                    |r| {
+                        ids.push(r.hit.id.to_owned());
+                        Ok::<_, ()>(())
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(ids, ["a", "b"]);
+            assert!(s.scan_files_opened > 0);
+        }
+    });
+}
+
+#[test]
+#[cfg(feature = "locale-sort")]
+fn scanned_filter_retains_bytes_while_collation_uses_indexed_keys() {
+    runtime().block_on(async {
+        let dir = Folder::new();
+        let col = FileCollection::build(
+            fixture(&dir, &ROWS),
+            Settings {
+                fields: vec![field("title")],
+                auto_fts: false,
+            },
+            workers(1),
+        )
+        .await
+        .unwrap();
+        let mut query = Query::parse(r#"note = "Straße" SORT BY title COLLATE "de" DESC"#).unwrap();
+        query.limit = Some(1);
+        let mut ids = Vec::new();
+        let summary = col
+            .execute(query, FileDelivery::Bytes, |row| {
+                ids.push(row.hit.id.to_owned());
+                Ok::<_, ()>(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(ids, ["b"]);
+        assert_eq!(summary.total, 2);
+        assert!(summary.candidates_scanned > 0);
+        assert!(summary.payload_bytes_reused > 0);
+    });
+}

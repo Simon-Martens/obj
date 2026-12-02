@@ -808,11 +808,11 @@ fn merged_relation_sort_reuses_extractor_cache_and_reports_io() {
         .unwrap();
     assert_eq!(res.total, 8);
     assert_eq!(res.hits.len(), 8);
-    // 2 per-collection sorts (4 docs + 1 target each) + 1 cached target load in merge extractor.
-    assert!(res.io.candidates_scanned >= 11);
-    // Without shared FieldExtractor caching, merge alone would open `shared.json` 16 times (8 hits * 2 keys).
-    assert!(res.io.scan_files_opened > 0);
-    assert!(res.io.scan_files_opened <= 12);
+    // Per-collection ranks and merge keys both resolve from indexed fields.
+    assert_eq!(
+        (res.io.candidates_scanned, res.io.scan_files_opened),
+        (0, 0)
+    );
 
     // Unindexed target predicate on real disk files also propagates target scan_files_opened.
     let unindexed = Query::parse(r#"entry.title:lower = "almanach""#).unwrap();

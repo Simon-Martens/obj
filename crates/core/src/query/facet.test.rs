@@ -124,3 +124,70 @@ fn relation_prefix_matches_colon_ids_and_qualified_names() {
         }
     }
 }
+
+#[test]
+fn scoped_forward_facets_match_posting_counts_and_order() {
+    let rows: Vec<_> = (0..768)
+        .map(|i| {
+            let key = Value::String(format!("Prefix{i}").into());
+            let rel = Value::Relation {
+                collection: if i % 2 == 0 {
+                    "books".into()
+                } else {
+                    "agents".into()
+                },
+                id: format!("prefix{}", i % 41).into(),
+            };
+            let value = match i % 5 {
+                0 => Value::Null,
+                1 => rel,
+                2 => Value::Array(vec![key.clone(), key, rel]),
+                3 => Value::Object(Default::default()),
+                _ => key,
+            };
+            // Spread every selective query over both segment-local relation dictionaries.
+            let rank = (i % 384) * 2 + i / 384;
+            let mut fields = std::collections::BTreeMap::from([(
+                "n".into(),
+                Value::Number(rank.to_string().into()),
+            )]);
+            if i % 17 != 0 {
+                fields.insert("v".into(), value);
+            }
+            Value::Object(fields)
+        })
+        .collect();
+    let path: Path = "v".parse().unwrap();
+    let settings = Settings {
+        fields: vec![path.clone(), "n".parse().unwrap()],
+        auto_fts: false,
+    };
+    let build =
+        |backend| Collection::build_segmented(&rows, settings.clone(), 384, backend).unwrap();
+    let flat = build(DictionaryBackend::Flat);
+    let memory = build(DictionaryBackend::Memory);
+    for hits in [5, 20, 200] {
+        let q = Query::parse(&format!("n < {hits}")).unwrap();
+        for order in [
+            FacetOrder::CountDesc,
+            FacetOrder::KeyAsc,
+            FacetOrder::KeyDesc,
+        ] {
+            for include_null in [false, true] {
+                for prefix in [None, Some("Pre"), Some("BOOKS:pre")] {
+                    for case in [CaseSensitivity::Insensitive, CaseSensitivity::Sensitive] {
+                        let mut req = FacetRequest::new(path.clone());
+                        req.query = Some(&q);
+                        req.order = order;
+                        req.include_null = include_null;
+                        req.prefix = prefix.map(Into::into);
+                        req.prefix_case = case;
+                        req.offset = 1;
+                        req.limit = 10;
+                        assert_eq!(flat.facets(&req).unwrap(), memory.facets(&req).unwrap());
+                    }
+                }
+            }
+        }
+    }
+}

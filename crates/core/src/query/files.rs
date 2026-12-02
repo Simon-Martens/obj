@@ -16,6 +16,15 @@ use crate::{
 };
 use std::{sync::Arc, time::Instant};
 
+/// One sort term resolved to an in-memory metadata or forward-column source.
+enum ForwardSortSource<'a> {
+    Metadata(crate::MetadataField),
+    Field(&'a crate::storage::field::FieldIndex),
+}
+const SMALL_INDEXED_SORT_MAX: usize = 256;
+const SMALL_INDEXED_MIN_SEGMENTS: usize = 5;
+const _: () = assert!(SMALL_INDEXED_SORT_MAX > 0 && SMALL_INDEXED_MIN_SEGMENTS > 1);
+
 type SelectedPages = (Vec<usize>, Vec<usize>, ScanOutput, FileQuerySummary);
 
 /// Pre-resolved handle to one indexed field column for repeated `O(1)` forward lookups.
@@ -37,6 +46,64 @@ impl<'a> FieldColumn<'a> {
     }
 }
 impl<L: FileLoader> FileCollection<L> {
+    /// Covering single-valued `FieldIndex` safe for direct `SORT BY` key extraction.
+    pub(super) fn sort_field_index(
+        &self,
+        path: &crate::Path,
+    ) -> Option<&crate::storage::field::FieldIndex> {
+        if path.0.contains(&crate::PathStep::Each) {
+            return None;
+        }
+        let field = self.field_column(path)?.field;
+        (!field.is_multivalued() && !field.has_terminal_array).then_some(field)
+    }
+
+    /// Covering single-valued relation `FieldIndex` with no inline non-empty objects.
+    pub(super) fn pure_relation_field(
+        &self,
+        path: &crate::Path,
+    ) -> Option<&crate::storage::field::FieldIndex> {
+        let field = self.sort_field_index(path)?;
+        let is_rel = field.domain_flags & crate::storage::field::DOMAIN_RELATION != 0;
+        (is_rel && !field.has_non_empty_object()).then_some(field)
+    }
+    fn resolve_forward_sorts(&self, sorts: &[crate::Sort]) -> Option<Vec<ForwardSortSource<'_>>> {
+        let mut out = Vec::with_capacity(sorts.len());
+        for sort in sorts {
+            match &sort.path {
+                crate::Target::Metadata(field) => out.push(ForwardSortSource::Metadata(*field)),
+                crate::Target::Data(path) => {
+                    out.push(ForwardSortSource::Field(self.sort_field_index(path)?));
+                }
+            }
+        }
+        Some(out)
+    }
+
+    fn extract_forward_sort_keys(
+        &self,
+        sources: &[ForwardSortSource<'_>],
+        metadata: &super::metadata::Metadata,
+        physical: usize,
+        scratch: &mut Vec<crate::model::ScalarKey>,
+    ) -> Result<(u64, Vec<Option<crate::model::ScalarKey>>), Error> {
+        let hit = self.catalog.hit(physical);
+        let mut keys = Vec::with_capacity(sources.len());
+        for source in sources {
+            let key = match source {
+                ForwardSortSource::Metadata(field) => metadata.key(*field, &hit)?,
+                ForwardSortSource::Field(field) => field.forward_sort_key(
+                    hit.handle.segment,
+                    hit.handle.slot,
+                    hit.ordinal,
+                    scratch,
+                )?,
+            };
+            keys.push(key);
+        }
+        assert_eq!(keys.len(), sources.len());
+        Ok((hit.ordinal, keys))
+    }
     /// Resolve an indexed field path once for repeated `O(1)` forward lookups across live handles.
     ///
     /// Returns `None` if `path` has no covering field index on this collection.
@@ -735,12 +802,21 @@ impl<L: FileLoader> FileCollection<L> {
         }
         let certain: u64 = hits.iter().map(|hit| hit.slots.len()).sum();
         let query = &filter.query;
-        let (sort, deferred) =
-            scan_order(query, route, order.is_some(), certain, &hits, &mut pending);
+        let forward_computed = order.is_none()
+            && route == SortRoute::Computed
+            && self.resolve_forward_sorts(&query.sort).is_some();
+        let (sort, deferred) = scan_order(
+            query,
+            route,
+            order.is_some() || forward_computed,
+            certain,
+            &hits,
+            &mut pending,
+        );
         let strategy = if order.is_some() {
             RetainStrategy::None
         } else {
-            retain_strategy(query, route, delivery, &filter.compiled)
+            retain_strategy(query, route, forward_computed, delivery, &filter.compiled)
         };
         let mut scan = self
             .scan_files(
@@ -763,10 +839,7 @@ impl<L: FileLoader> FileCollection<L> {
             _ => Vec::new(),
         };
         let (total, page) = if let Some(order) = order {
-            for (ordinal, _) in &scan.verified {
-                let handle = self.catalog.sources.handle(*ordinal);
-                hits[handle.segment].slots.insert(handle.slot);
-            }
+            self.include_verified_hits(&mut hits, &scan, &filter.cancel)?;
             order.page(&filter, &hits, &mut scan).await?
         } else {
             self.select_page(filter, route, hits, deferred, strategy, &mut scan)
@@ -1089,11 +1162,7 @@ impl<L: FileLoader> FileCollection<L> {
         scan: &mut ScanOutput,
     ) -> Result<(u64, Vec<usize>), Error> {
         filter.cancel.check()?;
-        for (i, (ordinal, _)) in scan.verified.iter().enumerate() {
-            filter.cancel.check_stride(i)?;
-            let handle = self.catalog.sources.handle(*ordinal);
-            hits[handle.segment].slots.insert(handle.slot);
-        }
+        self.include_verified_hits(&mut hits, scan, &filter.cancel)?;
         let total = hits.iter().map(|hit| hit.slots.len()).sum();
         let query = &filter.query;
         let start = query.offset.min(total) as usize;
@@ -1102,6 +1171,18 @@ impl<L: FileLoader> FileCollection<L> {
             return Ok((total, Vec::new()));
         }
         assert!(start < total as usize);
+        if (route == SortRoute::Computed
+            || (matches!(route, SortRoute::Indexed { .. })
+                && total as usize <= SMALL_INDEXED_SORT_MAX
+                && self.segments.len() >= SMALL_INDEXED_MIN_SEGMENTS))
+            && let Some(sources) = self.resolve_forward_sorts(&query.sort)
+        {
+            assert!(deferred.is_empty());
+            return Ok((
+                total,
+                self.forward_computed_page(&filter, &hits, &sources, total as usize, start, count)?,
+            ));
+        }
         let page = match route {
             SortRoute::InputOrder => self.input_order_page(&hits, total as usize, start, count),
             SortRoute::Indexed { index } => merge::file_page(
@@ -1116,16 +1197,8 @@ impl<L: FileLoader> FileCollection<L> {
                 count,
             )?,
             SortRoute::IndexedPrefix { index } => {
-                let buckets = merge::prefix_buckets(
-                    &filter.cancel,
-                    &self.indexes[index],
-                    &filter.sort_bounds,
-                    hits,
-                    query.sort[0].direction,
-                    start,
-                    count,
-                )?;
-                self.prefix_page(filter, buckets, 1, strategy, scan).await?
+                self.indexed_prefix_page(filter, index, hits, start, count, strategy, scan)
+                    .await?
             }
             SortRoute::Metadata | SortRoute::MetadataPrefix => {
                 self.metadata_page(
@@ -1147,6 +1220,43 @@ impl<L: FileLoader> FileCollection<L> {
         };
         assert_eq!(page.len(), count);
         Ok((total, page))
+    }
+
+    fn include_verified_hits(
+        &self,
+        hits: &mut [SegmentHits],
+        scan: &ScanOutput,
+        cancel: &crate::CancelToken,
+    ) -> Result<(), Error> {
+        for (i, (ordinal, _)) in scan.verified.iter().enumerate() {
+            cancel.check_stride(i)?;
+            let handle = self.catalog.sources.handle(*ordinal);
+            hits[handle.segment].slots.insert(handle.slot);
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn indexed_prefix_page(
+        &self,
+        filter: Arc<FileFilter>,
+        index: usize,
+        hits: Vec<SegmentHits>,
+        start: usize,
+        count: usize,
+        strategy: RetainStrategy,
+        scan: &mut ScanOutput,
+    ) -> Result<Vec<usize>, Error> {
+        let buckets = merge::prefix_buckets(
+            &filter.cancel,
+            &self.indexes[index],
+            &filter.sort_bounds,
+            hits,
+            filter.query.sort[0].direction,
+            start,
+            count,
+        )?;
+        self.prefix_page(filter, buckets, 1, strategy, scan).await
     }
 
     async fn computed_sort_page(
@@ -1322,20 +1432,20 @@ impl<L: FileLoader> FileCollection<L> {
             .flat_map(|b| b.ordinals.iter().copied())
             .collect();
         let compiled = filter.compiled.clone();
-        let keys = if filter.query.sort[prefix..]
-            .iter()
-            .all(|s| s.path.metadata().is_some())
-        {
-            tied.into_iter()
-                .map(|i| {
-                    Ok((
-                        i,
-                        filter
-                            .metadata
-                            .sort_keys(&filter.query.sort[prefix..], &self.catalog.hit(i))?,
-                    ))
-                })
-                .collect::<Result<std::collections::HashMap<_, _>, Error>>()?
+        let keys = if let Some(sources) = self.resolve_forward_sorts(&filter.query.sort[prefix..]) {
+            let mut scratch = Vec::new();
+            let mut map = std::collections::HashMap::with_capacity(tied.len());
+            for (i, physical) in tied.into_iter().enumerate() {
+                cancel.check_stride(i)?;
+                let (_, row_keys) = self.extract_forward_sort_keys(
+                    &sources,
+                    &filter.metadata,
+                    physical,
+                    &mut scratch,
+                )?;
+                map.insert(physical, row_keys.into_boxed_slice());
+            }
+            map
         } else {
             let suffix = self
                 .scan_files(
@@ -1367,6 +1477,44 @@ impl<L: FileLoader> FileCollection<L> {
             }
             page.extend_from_slice(&bucket.ordinals[bucket.skip..bucket.skip + bucket.take]);
         }
+        Ok(page)
+    }
+
+    fn forward_computed_page(
+        &self,
+        filter: &FileFilter,
+        hits: &[SegmentHits],
+        sources: &[ForwardSortSource<'_>],
+        total: usize,
+        start: usize,
+        count: usize,
+    ) -> Result<Vec<usize>, Error> {
+        assert!(count > 0 && start + count <= total);
+        let mut ranks = Vec::with_capacity(total);
+        let mut scratch = Vec::new();
+        for (i, n) in super::execute::input_order(hits).enumerate() {
+            filter.cancel.check_stride(i)?;
+            let (logical, keys) =
+                self.extract_forward_sort_keys(sources, &filter.metadata, n, &mut scratch)?;
+            ranks.push((keys, logical, n));
+        }
+        assert_eq!(ranks.len(), total);
+        let cmp = |a: &(Vec<Option<crate::model::ScalarKey>>, u64, usize),
+                   b: &(Vec<Option<crate::model::ScalarKey>>, u64, usize)| {
+            scan::compare_key_slices(&a.0, &b.0, &filter.compiled).then_with(|| a.1.cmp(&b.1))
+        };
+        let end = start + count;
+        if end < total {
+            ranks.select_nth_unstable_by(end - 1, cmp);
+            ranks.truncate(end);
+        }
+        if start > 0 {
+            ranks.select_nth_unstable_by(start, cmp);
+        }
+        ranks[start..end].sort_unstable_by(cmp);
+        filter.cancel.check()?;
+        let page: Vec<_> = ranks[start..end].iter().map(|row| row.2).collect();
+        assert_eq!(page.len(), count);
         Ok(page)
     }
 
@@ -1405,6 +1553,7 @@ impl<L: FileLoader> FileCollection<L> {
 fn retain_strategy(
     query: &Query<'_>,
     route: SortRoute,
+    forward_computed: bool,
     delivery: FileDelivery,
     compiled: &Arc<[super::collation::CompiledSort]>,
 ) -> RetainStrategy {
@@ -1418,7 +1567,7 @@ fn retain_strategy(
         .filter(|&size| size <= scan::RETAIN_TOPK_MAX);
     match (route, top_k) {
         (SortRoute::InputOrder, Some(top_k)) => RetainStrategy::InputOrder { top_k },
-        (SortRoute::Computed, Some(top_k)) => RetainStrategy::Computed {
+        (SortRoute::Computed, Some(top_k)) if !forward_computed => RetainStrategy::Computed {
             top_k,
             sorts: compiled.clone(),
         },
@@ -1437,13 +1586,13 @@ fn freeze_evidence_clock(query: &mut Arc<Query<'static>>, options: Option<crate:
 fn scan_order(
     query: &Query,
     route: SortRoute,
-    related: bool,
+    skip_sort_scan: bool,
     certain: u64,
     hits: &[SegmentHits],
     pending: &mut Vec<usize>,
 ) -> (ScanSort, Vec<usize>) {
     let page_possible = query.limit != Some(0) && certain + pending.len() as u64 > query.offset;
-    let sort = if !related && route == SortRoute::Computed && page_possible {
+    let sort = if !skip_sort_scan && route == SortRoute::Computed && page_possible {
         ScanSort::All
     } else {
         ScanSort::None
