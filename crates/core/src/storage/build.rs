@@ -235,7 +235,7 @@ impl<'a> SegmentBuilder<'a> {
                 assert_eq!(fields.len(), builders.len());
             }
             for (field, builder) in fields.iter_mut().zip(builders) {
-                field.seal_flat(builder.finish());
+                field.seal_flat(builder.finish(count));
             }
         };
         let has_text = self.text.is_some();

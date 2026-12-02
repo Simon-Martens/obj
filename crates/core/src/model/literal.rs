@@ -459,3 +459,32 @@ macro_rules! integer_literals {
 integer_literals!(
     u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize
 );
+
+/// Result of an `O(1)` forward lookup of an indexed field for one record.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum IndexedFieldValue {
+    /// The field is absent on this record.
+    Missing,
+    /// Exact single scalar value (or exact empty container `[]` / `{}`).
+    Scalar(Value),
+    /// Distinct indexed scalar values for a multivalued or terminal-array field,
+    /// in sorted dictionary key order.
+    Multiple(Vec<Value>),
+    /// The field holds a non-empty container whose contents are not stored in this scalar index.
+    Container,
+}
+
+impl IndexedFieldValue {
+    /// Borrow the value when this lookup resolved to a single scalar (or empty container).
+    pub fn as_scalar(&self) -> Option<&Value> {
+        match self {
+            Self::Scalar(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// True when the indexed field was absent on this record.
+    pub fn is_missing(&self) -> bool {
+        matches!(self, Self::Missing)
+    }
+}

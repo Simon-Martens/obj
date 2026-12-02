@@ -158,6 +158,34 @@ pub struct Collection<'a, R> {
 }
 
 impl<R> Collection<'_, R> {
+    /// Read an indexed field's value(s) for `ordinal` directly from the segment forward column.
+    ///
+    /// Returns `Ok(None)` when `path` is not covered by a field index on `ordinal`'s segment.
+    /// Returns `Err(Error::InvalidRecordRange)` when `ordinal` is out of bounds.
+    pub fn indexed_field_value(
+        &self,
+        ordinal: u64,
+        path: &Path,
+    ) -> Result<Option<crate::IndexedFieldValue>, Error> {
+        if ordinal >= self.records.rows.len() as u64 {
+            return Err(Error::InvalidRecordRange);
+        }
+        let Some(index) = self
+            .indexes
+            .iter()
+            .find(|idx| matches!(&idx.info.target, crate::IndexTarget::Field(p) if p == path))
+        else {
+            return Ok(None);
+        };
+        let Some(field) = index.field_index() else {
+            return Ok(None);
+        };
+        let ord = ordinal as usize;
+        let seg_idx = self.segments.partition_point(|s| s.ordinals().end <= ord);
+        let seg = self.segments[seg_idx];
+        let slot = u32::try_from(ord - seg.ordinals().start).expect("slot fits u32");
+        field.forward_value(seg_idx, slot)
+    }
     /// Describe configured field indexes followed by whole-record text when enabled.
     /// Read live segment-local postings for the supplied identifiers in one target collection.
     #[allow(dead_code)] // Consumed by the next cross-collection planner.

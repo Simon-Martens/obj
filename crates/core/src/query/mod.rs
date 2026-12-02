@@ -391,6 +391,8 @@ mod filter_tests;
 pub(crate) mod file_filter;
 #[cfg(feature = "file-ingestion")]
 mod files;
+#[cfg(feature = "file-ingestion")]
+pub use files::FieldColumn;
 
 #[cfg(test)]
 #[path = "metadata.test.rs"]

@@ -389,14 +389,18 @@ impl Store<ScalarKey> {
 
     /// Borrow the flat field store directly, or convert an in-memory `BTreeMap` store on save.
     #[cfg(feature = "file-ingestion")]
-    pub(crate) fn as_flat_store(&self) -> Cow<'_, flat::FlatFieldStore> {
+    pub(crate) fn as_flat_store(&self, record_count: u32) -> Cow<'_, flat::FlatFieldStore> {
         match self {
             Self::Flat(store) => Cow::Borrowed(store),
-            Self::Memory(inner) => Cow::Owned(flat::FlatFieldStore::from_memory_map(&inner.0)),
+            Self::Memory(inner) => Cow::Owned(flat::FlatFieldStore::from_memory_map(
+                &inner.0,
+                record_count,
+            )),
             #[cfg(test)]
-            Self::Counting { inner, .. } => {
-                Cow::Owned(flat::FlatFieldStore::from_memory_map(&inner.0))
-            }
+            Self::Counting { inner, .. } => Cow::Owned(flat::FlatFieldStore::from_memory_map(
+                &inner.0,
+                record_count,
+            )),
             #[cfg(test)]
             Self::Sorted(_) | Self::Failing(_) => {
                 unreachable!("test-only store backend cannot be persisted")

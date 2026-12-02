@@ -36,10 +36,10 @@ const SEG_MAGIC: &[u8; 8] = b"OBJSEG01";
 const TOMB_MAGIC: &[u8; 8] = b"OBJTMB01";
 const MANIFEST_MAGIC: &[u8; 8] = b"OBJMNF01";
 const TOMB_FORMAT_VERSION: u32 = 1;
-const SEG_FORMAT_VERSION: u32 = 7;
+const SEG_FORMAT_VERSION: u32 = 8;
 const SEG_FLAG_HAS_RAW_FALLBACK: u32 = 1 << 1;
 const SEG_FLAG_HAS_RELATION_TARGETS: u32 = 1 << 2;
-const MANIFEST_FORMAT_VERSION: u32 = 10;
+const MANIFEST_FORMAT_VERSION: u32 = 11;
 const MANIFEST_FLAG_INDEX_FAILED_RAW: u32 = 1 << 3;
 /// Header flag bit indicating paths are relative to the collection's `source_dir` (set by `FileIndex`).
 const MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR: u32 = 1 << 2;
@@ -59,8 +59,8 @@ const _: () = {
     assert!(TOMB_HEADER_BYTES == 24);
     assert!(MANIFEST_HEADER_BYTES == 48);
     assert!(TOMB_FORMAT_VERSION == 1);
-    assert!(SEG_FORMAT_VERSION == 7);
-    assert!(MANIFEST_FORMAT_VERSION == 10);
+    assert!(SEG_FORMAT_VERSION == 8);
+    assert!(MANIFEST_FORMAT_VERSION == 11);
     assert!(MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR == 4);
 };
 
@@ -132,6 +132,7 @@ struct FieldDirEntry {
     key_data_rel: u32,
     posting_ends_rel: u32,
     posting_data_rel: u32,
+    forward_rel: u32,
     blob_offset: u64,
     blob_len: u64,
 }
@@ -243,7 +244,7 @@ fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
 
     let flat_fields: Vec<_> = fields
         .iter()
-        .map(|f| f.store_ref().as_flat_store())
+        .map(|f| f.store_ref().as_flat_store(record_count))
         .collect();
     let fts_channels = segment
         .indexes
@@ -251,12 +252,13 @@ fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
         .map(|text| text.as_packed_channels(record_count));
     let presence: Vec<_> = fields.iter().map(encode_presence).collect();
     let field_dir_bytes =
-        fields.len() * (2 + 4 * 4 + 8 * 2) + presence.iter().map(Vec::len).sum::<usize>();
+        fields.len() * (2 + 5 * 4 + 8 * 2) + presence.iter().map(Vec::len).sum::<usize>();
     let fts_dir_bytes = if has_fts { 3 * (4 * 2 + 8 * 2) } else { 0 };
     let mut blob_offset = (SEG_HEADER_BYTES + body.len() + field_dir_bytes + fts_dir_bytes) as u64;
 
     for ((field, store), present) in fields.iter().zip(&flat_fields).zip(presence) {
-        let (key_count, key_data_rel, posting_ends_rel, posting_data_rel) = store.layout();
+        let (key_count, key_data_rel, posting_ends_rel, posting_data_rel, forward_rel) =
+            store.layout();
         let blob_len = store.as_raw_bytes().len() as u64;
         body.push(field.flags_byte());
         body.push(field.domain_flags);
@@ -265,6 +267,10 @@ fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
         push_u32(&mut body, key_data_rel as u32);
         push_u32(&mut body, posting_ends_rel as u32);
         push_u32(&mut body, posting_data_rel as u32);
+        push_u32(
+            &mut body,
+            u32::try_from(forward_rel).expect("field offset exceeds u32"),
+        );
         push_u64(&mut body, blob_offset);
         push_u64(&mut body, blob_len);
         blob_offset += blob_len;
@@ -426,6 +432,7 @@ fn read_segment_directories(
             key_data_rel: cursor.read_u32()?,
             posting_ends_rel: cursor.read_u32()?,
             posting_data_rel: cursor.read_u32()?,
+            forward_rel: cursor.read_u32()?,
             blob_offset: cursor.read_u64()?,
             blob_len: cursor.read_u64()?,
         });
@@ -468,6 +475,8 @@ fn build_mapped_indexes(
             entry.key_data_rel as usize,
             entry.posting_ends_rel as usize,
             entry.posting_data_rel as usize,
+            entry.forward_rel as usize,
+            record_count,
         )?;
         // Only scan dictionary key pages when checksum verification is opted in so lazy mmap opens
         // do not fault every key page off disk.

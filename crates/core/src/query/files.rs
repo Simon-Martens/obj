@@ -18,7 +18,62 @@ use std::{sync::Arc, time::Instant};
 
 type SelectedPages = (Vec<usize>, Vec<usize>, ScanOutput, FileQuerySummary);
 
+/// Pre-resolved handle to one indexed field column for repeated `O(1)` forward lookups.
+#[derive(Clone, Copy)]
+pub struct FieldColumn<'a> {
+    field: &'a crate::storage::field::FieldIndex,
+    catalog: &'a crate::FileCatalog,
+}
+
+impl<'a> FieldColumn<'a> {
+    /// Read the indexed field value(s) for a live record handle in `O(1)` time without disk I/O.
+    ///
+    /// Returns `Err` when `handle` is out of bounds or tombstoned.
+    pub fn get(&self, handle: RecordHandle) -> Result<crate::IndexedFieldValue, Error> {
+        let _ = self.catalog.live_ordinal(handle)?;
+        self.field
+            .forward_value(handle.segment, handle.slot)?
+            .ok_or_else(|| Error::Storage("field column does not cover segment".into()))
+    }
+}
 impl<L: FileLoader> FileCollection<L> {
+    /// Resolve an indexed field path once for repeated `O(1)` forward lookups across live handles.
+    ///
+    /// Returns `None` if `path` has no covering field index on this collection.
+    pub fn field_column(&self, path: &crate::Path) -> Option<FieldColumn<'_>> {
+        let index = self.indexes.iter().find(|idx| {
+            idx.info.covered_segments as usize == self.segments.len()
+                && matches!(&idx.info.target, crate::IndexTarget::Field(p) if p == path)
+        })?;
+        let field = index.field_index()?;
+        Some(FieldColumn {
+            field,
+            catalog: &self.catalog,
+        })
+    }
+
+    /// Read an indexed field's value(s) for a live record directly from the segment forward column.
+    ///
+    /// Returns `Ok(None)` when `path` is not indexed on `handle.segment`.
+    /// Returns `Err` when `handle` is out of bounds or tombstoned.
+    pub fn indexed_field_value(
+        &self,
+        handle: RecordHandle,
+        path: &crate::Path,
+    ) -> Result<Option<crate::IndexedFieldValue>, Error> {
+        let _ = self.catalog.live_ordinal(handle)?;
+        let Some(index) = self
+            .indexes
+            .iter()
+            .find(|idx| matches!(&idx.info.target, crate::IndexTarget::Field(p) if p == path))
+        else {
+            return Ok(None);
+        };
+        let Some(field) = index.field_index() else {
+            return Ok(None);
+        };
+        field.forward_value(handle.segment, handle.slot)
+    }
     /// Enumerate observed and configured paths in path order.
     pub fn known_fields(&self) -> Vec<crate::KnownField> {
         super::facet::known(&self.indexes, &self.catalog.seen_paths, self.segments.len())

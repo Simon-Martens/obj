@@ -2268,3 +2268,189 @@ fn late_file_relation_on_declared_field_preserves_earlier_plain_string_membershi
         assert_eq!(summary.total, 1);
     });
 }
+
+fn assert_forward_row(col: &FileCollection<PersistJsonLoader>, id: &str, group: &str) {
+    let hit = &col.catalog.metadata(id)[0];
+    let path = field("group");
+    let expected = crate::IndexedFieldValue::Scalar(crate::Value::String(group.to_owned().into()));
+    assert_eq!(
+        col.field_column(&path).unwrap().get(hit.handle).unwrap(),
+        expected
+    );
+    assert_eq!(
+        col.indexed_field_value(hit.handle, &path).unwrap(),
+        Some(expected)
+    );
+    let missing = field("unindexed");
+    assert!(col.field_column(&missing).is_none());
+    assert_eq!(col.indexed_field_value(hit.handle, &missing).unwrap(), None);
+}
+
+fn assert_reopened_forward_columns(
+    data: &TestDir,
+    cache: &TestDir,
+    settings: &Settings,
+    build: BuildOptions,
+) {
+    for use_mmap in [false, true] {
+        for verify_segment_checksums in [false, true] {
+            let opened = FileCollection::open(
+                PersistJsonLoader::new(data),
+                settings.clone(),
+                build,
+                &cache.0,
+                CacheOptions {
+                    use_mmap,
+                    verify_segment_checksums,
+                },
+            )
+            .unwrap();
+            if use_mmap {
+                assert_all_segments_mapped(&opened, false);
+            }
+            assert_forward_row(&opened, "doc-130", "alpha");
+        }
+    }
+}
+
+#[test]
+fn forward_field_column_round_trips_through_save_mmap_delta_and_compact() {
+    runtime().block_on(async {
+        let data = TestDir::new("forward-data");
+        let cache = TestDir::new("forward-cache");
+        let docs = write_numbered_docs(&data, 132);
+        let settings = Settings {
+            fields: vec![field("group"), field("id"), field("tag")],
+            auto_fts: false,
+        };
+        let build = opts(1, Some(64));
+        let mut col = FileCollection::build(PersistJsonLoader::new(&data), settings.clone(), build)
+            .await
+            .unwrap();
+        assert_forward_row(&col, "doc-130", "alpha");
+        col.save(&cache.0).unwrap();
+        assert_reopened_forward_columns(&data, &cache, &settings, build);
+        let removed = col.catalog.metadata("doc-001")[0].handle;
+        assert_eq!(col.remove_file(&docs[1].0), Some(1));
+        assert!(
+            col.field_column(&field("group"))
+                .unwrap()
+                .get(removed)
+                .is_err()
+        );
+        assert!(col.indexed_field_value(removed, &field("group")).is_err());
+        fs::write(
+            &docs[0].0,
+            make_simple_doc("doc-000", "new", 0, 1, "edited"),
+        )
+        .unwrap();
+        let added = data.write("added.json", br#"{"id":"added","group":"added"}"#);
+        col.apply_changes(FileMutation {
+            added: vec![added],
+            updated: vec![docs[0].0.clone()],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        for compact in [false, true] {
+            if compact {
+                col.compact(CompactPolicy {
+                    min_deleted_ratio: 0.0,
+                    max_small_segments: 0,
+                })
+                .await
+                .unwrap();
+            }
+            assert_forward_row(&col, "doc-000", "new");
+            assert_forward_row(&col, "added", "added");
+            assert_forward_row(&col, "doc-130", "alpha");
+        }
+    });
+}
+
+#[test]
+fn compact_forward_relations_with_different_segment_local_ids() {
+    runtime().block_on(async {
+        let data = TestDir::new("forward-intern");
+        let cache = TestDir::new("forward-intern-cache");
+        let first = data.write("first", b"ref=people");
+        let settings = Settings {
+            fields: vec![field("ref")],
+            auto_fts: false,
+        };
+        let build = opts(1, Some(64));
+        let loader = || RelationTestLoader(data.0.clone());
+        let mut col = FileCollection::build(loader(), settings.clone(), build)
+            .await
+            .unwrap();
+        let second = data.write("second", b"ref=places");
+        col.add_file(&second).await.unwrap();
+        let check = |col: &FileCollection<RelationTestLoader>| {
+            let hits = col.catalog.metadata("row");
+            assert_eq!(hits.len(), 2);
+            let path = field("ref");
+            for hit in hits {
+                let name = if hit.path == first {
+                    "people"
+                } else {
+                    assert_eq!(hit.path, second);
+                    "places"
+                };
+                let expected = crate::IndexedFieldValue::Scalar(crate::Value::Relation {
+                    collection: name.into(),
+                    id: "123".into(),
+                });
+                assert_eq!(
+                    col.field_column(&path).unwrap().get(hit.handle).unwrap(),
+                    expected
+                );
+            }
+        };
+        check(&col);
+        col.compact(CompactPolicy {
+            min_deleted_ratio: 0.0,
+            max_small_segments: 0,
+        })
+        .await
+        .unwrap();
+        check(&col);
+        col.save(&cache.0).unwrap();
+        check(
+            &FileCollection::open(loader(), settings, build, &cache.0, Default::default()).unwrap(),
+        );
+    });
+}
+
+#[test]
+fn corrupt_forward_section_detected_with_checksum_verification() {
+    runtime().block_on(async {
+        let data = TestDir::new("forward-corrupt-data");
+        let cache = TestDir::new("forward-corrupt-cache");
+        data.write("x.json", br#"{"id":"x","v":1}"#);
+        let settings = Settings {
+            fields: vec![field("v")],
+            auto_fts: false,
+        };
+        let build = opts(1, Some(64));
+        FileCollection::build(PersistJsonLoader::new(&data), settings.clone(), build)
+            .await
+            .unwrap()
+            .save(&cache.0)
+            .unwrap();
+        // Without an FTS blob the final byte belongs to the last field's forward payload.
+        flip_last_byte(&cache.path("seg_00000001.idx"), 1);
+        assert!(matches!(
+            FileCollection::open(
+                PersistJsonLoader::new(&data),
+                settings,
+                build,
+                &cache.0,
+                CacheOptions {
+                    use_mmap: true,
+                    verify_segment_checksums: true
+                }
+            ),
+            Err(OpenError::CorruptCache(_))
+        ));
+    });
+}

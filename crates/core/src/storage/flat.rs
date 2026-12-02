@@ -40,7 +40,12 @@ const POSTING_ONE_BYTES: usize = 1 + size_of::<u32>();
 const POSTING_DENSE_HEADER_BYTES: usize = 1 + size_of::<u32>();
 pub(super) const ENTRY_BYTES: usize = size_of::<(u32, u32, u32)>();
 
+const FWD_SINGLE_BITPACKED: u8 = 0;
+const FWD_MULTI_CSR: u8 = 1;
+const FWD_SINGLE_HEADER_BYTES: usize = 6;
+const FWD_MULTI_HEADER_BYTES: usize = 10;
 const _: () = {
+    assert!(FWD_SINGLE_HEADER_BYTES == 6 && FWD_MULTI_HEADER_BYTES == 10);
     assert!(TAG_NULL < TAG_BOOL);
     assert!(TAG_BOOL < TAG_NUMBER);
     assert!(TAG_NUMBER < TAG_STRING);
@@ -108,6 +113,7 @@ impl FlatBytes {
 /// - `key_data`: concatenated encoded `ScalarKey` slices
 /// - `posting_ends`: `count` little-endian `u32` end offsets into `posting_data`
 /// - `posting_data`: concatenated encoded `Slots` slices
+/// - `forward`: packed dictionary symbols or CSR offsets and dictionary indices
 #[derive(Clone)]
 pub(crate) struct FlatFieldStore {
     bytes: FlatBytes,
@@ -116,6 +122,7 @@ pub(crate) struct FlatFieldStore {
     key_data_start: usize,
     posting_ends_start: usize,
     posting_data_start: usize,
+    forward_start: usize,
 }
 
 /// Bidirectional cursor yielding decoded `(ScalarKey, Slots)` entries from a `FlatFieldStore`.
@@ -865,6 +872,7 @@ impl FlatFieldStore {
             key_data_start: 0,
             posting_ends_start: 0,
             posting_data_start: 0,
+            forward_start: 0,
         };
         assert_eq!(store.count, 0);
         assert!(store.bytes.as_slice().is_empty());
@@ -884,16 +892,19 @@ impl FlatFieldStore {
         slice
     }
 
-    /// Section offsets `(count, key_data_start, posting_ends_start, posting_data_start)`.
+    /// Dictionary count and section starts, in wire order.
     #[cfg(feature = "file-ingestion")]
-    pub(crate) fn layout(&self) -> (u32, usize, usize, usize) {
+    pub(crate) fn layout(&self) -> (u32, usize, usize, usize, usize) {
         assert_eq!(self.key_ends_start, 0);
-        assert!(self.posting_data_start <= self.bytes.len());
+        assert!(
+            self.posting_data_start <= self.forward_start && self.forward_start <= self.bytes.len()
+        );
         (
             self.count,
             self.key_data_start,
             self.posting_ends_start,
             self.posting_data_start,
+            self.forward_start,
         )
     }
 
@@ -910,12 +921,15 @@ impl FlatFieldStore {
         key_data_start: usize,
         posting_ends_start: usize,
         posting_data_start: usize,
+        forward_start: usize,
+        record_count: u32,
     ) -> Result<Self, Error> {
         let slice = bytes.as_slice();
         if count == 0 {
             if !slice.is_empty()
                 || key_data_start != 0
                 || posting_ends_start != 0
+                || forward_start != 0
                 || posting_data_start != 0
             {
                 return Err(Error::Storage("corrupt empty flat field store".into()));
@@ -927,6 +941,7 @@ impl FlatFieldStore {
                 key_data_start: 0,
                 posting_ends_start: 0,
                 posting_data_start: 0,
+                forward_start: 0,
             });
         }
         let ends_bytes = (count as usize)
@@ -938,7 +953,8 @@ impl FlatFieldStore {
         if key_data_start != ends_bytes
             || key_data_start >= posting_ends_start
             || posting_data_start != expected_posting_data
-            || posting_data_start >= slice.len()
+            || posting_data_start >= forward_start
+            || forward_start >= slice.len()
         {
             return Err(Error::Storage(
                 "flat field store offsets out of bounds".into(),
@@ -948,12 +964,13 @@ impl FlatFieldStore {
         let last_key_end = Self::u32_at(slice, last);
         let last_posting_end = Self::u32_at(slice, posting_ends_start + last);
         if last_key_end != posting_ends_start - key_data_start
-            || last_posting_end != slice.len() - posting_data_start
+            || last_posting_end != forward_start - posting_data_start
         {
             return Err(Error::Storage(
                 "flat field store section lengths mismatch".into(),
             ));
         }
+        validate_forward_header(&slice[forward_start..], record_count, count)?;
         Ok(Self {
             bytes,
             count,
@@ -961,6 +978,7 @@ impl FlatFieldStore {
             key_data_start,
             posting_ends_start,
             posting_data_start,
+            forward_start,
         })
     }
 
@@ -998,12 +1016,15 @@ impl FlatFieldStore {
             start = end;
         }
         assert_eq!(start, data.len());
-        Ok(())
+        self.validate_forward()
     }
 
     /// Convert an in-memory `BTreeMap` field store into an owned `FlatFieldStore` for persistence.
     #[cfg(feature = "file-ingestion")]
-    pub(crate) fn from_memory_map(map: &std::collections::BTreeMap<ScalarKey, Slots>) -> Self {
+    pub(crate) fn from_memory_map(
+        map: &std::collections::BTreeMap<ScalarKey, Slots>,
+        record_count: u32,
+    ) -> Self {
         if map.is_empty() {
             return Self::empty();
         }
@@ -1021,8 +1042,13 @@ impl FlatFieldStore {
             posting_ends
                 .push(u32::try_from(posting_data.len()).expect("flat posting data exceeds u32"));
         }
-        let store =
-            FlatFieldBuilder::pack_sections(&key_ends, &key_data, &posting_ends, &posting_data);
+        let store = FlatFieldBuilder::pack_sections(
+            &key_ends,
+            &key_data,
+            &posting_ends,
+            &posting_data,
+            record_count,
+        );
         assert_eq!(store.len() as usize, map.len());
         store
     }
@@ -1375,6 +1401,7 @@ impl FlatFieldBuilder {
         key_data: &[u8],
         posting_ends: &[u32],
         posting_data: &[u8],
+        record_count: u32,
     ) -> FlatFieldStore {
         assert_eq!(key_ends.len(), posting_ends.len());
         assert!(!key_ends.is_empty());
@@ -1384,7 +1411,9 @@ impl FlatFieldBuilder {
         let key_data_start = key_ends_start + ends_bytes;
         let posting_ends_start = key_data_start + key_data.len();
         let posting_data_start = posting_ends_start + ends_bytes;
-        let total_bytes = posting_data_start + posting_data.len();
+        let forward = build_forward_section(posting_ends, posting_data, record_count);
+        let forward_start = posting_data_start + posting_data.len();
+        let total_bytes = forward_start + forward.len();
 
         let mut buf = Vec::with_capacity(total_bytes);
         for &end in key_ends {
@@ -1396,8 +1425,9 @@ impl FlatFieldBuilder {
         }
         buf.extend_from_slice(posting_data);
 
+        assert_eq!(buf.len(), forward_start);
+        buf.extend_from_slice(&forward);
         assert_eq!(buf.len(), total_bytes);
-        assert_eq!(buf.len(), posting_data_start + posting_data.len());
         FlatFieldStore {
             bytes: FlatBytes::Owned(Arc::from(buf)),
             count,
@@ -1405,11 +1435,12 @@ impl FlatFieldBuilder {
             key_data_start,
             posting_ends_start,
             posting_data_start,
+            forward_start,
         }
     }
 
     /// Sort staged entries, deduplicate `(key, slot)` pairs, seal a `FlatFieldStore`, and reset.
-    pub(crate) fn finish(&mut self) -> FlatFieldStore {
+    pub(crate) fn finish(&mut self, record_count: u32) -> FlatFieldStore {
         if self.entries.is_empty() {
             self.reset();
             assert_eq!(self.staging_bytes(), 0);
@@ -1442,7 +1473,13 @@ impl FlatFieldBuilder {
             &mut posting_data,
         );
         let distinct_keys = u32::try_from(key_ends.len()).expect("distinct keys exceed u32");
-        let store = Self::pack_sections(&key_ends, &key_data, &posting_ends, &posting_data);
+        let store = Self::pack_sections(
+            &key_ends,
+            &key_data,
+            &posting_ends,
+            &posting_data,
+            record_count,
+        );
         self.reset();
 
         assert_eq!(store.len(), distinct_keys);
@@ -1462,3 +1499,387 @@ impl FlatFieldBuilder {
 #[cfg(test)]
 #[path = "flat.test.rs"]
 mod tests;
+
+/// Direct and element postings for the same key describe one forward membership.
+fn forward_doc_slot(raw_slot: u32) -> usize {
+    let base = super::field::ELEMENT_BASE;
+    if raw_slot >= base {
+        (raw_slot - base) as usize
+    } else {
+        raw_slot as usize
+    }
+}
+
+fn posting_slice_in<'a>(posting_ends: &[u32], posting_data: &'a [u8], index: usize) -> &'a [u8] {
+    assert!(index < posting_ends.len());
+    let start = if index == 0 {
+        0
+    } else {
+        posting_ends[index - 1] as usize
+    };
+    let end = posting_ends[index] as usize;
+    assert!(start < end && end <= posting_data.len());
+    &posting_data[start..end]
+}
+
+fn single_forward_bits(key_count: u32) -> u8 {
+    assert!(key_count > 0);
+    if key_count < (1 << 1) {
+        1
+    } else if key_count < (1 << 2) {
+        2
+    } else if key_count < (1 << 4) {
+        4
+    } else if key_count < (1 << 8) {
+        8
+    } else if key_count < (1 << 16) {
+        16
+    } else {
+        32
+    }
+}
+
+fn multi_forward_width(key_count: u32) -> u8 {
+    assert!(key_count > 0);
+    if key_count <= (1 << 8) {
+        1
+    } else if key_count <= (1 << 16) {
+        2
+    } else {
+        4
+    }
+}
+
+fn write_packed(packed: &mut [u8], slot: usize, bits: u8, symbol: u32) {
+    match bits {
+        1 => {
+            assert!(symbol <= 1);
+            let shift = slot & 7;
+            packed[slot >> 3] = (packed[slot >> 3] & !(1u8 << shift)) | ((symbol as u8) << shift);
+        }
+        2 => {
+            assert!(symbol <= 3);
+            let shift = (slot & 3) * 2;
+            packed[slot >> 2] =
+                (packed[slot >> 2] & !(0b11u8 << shift)) | ((symbol as u8) << shift);
+        }
+        4 => {
+            assert!(symbol <= 15);
+            let shift = (slot & 1) * 4;
+            packed[slot >> 1] =
+                (packed[slot >> 1] & !(0x0Fu8 << shift)) | ((symbol as u8) << shift);
+        }
+        8 => {
+            assert!(symbol <= u8::MAX as u32);
+            packed[slot] = symbol as u8;
+        }
+        16 => {
+            assert!(symbol <= u16::MAX as u32);
+            let off = slot * 2;
+            packed[off..off + 2].copy_from_slice(&(symbol as u16).to_le_bytes());
+        }
+        32 => {
+            let off = slot * 4;
+            packed[off..off + 4].copy_from_slice(&symbol.to_le_bytes());
+        }
+        _ => unreachable!("invalid forward bit width"),
+    }
+}
+
+fn read_packed(packed: &[u8], slot: usize, bits: u8) -> u32 {
+    match bits {
+        1 => u32::from((packed[slot >> 3] >> (slot & 7)) & 1),
+        2 => u32::from((packed[slot >> 2] >> ((slot & 3) * 2)) & 0b11),
+        4 => u32::from((packed[slot >> 1] >> ((slot & 1) * 4)) & 0x0F),
+        8 => u32::from(packed[slot]),
+        16 => {
+            let off = slot * 2;
+            u32::from(u16::from_le_bytes(packed[off..off + 2].try_into().unwrap()))
+        }
+        32 => {
+            let off = slot * 4;
+            u32::from_le_bytes(packed[off..off + 4].try_into().unwrap())
+        }
+        _ => unreachable!("invalid forward bit width"),
+    }
+}
+
+fn write_csr_value(values: &mut [u8], pos: usize, width: u8, key_idx: u32) {
+    match width {
+        1 => values[pos] = u8::try_from(key_idx).expect("u8 key index"),
+        2 => {
+            let off = pos * 2;
+            let v = u16::try_from(key_idx).expect("u16 key index");
+            values[off..off + 2].copy_from_slice(&v.to_le_bytes());
+        }
+        4 => {
+            let off = pos * 4;
+            values[off..off + 4].copy_from_slice(&key_idx.to_le_bytes());
+        }
+        _ => unreachable!("invalid CSR value width"),
+    }
+}
+
+fn read_csr_value(values: &[u8], pos: usize, width: u8) -> u32 {
+    match width {
+        1 => u32::from(values[pos]),
+        2 => {
+            let off = pos * 2;
+            u32::from(u16::from_le_bytes(values[off..off + 2].try_into().unwrap()))
+        }
+        4 => {
+            let off = pos * 4;
+            u32::from_le_bytes(values[off..off + 4].try_into().unwrap())
+        }
+        _ => unreachable!("invalid CSR value width"),
+    }
+}
+fn build_forward_section(posting_ends: &[u32], posting_data: &[u8], record_count: u32) -> Vec<u8> {
+    assert!(!posting_ends.is_empty());
+    assert!(record_count > 0);
+    let key_count = u32::try_from(posting_ends.len()).expect("key count exceeds u32");
+    let n = record_count as usize;
+    let mut counts = vec![0u32; n];
+    // A key can occur on both posting planes for the same document.
+    let mut last_seen = vec![u32::MAX; n];
+    for key_idx in 0..key_count {
+        let posting = posting_slice_in(posting_ends, posting_data, key_idx as usize);
+        visit_posting_slots(posting, |raw_slot| {
+            let doc = forward_doc_slot(raw_slot);
+            assert!(doc < n);
+            if last_seen[doc] != key_idx {
+                last_seen[doc] = key_idx;
+                counts[doc] += 1;
+            }
+        });
+    }
+    let max_per_slot = counts.iter().copied().max().unwrap_or(0);
+    assert!(max_per_slot > 0);
+    if max_per_slot == 1 {
+        encode_single_forward(posting_ends, posting_data, record_count, key_count)
+    } else {
+        encode_multi_forward(posting_ends, posting_data, &counts, record_count, key_count)
+    }
+}
+
+fn encode_single_forward(
+    posting_ends: &[u32],
+    posting_data: &[u8],
+    record_count: u32,
+    key_count: u32,
+) -> Vec<u8> {
+    assert!(record_count > 0);
+    assert!(key_count > 0);
+    let bits = single_forward_bits(key_count);
+    let payload_len = (record_count as usize)
+        .checked_mul(bits as usize)
+        .expect("forward bit length overflow")
+        .div_ceil(8);
+    let mut out = vec![0u8; FWD_SINGLE_HEADER_BYTES + payload_len];
+    out[0] = FWD_SINGLE_BITPACKED;
+    out[1] = bits;
+    out[2..6].copy_from_slice(&record_count.to_le_bytes());
+    let packed = &mut out[FWD_SINGLE_HEADER_BYTES..];
+    for key_idx in 0..key_count {
+        let symbol = key_idx.checked_add(1).expect("forward symbol overflow");
+        let posting = posting_slice_in(posting_ends, posting_data, key_idx as usize);
+        visit_posting_slots(posting, |raw_slot| {
+            let doc = forward_doc_slot(raw_slot);
+            assert!(doc < record_count as usize);
+            write_packed(packed, doc, bits, symbol);
+        });
+    }
+    assert_eq!(out.len(), FWD_SINGLE_HEADER_BYTES + payload_len);
+    out
+}
+
+fn encode_multi_forward(
+    posting_ends: &[u32],
+    posting_data: &[u8],
+    counts: &[u32],
+    record_count: u32,
+    key_count: u32,
+) -> Vec<u8> {
+    let n = record_count as usize;
+    assert_eq!(counts.len(), n);
+    let mut offsets = Vec::with_capacity(n + 1);
+    let mut total = 0u32;
+    offsets.push(0);
+    for &c in counts {
+        total = total.checked_add(c).expect("forward CSR values exceed u32");
+        offsets.push(total);
+    }
+    let width = multi_forward_width(key_count);
+    let offsets_bytes = (n + 1) * size_of::<u32>();
+    let values_bytes = (total as usize)
+        .checked_mul(width as usize)
+        .expect("forward CSR byte length overflow");
+    let mut out = vec![0u8; FWD_MULTI_HEADER_BYTES + offsets_bytes + values_bytes];
+    out[0] = FWD_MULTI_CSR;
+    out[1] = width;
+    out[2..6].copy_from_slice(&record_count.to_le_bytes());
+    out[6..10].copy_from_slice(&total.to_le_bytes());
+    for (i, &off) in offsets.iter().enumerate() {
+        let pos = FWD_MULTI_HEADER_BYTES + i * 4;
+        out[pos..pos + 4].copy_from_slice(&off.to_le_bytes());
+    }
+    let values = &mut out[FWD_MULTI_HEADER_BYTES + offsets_bytes..];
+    let mut cursor = offsets[..n].to_vec();
+    // A key can occur on both posting planes for the same document.
+    let mut last_seen = vec![u32::MAX; n];
+    for key_idx in 0..key_count {
+        let posting = posting_slice_in(posting_ends, posting_data, key_idx as usize);
+        visit_posting_slots(posting, |raw_slot| {
+            let doc = forward_doc_slot(raw_slot);
+            if last_seen[doc] == key_idx {
+                return;
+            }
+            last_seen[doc] = key_idx;
+            let pos = cursor[doc] as usize;
+            cursor[doc] += 1;
+            write_csr_value(values, pos, width, key_idx);
+        });
+    }
+    for s in 0..n {
+        assert_eq!(cursor[s], offsets[s + 1]);
+    }
+    out
+}
+impl FlatFieldStore {
+    /// Read the single or multiple indexed dictionary keys for `slot` in `O(1)` time.
+    pub(crate) fn forward_value(
+        &self,
+        slot: u32,
+        targets: &super::relations::RelationTargets,
+    ) -> crate::IndexedFieldValue {
+        if self.count == 0 {
+            return crate::IndexedFieldValue::Missing;
+        }
+        let fwd = &self.bytes.as_slice()[self.forward_start..];
+        match fwd[0] {
+            FWD_SINGLE_BITPACKED => {
+                let bits = fwd[1];
+                let record_count = Self::u32_at(fwd, 2);
+                assert!((slot as usize) < record_count);
+                let sym = read_packed(&fwd[FWD_SINGLE_HEADER_BYTES..], slot as usize, bits);
+                if sym == 0 {
+                    return crate::IndexedFieldValue::Missing;
+                }
+                let key = decode_key(self.key_slice((sym - 1) as usize));
+                if matches!(key, ScalarKey::NonEmptyArray | ScalarKey::NonEmptyObject) {
+                    crate::IndexedFieldValue::Container
+                } else {
+                    crate::IndexedFieldValue::Scalar(super::field::scalar_key_to_value(
+                        &key, targets,
+                    ))
+                }
+            }
+            FWD_MULTI_CSR => {
+                let mut keys = Vec::new();
+                self.forward_keys(slot, &mut keys);
+                super::field::classify_indexed_keys(&keys, targets)
+            }
+            _ => unreachable!("validated forward column encoding"),
+        }
+    }
+
+    /// Append all decoded `ScalarKey`s indexed for `slot` (in ascending key order) into `out`.
+    pub(crate) fn forward_keys(&self, slot: u32, out: &mut Vec<ScalarKey>) {
+        if self.count == 0 {
+            return;
+        }
+        let fwd = &self.bytes.as_slice()[self.forward_start..];
+        match fwd[0] {
+            FWD_SINGLE_BITPACKED => {
+                let bits = fwd[1];
+                let record_count = Self::u32_at(fwd, 2);
+                assert!((slot as usize) < record_count);
+                let sym = read_packed(&fwd[FWD_SINGLE_HEADER_BYTES..], slot as usize, bits);
+                if sym > 0 {
+                    out.push(decode_key(self.key_slice((sym - 1) as usize)));
+                }
+            }
+            FWD_MULTI_CSR => {
+                let width = fwd[1];
+                let record_count = Self::u32_at(fwd, 2);
+                let total = Self::u32_at(fwd, 6);
+                assert!((slot as usize) < record_count);
+                let off_base = FWD_MULTI_HEADER_BYTES;
+                let start = Self::u32_at(fwd, off_base + slot as usize * 4);
+                let end = Self::u32_at(fwd, off_base + (slot as usize + 1) * 4);
+                assert!(start <= end && end <= total);
+                let values = &fwd[off_base + (record_count + 1) * 4..];
+                for pos in start..end {
+                    let key_idx = read_csr_value(values, pos, width);
+                    assert!(key_idx < self.count);
+                    out.push(decode_key(self.key_slice(key_idx as usize)));
+                }
+            }
+            _ => unreachable!("validated forward column encoding"),
+        }
+    }
+}
+
+/// Check section boundaries without walking the payload during a lazy open.
+#[cfg(feature = "file-ingestion")]
+fn validate_forward_header(fwd: &[u8], records: u32, keys: u32) -> Result<(), Error> {
+    let bad = || Error::Storage("invalid forward column header".into());
+    if records == 0 || fwd.len() < 6 || FlatFieldStore::u32_at(fwd, 2) != records as usize {
+        return Err(bad());
+    }
+    let width = fwd[1];
+    let rows = u64::from(records);
+    let len = match fwd[0] {
+        FWD_SINGLE_BITPACKED
+            if matches!(width, 1 | 2 | 4 | 8 | 16 | 32)
+                && keys != u32::MAX
+                && u64::from(keys) < (1u64 << width) =>
+        {
+            6 + (rows * u64::from(width)).div_ceil(8)
+        }
+        FWD_MULTI_CSR
+            if matches!(width, 1 | 2 | 4)
+                && fwd.len() >= 10
+                && u64::from(keys) <= (1u64 << (8 * width)) =>
+        {
+            let total = FlatFieldStore::u32_at(fwd, 6);
+            let end = 10 + (rows + 1) * 4;
+            if end > fwd.len() as u64
+                || FlatFieldStore::u32_at(fwd, 10) != 0
+                || FlatFieldStore::u32_at(fwd, end as usize - 4) != total
+            {
+                return Err(bad());
+            }
+            end + total as u64 * u64::from(width)
+        }
+        _ => return Err(bad()),
+    };
+    if len != fwd.len() as u64 {
+        return Err(bad());
+    }
+    Ok(())
+}
+
+impl FlatFieldStore {
+    #[cfg(feature = "file-ingestion")]
+    fn validate_forward(&self) -> Result<(), Error> {
+        if self.count == 0 {
+            return Ok(());
+        }
+        let fwd = &self.bytes.as_slice()[self.forward_start..];
+        let rows = Self::u32_at(fwd, 2);
+        let width = fwd[1];
+        let valid = if fwd[0] == FWD_SINGLE_BITPACKED {
+            (0..rows).all(|s| read_packed(&fwd[6..], s, width) <= self.count)
+        } else {
+            let total = Self::u32_at(fwd, 6);
+            let vals = &fwd[10 + (rows + 1) * 4..];
+            (0..rows).all(|s| Self::u32_at(fwd, 10 + s * 4) <= Self::u32_at(fwd, 14 + s * 4))
+                && (0..total).all(|i| read_csr_value(vals, i, width) < self.count)
+        };
+        if !valid {
+            return Err(Error::Storage("invalid forward column entry".into()));
+        }
+        Ok(())
+    }
+}

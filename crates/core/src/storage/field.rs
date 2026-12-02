@@ -47,6 +47,25 @@ pub(crate) struct FieldSegment {
 }
 
 impl FieldSegment {
+    /// Resolve all indexed values for `slot` in this segment (`O(1)` on `Flat`, scan fallback on `BTree`).
+    pub(crate) fn forward_value(&self, slot: u32) -> Result<crate::IndexedFieldValue, Error> {
+        assert!(slot < self.count);
+        if let Store::Flat(store) = self.store.as_ref() {
+            return Ok(store.forward_value(slot, &self.relation_targets));
+        }
+        // Legacy BTree/Counting test backend fallback: scan dictionary keys for `slot`.
+        let element_slot = ELEMENT_BASE + slot;
+        let mut keys = Vec::new();
+        for entry in self.store.range((Unbounded, Unbounded))? {
+            let entry = entry?;
+            if entry.slots.contains(slot)
+                || (self.has_terminal_array && entry.slots.contains(element_slot))
+            {
+                keys.push(entry.key.into_owned());
+            }
+        }
+        Ok(classify_indexed_keys(&keys, &self.relation_targets))
+    }
     #[cfg(feature = "file-ingestion")]
     pub(crate) fn flags_byte(&self) -> u8 {
         u8::from(self.scalar_order)
@@ -275,6 +294,17 @@ pub(crate) struct FieldIndex {
 }
 
 impl FieldIndex {
+    /// Read the indexed field value(s) for `(segment, slot)`, or `Ok(None)` if `segment` is uncovered.
+    pub(crate) fn forward_value(
+        &self,
+        segment: usize,
+        slot: u32,
+    ) -> Result<Option<crate::IndexedFieldValue>, Error> {
+        let Some(seg) = self.stores.get(segment) else {
+            return Ok(None);
+        };
+        Ok(Some(seg.forward_value(slot)?))
+    }
     pub(crate) fn segments(&self) -> &[FieldSegment] {
         &self.stores
     }
@@ -1292,4 +1322,65 @@ fn append_domain_range(
         Comparison::Ge => (Included(low), Included(max)),
         _ => unreachable!("prepared comparison"),
     })
+}
+
+/// Convert one record's deduplicated sorted `ScalarKey`s into an [`crate::IndexedFieldValue`].
+pub(crate) fn classify_indexed_keys(
+    keys: &[ScalarKey],
+    targets: &super::relations::RelationTargets,
+) -> crate::IndexedFieldValue {
+    use crate::IndexedFieldValue;
+    if keys.is_empty() {
+        return IndexedFieldValue::Missing;
+    }
+    if keys.iter().any(|k| matches!(k, ScalarKey::NonEmptyObject)) {
+        return IndexedFieldValue::Container;
+    }
+    if keys.iter().any(|k| matches!(k, ScalarKey::NonEmptyArray)) {
+        let values: Vec<_> = keys
+            .iter()
+            .filter(|k| !matches!(k, ScalarKey::NonEmptyArray))
+            .map(|k| scalar_key_to_value(k, targets))
+            .collect();
+        return if values.is_empty() {
+            IndexedFieldValue::Container
+        } else {
+            IndexedFieldValue::Multiple(values)
+        };
+    }
+    if keys.len() == 1 {
+        return IndexedFieldValue::Scalar(scalar_key_to_value(&keys[0], targets));
+    }
+    IndexedFieldValue::Multiple(
+        keys.iter()
+            .map(|k| scalar_key_to_value(k, targets))
+            .collect(),
+    )
+}
+
+pub(crate) fn scalar_key_to_value(
+    key: &ScalarKey,
+    targets: &super::relations::RelationTargets,
+) -> crate::Value {
+    use crate::Value;
+    match key {
+        ScalarKey::Null => Value::Null,
+        ScalarKey::Bool(v) => Value::Bool(*v),
+        ScalarKey::Number(n) => Value::Number(n.to_decimal_string().into()),
+        ScalarKey::String(s) => Value::String(s.clone().into()),
+        ScalarKey::EmptyArray => Value::Array(Vec::new()),
+        ScalarKey::EmptyObject => Value::Object(std::collections::BTreeMap::new()),
+        ScalarKey::Date(v) => Value::Date(*v),
+        ScalarKey::Time(v) => Value::Time(*v),
+        ScalarKey::Datetime(v) => Value::Datetime(*v),
+        ScalarKey::Ip(v) => Value::Ip(*v),
+        ScalarKey::Id(s) => Value::Id(s.clone().into()),
+        ScalarKey::Relation { target, id } => Value::Relation {
+            collection: targets.name(*target).to_owned().into(),
+            id: id.clone().into(),
+        },
+        ScalarKey::NonEmptyArray | ScalarKey::NonEmptyObject => {
+            unreachable!("non-empty containers must be handled before scalar conversion")
+        }
+    }
 }

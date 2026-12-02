@@ -69,7 +69,9 @@ fn build_test_store(
         for (key, slot) in pairs {
             builder.push_key(*slot, key);
         }
-        return std::sync::Arc::new(Store::Flat(builder.finish()));
+        return std::sync::Arc::new(Store::Flat(
+            builder.finish(pairs.iter().map(|(_, slot)| slot + 1).max().unwrap_or(0)),
+        ));
     }
     let mut store = backend.create();
     let writable = std::sync::Arc::get_mut(&mut store).unwrap();

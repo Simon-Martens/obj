@@ -137,7 +137,7 @@ fn slots_encoding_round_trips_one_sparse_and_dense_and_probes() {
 #[test]
 fn flat_builder_deduplicates_and_reuses_capacity_across_segments() {
     let mut builder = FlatFieldBuilder::default();
-    let empty = builder.finish();
+    let empty = builder.finish(0);
     assert_eq!(empty.len(), 0);
     assert!(empty.as_raw_bytes().is_empty());
 
@@ -170,7 +170,7 @@ fn flat_builder_deduplicates_and_reuses_capacity_across_segments() {
             .is_err()
     );
 
-    let sealed = builder.finish();
+    let sealed = builder.finish(6);
     assert_eq!(sealed.len(), 4);
     assert!(!sealed.as_raw_bytes().is_empty());
     assert_eq!(builder.staging_bytes(), 0);
@@ -192,7 +192,7 @@ fn flat_builder_deduplicates_and_reuses_capacity_across_segments() {
                 .push_event(slot, Event::Text(&label), &mut Default::default())
                 .unwrap();
         }
-        let store = reused.finish();
+        let store = reused.finish(128);
         assert_eq!(store.len(), 32);
         if round == 0 {
             let warmed = reused.capacities();
@@ -221,7 +221,7 @@ fn flat_cursor_handles_forward_reverse_mixed_and_empty_bounds() {
             .push_event(slot, Event::Text(label), &mut Default::default())
             .unwrap();
     }
-    let store = builder.finish();
+    let store = builder.finish(51);
 
     let ka = ScalarKey::String("a".into());
     let kb = ScalarKey::String("b".into());
@@ -461,7 +461,7 @@ fn validate_typed_keys_rejects_out_of_bounds_relation_targets() {
             id: "123".into(),
         },
     );
-    let store = builder.finish();
+    let store = builder.finish(1);
     let empty = RelationTargets::default();
     assert!(store.validate_typed_keys(&empty).is_err());
 
@@ -470,4 +470,138 @@ fn validate_typed_keys_rejects_out_of_bounds_relation_targets() {
     targets.intern("b").unwrap();
     targets.intern("c").unwrap();
     assert!(store.validate_typed_keys(&targets).is_ok());
+}
+
+#[test]
+fn forward_single_bitpacked_all_widths() {
+    let targets = Default::default();
+    for (count, bits) in [
+        (1, 1),
+        (2, 2),
+        (3, 2),
+        (4, 4),
+        (15, 4),
+        (16, 8),
+        (255, 8),
+        (256, 16),
+        (300, 16),
+        (65_536, 32),
+    ] {
+        let mut builder = FlatFieldBuilder::default();
+        for slot in 0..count {
+            builder.push_key(slot, &ScalarKey::Date(crate::DateKey(slot as i32)));
+        }
+        let rows = count + u32::from(count < 65_536);
+        let store = builder.finish(rows);
+        assert_eq!(store.bytes.as_slice()[store.forward_start + 1], bits);
+        for slot in 0..rows {
+            let mut keys = Vec::new();
+            store.forward_keys(slot, &mut keys);
+            let value = store.forward_value(slot, &targets);
+            if slot == count {
+                assert!(keys.is_empty() && value.is_missing());
+            } else {
+                let date = crate::DateKey(slot as i32);
+                assert_eq!(keys, [ScalarKey::Date(date)]);
+                assert_eq!(value.as_scalar(), Some(&crate::Value::Date(date)));
+            }
+        }
+    }
+}
+
+#[test]
+fn forward_single_preserves_typed_keys() {
+    let mut keys = all_sample_keys();
+    let mut targets = super::super::relations::RelationTargets::default();
+    keys.push(ScalarKey::Id("007".into()));
+    keys.push(ScalarKey::Relation {
+        target: targets.intern("people").unwrap(),
+        id: "abc".into(),
+    });
+    let mut builder = FlatFieldBuilder::default();
+    for (slot, key) in keys.iter().enumerate() {
+        builder.push_key(slot as u32, key);
+    }
+    let store = builder.finish(keys.len() as u32);
+    for (slot, key) in keys.iter().enumerate() {
+        let mut actual = Vec::new();
+        store.forward_keys(slot as u32, &mut actual);
+        assert_eq!(actual.as_slice(), std::slice::from_ref(key));
+        assert_eq!(
+            store.forward_value(slot as u32, &targets),
+            super::super::field::classify_indexed_keys(&actual, &targets)
+        );
+    }
+}
+
+#[test]
+fn forward_multi_csr_and_element_plane_dedup() {
+    for count in [255, 257] {
+        let mut builder = FlatFieldBuilder::default();
+        for slot in 0..count {
+            let key = ScalarKey::Date(crate::DateKey(slot as i32));
+            builder.push_key(slot, &key);
+            builder.push_key(super::super::field::ELEMENT_BASE + slot, &key);
+            builder.push_key(slot, &ScalarKey::Null);
+        }
+        let store = builder.finish(count + 1);
+        assert_eq!(
+            store.bytes.as_slice()[store.forward_start + 1],
+            if count == 255 { 1 } else { 2 }
+        );
+        for slot in 0..count {
+            let mut keys = Vec::new();
+            store.forward_keys(slot, &mut keys);
+            assert_eq!(
+                keys,
+                [
+                    ScalarKey::Null,
+                    ScalarKey::Date(crate::DateKey(slot as i32))
+                ]
+            );
+        }
+        assert!(store.forward_value(count, &Default::default()).is_missing());
+    }
+}
+
+#[cfg(feature = "file-ingestion")]
+#[test]
+fn forward_from_bytes_rejects_corrupt_headers_and_entries() {
+    for multi in [false, true] {
+        let mut builder = FlatFieldBuilder::default();
+        for slot in 0..3 {
+            builder.push_key(slot, &ScalarKey::Bool(slot != 0));
+            if multi {
+                builder.push_key(slot, &ScalarKey::Null);
+            }
+        }
+        let store = builder.finish(3);
+        let (count, k, p, d, f) = store.layout();
+        let load = |bytes: Vec<u8>| {
+            FlatFieldStore::from_bytes(FlatBytes::Owned(bytes.into()), count, k, p, d, f, 3)
+        };
+        let bytes = store.as_raw_bytes();
+        for (off, v) in [(0, 99), (1, 3), (2, 1)] {
+            let mut bad = bytes.to_vec();
+            bad[f + off] = v;
+            assert!(load(bad).is_err());
+        }
+        assert!(load(bytes[..bytes.len() - 1].to_vec()).is_err());
+        if multi {
+            for off in [10, 22] {
+                let mut bad = bytes.to_vec();
+                bad[f + off] = 9;
+                assert!(load(bad).is_err());
+            }
+            for off in [14, 26] {
+                let mut bad = bytes.to_vec();
+                bad[f + off] = 9;
+                assert!(load(bad).unwrap().validate_forward().is_err());
+            }
+        } else {
+            let mut bad = bytes.to_vec();
+            bad[f + 6] |= 3;
+            assert!(load(bad).unwrap().validate_forward().is_err());
+        }
+    }
 }

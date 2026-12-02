@@ -787,3 +787,118 @@ fn indexed_sort_bounds_on_typed_fields() {
         }
     }
 }
+
+#[test]
+fn collection_indexed_field_value_parity_flat_and_btree() {
+    use crate::{IndexedFieldValue::*, Value as V};
+    let variants = [
+        json!({}),
+        json!({"v":null}),
+        json!({"v":[]}),
+        json!({"v":{}}),
+        json!({"v":{"a":1}}),
+        json!({"v":["only"]}),
+        json!({"v":[1,{"a":2}]}),
+        json!({"v":[[]]}),
+        json!({"v":["z","a","z"]}),
+    ];
+    let expected = [
+        Missing,
+        Scalar(V::Null),
+        Scalar(V::Array(vec![])),
+        Scalar(V::Object(Default::default())),
+        Container,
+        Multiple(vec![V::String("only".into())]),
+        Container,
+        Container,
+        Multiple(vec![V::String("a".into()), V::String("z".into())]),
+    ];
+    let rows: Vec<_> = variants.iter().cycle().take(200).cloned().collect();
+    let field = path("v");
+    for backend in [crate::FieldBackend::Flat, crate::FieldBackend::BTree] {
+        let col = Collection::build_with_options(
+            rows.as_slice(),
+            Settings {
+                fields: vec![field.clone()],
+                auto_fts: false,
+            },
+            crate::BuildOptions {
+                field_backend: backend,
+                segment_records: Some(64),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for i in 0..rows.len() {
+            assert_eq!(
+                col.indexed_field_value(i as u64, &field).unwrap().as_ref(),
+                Some(&expected[i % variants.len()])
+            );
+        }
+        assert_eq!(col.indexed_field_value(0, &path("other")).unwrap(), None);
+        assert!(matches!(
+            col.indexed_field_value(200, &field),
+            Err(Error::InvalidRecordRange)
+        ));
+    }
+}
+
+#[test]
+fn forward_values_preserve_typed_domains_and_implicit_arrays() {
+    use crate::{IndexedFieldValue::*, Value as V};
+    let values = [
+        V::Date(crate::DateKey(42)),
+        V::Time(crate::TimeKey(7)),
+        V::Datetime(crate::DatetimeKey(-1)),
+        V::Ip(crate::IpKey::V4(5)),
+        V::Id("07".into()),
+        V::Relation {
+            collection: "people".into(),
+            id: "07".into(),
+        },
+    ];
+    let child = |s: &'static str| V::Object([("type".into(), V::String(s.into()))].into());
+    let rows: Vec<_> = values
+        .iter()
+        .cycle()
+        .take(129)
+        .map(|v| {
+            V::Object(
+                [
+                    ("v".into(), v.clone()),
+                    (
+                        "contributors".into(),
+                        V::Array(vec![child("b"), child("a")]),
+                    ),
+                ]
+                .into(),
+            )
+        })
+        .collect();
+    let nested: Path = "contributors.type".parse().unwrap();
+    for field_backend in [crate::FieldBackend::Flat, crate::FieldBackend::BTree] {
+        let col = Collection::build_with_options(
+            &rows,
+            Settings {
+                fields: vec![path("v"), nested.clone()],
+                auto_fts: false,
+            },
+            crate::BuildOptions {
+                field_backend,
+                segment_records: Some(64),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for i in 0..rows.len() {
+            assert_eq!(
+                col.indexed_field_value(i as u64, &path("v")).unwrap(),
+                Some(Scalar(values[i % values.len()].clone()))
+            );
+            assert_eq!(
+                col.indexed_field_value(i as u64, &nested).unwrap(),
+                Some(Multiple(vec![V::String("a".into()), V::String("b".into())]))
+            );
+        }
+    }
+}

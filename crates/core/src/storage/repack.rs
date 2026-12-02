@@ -446,7 +446,7 @@ fn repack_flat_field(
         posting_ends.push(u32::try_from(posting_data.len()).expect("segment postings exceed u32"));
     }
     assert_eq!(key_ends.len(), posting_ends.len());
-    FlatFieldBuilder::pack_sections(&key_ends, &key_data, &posting_ends, &posting_data)
+    FlatFieldBuilder::pack_sections(&key_ends, &key_data, &posting_ends, &posting_data, count)
 }
 
 fn repack_one_field(
@@ -488,7 +488,7 @@ fn repack_one_field(
             targets,
         ))
     } else {
-        repack_field_map(parts, field, backend, &mut observed, targets)?
+        repack_field_map(parts, field, count, backend, &mut observed, targets)?
     };
     Ok(FieldSegment::from_store(
         store,
@@ -502,6 +502,7 @@ fn repack_one_field(
 fn repack_field_map(
     parts: &[IndexSlice],
     field: usize,
+    count: u32,
     backend: FieldBackend,
     observed: &mut ObservedKeys,
     targets: &super::relations::RelationTargets,
@@ -537,7 +538,7 @@ fn repack_field_map(
         observed.observe(flat::key_tag(key), first, last);
     }
     Ok(match backend {
-        FieldBackend::Flat => Store::Flat(FlatFieldStore::from_memory_map(&map)),
+        FieldBackend::Flat => Store::Flat(FlatFieldStore::from_memory_map(&map, count)),
         FieldBackend::BTree => Store::Memory(Memory(map)),
     })
 }

@@ -77,8 +77,8 @@ pub use model::{
     TemporalMacro, TimeKey, parse_duration_ns,
 };
 pub use model::{
-    DomainText, Event, Literal, NumberError, Path, PathStep, Record, SerializableValue, Value,
-    Visitor, extract_field,
+    DomainText, Event, IndexedFieldValue, Literal, NumberError, Path, PathStep, Record,
+    SerializableValue, Value, Visitor, extract_field,
 };
 pub use query::{
     CancelSource, CancelToken, CaseSensitivity, CollationStrength, Comparison, CompiledCollation,
@@ -96,4 +96,4 @@ pub use ingestion::{
     OpenError, RawFallbackResult, RawQueryOptions, RefreshSummary, RelationEdge,
 };
 #[cfg(feature = "file-ingestion")]
-pub use query::FieldExtractor;
+pub use query::{FieldColumn, FieldExtractor};
