@@ -1165,7 +1165,7 @@ fn declared_identifier_postings_and_relation_edges_survive_cache_and_changes() {
             .with_relation(field("ref"), Some("places"))
             .unwrap();
         let settings = Settings {
-            fields: vec![field("ref")],
+            fields: vec![field("id"), field("ref")],
             auto_fts: false,
         };
         let mut index = JsonIndex::new();

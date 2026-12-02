@@ -7,18 +7,8 @@ use crate::{
 
 use std::sync::Arc;
 
-/// Cold-path data kept out of the hot field-operation array for ordinary JSON records.
-pub(super) struct DynamicScalar {
-    pub(super) path: crate::Path,
-    pub(super) collection: Option<Arc<str>>,
-    pub(super) id: Box<str>,
-    pub(super) element: bool,
-    pub(super) repeated: bool,
-}
-
 /// Deferred field index update emitted during record projection.
 pub(super) enum FieldOp {
-    Dynamic(Box<DynamicScalar>),
     Implicit(usize),
     Relation(usize, Arc<str>, String, bool),
     Shape(usize, ScalarKey, bool),
@@ -119,9 +109,7 @@ impl Projection {
         ops: Vec<FieldOp>,
         batch: &mut SegmentIndexes,
         field_builders: &mut [FlatFieldBuilder],
-        backend: super::DictionaryBackend,
-    ) -> Result<usize, Error> {
-        let mut added_dynamic = 0usize;
+    ) -> Result<(), Error> {
         for op in ops {
             let op = if let FieldOp::Relation(field, collection, id, element) = op {
                 let target =
@@ -131,21 +119,6 @@ impl Projection {
                 op
             };
             match op {
-                FieldOp::Dynamic(scalar) => {
-                    let DynamicScalar {
-                        path,
-                        collection: col,
-                        id,
-                        element,
-                        repeated,
-                    } = *scalar;
-                    let event = col.as_deref().map_or(Event::Id(&id), |c| Event::Relation {
-                        collection: c,
-                        id: &id,
-                    });
-                    added_dynamic +=
-                        batch.dynamic_scalar(path, event, element, repeated, backend)?;
-                }
                 FieldOp::Relation(..) => unreachable!("target interned above"),
                 FieldOp::Implicit(field) => batch.fields[field].implicit_array(),
                 FieldOp::Shape(field, key, element) => {
@@ -177,7 +150,7 @@ impl Projection {
                 }
             }
         }
-        Ok(added_dynamic)
+        Ok(())
     }
 
     pub(super) fn apply(
@@ -185,8 +158,7 @@ impl Projection {
         batch: &mut SegmentIndexes,
         field_builders: &mut [FlatFieldBuilder],
         text: &mut Option<BigramBuilder>,
-        backend: super::DictionaryBackend,
-    ) -> Result<usize, Error> {
+    ) -> Result<(), Error> {
         assert!(field_builders.is_empty() || field_builders.len() == batch.fields.len());
         assert!(self.text_word.is_none() || text.is_some());
         assert!(self.text_word.is_none() || self.spans.is_empty());
@@ -195,7 +167,7 @@ impl Projection {
             std::sync::Arc::make_mut(batch.raw_fallback.get_or_insert_with(Default::default))
                 .insert(before_count);
         }
-        let added_dynamic = Self::apply_fields(self.fields, batch, field_builders, backend)?;
+        Self::apply_fields(self.fields, batch, field_builders)?;
         if let Some(text) = text {
             if let Some(word) = self.text_word {
                 text.add_word(
@@ -212,7 +184,7 @@ impl Projection {
         }
         batch.count += 1;
         assert_eq!(batch.count, before_count + 1);
-        Ok(added_dynamic)
+        Ok(())
     }
 }
 
@@ -228,15 +200,6 @@ impl Projection {
         let mut total = 0usize;
         for op in &self.fields {
             match op {
-                FieldOp::Dynamic(s) => {
-                    total += ENTRY_BYTES
-                        + s.id.len()
-                        + if s.collection.is_some() {
-                            super::flat::RELATION_HEADER_BYTES
-                        } else {
-                            1
-                        }
-                }
                 FieldOp::Implicit(_) => {}
                 FieldOp::Relation(_, _, id, _) => {
                     total += super::flat::RELATION_HEADER_BYTES + id.len() + ENTRY_BYTES

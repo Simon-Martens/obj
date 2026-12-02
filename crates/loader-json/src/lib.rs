@@ -282,27 +282,6 @@ pub struct JsonScratch {
 }
 
 impl FileLoader for JsonLoader {
-    fn declared_indexes(&self) -> Vec<obj_core::IndexTarget> {
-        let ids = self
-            .field_types
-            .iter()
-            .filter(|(_, ty)| **ty == FieldType::Id)
-            .map(|(p, _)| obj_core::IndexTarget::Id(p.clone()));
-        ids.chain(
-            self.relations
-                .iter()
-                .map(|(p, name)| obj_core::IndexTarget::Relation {
-                    path: p.clone(),
-                    targets: vec![name.clone()],
-                }),
-        )
-        .collect()
-    }
-
-    fn has_dynamic_indexes(&self) -> bool {
-        false
-    }
-
     fn schema_fingerprint(&self, out: &mut Vec<u8>) {
         index::append_types(&self.field_types, out);
         index::append_relations(&self.relations, out);

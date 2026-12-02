@@ -707,7 +707,7 @@ fn cli_reports_typed_fields_and_qualified_relation_facets() {
     let config = tmp.0.join("obj.json");
     fs::write(
         &config,
-        r#"{"collections":{"docs":{"path":"docs","field_types":{"id":"id"},
+        r#"{"collections":{"docs":{"path":"docs","fields":["id","ref"],"field_types":{"id":"id"},
         "relations":{"ref":"places"}}}}"#,
     )
     .unwrap();

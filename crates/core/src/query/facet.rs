@@ -111,7 +111,7 @@ pub(super) fn known(indexes: &[Index], seen: &[Path], segments: usize) -> Vec<Kn
         );
     }
     for index in indexes {
-        if let Some(path) = index.info.target.field_path() {
+        if let crate::IndexTarget::Field(path) = &index.info.target {
             let covered = index.info.covered_segments as usize == segments;
             fields.insert(
                 path,
@@ -133,7 +133,7 @@ pub(super) fn resolve<'a>(
 ) -> Result<&'a FieldIndex, Error> {
     let index = indexes
         .iter()
-        .find(|i| i.info.target.field_path() == Some(path))
+        .find(|i| matches!(&i.info.target, crate::IndexTarget::Field(p) if p == path))
         .ok_or(Error::InvalidPredicate("field is not indexed"))?;
     if index.info.covered_segments as usize != segments {
         return Err(Error::InvalidPredicate(
@@ -545,121 +545,6 @@ fn count_store_range(
     }
     Ok(())
 }
-#[cfg(feature = "file-ingestion")]
-pub(super) struct FacetScanner<'a> {
-    req: &'a FacetRequest<'a>,
-    filter: PrefixFilter<'a>,
-    totals: BTreeMap<FacetKey, u64>,
-    record_seen: std::collections::BTreeSet<FacetKey>,
-}
-
-#[cfg(feature = "file-ingestion")]
-impl<'a> FacetScanner<'a> {
-    pub(super) fn new(req: &'a FacetRequest<'a>) -> Self {
-        Self {
-            req,
-            filter: Prefix::new(req).filter,
-            totals: BTreeMap::new(),
-            record_seen: std::collections::BTreeSet::new(),
-        }
-    }
-
-    pub(super) fn add_record(&mut self, record: &dyn crate::Record) -> Result<(), Error> {
-        self.record_seen.clear();
-        let steps = self.req.path.0.as_slice();
-        self.visit(steps, record, 0)?;
-        while let Some(key) = self.record_seen.pop_first() {
-            *self.totals.entry(key).or_default() += 1;
-        }
-        Ok(())
-    }
-
-    pub(super) fn finish(self, scanned: u64) -> FacetPage {
-        let result = page(self.totals, self.req, scanned);
-        assert!(result.buckets.len() <= self.req.limit);
-        assert!(result.buckets.len() as u64 <= result.distinct_total);
-        result
-    }
-
-    fn record_scalar(&mut self, event: crate::Event<'_>) -> Result<(), Error> {
-        use crate::{Event, model::NumberKey};
-        if !self.req.include_null && matches!(event, Event::Null) {
-            return Ok(());
-        }
-        if self.filter.has_prefix() {
-            let matched = match event {
-                Event::Text(s) | Event::Id(s) => self.filter.matches_text(s),
-                Event::Relation { collection, id } => self.filter.matches_relation(collection, id),
-                _ => false,
-            };
-            if !matched {
-                return Ok(());
-            }
-        }
-        let key = match event {
-            Event::Relation { collection, id } => FacetKey::Relation {
-                collection: collection.into(),
-                id: id.into(),
-            },
-            Event::Id(s) => FacetKey::Scalar(ScalarKey::Id(s.into())),
-            Event::Text(s) => FacetKey::Scalar(ScalarKey::String(s.into())),
-            Event::Null => FacetKey::Scalar(ScalarKey::Null),
-            Event::Bool(b) => FacetKey::Scalar(ScalarKey::Bool(b)),
-            Event::Number(n) => FacetKey::Scalar(ScalarKey::Number(NumberKey::parse(n)?)),
-            e if let Some(k) = e.domain_key() => FacetKey::Scalar(k),
-            _ => return Ok(()),
-        };
-        self.record_seen.insert(key);
-        Ok(())
-    }
-
-    fn visit(
-        &mut self,
-        steps: &[crate::PathStep],
-        row: &dyn crate::Record,
-        depth: usize,
-    ) -> Result<(), Error> {
-        use crate::{Event, PathStep};
-        use std::ops::ControlFlow::{Break, Continue};
-        if depth > crate::model::record::DEPTH_MAX {
-            return Err(Error::DepthLimit);
-        }
-        let mut position = 0u64;
-        row.read(&mut |event| {
-            let Some((step, rest)) = steps.split_first() else {
-                match event {
-                    Event::Element(child) => self.visit(&[], child, depth + 1)?,
-                    Event::Object | Event::Field(..) | Event::Array => {}
-                    scalar => self.record_scalar(scalar)?,
-                }
-                return Ok(Continue(()));
-            };
-            match (step, event) {
-                (PathStep::Key(name), Event::Field(k, child)) if k == name => {
-                    self.visit(rest, child, depth + 1)?;
-                }
-                (PathStep::Key(_), Event::Element(child)) => {
-                    self.visit(steps, child, depth + 1)?;
-                }
-                (PathStep::Each, Event::Element(child)) => {
-                    self.visit(rest, child, depth + 1)?;
-                }
-                (PathStep::Index(target), Event::Element(child)) => {
-                    let matched = position == u64::from(*target);
-                    position += 1;
-                    if matched {
-                        self.visit(rest, child, depth + 1)?;
-                        return Ok(Break(()));
-                    }
-                }
-                (PathStep::Each | PathStep::Index(_), Event::Object) => return Ok(Break(())),
-                _ => {}
-            }
-            Ok(Continue(()))
-        })
-    }
-}
-
 pub(super) fn enumerate_facets<'a>(
     field: &FieldIndex,
     masks: impl IntoIterator<Item = SegmentScope<'a>>,

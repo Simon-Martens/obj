@@ -137,7 +137,8 @@ impl<W: Write> OutputWriter<W> {
         &mut self,
         collection: &str,
         fields: Vec<obj_core::KnownField>,
-        indexes: impl Iterator<Item = &'a obj_core::IndexInfo>,
+        id_fields: impl Iterator<Item = &'a obj_core::Path>,
+        relations: impl Iterator<Item = (&'a obj_core::Path, &'a [String])>,
     ) -> io::Result<()> {
         if self.format != OutputFormat::Ndjson {
             writeln!(
@@ -145,17 +146,17 @@ impl<W: Write> OutputWriter<W> {
                 "{collection}  PATH | INDEXED | SCALAR ORDER | MULTIVALUED | KIND"
             )?;
         }
-        let targets = indexes
-            .filter_map(|info| Some((info.target.field_path()?, &info.target)))
-            .collect::<std::collections::BTreeMap<_, _>>();
+        let ids: std::collections::BTreeSet<_> = id_fields.collect();
+        let rels: std::collections::BTreeMap<_, _> = relations.collect();
         for field in fields {
-            let (kind, names) = match targets.get(&field.path) {
-                Some(obj_core::IndexTarget::Id(_)) => ("Id", &[][..]),
-                Some(obj_core::IndexTarget::Relation { targets, .. }) => {
-                    ("Relation", targets.as_slice())
-                }
-                Some(_) => ("Field", &[][..]),
-                None => ("", &[][..]),
+            let (kind, names) = if let Some(&targets) = rels.get(&field.path) {
+                ("Relation", targets)
+            } else if ids.contains(&field.path) {
+                ("Id", &[][..])
+            } else if field.indexed {
+                ("Field", &[][..])
+            } else {
+                ("", &[][..])
             };
             let path = crate::runner::format_field_path(&field.path);
             if self.format == OutputFormat::Ndjson {

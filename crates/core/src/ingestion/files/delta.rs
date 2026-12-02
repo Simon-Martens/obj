@@ -179,8 +179,7 @@ pub(super) async fn ingest_paths_into_delta<L: FileLoader>(
     paths: Vec<PathBuf>,
 ) -> Result<IngestedDelta, Error> {
     assert!(!paths.is_empty());
-    let publisher =
-        Arc::new(Publisher::new(settings, options, false, path_order).configure(loader.as_ref())?);
+    let publisher = Arc::new(Publisher::new(settings, options, false, path_order));
     publisher
         .unobserved
         .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -659,17 +658,7 @@ pub(super) async fn build_inline_delta<L: FileLoader>(
         modified: SystemTime::UNIX_EPOCH,
         created: None,
     };
-    let targets = crate::index::merge_index_targets(&settings.fields, &loader.declared_indexes())?;
-    let effective = Settings {
-        auto_fts: settings.auto_fts,
-        fields: targets
-            .into_iter()
-            .map(|t| t.field_path().unwrap().clone())
-            .collect(),
-    };
-    let settings = &effective;
-    let mut projector =
-        crate::storage::Projector::new(settings).with_discovery(loader.has_dynamic_indexes());
+    let mut projector = crate::storage::Projector::new(settings);
     let mut scratch = L::Scratch::default();
     let mut staged = Vec::new();
     let input = FileInput {
@@ -724,9 +713,8 @@ impl<L: FileLoader> FileCollection<L> {
 
     pub(super) fn rebuild_indexes(&mut self) {
         self.segments = self.catalog.sources.ranges.clone();
-        self.indexes = SegmentIndexes::assemble_targets(
+        self.indexes = SegmentIndexes::assemble(
             self.settings.clone(),
-            &self.loader.declared_indexes(),
             self.catalog
                 .sources
                 .chunks

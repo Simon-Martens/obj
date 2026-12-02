@@ -55,16 +55,6 @@ pub use crate::query::file_filter::{ScanQuery, ScanResult};
 
 /// Callbacks can run concurrently. Each worker owns its reusable scratch.
 pub trait FileLoader: Send + Sync + 'static {
-    /// Posting paths known before the first record is visited.
-    fn declared_indexes(&self) -> Vec<crate::IndexTarget> {
-        Vec::new()
-    }
-
-    /// Request discovery of typed paths even when full-text indexing is disabled.
-    fn has_dynamic_indexes(&self) -> bool {
-        false
-    }
-
     /// Append stable loader schema bytes that affect indexed event types.
     fn schema_fingerprint(&self, _out: &mut Vec<u8>) {}
 
@@ -475,7 +465,7 @@ impl<L: FileLoader> FileCollection<L> {
         let field = self
             .indexes
             .iter()
-            .find(|i| i.info.target.field_path() == Some(path))
+            .find(|i| matches!(&i.info.target, crate::IndexTarget::Field(p) if p == path))
             .and_then(|i| i.field_index())
             .ok_or(Error::InvalidPredicate("field is not indexed"))?;
         let mut rows = field.relation_rows(collection, ids)?;
@@ -485,23 +475,24 @@ impl<L: FileLoader> FileCollection<L> {
         Ok(rows)
     }
 
-    /// Paths containing identifiers, including mixed identifier/relation dictionaries.
+    /// Indexed field paths that have observed identifier (`Event::Id`) values.
     pub fn id_fields(&self) -> impl Iterator<Item = &crate::Path> {
-        self.indexes
-            .iter()
-            .filter(|i| {
-                matches!(i.info.target, crate::IndexTarget::Id(_))
-                    || i.field_index()
-                        .is_some_and(|f| f.domain_flags & crate::storage::field::DOMAIN_ID != 0)
-            })
-            .filter_map(|i| i.info.target.field_path())
+        self.indexes.iter().filter_map(|i| match &i.info.target {
+            crate::IndexTarget::Field(path) if i.field_index().is_some_and(|f| f.has_ids()) => {
+                Some(path)
+            }
+            _ => None,
+        })
     }
 
-    /// Relation paths and their sorted declared or observed target names.
+    /// Indexed field paths that have observed relation values and their sorted target names.
     pub fn relations(&self) -> impl Iterator<Item = (&crate::Path, &[String])> {
         self.indexes.iter().filter_map(|i| match &i.info.target {
-            crate::IndexTarget::Relation { path, targets } => Some((path, targets.as_slice())),
-            _ => None,
+            crate::IndexTarget::Field(path) => {
+                let targets = i.field_index()?.relation_targets();
+                (!targets.is_empty()).then_some((path, targets))
+            }
+            crate::IndexTarget::WholeRecord => None,
         })
     }
 

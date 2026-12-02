@@ -15,20 +15,12 @@ use crate::{
     storage::DictionaryBackend,
 };
 
-/// A dynamically discovered posting and optional flat staging buffer until seal.
-#[derive(Clone)]
-pub(super) struct DynamicField {
-    pub(super) field: FieldSegment,
-    builder: Option<FlatFieldBuilder>,
-}
-
 /// Sealed dictionaries in settings order, plus optional worker phase measurements.
 #[derive(Clone)]
 pub(crate) struct SegmentIndexes {
     #[cfg(feature = "file-ingestion")]
     pub(crate) raw_fallback: Option<std::sync::Arc<super::Slots>>,
     pub(crate) seen: super::paths::SeenPathTrie,
-    pub(super) dynamic: std::collections::BTreeMap<crate::Path, DynamicField>,
     pub(crate) relation_targets: std::sync::Arc<super::relations::RelationTargets>,
     pub(super) fields: Vec<FieldSegment>,
     text: Option<std::sync::Arc<BigramIndex>>,
@@ -36,113 +28,6 @@ pub(crate) struct SegmentIndexes {
     pub(super) field_ns: u128,
     pub(super) fts_ns: u128,
     finalization_ns: u128,
-}
-
-impl SegmentIndexes {
-    /// Record a dynamically discovered ID or relation scalar and return added flat staging bytes.
-    pub(super) fn dynamic_scalar(
-        &mut self,
-        path: crate::Path,
-        event: crate::Event<'_>,
-        element: bool,
-        repeated: bool,
-        backend: DictionaryBackend,
-    ) -> Result<usize, Error> {
-        let key = match event {
-            crate::Event::Relation { collection, id } => crate::model::ScalarKey::Relation {
-                target: std::sync::Arc::make_mut(&mut self.relation_targets).intern(collection)?,
-                id: id.into(),
-            },
-            crate::Event::Id(id) => crate::model::ScalarKey::Id(id.into()),
-            _ => unreachable!("only identifiers trigger automatic postings"),
-        };
-        let slot = super::field::posting_slot(self.count, element);
-        let dynamic = self.dynamic.entry(path).or_insert_with(|| {
-            let mut field = FieldSegment::new(backend);
-            field.partial_presence = true;
-            DynamicField {
-                field,
-                builder: (backend == DictionaryBackend::Flat).then(Default::default),
-            }
-        });
-        let field = &mut dynamic.field;
-        field.observe_event(event);
-        if element {
-            field.mark_container(&crate::model::ScalarKey::NonEmptyArray);
-        }
-        if repeated {
-            field.implicit_array();
-        }
-        field.mark_present(self.count);
-        if let Some(builder) = &mut dynamic.builder {
-            let before = builder.staging_bytes();
-            builder.push_key(slot, &key);
-            let added = builder.staging_bytes() - before;
-            assert!(added > 0);
-            Ok(added)
-        } else {
-            field.insert(slot, key)?;
-            Ok(0)
-        }
-    }
-
-    /// Infer the dictionary backend of this segment from existing fields, defaulting to flat.
-    pub(crate) fn inferred_backend(&self) -> DictionaryBackend {
-        self.fields
-            .first()
-            .or_else(|| self.dynamic.values().next().map(|d| &d.field))
-            .map_or(DictionaryBackend::Flat, FieldSegment::backend)
-    }
-
-    /// Append dynamically discovered fields in canonical path order, padding missing paths.
-    pub(crate) fn align_dynamic(&mut self, paths: &[crate::Path], backend: DictionaryBackend) {
-        let before = self.fields.len();
-        for path in paths {
-            let field = self
-                .dynamic
-                .remove(path)
-                .map(|d| d.field)
-                .unwrap_or_else(|| {
-                    let mut field = FieldSegment::new(backend);
-                    field.count = self.count;
-                    field.partial_presence = true;
-                    field.relation_targets = self.relation_targets.clone();
-                    field
-                });
-            self.fields.push(field);
-        }
-        assert!(self.dynamic.is_empty());
-        assert_eq!(self.fields.len(), before + paths.len());
-    }
-
-    /// Pad trailing dynamic field slots for an older persisted segment to `target_len`.
-    #[cfg(feature = "file-ingestion")]
-    pub(crate) fn pad_dynamic_fields(&mut self, target_len: usize, backend: DictionaryBackend) {
-        assert!(self.fields.len() <= target_len);
-        assert!(self.dynamic.is_empty());
-        while self.fields.len() < target_len {
-            let mut field = FieldSegment::new(backend);
-            field.count = self.count;
-            field.partial_presence = true;
-            field.relation_targets = self.relation_targets.clone();
-            self.fields.push(field);
-        }
-        assert_eq!(self.fields.len(), target_len);
-    }
-
-    #[cfg(feature = "file-ingestion")]
-    pub(crate) fn detach_dynamic(&mut self, base: usize, paths: &[crate::Path]) {
-        assert!(self.fields.len() >= base);
-        for (path, field) in paths.iter().zip(self.fields.drain(base..)) {
-            self.dynamic.insert(
-                path.clone(),
-                DynamicField {
-                    field,
-                    builder: None,
-                },
-            );
-        }
-    }
 }
 
 #[cfg(feature = "file-ingestion")]
@@ -163,7 +48,6 @@ impl SegmentIndexes {
         assert!(count > 0);
         Self {
             raw_fallback: None,
-            dynamic: Default::default(),
             relation_targets: Default::default(),
             fields,
             text,
@@ -181,7 +65,6 @@ pub(crate) struct SegmentBuilder<'a> {
     routes: super::walk::Routes<'a>,
     buffers: Vec<String>,
     field_count: usize,
-    dynamic_bytes: usize,
     backend: DictionaryBackend,
     field_builders: Vec<FlatFieldBuilder>,
     text: Option<BigramBuilder>,
@@ -212,7 +95,6 @@ impl<'a> SegmentBuilder<'a> {
                 Vec::new()
             },
             field_count: settings.fields.len(),
-            dynamic_bytes: 0,
             backend,
             field_builders,
             text: settings
@@ -257,14 +139,13 @@ impl<'a> SegmentBuilder<'a> {
             .map(FlatFieldBuilder::staging_bytes)
             .sum();
         assert!(self.backend == DictionaryBackend::Flat || bytes == 0);
-        bytes + self.dynamic_bytes
+        bytes
     }
 
     pub(crate) fn empty_indexes(&self) -> SegmentIndexes {
         SegmentIndexes {
             #[cfg(feature = "file-ingestion")]
             raw_fallback: None,
-            dynamic: Default::default(),
             relation_targets: Default::default(),
             fields: (0..self.field_count)
                 .map(|_| FieldSegment::new(self.backend))
@@ -294,7 +175,6 @@ impl<'a> SegmentBuilder<'a> {
             &mut self.text,
             record,
             measure,
-            self.backend,
         )?;
         batch.count += 1;
         assert_eq!(batch.count, before + 1);
@@ -319,13 +199,7 @@ impl<'a> SegmentBuilder<'a> {
             crate::FieldBackend::BTree
         };
         let expected_cost = row.flat_bytes(field_backend);
-        let added_dynamic = row.apply(
-            batch,
-            &mut self.field_builders,
-            &mut self.text,
-            self.backend,
-        )?;
-        self.dynamic_bytes += added_dynamic;
+        row.apply(batch, &mut self.field_builders, &mut self.text)?;
         assert_eq!(batch.count, before + 1);
         assert_eq!(self.staging_bytes() - before_bytes, expected_cost);
         Ok(())
@@ -395,14 +269,6 @@ impl<'a> SegmentBuilder<'a> {
         assert!(self.field_builders.is_empty() || self.field_builders.len() == self.field_count);
         assert!(batch.text.is_none());
         let started = measure.then(Instant::now);
-        for dynamic in batch.dynamic.values_mut() {
-            if let Some(mut builder) = dynamic.builder.take() {
-                dynamic.field.seal_flat(builder.finish());
-            }
-            dynamic.field.finish_presence(batch.count);
-            dynamic.field.relation_targets = batch.relation_targets.clone();
-        }
-        self.dynamic_bytes = 0;
         debug_assert!(batch.relation_targets.is_empty() || batch.count > 0);
         for field in &mut batch.fields {
             field.finish_presence(batch.count);
@@ -410,11 +276,7 @@ impl<'a> SegmentBuilder<'a> {
         }
         let has_text = self.text.is_some();
         batch.text = self.seal_fields_and_text(&mut batch.fields, batch.count, workers);
-        for field in batch
-            .fields
-            .iter_mut()
-            .chain(batch.dynamic.values_mut().map(|d| &mut d.field))
-        {
+        for field in &mut batch.fields {
             field.finish_order();
         }
         batch.finalization_ns = started.map_or(0, |start| start.elapsed().as_nanos());
@@ -425,151 +287,15 @@ impl<'a> SegmentBuilder<'a> {
 }
 
 impl SegmentIndexes {
-    fn dynamic_paths(segments: &[Self]) -> Vec<crate::Path> {
-        segments
-            .iter()
-            .flat_map(|seg| seg.dynamic.keys().cloned())
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect()
-    }
-
-    /// Rebuild complete postings for dynamically discovered paths in one resident segment.
-    fn complete_resident_segment<R>(
-        seg: &mut Self,
-        records: Records<'_, R>,
-        range: &crate::segmentation::SegmentRange,
-        paths: &[crate::Path],
-        builder: &mut SegmentBuilder<'_>,
-    ) -> Result<(), Error> {
-        assert!(!paths.is_empty());
-        assert_eq!(seg.count as usize, range.ordinals().len());
-        let mut batch = builder.start();
-        batch.relation_targets = seg.relation_targets.clone();
-        for ordinal in range.ordinals() {
-            builder.add(&mut batch, &records.view(ordinal), false)?;
-        }
-        let batch = builder.finish(batch, false);
-        assert_eq!(seg.count, batch.count);
-        seg.relation_targets = batch.relation_targets;
-        for field in &mut seg.fields {
-            field.relation_targets = seg.relation_targets.clone();
-        }
-        for (path, mut field) in paths.iter().zip(batch.fields) {
-            // Resident completion visited every record in the segment, so presence is complete.
-            field.partial_presence = false;
-            seg.dynamic.insert(
-                path.clone(),
-                DynamicField {
-                    field,
-                    builder: None,
-                },
-            );
-        }
-        Ok(())
-    }
-
-    /// Complete dynamically discovered resident postings on a single thread.
-    pub(crate) fn complete_resident_fields_serial<R>(
-        segments: &mut [Self],
-        records: Records<'_, R>,
-        ranges: &[crate::segmentation::SegmentRange],
-        backend: DictionaryBackend,
-    ) -> Result<(), Error> {
-        assert_eq!(segments.len(), ranges.len());
-        let paths = Self::dynamic_paths(segments);
-        if paths.is_empty() {
-            return Ok(());
-        }
-        let settings = Settings {
-            fields: paths.clone(),
-            auto_fts: false,
-        };
-        let mut builder = SegmentBuilder::new(&settings, backend, FtsBackend::default());
-        builder.routes.discover = false;
-        for (seg, range) in segments.iter_mut().zip(ranges) {
-            Self::complete_resident_segment(seg, records, range, &paths, &mut builder)?;
-        }
-        Ok(())
-    }
-
-    /// Complete dynamically discovered resident postings in parallel up to `workers`.
-    pub(crate) fn complete_resident_fields_parallel<R: Sync>(
-        segments: &mut [Self],
-        records: Records<'_, R>,
-        ranges: &[crate::segmentation::SegmentRange],
-        backend: DictionaryBackend,
-        workers: usize,
-    ) -> Result<(), Error> {
-        assert_eq!(segments.len(), ranges.len());
-        let paths = Self::dynamic_paths(segments);
-        if paths.is_empty() {
-            return Ok(());
-        }
-        let worker_count = workers.max(1).min(segments.len());
-        if worker_count <= 1 {
-            return Self::complete_resident_fields_serial(segments, records, ranges, backend);
-        }
-        let settings = Settings {
-            fields: paths.clone(),
-            auto_fts: false,
-        };
-        let jobs = std::sync::Mutex::new(Some(segments.iter_mut().zip(ranges)));
-        let failure = std::sync::Mutex::new(None);
-        let work = || {
-            let mut builder = SegmentBuilder::new(&settings, backend, FtsBackend::default());
-            builder.routes.discover = false;
-            loop {
-                let job = jobs.lock().unwrap().as_mut().and_then(Iterator::next);
-                let Some((seg, range)) = job else { break };
-                if let Err(err) =
-                    Self::complete_resident_segment(seg, records, range, &paths, &mut builder)
-                {
-                    jobs.lock().unwrap().take();
-                    let mut guard = failure.lock().unwrap();
-                    if guard.is_none() {
-                        *guard = Some(err);
-                    }
-                    break;
-                }
-            }
-        };
-        std::thread::scope(|scope| {
-            for _ in 1..worker_count {
-                scope.spawn(work);
-            }
-            work();
-        });
-        if let Some(err) = failure.into_inner().unwrap() {
-            return Err(err);
-        }
-        Ok(())
-    }
-
+    /// Transfer worker-owned dictionaries in segment order. Only the storage
+    /// factory knows which implementation supplies each configured target.
     pub(crate) fn assemble(
         settings: Settings,
         segments: Vec<Self>,
-        report: Option<&mut BuildDiagnostics>,
-    ) -> Vec<Index> {
-        Self::assemble_targets(settings, &[], segments, report)
-    }
-
-    pub(crate) fn assemble_targets(
-        settings: Settings,
-        declared: &[crate::IndexTarget],
-        segments: Vec<Self>,
         mut report: Option<&mut BuildDiagnostics>,
     ) -> Vec<Index> {
-        let mut targets = crate::index::merge_index_targets(&settings.fields, declared)
-            .expect("validated declaration");
-        let paths = Self::dynamic_paths(&segments);
-        targets.extend(paths.iter().cloned().map(crate::IndexTarget::Field));
-        let mut segments = segments;
-        for seg in &mut segments {
-            let backend = seg.inferred_backend();
-            seg.align_dynamic(&paths, backend);
-        }
-        let mut fields: Vec<_> = targets
+        let mut fields: Vec<_> = settings
+            .fields
             .into_iter()
             .map(|path| (path, FieldIndex::new(segments.len())))
             .collect();
@@ -597,7 +323,7 @@ impl SegmentIndexes {
         }
         let mut indexes: Vec<_> = fields
             .into_iter()
-            .map(|(target, backend)| backend.seal_observed(target, count))
+            .map(|(path, backend)| backend.seal(path, count))
             .collect();
         if settings.auto_fts {
             indexes.push(text.seal(count));

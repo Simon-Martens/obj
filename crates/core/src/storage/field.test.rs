@@ -21,7 +21,6 @@ fn a_covered_storage_read_error_is_propagated() {
         repeated_targets: false,
         direct_strings: false,
         element_strings: false,
-        partial_presence: false,
         relation_targets: Default::default(),
         present: None,
         is_multivalued: false,

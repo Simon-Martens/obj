@@ -37,7 +37,7 @@ impl<L: FileLoader> FileCollection<L> {
         if let Some(query) = req.query {
             self.scoped_facets(field, query, req, cancel).await
         } else {
-            self.unscoped_facets(field, req, cancel).await
+            self.unscoped_facets(field, req, cancel)
         }
     }
 
@@ -82,15 +82,6 @@ impl<L: FileLoader> FileCollection<L> {
             let handle = self.catalog.sources.handle(ordinal);
             hits[handle.segment].slots.insert(handle.slot);
         }
-        if field.has_partial_presence() {
-            let ordinals: Vec<usize> = hits
-                .iter()
-                .flat_map(|h| h.slots.iter().map(|slot| h.segment.ordinal(slot)))
-                .collect();
-            return self
-                .scan_facets(&ordinals, req, cancel, scan.candidates_scanned)
-                .await;
-        }
         super::facet::enumerate_facets(
             field,
             hits.iter().map(|h| SegmentScope::Mask(&h.slots)),
@@ -100,25 +91,12 @@ impl<L: FileLoader> FileCollection<L> {
         )
     }
 
-    async fn unscoped_facets(
+    fn unscoped_facets(
         &self,
         field: &crate::storage::field::FieldIndex,
         req: &crate::FacetRequest<'_>,
         cancel: &crate::CancelToken,
     ) -> Result<crate::FacetPage, Error> {
-        if field.has_partial_presence() {
-            let mut ordinals = Vec::new();
-            for (i, &seg) in self.segments.iter().enumerate() {
-                cancel.check()?;
-                let deleted = self.catalog.tombstones.segment(i);
-                for slot in 0..seg.count() {
-                    if !deleted.contains(slot) {
-                        ordinals.push(seg.ordinal(slot));
-                    }
-                }
-            }
-            return self.scan_facets(&ordinals, req, cancel, 0).await;
-        }
         let masks = self
             .segments
             .iter()
@@ -141,63 +119,6 @@ impl<L: FileLoader> FileCollection<L> {
             cancel,
             0,
         )
-    }
-
-    /// Scan live source records for a dynamically discovered field with incomplete postings.
-    async fn scan_facets(
-        &self,
-        ordinals: &[usize],
-        req: &crate::FacetRequest<'_>,
-        cancel: &crate::CancelToken,
-        prior_scanned: u64,
-    ) -> Result<crate::FacetPage, Error> {
-        let mut scanner = super::facet::FacetScanner::new(req);
-        let scanned = prior_scanned.saturating_add(ordinals.len() as u64);
-        if ordinals.is_empty() {
-            return Ok(scanner.finish(scanned));
-        }
-        let mut scratch = L::Scratch::default();
-        let mut summary = self.file_summary(0, 0, &ScanOutput::default());
-        let delivery = self
-            .catalog
-            .deliver_bytes::<std::convert::Infallible>(
-                cancel,
-                ordinals,
-                Default::default(),
-                &mut summary,
-                |ordinal, bytes| {
-                    let hit = self.catalog.hit(ordinal);
-                    if hit.is_raw_fallback {
-                        let record = crate::helpers::RawTextRecord::fallback(bytes);
-                        scanner.add_record(&record)?;
-                        return Ok(());
-                    }
-                    let mut emitted = false;
-                    self.loader
-                        .decode(hit, bytes, &mut scratch, &mut |record| {
-                            if emitted {
-                                return Err(Error::Reader(
-                                    "loader decode emitted multiple records".into(),
-                                ));
-                            }
-                            emitted = true;
-                            scanner.add_record(record)
-                        })?;
-                    if !emitted {
-                        return Err(Error::Reader("loader decode emitted no record".into()).into());
-                    }
-                    Ok(())
-                },
-            )
-            .await;
-        match delivery {
-            Ok(()) => {
-                cancel.check()?;
-                Ok(scanner.finish(scanned))
-            }
-            Err(ExecuteError::Query(err)) => Err(err),
-            Err(ExecuteError::Callback(never)) => match never {},
-        }
     }
     pub(super) fn metadata_context(&self) -> super::metadata::Metadata {
         super::metadata::Metadata {

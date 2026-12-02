@@ -157,7 +157,7 @@ fn sliced_field_flags_reflect_surviving_dictionary_keys() {
 #[test]
 fn repacking_remaps_polymorphic_targets_in_both_backends() {
     let settings = Settings {
-        fields: vec![],
+        fields: vec!["ref".parse().unwrap()],
         auto_fts: false,
     };
     let rows = |order: [&str; 2]| {

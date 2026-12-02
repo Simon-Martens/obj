@@ -102,16 +102,12 @@ impl<'a, R: Sync> Collection<'a, R> {
             segment_size,
             report,
             |segments, settings, measure| {
-                let (mut built, workers) = ingestion::dispatch(
+                ingestion::dispatch(
                     segments,
                     options.workers(segments.len()),
                     || SegmentBuilder::new(settings, backend, options.fts_backend),
                     |builder, segment| builder.build(records.range(segment.ordinals()), measure),
-                )?;
-                SegmentIndexes::complete_resident_fields_parallel(
-                    &mut built, records, segments, backend, workers,
-                )?;
-                Ok((built, workers))
+                )
             },
         )
     }
@@ -152,13 +148,10 @@ impl<'a, R> Collection<'a, R> {
             report,
             |segments, settings, measure| {
                 let mut builder = SegmentBuilder::new(settings, backend, options.fts_backend);
-                let mut built = segments
+                let built = segments
                     .iter()
                     .map(|s| builder.build(records.range(s.ordinals()), measure))
-                    .collect::<Result<Vec<_>, _>>()?;
-                SegmentIndexes::complete_resident_fields_serial(
-                    &mut built, records, segments, backend,
-                )?;
+                    .collect::<Result<_, _>>()?;
                 Ok((built, 1))
             },
         )

@@ -41,7 +41,6 @@ pub(crate) struct FieldSegment {
     repeated_targets: bool,
     pub(super) direct_strings: bool,
     pub(crate) element_strings: bool,
-    pub(crate) partial_presence: bool,
     pub(crate) relation_targets: Arc<super::relations::RelationTargets>,
     // The element plane contains scalar values from terminal arrays.
     pub(crate) has_terminal_array: bool,
@@ -56,8 +55,7 @@ impl FieldSegment {
             | (u8::from(self.present.is_none()) << 3)
             | (u8::from(self.repeated_targets) << 4)
             | (u8::from(self.direct_strings) << 5)
-            | (u8::from(self.partial_presence) << 6)
-            | (u8::from(self.element_strings) << 7)
+            | (u8::from(self.element_strings) << 6)
     }
 
     #[cfg(feature = "file-ingestion")]
@@ -79,6 +77,7 @@ impl FieldSegment {
         present: Option<Slots>,
         count: u32,
     ) -> Self {
+        assert!(flags < 128);
         assert!(domain_flags < 64);
         let segment = Self {
             domain_flags,
@@ -86,8 +85,7 @@ impl FieldSegment {
             count,
             repeated_targets: flags & 16 != 0,
             direct_strings: flags & 32 != 0,
-            partial_presence: flags & 64 != 0,
-            element_strings: flags & 128 != 0,
+            element_strings: flags & 64 != 0,
             relation_targets: Default::default(),
             present: present.map(Arc::new),
             scalar_order: (flags & 1) != 0,
@@ -103,25 +101,12 @@ impl FieldSegment {
         &self.store
     }
 
-    /// Return the dictionary backend backing this segment.
-    pub(super) fn backend(&self) -> super::DictionaryBackend {
-        match *self.store {
-            Store::Memory(_) => super::DictionaryBackend::Memory,
-            Store::Flat(_) => super::DictionaryBackend::Flat,
-            #[cfg(test)]
-            Store::Sorted(_) => super::DictionaryBackend::Sorted,
-            #[cfg(test)]
-            Store::Failing(_) | Store::Counting { .. } => super::DictionaryBackend::Memory,
-        }
-    }
-
     pub(super) fn new(backend: super::DictionaryBackend) -> Self {
         Self {
             domain_flags: 0,
             store: backend.create(),
             repeated_targets: false,
             direct_strings: false,
-            partial_presence: false,
             element_strings: false,
             relation_targets: Default::default(),
             count: 0,
@@ -162,18 +147,6 @@ impl FieldSegment {
                 .count()
                 <= 1;
         }
-    }
-
-    #[cfg(feature = "file-ingestion")]
-    pub(crate) fn validate_relation_names(&self, allowed: &[String]) -> Result<(), Error> {
-        for (i, name) in self.relation_targets.names().iter().enumerate() {
-            if allowed.binary_search_by(|s| s.as_str().cmp(name)).is_err()
-                && self.contains_target(i)?
-            {
-                return Err(Error::Storage("relation name missing from manifest".into()));
-            }
-        }
-        Ok(())
     }
 
     pub(super) fn observe_event(&mut self, event: crate::Event<'_>) {
@@ -293,6 +266,8 @@ impl FieldSegment {
 pub(crate) struct FieldIndex {
     pub(crate) domain_flags: u8,
     stores: Vec<FieldSegment>,
+    // Sorted, deduplicated target collection names observed across all covered segments.
+    relation_targets: Vec<String>,
     scalar_order: bool,
     is_multivalued: bool,
     pub(crate) has_terminal_array: bool,
@@ -305,14 +280,19 @@ impl FieldIndex {
     pub(crate) fn is_multivalued(&self) -> bool {
         self.is_multivalued
     }
-    /// True when any segment only recorded dynamically discovered identifiers at this path.
-    pub(crate) fn has_partial_presence(&self) -> bool {
-        self.stores.iter().any(|seg| seg.partial_presence)
+    /// Sorted names of target collections observed in this field's relation postings.
+    pub(crate) fn relation_targets(&self) -> &[String] {
+        &self.relation_targets
+    }
+    /// True when any covered segment observed `Event::Id` values at this field.
+    pub(crate) fn has_ids(&self) -> bool {
+        self.domain_flags & DOMAIN_ID != 0
     }
     pub(super) fn new(segment_count: usize) -> Self {
         Self {
             domain_flags: 0,
             stores: Vec::with_capacity(segment_count),
+            relation_targets: Vec::new(),
             scalar_order: true,
             is_multivalued: false,
             has_terminal_array: false,
@@ -327,15 +307,9 @@ impl FieldIndex {
         self.stores.push(segment);
     }
 
-    #[cfg(test)]
-    pub(super) fn seal(self, path: crate::Path, covered_slots: u64) -> Index {
-        self.seal_target(IndexTarget::Field(path), covered_slots)
-    }
-
-    pub(super) fn seal_observed(self, target: IndexTarget, covered: u64) -> Index {
-        let path = target.field_path().expect("field target");
-        let target = if self.domain_flags & DOMAIN_RELATION != 0 {
-            let mut names = target.relation_targets().unwrap_or_default().to_vec();
+    pub(super) fn seal(mut self, path: crate::Path, covered_slots: u64) -> Index {
+        if self.domain_flags & DOMAIN_RELATION != 0 {
+            let mut names = Vec::new();
             for seg in &self.stores {
                 if seg.domain_flags & DOMAIN_RELATION == 0 {
                     continue;
@@ -348,20 +322,8 @@ impl FieldIndex {
             }
             names.sort();
             names.dedup();
-            IndexTarget::Relation {
-                path: path.clone(),
-                targets: names,
-            }
-        } else if self.domain_flags & DOMAIN_ID != 0 && target.relation_targets().is_none() {
-            IndexTarget::Id(path.clone())
-        } else {
-            target
-        };
-        self.seal_target(target, covered)
-    }
-
-    pub(super) fn seal_target(self, target: IndexTarget, covered_slots: u64) -> Index {
-        let path = target.field_path().expect("field posting path");
+            self.relation_targets = names;
+        }
         let typed = self.domain_flags & (DOMAIN_ID | DOMAIN_RELATION) != 0;
         let ordered = !typed
             || (self.domain_flags.count_ones() == 1
@@ -369,15 +331,10 @@ impl FieldIndex {
                     .stores
                     .iter()
                     .any(|f| f.direct_strings || f.element_strings)
-                && target
-                    .relation_targets()
-                    .is_none_or(|names| names.len() < 2));
+                && self.relation_targets.len() < 2);
         let info = IndexInfo {
-            scalar_order: ordered
-                && self.scalar_order
-                && !self.has_partial_presence()
-                && !path.0.contains(&PathStep::Each),
-            target,
+            scalar_order: ordered && self.scalar_order && !path.0.contains(&PathStep::Each),
+            target: IndexTarget::Field(path),
             equality: true,
             range: true,
             literal_text: false,
@@ -394,11 +351,6 @@ impl FieldIndex {
         let BoundTerm::Predicate(predicate) = term else {
             return Err(ScanReason::UnsupportedComparison);
         };
-        // Dynamically discovered file postings omit plain non-identifier values on the same path,
-        // so general predicates fall back to source verification while relation joins stay exact.
-        if self.has_partial_presence() {
-            return Err(ScanReason::UnsupportedComparison);
-        }
         let value = predicate
             .literal()
             .ok_or(ScanReason::UnsupportedComparison)?;

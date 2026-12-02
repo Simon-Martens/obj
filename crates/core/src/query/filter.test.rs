@@ -1200,7 +1200,7 @@ fn bracket_keys_accept_valid_escapes_and_reject_malformed_unicode() {
 }
 
 #[test]
-fn discovered_relations_resolve_target_names_for_queries_and_facets() {
+fn indexed_relations_resolve_target_names_for_queries_and_facets() {
     use crate::{FacetRequest, Value};
     let row = |collection: &str, id: &str| {
         Value::Object(std::collections::BTreeMap::from([
@@ -1224,7 +1224,7 @@ fn discovered_relations_resolve_target_names_for_queries_and_facets() {
         let c = Collection::build_segmented(
             &rows,
             Settings {
-                fields: vec![],
+                fields: vec![path("ref"), path("id")],
                 auto_fts: false,
             },
             2,
@@ -1275,7 +1275,14 @@ fn identifier_comparisons_and_long_search_spans_preserve_collection_identity() {
         ]
         .into(),
     )];
-    let col = Collection::build(&rows, Settings::default()).unwrap();
+    let col = Collection::build(
+        &rows,
+        Settings {
+            fields: vec![path("list")],
+            auto_fts: true,
+        },
+    )
+    .unwrap();
     for (q, expected) in [
         ("left = right", 0),
         ("left != right", 1),
@@ -1306,7 +1313,7 @@ fn identifier_comparisons_and_long_search_spans_preserve_collection_identity() {
 }
 
 #[test]
-fn discovered_field_keeps_earlier_ordinary_values_and_modifier_scan_routes() {
+fn declared_field_indexes_mixed_plain_id_and_relation_values() {
     use crate::{FacetRequest, Value, diagnostics::SortRoute};
     let rows = [
         Value::String("before".into()),
@@ -1322,7 +1329,7 @@ fn discovered_field_keeps_earlier_ordinary_values_and_modifier_scan_routes() {
     let c = Collection::build_segmented(
         &rows,
         Settings {
-            fields: vec![],
+            fields: vec![path("ref")],
             auto_fts: false,
         },
         2,

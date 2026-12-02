@@ -293,54 +293,51 @@ fn collection_backend_matrix_produces_identical_query_results() {
 }
 
 #[test]
-fn fixed_index_static_field_does_not_drop_dynamic_relation_element_zero() {
+fn undeclared_id_and_relation_fields_do_not_auto_create_indexes() {
     use crate::{Collection, Query, Value, diagnostics::AccessRoute};
     let rows = vec![Value::Object(
-        [(
-            "items".into(),
-            Value::Array(vec![
-                Value::Object(
-                    [(
-                        "ref".into(),
-                        Value::Relation {
-                            collection: "books".into(),
-                            id: "b0".into(),
-                        },
-                    )]
-                    .into(),
-                ),
-                Value::Object(
-                    [(
-                        "ref".into(),
-                        Value::Relation {
-                            collection: "books".into(),
-                            id: "b1".into(),
-                        },
-                    )]
-                    .into(),
-                ),
-            ]),
-        )]
+        [
+            ("id".into(), Value::Id("doc-1".into())),
+            (
+                "ref".into(),
+                Value::Relation {
+                    collection: "books".into(),
+                    id: "b0".into(),
+                },
+            ),
+        ]
         .into(),
     )];
-    let settings = Settings {
-        fields: vec!["items[0].ref".parse().unwrap()],
-        auto_fts: false,
-    };
-    let col = Collection::build(Records::from(&rows), settings).unwrap();
-    for id in ["b0", "b1"] {
-        let query = Query::parse(&format!(r#"items.ref ?= "{id}""#)).unwrap();
-        assert!(matches!(
-            col.explain(&query).unwrap().terms[0].route,
-            AccessRoute::Exact { .. }
-        ));
-        let summary = col.execute(&query, |_| Ok::<_, ()>(())).unwrap();
-        assert_eq!(summary.total, 1, "missing {id}");
-        // Universal equality must see both elements so neither matches alone.
-        let universal = Query::parse(&format!(r#"items.ref = "{id}""#)).unwrap();
-        assert_eq!(
-            col.execute(&universal, |_| Ok::<_, ()>(())).unwrap().total,
-            0
-        );
-    }
+    let unindexed = Collection::build(
+        Records::from(&rows),
+        Settings {
+            fields: vec![],
+            auto_fts: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(unindexed.indexes().len(), 0);
+    assert_eq!(unindexed.relations().count(), 0);
+    assert_eq!(unindexed.id_fields().count(), 0);
+
+    let indexed = Collection::build(
+        Records::from(&rows),
+        Settings {
+            fields: vec!["id".parse().unwrap(), "ref".parse().unwrap()],
+            auto_fts: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(indexed.indexes().len(), 2);
+    assert_eq!(indexed.relations().count(), 1);
+    assert_eq!(indexed.id_fields().count(), 1);
+    let query = Query::parse(r#"ref = "b0""#).unwrap();
+    assert!(matches!(
+        indexed.explain(&query).unwrap().terms[0].route,
+        AccessRoute::Exact { .. }
+    ));
+    assert_eq!(
+        indexed.execute(&query, |_| Ok::<_, ()>(())).unwrap().total,
+        1
+    );
 }

@@ -2105,10 +2105,10 @@ fn raw_file_masks_and_diagnostics_survive_refresh_compact_save_and_open() {
     });
 }
 
-/// Each file names its relation path and target so declarations cannot predict either.
-struct DynamicLoader(PathBuf);
+/// Each file emits a configured `path=target` relation or `path=text:value` scalar.
+struct RelationTestLoader(PathBuf);
 
-impl DynamicLoader {
+impl RelationTestLoader {
     fn row(bytes: &[u8]) -> Result<crate::Value, Error> {
         let line = std::str::from_utf8(bytes).map_err(|e| Error::Reader(e.to_string()))?;
         let (path, target) = line
@@ -2126,11 +2126,8 @@ impl DynamicLoader {
     }
 }
 
-impl FileLoader for DynamicLoader {
+impl FileLoader for RelationTestLoader {
     type Scratch = ();
-    fn has_dynamic_indexes(&self) -> bool {
-        true
-    }
     async fn discover(&self, sender: Discovery) -> Result<(), Error> {
         let mut files = fs::read_dir(&self.0)?
             .map(|e| e.map(|v| v.path()))
@@ -2158,16 +2155,16 @@ impl FileLoader for DynamicLoader {
 }
 
 #[test]
-fn discovered_file_relations_survive_incremental_manifest_order_and_tombstones() {
+fn persisted_file_relations_survive_incremental_adds_tombstones_and_compaction() {
     runtime().block_on(async {
-        let data = TestDir::new("dynamic-data");
-        let cache = TestDir::new("dynamic-cache");
-        let original = data.write("first", "z=places".as_bytes());
+        let data = TestDir::new("relation-persist-data");
+        let cache = TestDir::new("relation-persist-cache");
+        let original = data.write("first", b"z=places");
         let settings = Settings {
-            fields: vec![],
+            fields: vec!["a".parse().unwrap(), "z".parse().unwrap()],
             auto_fts: false,
         };
-        let build = || DynamicLoader(data.0.clone());
+        let build = || RelationTestLoader(data.0.clone());
         let col = FileCollection::build(build(), settings.clone(), Default::default())
             .await
             .unwrap();
@@ -2181,7 +2178,7 @@ fn discovered_file_relations_survive_incremental_manifest_order_and_tombstones()
                     &cache.0,
                     CacheOptions {
                         use_mmap,
-                        ..Default::default()
+                        verify_segment_checksums: true,
                     },
                 )
                 .unwrap()
@@ -2210,8 +2207,18 @@ fn discovered_file_relations_survive_incremental_manifest_order_and_tombstones()
                     .all(|s| s.is_empty())
             );
             col.compact(CompactPolicy::default()).await.unwrap();
+            col.save(&cache.0).unwrap();
+            let reopened = open();
             assert_eq!(
-                col.relation_target_slots(&"a".parse().unwrap(), "agents")
+                reopened
+                    .relations()
+                    .map(|(p, _)| p.to_string())
+                    .collect::<Vec<_>>(),
+                ["a"]
+            );
+            assert_eq!(
+                reopened
+                    .relation_target_slots(&"a".parse().unwrap(), "agents")
                     .unwrap()
                     .iter()
                     .map(|s| s.len())
@@ -2228,18 +2235,21 @@ fn discovered_file_relations_survive_incremental_manifest_order_and_tombstones()
 }
 
 #[test]
-fn late_file_relation_preserves_earlier_plain_string_membership() {
+fn late_file_relation_on_declared_field_preserves_earlier_plain_string_membership() {
     runtime().block_on(async {
         let data = TestDir::new("late-relation");
         data.write("first", b"ref=text:before");
         let settings = Settings {
-            fields: vec![],
+            fields: vec!["ref".parse().unwrap()],
             auto_fts: false,
         };
-        let mut col =
-            FileCollection::build(DynamicLoader(data.0.clone()), settings, Default::default())
-                .await
-                .unwrap();
+        let mut col = FileCollection::build(
+            RelationTestLoader(data.0.clone()),
+            settings,
+            Default::default(),
+        )
+        .await
+        .unwrap();
         let later = data.write("second", b"ref=places");
         col.add_file(later).await.unwrap();
         let facets = col
@@ -2256,139 +2266,5 @@ fn late_file_relation_preserves_earlier_plain_string_membership() {
             .await
             .unwrap();
         assert_eq!(summary.total, 1);
-    });
-}
-
-#[test]
-fn compacted_dynamic_field_is_not_resurrected_after_save_and_reopen() {
-    runtime().block_on(async {
-        let data = TestDir::new("dynamic-gc-data");
-        let cache = TestDir::new("dynamic-gc-cache");
-        let first = data.write("first", b"a=agents");
-        let second = data.write("second", b"z=places");
-        let settings = Settings {
-            fields: vec![],
-            auto_fts: false,
-        };
-        let build = || DynamicLoader(data.0.clone());
-        let mut col = FileCollection::build(build(), settings.clone(), Default::default())
-            .await
-            .unwrap();
-        col.save(&cache.0).unwrap();
-        assert_eq!(col.relations().count(), 2);
-
-        assert_eq!(col.remove_file(&second), Some(1));
-        col.compact(CompactPolicy::default()).await.unwrap();
-        assert_eq!(col.relations().count(), 1);
-        col.save(&cache.0).unwrap();
-
-        let opened = FileCollection::open(
-            build(),
-            settings.clone(),
-            Default::default(),
-            &cache.0,
-            CacheOptions::default(),
-        )
-        .unwrap();
-        let rels: Vec<_> = opened.relations().map(|(p, _)| p.to_string()).collect();
-        assert_eq!(rels, ["a"]);
-
-        // Now test removing ALL dynamic fields while an earlier plain-text segment survives.
-        let plain = data.write("plain", b"x=text:only");
-        let mut col = opened;
-        col.add_file(&plain).await.unwrap();
-        col.save(&cache.0).unwrap();
-        assert_eq!(col.remove_file(&first), Some(1));
-        col.compact(CompactPolicy::default()).await.unwrap();
-        col.save(&cache.0).unwrap();
-        let reopened = FileCollection::open(
-            build(),
-            settings,
-            Default::default(),
-            &cache.0,
-            CacheOptions {
-                verify_segment_checksums: true,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        assert_eq!(reopened.relations().count(), 0);
-    });
-}
-
-#[test]
-fn dynamic_file_relation_array_rejects_false_positive_universal_query() {
-    struct ArrayRelationLoader(PathBuf);
-    impl FileLoader for ArrayRelationLoader {
-        type Scratch = ();
-        fn has_dynamic_indexes(&self) -> bool {
-            true
-        }
-        async fn discover(&self, sender: Discovery) -> Result<(), Error> {
-            sender.ordered(std::iter::once(self.0.clone())).await
-        }
-        async fn records(
-            &self,
-            input: FileInput<'_>,
-            _: &mut (),
-            mut emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
-        ) -> Result<(), Error> {
-            let row = crate::Value::Object(
-                [(
-                    "ref".into(),
-                    crate::Value::Array(vec![
-                        crate::Value::Relation {
-                            collection: "places".into(),
-                            id: "123".into(),
-                        },
-                        crate::Value::Number("999".into()),
-                    ]),
-                )]
-                .into(),
-            );
-            emit(0..input.bytes.len() as u64, "row", &row)
-        }
-        fn decode(
-            &self,
-            _: FileHit<'_>,
-            _: &[u8],
-            _: &mut (),
-            emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
-        ) -> Result<(), Error> {
-            let row = crate::Value::Object(
-                [(
-                    "ref".into(),
-                    crate::Value::Array(vec![
-                        crate::Value::Relation {
-                            collection: "places".into(),
-                            id: "123".into(),
-                        },
-                        crate::Value::Number("999".into()),
-                    ]),
-                )]
-                .into(),
-            );
-            emit(&row)
-        }
-    }
-    runtime().block_on(async {
-        let data = TestDir::new("universal-dynamic");
-        let file = data.write("a", b"x");
-        let settings = Settings {
-            fields: vec![],
-            auto_fts: false,
-        };
-        let col = FileCollection::build(ArrayRelationLoader(file), settings, Default::default())
-            .await
-            .unwrap();
-        let summary = col
-            .execute(
-                Query::parse(r#"ref = "123""#).unwrap(),
-                crate::FileDelivery::Locator,
-                |_| Ok::<_, Infallible>(()),
-            )
-            .await
-            .unwrap();
-        assert_eq!(summary.total, 0);
     });
 }

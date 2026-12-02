@@ -104,8 +104,6 @@ pub(super) struct Publisher {
     pub routes: Arc<RwLock<Routes>>,
     pub notify: watch::Sender<u64>,
     pub settings: Settings,
-    pub configured: Settings,
-    pub discover: bool,
     pub options: BuildOptions,
     pub mapped: bool,
     pub path_order: bool,
@@ -136,25 +134,11 @@ impl Publisher {
             }),
             routes: Default::default(),
             notify: watch::channel(0).0,
-            configured: settings.clone(),
-            discover: settings.auto_fts,
             settings,
             options,
             mapped,
             path_order,
         }
-    }
-
-    pub(super) fn configure<L: FileLoader>(mut self, loader: &L) -> Result<Self, Error> {
-        let targets =
-            crate::index::merge_index_targets(&self.configured.fields, &loader.declared_indexes())?;
-        self.settings.fields = targets
-            .into_iter()
-            .map(|t| t.field_path().unwrap().clone())
-            .collect();
-        crate::collection::validate_fields(&self.settings.fields)?;
-        self.discover |= loader.has_dynamic_indexes();
-        Ok(self)
     }
 
     fn advance(&self, state: &mut State, files: impl IntoIterator<Item = usize>) {
@@ -370,9 +354,8 @@ impl Publisher {
                 state.final_bases.clone(),
             )
         };
-        let indexes = SegmentIndexes::assemble_targets(
-            self.configured.clone(),
-            &loader.declared_indexes(),
+        let indexes = SegmentIndexes::assemble(
+            self.settings.clone(),
             sources
                 .chunks
                 .iter()
@@ -387,7 +370,7 @@ impl Publisher {
             path_root: None,
             workers: self.options.workers(usize::MAX).max(1),
             loader,
-            settings: self.configured.clone(),
+            settings: self.settings.clone(),
             options: self.options,
             indexes,
             segments,
@@ -429,9 +412,12 @@ impl<L: FileLoader> LiveBuild<L> {
         let segment_bytes = options.resolve_segment_bytes()?;
         assert!(segment_records > 0);
         assert!(segment_bytes > 0);
-        let publisher = Arc::new(
-            Publisher::new(settings, options, mapped, loader.path_order()).configure(&loader)?,
-        );
+        let publisher = Arc::new(Publisher::new(
+            settings,
+            options,
+            mapped,
+            loader.path_order(),
+        ));
         let loader = Arc::new(loader);
         let task_publisher = publisher.clone();
         let task_loader = loader.clone();

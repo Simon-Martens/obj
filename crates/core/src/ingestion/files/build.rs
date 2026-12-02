@@ -283,7 +283,7 @@ impl<'a> Worker<'a> {
             publisher,
             text_scratch: None,
             seen_revision: 0,
-            projector: Projector::new(&publisher.settings).with_discovery(publisher.discover),
+            projector: Projector::new(&publisher.settings),
             sealer: None,
             staging: Staging::new(publisher.options.field_backend, limits),
             local: LocalBatch::default(),

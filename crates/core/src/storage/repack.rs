@@ -158,11 +158,7 @@ pub(crate) fn field_costs(
     let mut costs = vec![0; index.count as usize];
     if backend == FieldBackend::Flat {
         let mut bytes = Vec::new();
-        for field in index
-            .fields_slice()
-            .iter()
-            .chain(index.dynamic.values().map(|d| &d.field))
-        {
+        for field in index.fields_slice() {
             if let Store::Flat(store) = field.store_ref() {
                 store.visit_raw(|key, posting| {
                     let cost = key.len() + flat::ENTRY_BYTES;
@@ -188,7 +184,7 @@ pub(crate) fn field_costs(
 }
 
 pub(crate) fn repack(
-    mut parts: Vec<IndexSlice>,
+    parts: Vec<IndexSlice>,
     count: u32,
     options: BuildOptions,
     workers: usize,
@@ -218,8 +214,7 @@ pub(crate) fn repack(
         assert_eq!(parts[0].index.count, count);
         return Ok(parts.into_iter().next().unwrap().index);
     }
-    let base = parts[0].index.fields.len();
-    let (paths, targets) = align_parts(&mut parts)?;
+    let targets = merge_relation_targets(&parts)?;
     let mut indexes = if parts[0].index.text_ref().is_some() {
         let (fields, text) = join(
             workers,
@@ -239,7 +234,6 @@ pub(crate) fn repack(
         field.finish_order();
     }
     indexes.relation_targets = targets;
-    indexes.detach_dynamic(base, &paths);
     for (index, range, base) in slices(&parts) {
         if let Some(mask) = &index.raw_fallback {
             let translated = mask.window(range.clone(), base);
@@ -252,26 +246,17 @@ pub(crate) fn repack(
     Ok(indexes)
 }
 
-/// Align dynamic columns before sharing the destination target table among repack workers.
-fn align_parts(
-    parts: &mut [IndexSlice],
-) -> Result<(Vec<crate::Path>, Arc<super::relations::RelationTargets>), Error> {
-    let paths = parts
-        .iter()
-        .flat_map(|p| p.index.dynamic.keys().cloned())
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
+/// Merge per-segment relation target tables into one destination table shared by repack workers.
+fn merge_relation_targets(
+    parts: &[IndexSlice],
+) -> Result<Arc<super::relations::RelationTargets>, Error> {
     let mut targets = super::relations::RelationTargets::default();
     for part in parts {
-        let backend = part.index.inferred_backend();
-        part.index.align_dynamic(&paths, backend);
         for name in part.index.relation_targets.names() {
             targets.intern(name)?;
         }
     }
-    let targets = Arc::new(targets);
-    Ok((paths, targets))
+    Ok(Arc::new(targets))
 }
 
 /// Divide idle workers among independent dictionaries in a small set of destination segments.
@@ -389,7 +374,7 @@ impl ObservedKeys {
                 self.flags |= 1 << 5;
             }
             if last_slot >= ELEMENT_BASE {
-                self.flags |= 1 << 7;
+                self.flags |= 1 << 6;
             }
         }
         if matches!(tag, flat::TAG_EMPTY_ARRAY | flat::TAG_NON_EMPTY_ARRAY)
@@ -478,9 +463,9 @@ fn repack_one_field(
     for part in parts {
         let field = &part.index.fields_slice()[field];
         let source = field.flags_byte();
-        // Recompute bits 2 (has_terminal_array), 3 (all_present), 5 (direct_strings), and 7
+        // Recompute bits 2 (has_terminal_array), 3 (all_present), 5 (direct_strings), and 6
         // (element_strings) from the surviving postings rather than inheriting dead flags.
-        flags = (flags & source & 1) | ((flags | source) & 0b0101_0010);
+        flags = (flags & source & 1) | ((flags | source) & 0b0001_0010);
         all_flat &= matches!(field.store_ref(), Store::Flat(_));
     }
     let mut present = Slots::default();
