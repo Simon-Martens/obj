@@ -17,6 +17,7 @@ mod index;
 mod layout;
 mod record;
 mod scan;
+mod spans;
 mod types;
 
 pub use index::JsonIndex;
@@ -278,6 +279,7 @@ fn normalize_lexical(path: &Path) -> PathBuf {
 #[derive(Default)]
 pub struct JsonScratch {
     layout: layout::Layout,
+    spans: spans::Spans,
     fold: String,
 }
 
@@ -377,6 +379,9 @@ impl FileLoader for JsonLoader {
         scratch: &mut JsonScratch,
         emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
     ) -> Result<(), Error> {
+        if let Some(row) = scratch.spans.parse(bytes, hit.path, self.types.as_deref()) {
+            return emit(&row);
+        }
         let row = record::SonicRecord::parse(
             hit.path,
             bytes,
@@ -392,6 +397,14 @@ impl FileLoader for JsonLoader {
         bytes: &[u8],
         scratch: &mut JsonScratch,
     ) -> Result<ScanResult, Error> {
+        if let Some(row) = scratch
+            .spans
+            .parse(bytes, query.hit().path, self.types.as_deref())
+        {
+            return query.evaluate_with_text(&row, &mut scratch.fold, |finder, buf| {
+                row.matches(finder, buf)
+            });
+        }
         let row = record::SonicRecord::parse(
             query.hit().path,
             bytes,

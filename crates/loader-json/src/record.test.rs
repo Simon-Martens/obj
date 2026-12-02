@@ -252,7 +252,10 @@ fn relation_rules_preserve_borrowed_text_and_raw_rejection() {
     let mut layout = Layout::default();
     let row = SonicRecord::parse(Path::new("r.json"), bytes, &mut layout, Some(&trie)).unwrap();
     let value = Value::from_record(&row).unwrap();
-    assert_eq!(row.unescaped_raw(), Some(bytes.as_slice()));
+    assert_eq!(
+        row.unescaped_raw(),
+        Some(std::str::from_utf8(bytes).unwrap())
+    );
     assert_eq!(
         value.get(&"nested.id".parse().unwrap()),
         Some(&Value::Id("abc".into()))

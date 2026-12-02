@@ -62,9 +62,8 @@ impl<'a> SonicRecord<'a> {
             children,
         })
     }
-    pub(super) fn unescaped_raw(&self) -> Option<&[u8]> {
-        (!self.escaped && !self.types.is_some_and(|t| t.has_reformatted))
-            .then_some(self.raw.as_bytes())
+    pub(super) fn unescaped_raw(&self) -> Option<&str> {
+        (!self.escaped && !self.types.is_some_and(|t| t.has_reformatted)).then_some(self.raw)
     }
 
     /// Share the already verified top-level members between field predicates and text searches.

@@ -61,15 +61,64 @@ pub fn scan_bytes(term: &TextFinder, bytes: &[u8], scratch: &mut String) -> Resu
                 .is_match(std::str::from_utf8(bytes).map_err(|e| Error::Reader(e.to_string()))?));
         }
     };
-    let bytes = match case {
-        CaseSensitivity::Sensitive => bytes,
+    match case {
+        CaseSensitivity::Sensitive => Ok(finder.find(bytes).is_some()),
         CaseSensitivity::Insensitive => {
-            fold_into(
-                std::str::from_utf8(bytes).map_err(|e| Error::Reader(e.to_string()))?,
-                scratch,
-            );
-            scratch.as_bytes()
+            let text = std::str::from_utf8(bytes).map_err(|e| Error::Reader(e.to_string()))?;
+            Ok(insensitive(finder, text, scratch))
         }
-    };
-    Ok(finder.find(bytes).is_some())
+    }
 }
+
+/// Search validated UTF-8 without revalidating each JSON token.
+pub fn scan_str(term: &TextFinder, text: &str, scratch: &mut String) -> bool {
+    match &term.matcher {
+        Matcher::Literal(finder, CaseSensitivity::Insensitive) => {
+            insensitive(finder, text, scratch)
+        }
+        Matcher::Literal(finder, CaseSensitivity::Sensitive) => {
+            finder.find(text.as_bytes()).is_some()
+        }
+        Matcher::Regex(r) => r.matcher.is_match(text),
+    }
+}
+
+// These letters can only begin a folded match at the corresponding ASCII letter.
+// An exhaustive test checks the invariant against the project's Unicode folding tables.
+fn ascii_anchor(byte: u8) -> bool {
+    b"bcdegmopqruvxz".contains(&byte)
+}
+
+fn insensitive(finder: &Finder<'_>, text: &str, scratch: &mut String) -> bool {
+    let needle = finder.needle();
+    // Bound the candidate comparison cost for long, repetitive inputs.
+    if needle.len() > 64 || !needle.is_ascii() || !ascii_anchor(needle[0]) {
+        fold_into(text, scratch);
+        return finder.find(scratch.as_bytes()).is_some();
+    }
+    let bytes = text.as_bytes();
+    for at in memchr::memchr2_iter(needle[0], needle[0].to_ascii_uppercase(), bytes) {
+        let suffix = &bytes[at..];
+        let head = &suffix[..suffix.len().min(needle.len())];
+        if head.eq_ignore_ascii_case(needle) {
+            return true;
+        }
+        if !head.is_ascii() {
+            // Every input scalar contributes at least one folded scalar. A match with N
+            // ASCII output bytes can therefore consume at most 4*N source bytes.
+            let end = text.floor_char_boundary(
+                at.saturating_add(needle.len().saturating_mul(4))
+                    .min(text.len()),
+            );
+            fold_into(&text[at..end], scratch);
+            if scratch.as_bytes().starts_with(needle) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+#[path = "scan.test.rs"]
+mod tests;

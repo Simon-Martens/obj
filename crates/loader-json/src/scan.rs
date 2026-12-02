@@ -3,7 +3,7 @@ use crate::record::{Node, SonicRecord, decoded, invalid};
 use memchr::{memchr, memmem};
 use obj_core::{
     Error,
-    helpers::{TextFinder, scan_bytes},
+    helpers::{TextFinder, scan_str},
 };
 use std::{collections::BTreeSet, ops::ControlFlow};
 
@@ -14,7 +14,7 @@ pub(super) fn matches(
 ) -> Result<bool, Error> {
     if term.allows_raw_rejection()
         && let Some(raw) = row.unescaped_raw()
-        && !scan_bytes(term, raw, scratch)?
+        && !scan_str(term, raw, scratch)
     {
         return Ok(false);
     }
@@ -37,11 +37,11 @@ fn contains(term: &TextFinder, node: Node<'_>, scratch: &mut String) -> Result<b
             if node.types.is_some()
                 && let Some(canonical) = node.string_event(&text).domain_text()
             {
-                return scan_bytes(term, canonical.as_bytes(), scratch);
+                return Ok(scan_str(term, &canonical, scratch));
             }
-            scan_bytes(term, text.as_bytes(), scratch)
+            Ok(scan_str(term, &text, scratch))
         }
-        b'0'..=b'9' | b'-' => scan_bytes(term, node.raw.as_bytes(), scratch),
+        b'0'..=b'9' | b'-' => Ok(scan_str(term, node.raw, scratch)),
         b'[' => {
             if let Some(lazy) = node.lazy {
                 for (i, value) in lazy.clone().into_array_iter().unwrap().enumerate() {
