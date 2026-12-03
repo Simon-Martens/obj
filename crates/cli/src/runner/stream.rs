@@ -507,7 +507,7 @@ impl OwnedHit {
             id: &self.id,
             handle: self.handle,
             ordinal: self.ordinal,
-            path: &self.path,
+            path: std::borrow::Cow::Borrowed(&self.path),
             range: self.range.clone(),
             version: self.version,
         }
@@ -520,7 +520,7 @@ impl OwnedRawHit {
             id: &self.id,
             handle: self.handle,
             ordinal: self.ordinal,
-            path: &self.path,
+            path: std::borrow::Cow::Borrowed(&self.path),
             range: self.range.clone(),
             version: self.version,
         }

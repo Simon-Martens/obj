@@ -17,10 +17,10 @@ use std::{
 };
 
 /// Private temporary directory removed on drop, even when an assertion fails.
-struct TestDir(PathBuf);
+pub(super) struct TestDir(pub(super) PathBuf);
 
 impl TestDir {
-    fn new(tag: &str) -> Self {
+    pub(super) fn new(tag: &str) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let path = std::env::temp_dir().join(format!(
             "obj-persist-{tag}-{}-{}",
@@ -35,7 +35,7 @@ impl TestDir {
         self.0.join(name)
     }
 
-    fn write(&self, name: &str, bytes: &[u8]) -> PathBuf {
+    pub(super) fn write(&self, name: &str, bytes: &[u8]) -> PathBuf {
         let path = self.path(name);
         fs::write(&path, bytes).unwrap();
         path
@@ -65,14 +65,14 @@ impl OpenTracker {
 }
 
 /// Directory-scanning JSON/JSONL loader supporting inline records and deterministic path order.
-struct PersistJsonLoader {
+pub(super) struct PersistJsonLoader {
     dir: PathBuf,
     path_order: bool,
     tracker: Arc<OpenTracker>,
 }
 
 impl PersistJsonLoader {
-    fn new(dir: &TestDir) -> Self {
+    pub(super) fn new(dir: &TestDir) -> Self {
         Self::with_tracker(dir).0
     }
 
@@ -244,7 +244,7 @@ fn runtime() -> tokio::runtime::Runtime {
         .unwrap()
 }
 
-fn opts(max_workers: usize, segment_records: Option<u32>) -> BuildOptions {
+pub(super) fn opts(max_workers: usize, segment_records: Option<u32>) -> BuildOptions {
     BuildOptions {
         max_workers: NonZeroUsize::new(max_workers),
         segment_records,
@@ -256,7 +256,7 @@ fn field(name: &str) -> crate::Path {
     crate::Path(vec![PathStep::Key(name.into())])
 }
 
-fn base_settings() -> Settings {
+pub(super) fn base_settings() -> Settings {
     Settings {
         fields: vec![field("group"), field("score")],
         auto_fts: true,
@@ -1093,7 +1093,7 @@ fn open_error_missing_incompatible_version_and_schema_changed() {
         // 2. Mutate version bytes [8..12] in manifest.bin -> IncompatibleVersion.
         let manifest = cache.path("manifest.bin");
         let mut bytes = fs::read(&manifest).unwrap();
-        bytes[8..12].copy_from_slice(&8u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&11u32.to_le_bytes());
         fs::write(&manifest, &bytes).unwrap();
         assert_open_err_then_rebuild_and_open(&data, &cache, base_settings(), strict, |e| {
             assert_eq!(e, &OpenError::IncompatibleVersion);
@@ -1788,7 +1788,7 @@ fn open_refresh_and_remove_match_paths_containing_parent_dir_components() {
 }
 
 #[test]
-fn open_precomputes_file_order_and_sort_by_path_handles_shared_and_mixed_parents() {
+fn open_uses_persisted_file_order_and_sort_by_path_handles_shared_and_mixed_parents() {
     use super::catalog::{FileTable, Placement, Source};
     use std::sync::OnceLock;
 
@@ -1814,8 +1814,7 @@ fn open_precomputes_file_order_and_sort_by_path_handles_shared_and_mixed_parents
             CacheOptions::default(),
         )
         .unwrap();
-        // Order must be populated before the first query executes.
-        assert!(reopened.catalog.bases.get().is_some());
+        assert!(reopened.catalog.bases.get().is_none());
         assert_query_parity(&built, &reopened, Query::default()).await;
     });
 
@@ -2452,4 +2451,150 @@ fn corrupt_forward_section_detected_with_checksum_verification() {
             Err(OpenError::CorruptCache(_))
         ));
     });
+}
+
+#[tokio::test]
+async fn open_mmap_catalog_supports_lazy_routes_post_open_mutations_and_resave() {
+    for use_mmap in [true, false] {
+        check_mapped_mutations(use_mmap).await;
+    }
+}
+
+async fn check_mapped_mutations(use_mmap: bool) {
+    let data = TestDir::new("mapped-mutations");
+    let cache = TestDir::new("mapped-mutations-cache");
+    let (multi, ranges, single, broken) = write_roundtrip_dataset(&data);
+    let build = opts(1, Some(64));
+    let open = || {
+        FileCollection::open(
+            PersistJsonLoader::new(&data),
+            roundtrip_settings(),
+            build,
+            &cache.0,
+            CacheOptions {
+                use_mmap,
+                verify_segment_checksums: true,
+            },
+        )
+        .unwrap()
+    };
+    let mut col = FileCollection::build(PersistJsonLoader::new(&data), roundtrip_settings(), build)
+        .await
+        .unwrap();
+    let inline = col.add(br#"{"id":"inline"}"#, "inline").await.unwrap()[0];
+    col.save(&cache.0).unwrap();
+    let mut col = open();
+    assert!(col.catalog.routes.read().unwrap().paths.is_empty());
+    assert!(col.catalog.routes.read().unwrap().ids_empty());
+    assert!(col.catalog.bases.get().is_none());
+    assert!(col.segments.len() > 1 && col.catalog.has_duplicate_ids());
+    assert_eq!(col.catalog.metadata("dup-id").len(), 3);
+    assert_eq!(col.catalog.resolve(inline).unwrap().id, "inline");
+    assert_eq!(
+        col.catalog.record_id(&multi, ranges[0].1.clone()),
+        Some("multi-00")
+    );
+    assert!(matches!(
+        col.file_entry(&broken).unwrap().status,
+        FileStatus::Failed(_)
+    ));
+    let before = col.clone();
+    fs::write(&single, br#"{"id":"replacement"}"#).unwrap();
+    col.update_file(&single).await.unwrap();
+    assert_eq!(col.catalog.metadata("replacement").len(), 1);
+    assert!(col.catalog.metadata("rec-005").is_empty());
+    let removed = data.path("d001.json");
+    fs::remove_file(&removed).unwrap();
+    assert_eq!(col.remove_file(&removed), Some(1));
+    assert!(col.file_entry(&removed).is_none());
+    col.add(br#"{"id":"rec-000"}"#, "dup-inline").await.unwrap();
+    assert_eq!(col.catalog.metadata("rec-000").len(), 2);
+    let touched = data.path("d002.json");
+    let old_version = before.file_entry(&touched).unwrap().version.unwrap();
+    let stamp = set_mtime(&touched, old_version.modified + Duration::from_secs(2));
+    assert_eq!(col.refresh().await.unwrap().files_metadata_only, 1);
+    assert_eq!(
+        before.file_entry(&touched).unwrap().version.unwrap(),
+        old_version
+    );
+    col.save(&cache.0).unwrap();
+    check_resaved_mutations(&col, open(), &touched, stamp).await;
+}
+
+async fn check_resaved_mutations(
+    col: &FileCollection<PersistJsonLoader>,
+    mut reopened: FileCollection<PersistJsonLoader>,
+    touched: &Path,
+    stamp: SystemTime,
+) {
+    for compact in [false, true] {
+        if compact {
+            reopened
+                .compact(CompactPolicy {
+                    min_deleted_ratio: 0.0,
+                    max_small_segments: 0,
+                })
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            reopened
+                .file_entry(touched)
+                .unwrap()
+                .version
+                .unwrap()
+                .modified,
+            stamp
+        );
+        assert!(reopened.catalog.has_duplicate_ids());
+        assert_eq!(reopened.catalog.metadata("rec-000").len(), 2);
+        assert_eq!(reopened.catalog.metadata("dup-id").len(), 3);
+        assert!(reopened.catalog.metadata("rec-001").is_empty());
+        assert_eq!(reopened.catalog.metadata("replacement").len(), 1);
+        let page = |hits: Vec<OwnedHit>| hits.into_iter().map(hit_content_key).collect::<Vec<_>>();
+        let query = Query::default();
+        let (expected, _) = run_query(col, query.clone(), FileDelivery::Bytes).await;
+        let (actual, _) = run_query(&reopened, query, FileDelivery::Bytes).await;
+        assert_eq!(page(actual), page(expected));
+    }
+}
+
+#[tokio::test]
+async fn open_corrupt_manifest_meta_and_catalog_checksums() {
+    let data = TestDir::new("bad-sections");
+    let cache = TestDir::new("bad-sections-cache");
+    data.write("a.json", br#"{"id":"a"}"#);
+    let build = opts(1, Some(64));
+    let col = FileCollection::build(PersistJsonLoader::new(&data), base_settings(), build)
+        .await
+        .unwrap();
+    col.save(&cache.0).unwrap();
+    let path = cache.path("manifest.bin");
+    let original = fs::read(&path).unwrap();
+    for (offset, verify) in [
+        (Some(128), false),
+        (Some(original.len() - 1), true),
+        (None, false),
+    ] {
+        let mut bytes = original.clone();
+        if let Some(i) = offset {
+            bytes[i] ^= 1;
+        } else {
+            bytes.pop();
+        }
+        fs::write(&path, bytes).unwrap();
+        for use_mmap in [true, false] {
+            let result = FileCollection::open(
+                PersistJsonLoader::new(&data),
+                base_settings(),
+                build,
+                &cache.0,
+                CacheOptions {
+                    use_mmap,
+                    verify_segment_checksums: verify,
+                },
+            );
+            assert!(matches!(result, Err(OpenError::CorruptCache(_))));
+        }
+    }
 }

@@ -72,6 +72,12 @@ const _: () = {
 #[derive(Clone)]
 pub(crate) enum FlatBytes {
     Owned(Arc<[u8]>),
+    /// A range borrowing one heap-loaded segment when memory mapping is disabled.
+    #[cfg(feature = "file-ingestion")]
+    Shared {
+        bytes: Arc<Vec<u8>>,
+        range: std::ops::Range<usize>,
+    },
     #[cfg(feature = "file-ingestion")]
     Mapped {
         map: Arc<memmap2::Mmap>,
@@ -82,6 +88,8 @@ pub(crate) enum FlatBytes {
 impl FlatBytes {
     pub(crate) fn as_slice(&self) -> &[u8] {
         match self {
+            #[cfg(feature = "file-ingestion")]
+            Self::Shared { bytes, range } => &bytes[range.clone()],
             Self::Owned(bytes) => {
                 assert!(bytes.len() <= isize::MAX as usize);
                 bytes

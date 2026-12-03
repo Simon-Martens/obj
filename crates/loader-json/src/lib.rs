@@ -473,11 +473,11 @@ impl FileLoader for JsonLoader {
         scratch: &mut JsonScratch,
         emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        if let Some(row) = scratch.spans.parse(bytes, hit.path, self.types.as_deref()) {
+        if let Some(row) = scratch.spans.parse(bytes, &hit.path, self.types.as_deref()) {
             return emit(&row);
         }
         let row = record::SonicRecord::parse(
-            hit.path,
+            &hit.path,
             bytes,
             &mut scratch.layout,
             self.types.as_deref(),
@@ -496,14 +496,14 @@ impl FileLoader for JsonLoader {
         if query.query().terms.iter().any(has_text_term)
             && let Some(row) = scratch
                 .spans
-                .parse(bytes, query.hit().path, self.types.as_deref())
+                .parse(bytes, &query.hit().path, self.types.as_deref())
         {
             return query.evaluate_with_text(&row, &mut scratch.fold, |finder, buf| {
                 row.matches(finder, buf)
             });
         }
         let row = record::SonicRecord::parse(
-            query.hit().path,
+            &query.hit().path,
             bytes,
             &mut scratch.layout,
             self.types.as_deref(),

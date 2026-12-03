@@ -252,7 +252,7 @@ impl FileCatalog {
             if retained.get(page_pos).and_then(Option::as_ref).is_some() {
                 plan.push(PageSlot::Retained(page_pos));
             } else {
-                let loc = self.sources.row(ordinal).loc;
+                let loc = self.sources.row_loc(ordinal);
                 let Some(next) =
                     read::window_budget(budget, loc.end - loc.start, missing.is_empty())
                 else {
@@ -286,7 +286,7 @@ impl FileCatalog {
         let mut emit = |pos: usize, bytes: &[u8]| {
             let ordinal = page[pos];
             assert!(!self.tombstones.is_deleted(self.sources.handle(ordinal)));
-            let loc = self.sources.row(ordinal).loc;
+            let loc = self.sources.row_loc(ordinal);
             assert_eq!(bytes.len() as u64, loc.end - loc.start);
             expected_bytes += loc.end - loc.start;
             cancel.check()?;
@@ -354,7 +354,7 @@ impl FileCatalog {
         handle: super::RecordHandle,
     ) -> Result<(usize, Vec<u8>), Error> {
         let ordinal = self.live_ordinal(handle)?;
-        let loc = self.sources.row(ordinal).loc;
+        let loc = self.sources.row_loc(ordinal);
         let mut reader = read::Reader::default();
         let jobs = workers::Jobs::single();
         let window = reader

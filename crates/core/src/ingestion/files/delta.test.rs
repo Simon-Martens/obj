@@ -1495,7 +1495,10 @@ fn mixed_file_sizes_share_segments_through_refresh_compact_and_reopen() {
         for (path, rows) in [(&a, &rows_a), (&b, &rows_b)] {
             for (id, range, _) in rows {
                 let hit = &col.catalog().metadata(id)[0];
-                assert_eq!(col.catalog().resolve(hit.handle).unwrap().path, path);
+                assert_eq!(
+                    col.catalog().resolve(hit.handle).unwrap().path.as_ref(),
+                    path
+                );
                 assert_eq!(
                     col.catalog().record_id(path, range.clone()),
                     Some(id.as_str())

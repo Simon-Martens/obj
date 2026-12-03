@@ -16,7 +16,7 @@ use super::{
     catalog::{FileTable, Location, Placement, Routes, Row, Segment, Source},
     live::Publisher,
     persist_codec::content_hash_64,
-    relpath::{canonical_key, needs_lexical_cleanup, normalize_lexical},
+    relpath::canonical_key,
 };
 use crate::{
     BuildOptions, Error, Record, Settings, segmentation,
@@ -201,18 +201,12 @@ pub(super) fn clone_segment_with_file_map(
     map_file: impl Fn(usize) -> usize,
 ) -> Arc<Segment> {
     assert_eq!(segment.rows.len(), segment.indexes.count as usize);
-    let rows = segment
-        .rows
-        .iter()
-        .map(|row| Row {
-            id: row.id.clone(),
-            loc: Location {
-                file: map_file(row.loc.file),
-                start: row.loc.start,
-                end: row.loc.end,
-            },
-        })
-        .collect::<Vec<_>>();
+    let rows = match &segment.rows {
+        super::mapped_catalog::SegmentRows::Mapped(rows) if disk_id == segment.disk_id => {
+            super::mapped_catalog::SegmentRows::Mapped(rows.clone())
+        }
+        rows => super::mapped_catalog::SegmentRows::Owned(rows.to_owned_remapped(map_file)),
+    };
     assert_eq!(rows.len(), segment.rows.len());
     Arc::new(Segment {
         disk_id,
@@ -270,7 +264,6 @@ fn lookup_active_paths(
     catalog: &FileCatalog,
     mutation: &FileMutation,
 ) -> HashMap<PathBuf, ActiveFile> {
-    let routes = catalog.routes.read().unwrap();
     let table = &catalog.sources.files;
     let mut active = HashMap::new();
     let all_paths = mutation
@@ -282,26 +275,16 @@ fn lookup_active_paths(
         if active.contains_key(path) {
             continue;
         }
-        let Some(&id) = routes.paths.get(path.as_path()).or_else(|| {
-            needs_lexical_cleanup(path)
-                .then(|| normalize_lexical(path))
-                .and_then(|norm| routes.paths.get(norm.as_path()))
-        }) else {
+        let Some(id) = catalog.lookup_path(path) else {
             continue;
         };
         if id >= table.len() || catalog.tombstones.is_file_removed(id) {
             continue;
         }
-        let source = &table[id];
-        if source.is_inline() {
+        if table.is_inline(id) {
             continue;
         }
-        if catalog.placement(id).is_some()
-            || source
-                .failure
-                .get()
-                .is_some_and(|f| f.0 <= catalog.source_revision)
-        {
+        if catalog.placement(id).is_some() || table.failure(id, catalog.source_revision).is_some() {
             active.insert(path.clone(), ActiveFile { id });
         }
     }
@@ -333,7 +316,7 @@ struct VerifiedCandidates {
 /// to 2-tier hash verification without opening clean files.
 fn classify_active_file(
     id: usize,
-    source: &Source,
+    table: &FileTable,
     is_indexed: bool,
     disc: Option<FileVersion>,
     saved_at: Option<SystemTime>,
@@ -341,10 +324,10 @@ fn classify_active_file(
     candidates: &mut Vec<HashCandidate>,
 ) -> bool {
     let Some(version) = disc else {
-        mutation.removed.push(source.path.to_path_buf());
+        mutation.removed.push(table.file_path(id).into_owned());
         return false;
     };
-    let prev = source.version.get().copied();
+    let prev = table.version(id);
     if is_indexed && prev.is_some_and(|p| p.len == version.len) {
         let prev = prev.unwrap();
         let mtime_changed = prev.modified != version.modified;
@@ -352,10 +335,10 @@ fn classify_active_file(
         if !mtime_changed && !is_racy {
             return true;
         }
-        if let Some(&expected_hash) = source.content_hash.get() {
+        if let Some(expected_hash) = table.content_hash(id) {
             candidates.push(HashCandidate {
                 id,
-                path: source.path.to_path_buf(),
+                path: table.file_path(id).into_owned(),
                 version,
                 expected_hash,
                 mtime_changed,
@@ -363,7 +346,7 @@ fn classify_active_file(
             return false;
         }
     }
-    mutation.updated.push(source.path.to_path_buf());
+    mutation.updated.push(table.file_path(id).into_owned());
     false
 }
 
@@ -387,25 +370,23 @@ fn diff_discovered_files(
         if catalog.tombstones.is_file_removed(id) {
             continue;
         }
-        let source = &table[id];
-        if source.is_inline() {
+        if table.is_inline(id) {
             continue;
         }
         let is_indexed = catalog.placement(id).is_some();
-        let is_failed = !is_indexed
-            && source
-                .failure
-                .get()
-                .is_some_and(|f| f.0 <= catalog.source_revision);
+        let is_failed = !is_indexed && table.failure(id, catalog.source_revision).is_some();
         if !is_indexed && !is_failed {
             continue;
         }
-        let key = canonical_key(&source.path);
+        let key = match table.file_path(id) {
+            Cow::Borrowed(p) => canonical_key(p),
+            Cow::Owned(p) => Cow::Owned(p),
+        };
         let disc = disc_map.get(&key).copied();
         seen_active.insert(key);
         if classify_active_file(
             id,
-            source,
+            table,
             is_indexed,
             disc,
             saved_at,
@@ -521,10 +502,10 @@ fn tombstone_old_files(
     active: &HashMap<PathBuf, ActiveFile>,
 ) -> u64 {
     let mut deleted = 0u64;
-    let mut removed_paths: HashSet<Arc<Path>> = HashSet::with_capacity(paths.len());
+    let mut removed_paths: HashSet<PathBuf> = HashSet::with_capacity(paths.len());
     for path in paths {
         let info = active[path];
-        removed_paths.insert(catalog.sources.files[info.id].path.clone());
+        removed_paths.insert(catalog.sources.files.file_path(info.id).into_owned());
         if let Some(placed) = catalog.placement(info.id) {
             let range = placed.first..placed.first + placed.count;
             deleted += catalog
@@ -534,7 +515,7 @@ fn tombstone_old_files(
         assert!(catalog.tombstones.mark_file_removed(info.id));
     }
     if !removed_paths.is_empty() {
-        failures.retain(|f| !removed_paths.contains(&f.path));
+        failures.retain(|f| !removed_paths.contains(f.path.as_ref()));
     }
     assert!(deleted <= catalog.tombstones.deleted_count());
     deleted
@@ -557,7 +538,8 @@ fn append_ingested_delta(
     let base_physical = catalog.physical_len();
     let stamp = catalog.source_revision;
     for local_id in 0..delta.files.len() {
-        let source = clone_source_for_revision(&delta.files[local_id], stamp, base_physical);
+        let source =
+            clone_source_for_revision(delta.files.delta_source(local_id), stamp, base_physical);
         let new_file_id = catalog.sources.files.len();
         routes.paths.insert(source.path.clone(), new_file_id);
         catalog.sources.files.push_detached(source);
@@ -569,8 +551,17 @@ fn append_ingested_delta(
         catalog.next_segment_id += 1;
         assert!(disk_id > 0);
         let remapped = clone_segment_with_file_map(chunk, disk_id, |id| id + base_file_id);
-        for (physical, row) in (catalog.physical_len()..).zip(&remapped.rows) {
-            routes.index_id(&row.id, physical);
+        for (physical, slot) in (catalog.physical_len()..).zip(0..remapped.indexes.count) {
+            let id = remapped.rows.shared_id(slot);
+            if routes.index_id(&id, physical)
+                || catalog
+                    .sources
+                    .files
+                    .base()
+                    .is_some_and(|base| base.contains_id(&id, &catalog.sources))
+            {
+                catalog.has_duplicate_ids = true
+            }
         }
         records_added += remapped.rows.len() as u64;
         segmentation::append(&mut catalog.sources.ranges, remapped.indexes.count)?;
@@ -608,7 +599,7 @@ fn build_inline_segments(
             let finished = std::mem::replace(&mut index, builder.empty_indexes());
             segments.push(Arc::new(Segment {
                 disk_id: 0,
-                rows: std::mem::take(&mut batch_rows),
+                rows: super::mapped_catalog::SegmentRows::Owned(std::mem::take(&mut batch_rows)),
                 indexes: builder.finish(finished, false),
             }));
         }
@@ -616,7 +607,7 @@ fn build_inline_segments(
     if !batch_rows.is_empty() {
         segments.push(Arc::new(Segment {
             disk_id: 0,
-            rows: batch_rows,
+            rows: super::mapped_catalog::SegmentRows::Owned(batch_rows),
             indexes: builder.finish(index, false),
         }));
     }
@@ -923,14 +914,14 @@ impl<L: FileLoader> FileCollection<L> {
         builder.add(&mut index, record, false)?;
         let segment = Arc::new(Segment {
             disk_id: 0,
-            rows: vec![Row {
+            rows: super::mapped_catalog::SegmentRows::Owned(vec![Row {
                 id,
                 loc: Location {
                     file: next_file_id,
                     start: 0,
                     end: version.len,
                 },
-            }],
+            }]),
             indexes: builder.finish(index, false),
         });
         let source = Source::new_inline(path, bytes);
@@ -982,13 +973,20 @@ impl<L: FileLoader> FileCollection<L> {
                 .disk_id = disk_id;
             assert!(segment.disk_id > 0);
             let seg_idx = catalog.sources.chunks.len();
-            for (physical, (slot, row)) in
-                (catalog.physical_len()..).zip(segment.rows.iter().enumerate())
-            {
-                routes.index_id(&row.id, physical);
+            for (physical, slot) in (catalog.physical_len()..).zip(0..segment.indexes.count) {
+                let id = segment.rows.shared_id(slot);
+                if routes.index_id(&id, physical)
+                    || catalog
+                        .sources
+                        .files
+                        .base()
+                        .is_some_and(|base| base.contains_id(&id, &catalog.sources))
+                {
+                    catalog.has_duplicate_ids = true
+                }
                 handles.push(RecordHandle {
                     segment: seg_idx,
-                    slot: slot as u32,
+                    slot,
                 });
             }
             segmentation::append(&mut catalog.sources.ranges, segment.indexes.count)?;

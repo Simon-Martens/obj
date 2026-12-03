@@ -219,7 +219,10 @@ fn metadata_then_search_while_an_earlier_file_and_discovery_are_blocked() {
         assert_eq!(finished.catalog().resolve(hit.handle).unwrap().ordinal, 1);
         assert_eq!(partial.catalog().len(), 64);
         let [earlier, later]: [_; 2] = finished.catalog().metadata("fast").try_into().unwrap();
-        assert_eq!((earlier.path, later.path), (slow.as_path(), fast.as_path()));
+        assert_eq!(
+            (earlier.path.as_ref(), later.path.as_ref()),
+            (slow.as_path(), fast.as_path())
+        );
         assert_eq!((earlier.ordinal, later.ordinal), (0, 1));
         assert_eq!(later.handle, hit.handle);
         assert_eq!(partial.catalog().metadata("fast").len(), 1);
@@ -268,7 +271,7 @@ fn accepted_multi_segment_file_zero_rows_duplicate_race_and_unreadable_file() {
         for hit in [left, right] {
             assert_eq!(col.catalog().record_id(&paths[0], hit.range), Some("shared"));
         }
-        assert_eq!((a.path, b.path), (paths[1].as_path(), paths[2].as_path()));
+        assert_eq!((a.path.as_ref(), b.path.as_ref()), (paths[1].as_path(), paths[2].as_path()));
         assert_ne!(a.handle, b.handle);
         for i in [0, 8191, 8192] {
             let [hit]: [_; 1] = col.catalog().metadata(&format!("r{i}")).try_into().unwrap();

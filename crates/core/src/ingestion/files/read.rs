@@ -1,5 +1,5 @@
 //! Coalesce nearby records into bounded reads, borrowing subranges through the callback.
-use super::catalog::{FileVersion, Location, Source, Sources, stale};
+use super::catalog::{FileVersion, Location, Sources, stale};
 use crate::Error;
 use std::{
     collections::HashMap,
@@ -192,16 +192,22 @@ impl Reader {
         })
     }
 
-    fn open(&mut self, index: usize, source: &Source, mapped: bool) -> Result<(), Error> {
-        let file = File::open(&source.path)?;
+    fn open(
+        &mut self,
+        index: usize,
+        sources: &Sources,
+        path: &Path,
+        version: &FileVersion,
+    ) -> Result<(), Error> {
+        let file = File::open(path)?;
         self.files_opened += 1;
-        let len = verify_version(&file, &source.path, source.version.get())?;
-        let map = if mapped && len > 0 {
-            let mut cache = source.mapping.lock().unwrap();
+        let len = verify_version(&file, path, Some(version))?;
+        let map = if sources.mapped && len > 0 {
+            let mut cache = sources.files.delta_source(index).mapping.lock().unwrap();
             if let Some(map) = cache.upgrade() {
                 Some(map)
             } else {
-                // build_mapped requires immutable file identity and contents for the collection lifetime.
+                // SAFETY: build_mapped requires immutable file contents and identity.
                 let map = Arc::new(unsafe {
                     memmap2::MmapOptions::new()
                         .len(
@@ -234,7 +240,7 @@ impl Reader {
         self.buffer.clear();
         let mut budget = 0u64;
         for (slot, &i) in ordinals.iter().take(BATCH).enumerate() {
-            let row = sources.row(i).loc;
+            let row = sources.row_loc(i);
             let len = row.end - row.start;
             let Some(next) = window_budget(budget, len, slot == 0) else {
                 break;
@@ -290,7 +296,7 @@ impl Reader {
         while begin < self.jobs.len() {
             cancel.check()?;
             let row = self.jobs[begin].1;
-            let source = sources.source(row.file);
+
             let mut end = row.end;
             let mut next = begin + 1;
             while let Some((_, r)) = self.jobs.get(next) {
@@ -301,11 +307,11 @@ impl Reader {
                 next += 1;
             }
             let mapped = self
-                .fill(cancel, row, end, source, sources.mapped)
+                .fill(cancel, row, end, sources)
                 .map_err(|error| match error {
                     Error::Storage(s) => Error::Storage(format!(
                         "{} [{}..{end}]: {s}",
-                        source.path.display(),
+                        sources.files.file_path(row.file).display(),
                         row.start
                     )),
                     e => e,
@@ -343,10 +349,9 @@ impl Reader {
         cancel: &crate::CancelToken,
         row: Location,
         end: u64,
-        source: &Source,
-        mapped: bool,
+        sources: &Sources,
     ) -> Result<bool, Error> {
-        if let Some(inline) = &source.inline_bytes {
+        if let Some(inline) = sources.files.inline_bytes(row.file) {
             let start_off = usize::try_from(row.start)
                 .map_err(|_| Error::Reader("range exceeds address space".into()))?;
             let end_off = usize::try_from(end)
@@ -354,7 +359,7 @@ impl Reader {
             if end_off > inline.len() {
                 return Err(Error::Reader(format!(
                     "{}: range ends at {end_off}, length {}",
-                    source.path.display(),
+                    sources.files.file_path(row.file).display(),
                     inline.len()
                 )));
             }
@@ -362,17 +367,18 @@ impl Reader {
             self.buffer.extend_from_slice(&inline[start_off..end_off]);
             return Ok(false);
         }
+        let path = sources.files.file_path(row.file);
+        let known = sources.files.version(row.file).unwrap();
         let fresh = self.current.as_ref().is_none_or(|(i, _, _)| *i != row.file);
         if fresh {
             cancel.check()?;
-            self.open(row.file, source, mapped)?;
+            self.open(row.file, sources, &path, &known)?;
         }
         let (_, file, map) = self.current.as_mut().unwrap();
-        let known = source.version.get().unwrap();
         if end > known.len {
             return Err(Error::Reader(format!(
                 "{}: range ends at {end}, length {}",
-                source.path.display(),
+                sources.files.file_path(row.file).display(),
                 known.len
             )));
         }
@@ -394,9 +400,7 @@ impl Reader {
             }
             self.buffer.resize(start + length, 0);
             cancel.check()?;
-            if let Err(error) =
-                read_exact(file, &mut self.buffer[start..], &source.path, Some(known))
-            {
+            if let Err(error) = read_exact(file, &mut self.buffer[start..], &path, Some(&known)) {
                 self.buffer.truncate(start);
                 return Err(error);
             }

@@ -68,7 +68,7 @@ impl Job {
         Ok(Arc::new(Segment {
             disk_id: 0,
             indexes: repack(self.slices, count, options, workers)?,
-            rows: self.rows,
+            rows: super::mapped_catalog::SegmentRows::Owned(self.rows),
         }))
     }
 }

@@ -1039,7 +1039,7 @@ fn hit_ids<L: IndexLoader>(
     for h in hits {
         for (i, s) in h.slots.iter().enumerate() {
             cancel.check_stride(i)?;
-            ids.insert(col.catalog.hit(h.segment.ordinal(s)).id.into());
+            ids.insert(col.catalog.row_id(h.segment.ordinal(s)).into());
         }
     }
     Ok(ids)

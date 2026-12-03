@@ -494,10 +494,6 @@ pub(super) fn bytes_to_path(bytes: &[u8]) -> Result<&Path, Error> {
     }
 }
 
-pub(super) fn bytes_to_arc_path(bytes: &[u8]) -> Result<std::sync::Arc<Path>, Error> {
-    Ok(std::sync::Arc::<Path>::from(bytes_to_path(bytes)?))
-}
-
 /// Write `bytes` to a sibling `.tmp` file, flush with `sync_all`, and atomically rename into `target`.
 pub(super) fn write_atomic(target: &Path, bytes: &[u8]) -> Result<(), Error> {
     assert!(!target.as_os_str().is_empty());

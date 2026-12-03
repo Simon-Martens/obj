@@ -8,6 +8,7 @@ mod failure;
 mod index_store;
 mod input;
 mod live;
+mod mapped_catalog;
 mod pack;
 mod persist;
 mod persist_codec;
@@ -245,6 +246,14 @@ impl<L: FileLoader> FileCollection<L> {
         (0..len).filter_map(|i| self.catalog.file_entry(i))
     }
 
+    /// Look up the current status of one disk file in this snapshot.
+    pub fn file_entry(&self, path: &Path) -> Option<FileEntry> {
+        let file = self.catalog.lookup_path(path)?;
+        (file < self.catalog.sources.files.len())
+            .then(|| self.catalog.file_entry(file))
+            .flatten()
+    }
+
     /// Logically delete one record by its stable handle.
     /// Returns `true` if the handle existed and was live, `false` if out of range or already
     /// deleted.
@@ -295,14 +304,7 @@ impl<L: FileLoader> FileCollection<L> {
     /// Returns the number of newly deleted records (`None` if `path` is not an active file).
     pub fn remove_file(&mut self, path: impl AsRef<Path>) -> Option<u64> {
         let path = path.as_ref();
-        let file = {
-            let routes = self.catalog.routes.read().unwrap();
-            routes.paths.get(path).copied().or_else(|| {
-                relpath::needs_lexical_cleanup(path)
-                    .then(|| relpath::normalize_lexical(path))
-                    .and_then(|norm| routes.paths.get(norm.as_path()).copied())
-            })?
-        };
+        let file = self.catalog.lookup_path(path)?;
         if file >= self.catalog.sources.files.len() || self.catalog.tombstones.is_file_removed(file)
         {
             return None;
@@ -311,10 +313,12 @@ impl<L: FileLoader> FileCollection<L> {
             .catalog
             .placement(file)
             .map(|p| p.first..p.first + p.count);
-        let failed = self.catalog.sources.files[file]
-            .failure
-            .get()
-            .is_some_and(|entry| entry.0 <= self.catalog.source_revision);
+        let failed = self
+            .catalog
+            .sources
+            .files
+            .failure(file, self.catalog.source_revision)
+            .is_some();
         if placed.is_none() && !failed {
             return None;
         }
@@ -327,8 +331,9 @@ impl<L: FileLoader> FileCollection<L> {
         assert!(catalog.tombstones.mark_file_removed(file));
         catalog.revision += 1;
         if failed {
-            let path = &catalog.sources.files[file].path;
-            self.failures.retain(|entry| &entry.path != path);
+            let path = catalog.sources.files.file_path(file);
+            self.failures
+                .retain(|entry| entry.path.as_ref() != path.as_ref());
         }
         Some(newly_deleted)
     }
@@ -376,7 +381,7 @@ impl<L: FileLoader> FileCollection<L> {
                 |_| {},
                 |result| {
                     if result.error.is_some() {
-                        matched.insert(result.hit.path.to_owned());
+                        matched.insert(result.hit.path.into_owned());
                     }
                 },
             )

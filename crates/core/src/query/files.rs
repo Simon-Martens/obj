@@ -271,22 +271,24 @@ impl<L: FileLoader> FileCollection<L> {
         physical: usize,
         scratch: &mut Vec<crate::model::ScalarKey>,
     ) -> Result<(u64, Vec<Option<crate::model::ScalarKey>>), Error> {
-        let hit = self.catalog.hit(physical);
+        let handle = self.catalog.sources.handle(physical);
+        let ordinal = self.catalog.ordinal(physical) as u64;
+        let mut hit = None;
         let mut keys = Vec::with_capacity(sources.len());
         for source in sources {
             let key = match source {
-                ForwardSortSource::Metadata(field) => metadata.key(*field, &hit)?,
-                ForwardSortSource::Field(field) => field.forward_sort_key(
-                    hit.handle.segment,
-                    hit.handle.slot,
-                    hit.ordinal,
-                    scratch,
+                ForwardSortSource::Metadata(field) => metadata.key(
+                    *field,
+                    hit.get_or_insert_with(|| self.catalog.hit(physical)),
                 )?,
+                ForwardSortSource::Field(field) => {
+                    field.forward_sort_key(handle.segment, handle.slot, ordinal, scratch)?
+                }
             };
             keys.push(key);
         }
         assert_eq!(keys.len(), sources.len());
-        Ok((hit.ordinal, keys))
+        Ok((ordinal, keys))
     }
     /// Resolve an indexed field path once for repeated `O(1)` forward lookups across live handles.
     ///

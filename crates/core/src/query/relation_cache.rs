@@ -83,7 +83,7 @@ impl<'a, L: IndexLoader> TargetValueCache<'a, L> {
             !col.catalog.is_raw_fallback(h) && !col.catalog.tombstones.is_deleted(h)
         });
         if rows.len() > 1 {
-            rows.sort_unstable_by_key(|n| col.catalog.hit(*n).ordinal);
+            rows.sort_unstable_by_key(|n| col.catalog.ordinal(*n));
         }
         let arc: Arc<[usize]> = rows.into();
         let entry_bytes = id.len() + arc.len() * size_of::<usize>() + 64;

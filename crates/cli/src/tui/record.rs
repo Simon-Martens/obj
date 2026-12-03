@@ -304,7 +304,7 @@ pub fn decode_hit_value(hit: &OwnedHit) -> Option<Value> {
         id: &hit.id,
         handle: hit.handle,
         ordinal: hit.ordinal,
-        path: &hit.path,
+        path: std::borrow::Cow::Borrowed(&hit.path),
         range: hit.range.clone(),
         version: hit.version,
     };

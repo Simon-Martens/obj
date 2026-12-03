@@ -47,6 +47,7 @@ struct BenchConfig {
     data_dir: PathBuf,
     auto_fts: bool,
     mode: BenchMode,
+    open_only: bool,
 }
 
 /// Wrapper around `JsonLoader` counting `records()` file opens without altering behavior.
@@ -200,7 +201,7 @@ fn review_settings(auto_fts: bool) -> Settings {
 fn usage() -> Box<dyn std::error::Error> {
     concat!(
         "usage: bench_amazon_reviews [--data-dir DIR] [--no-fts] ",
-        "(--save-cache DIR | --open-cache DIR | --ram-queries | --lifecycle DIR)",
+        "(--save-cache DIR | --open-cache DIR [--open-only] | --ram-queries | --lifecycle DIR)",
     )
     .into()
 }
@@ -208,6 +209,7 @@ fn usage() -> Box<dyn std::error::Error> {
 fn parse_args() -> Result<BenchConfig, Box<dyn std::error::Error>> {
     let mut data_dir = default_data_dir();
     let mut auto_fts = true;
+    let mut open_only = false;
     let mut mode: Option<BenchMode> = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -216,6 +218,7 @@ fn parse_args() -> Result<BenchConfig, Box<dyn std::error::Error>> {
                 let raw = args.next().ok_or("missing path for --data-dir")?;
                 data_dir = PathBuf::from(raw);
             }
+            "--open-only" => open_only = true,
             "--no-fts" => auto_fts = false,
             "--save-cache" => {
                 let dir = PathBuf::from(args.next().ok_or("missing dir for --save-cache")?);
@@ -234,6 +237,9 @@ fn parse_args() -> Result<BenchConfig, Box<dyn std::error::Error>> {
         }
     }
     let mode = mode.ok_or_else(usage)?;
+    if open_only && !matches!(mode, BenchMode::OpenCache(_)) {
+        return Err(usage());
+    }
     if !data_dir.is_dir() {
         return Err(format!("amazon reviews directory not found: {}", data_dir.display()).into());
     }
@@ -242,6 +248,7 @@ fn parse_args() -> Result<BenchConfig, Box<dyn std::error::Error>> {
         data_dir,
         auto_fts,
         mode,
+        open_only,
     })
 }
 
@@ -448,6 +455,21 @@ fn run_open_cache(
         CacheOptions::default(),
     )?;
     let open_ms = ms(open_started.elapsed());
+    if cfg.open_only {
+        assert!(!col.catalog().is_empty());
+        assert_eq!(col.catalog().deleted_len(), 0);
+        let segments = col
+            .indexes()
+            .next()
+            .expect("benchmark field index")
+            .covered_segments;
+        println!(
+            "{}",
+            json!({"mode":"open-only","open_ms":open_ms,"records":col.catalog().len(),
+            "segments":segments,"auto_fts":cfg.auto_fts})
+        );
+        return Ok(());
+    }
     assert!(col.saved_at().is_some());
     assert_eq!(opens.load(Ordering::Relaxed), 0);
 

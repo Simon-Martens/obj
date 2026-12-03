@@ -164,7 +164,10 @@ fn extract_pieces(
                 options.field_backend,
             )?,
             index: segment.indexes,
-            rows: segment.rows,
+            rows: match segment.rows {
+                super::mapped_catalog::SegmentRows::Owned(rows) => rows,
+                rows => rows.to_owned_remapped(|id| id),
+            },
         });
     }
     assert_eq!(pieces.len(), original_ids.len());
@@ -264,18 +267,18 @@ fn collect_dirty_inputs(catalog: &FileCatalog, dirty: &[bool]) -> DirtyInputs {
         if deleted_ranges.len() == placement.count {
             continue;
         }
-        let source = &catalog.sources.files[file];
-        if let Some(bytes) = &source.inline_bytes {
+        let table = &catalog.sources.files;
+        if let Some(bytes) = table.inline_bytes(file) {
             let live_id =
                 first_live_id(catalog, placement.first..placement.first + placement.count);
             inline_sources.push(DirtyInlineSource {
                 id: live_id,
-                path: source.path.clone(),
-                bytes: bytes.clone(),
+                path: table.file_path(file).into_owned().into(),
+                bytes: Arc::from(bytes.as_ref()),
                 deleted_ranges,
             });
         } else {
-            let path = source.path.to_path_buf();
+            let path = table.file_path(file).into_owned();
             if !deleted_ranges.is_empty() {
                 disk_deleted_ranges.insert(path.clone(), deleted_ranges);
             }
@@ -298,7 +301,7 @@ fn collect_file_deleted_ranges(
     for physical in range.clone() {
         let handle = catalog.sources.handle(physical);
         if catalog.tombstones.is_deleted(handle) {
-            let loc = catalog.sources.row(physical).loc;
+            let loc = catalog.sources.row_loc(physical);
             deleted.push((loc.start, loc.end));
         }
     }
@@ -310,7 +313,7 @@ fn first_live_id(catalog: &FileCatalog, range: std::ops::Range<usize>) -> Arc<st
     for physical in range {
         let handle = catalog.sources.handle(physical);
         if !catalog.tombstones.is_deleted(handle) {
-            return catalog.sources.row(physical).id.clone();
+            return catalog.sources.row_id(physical).into();
         }
     }
     unreachable!("dirty inline source had at least one live record")
@@ -330,14 +333,14 @@ fn append_clean_segments(
         }
         let old_segment = &old.sources.chunks[segment_index];
         let segment_base = state.ranges.last().map_or(0, |range| range.ordinals().end);
-        for (slot, row) in old_segment.rows.iter().enumerate() {
-            let old_file = row.loc.file;
+        for slot in 0..old_segment.rows.len() {
+            let old_file = old_segment.rows.loc(slot as u32).file;
             file_first.entry(old_file).or_insert(segment_base + slot);
             if let std::collections::hash_map::Entry::Vacant(entry) = file_map.entry(old_file) {
                 let new_file = state.files.len();
                 entry.insert(new_file);
-                let src = clone_clean_source(
-                    &old.sources.files[old_file],
+                let src = old.sources.files.materialize_source(
+                    old_file,
                     file_first[&old_file],
                     state.revision,
                 );
@@ -351,10 +354,10 @@ fn append_clean_segments(
         }
         // Preserve existing `disk_id` only when every row's file ID is unchanged so saved `.idx`
         // files remain exact; assign a fresh `disk_id` if file IDs shifted.
-        let file_ids_unchanged = old_segment
-            .rows
-            .iter()
-            .all(|row| file_map[&row.loc.file] == row.loc.file);
+        let file_ids_unchanged = (0..old_segment.indexes.count).all(|slot| {
+            let file = old_segment.rows.loc(slot).file;
+            file_map[&file] == file
+        });
         let disk_id = if file_ids_unchanged && old_segment.disk_id > 0 {
             old_segment.disk_id
         } else {
@@ -363,8 +366,10 @@ fn append_clean_segments(
             id
         };
         let remapped = clone_segment_with_file_map(old_segment, disk_id, |id| file_map[&id]);
-        for (physical, row) in (segment_base..).zip(&remapped.rows) {
-            state.routes.index_id(&row.id, physical);
+        for (physical, slot) in (segment_base..).zip(0..remapped.indexes.count) {
+            state
+                .routes
+                .index_id(&remapped.rows.shared_id(slot), physical);
         }
         segmentation::append(&mut state.ranges, remapped.indexes.count)?;
         state.chunks.push(remapped);
@@ -377,44 +382,6 @@ fn append_clean_segments(
     Ok((reused, file_map))
 }
 
-fn clone_clean_source(source: &Source, new_first: usize, revision: u64) -> Source {
-    let placed = source.placed.get().map(|placement| {
-        OnceLock::from(Placement {
-            first: new_first,
-            count: placement.count,
-            revision,
-            range_order: placement.range_order.clone(),
-        })
-    });
-    let cloned = Source {
-        path: source.path.clone(),
-        inline_bytes: source.inline_bytes.clone(),
-        version: source
-            .version
-            .get()
-            .copied()
-            .map(OnceLock::from)
-            .unwrap_or_default(),
-        content_hash: source
-            .content_hash
-            .get()
-            .copied()
-            .map(OnceLock::from)
-            .unwrap_or_default(),
-        mapping: Default::default(),
-        opened: OnceLock::from(revision),
-        placed: placed.unwrap_or_default(),
-        failure: source
-            .failure
-            .get()
-            .map(|f| OnceLock::from(Box::new((revision, f.1.clone()))))
-            .unwrap_or_default(),
-    };
-    assert_eq!(cloned.path, source.path);
-    assert!(cloned.placed.get().is_some());
-    cloned
-}
-
 fn append_rebuilt_disk_delta(
     delta: super::delta::IngestedDelta,
     deleted_ranges: &HashMap<PathBuf, Vec<(u64, u64)>>,
@@ -423,7 +390,11 @@ fn append_rebuilt_disk_delta(
     let base_file = state.files.len();
     let base_physical = state.ranges.last().map_or(0, |range| range.ordinals().end);
     for local_id in 0..delta.files.len() {
-        let src = clone_source_for_revision(&delta.files[local_id], state.revision, base_physical);
+        let src = clone_source_for_revision(
+            delta.files.delta_source(local_id),
+            state.revision,
+            base_physical,
+        );
         let new_file = state.files.len();
         state.routes.paths.insert(src.path.clone(), new_file);
         state.files.push(src);
@@ -435,8 +406,10 @@ fn append_rebuilt_disk_delta(
         let remapped = clone_segment_with_file_map(chunk, disk_id, |id| id + base_file);
         let segment_index = state.chunks.len();
         let segment_base = state.ranges.last().map_or(0, |range| range.ordinals().end);
-        for (physical, row) in (segment_base..).zip(&remapped.rows) {
-            state.routes.index_id(&row.id, physical);
+        for (physical, slot) in (segment_base..).zip(0..remapped.indexes.count) {
+            state
+                .routes
+                .index_id(&remapped.rows.shared_id(slot), physical);
         }
         let count = remapped.indexes.count;
         segmentation::append(&mut state.ranges, count)?;
@@ -465,15 +438,16 @@ fn apply_partial_range_tombstones(
         return;
     }
     let count = segment.indexes.count;
-    for (slot, row) in segment.rows.iter().enumerate() {
-        let path: &Path = &files[row.loc.file].path;
+    for slot in 0..segment.indexes.count {
+        let loc = segment.rows.loc(slot);
+        let path: &Path = &files.delta_source(loc.file).path;
         if let Some(ranges) = deleted_ranges.get(path)
-            && ranges.contains(&(row.loc.start, row.loc.end))
+            && ranges.contains(&(loc.start, loc.end))
         {
             tombstones.mark_deleted(
                 super::RecordHandle {
                     segment: segment_index,
-                    slot: slot as u32,
+                    slot,
                 },
                 count,
             );
@@ -568,7 +542,9 @@ async fn rebuild_inline_sources<L: FileLoader>(
                 let finished = std::mem::replace(&mut index, builder.empty_indexes());
                 segments.push(Arc::new(Segment {
                     disk_id: 0,
-                    rows: std::mem::take(&mut batch_rows),
+                    rows: super::mapped_catalog::SegmentRows::Owned(std::mem::take(
+                        &mut batch_rows,
+                    )),
                     indexes: builder.finish(finished, false),
                 }));
             }
@@ -586,7 +562,7 @@ async fn rebuild_inline_sources<L: FileLoader>(
     if !batch_rows.is_empty() {
         segments.push(Arc::new(Segment {
             disk_id: 0,
-            rows: batch_rows,
+            rows: super::mapped_catalog::SegmentRows::Owned(batch_rows),
             indexes: builder.finish(index, false),
         }));
     }
@@ -630,21 +606,24 @@ fn append_rebuilt_inline_batch(
         let remapped = clone_segment_with_file_map(&segment, disk_id, |id| id + base_file);
         let segment_index = state.chunks.len();
         let segment_base = state.ranges.last().map_or(0, |range| range.ordinals().end);
-        for (physical, row) in (segment_base..).zip(&remapped.rows) {
-            state.routes.index_id(&row.id, physical);
+        for (physical, slot) in (segment_base..).zip(0..remapped.indexes.count) {
+            state
+                .routes
+                .index_id(&remapped.rows.shared_id(slot), physical);
         }
         let count = remapped.indexes.count;
         segmentation::append(&mut state.ranges, count)?;
         state.tombstones.push_segment();
-        for (slot, row) in remapped.rows.iter().enumerate() {
+        for slot in 0..remapped.indexes.count {
+            let loc = remapped.rows.loc(slot);
             if deleted_by_file
-                .get(&row.loc.file)
-                .is_some_and(|ranges| ranges.contains(&(row.loc.start, row.loc.end)))
+                .get(&loc.file)
+                .is_some_and(|ranges| ranges.contains(&(loc.start, loc.end)))
             {
                 state.tombstones.mark_deleted(
                     super::RecordHandle {
                         segment: segment_index,
-                        slot: slot as u32,
+                        slot,
                     },
                     count,
                 );
@@ -665,25 +644,22 @@ fn preserve_empty_and_failed_files(
         if copied_clean.contains_key(&file) || old.tombstones.is_file_removed(file) {
             continue;
         }
-        let source = &old.sources.files[file];
-        if source.is_inline() {
+        let table = &old.sources.files;
+        if table.is_inline(file) {
             continue;
         }
         if let Some(placement) = old.placement(file)
             && placement.count == 0
         {
             let new_file = state.files.len();
-            let src = clone_clean_source(source, 0, state.revision);
+            let src = table.materialize_source(file, 0, state.revision);
             state.routes.paths.insert(src.path.clone(), new_file);
             state.files.push(src);
         } else if old.placement(file).is_none()
-            && source
-                .failure
-                .get()
-                .is_some_and(|f| f.0 <= old.source_revision)
+            && table.failure(file, old.source_revision).is_some()
         {
             let new_file = state.files.len();
-            let src = clone_source_for_revision(source, state.revision, 0);
+            let src = table.materialize_source(file, 0, state.revision);
             state.routes.paths.insert(src.path.clone(), new_file);
             state.files.push(src);
         }
@@ -691,7 +667,14 @@ fn preserve_empty_and_failed_files(
     // Rebuilt files may have recovered or failed again. Use only their new diagnostic.
     state.failures = (0..state.files.len())
         .filter(|&id| !state.tombstones.is_file_removed(id))
-        .filter_map(|id| state.files[id].failure.get().map(|entry| entry.1.clone()))
+        .filter_map(|id| {
+            state
+                .files
+                .delta_source(id)
+                .failure
+                .get()
+                .map(|entry| entry.1.clone())
+        })
         .collect();
 }
 
@@ -799,6 +782,7 @@ impl<L: FileLoader> FileCollection<L> {
             seen_paths: self.catalog.seen_paths.clone(),
             seen_relations: self.catalog.seen_relations.clone(),
             sources: super::catalog::Sources::new(state.files, state.chunks, state.ranges, false),
+            has_duplicate_ids: !state.routes.additional.is_empty(),
             routes: Arc::new(RwLock::new(state.routes)),
             revision: new_revision,
             source_revision: new_revision,

@@ -203,7 +203,7 @@ fn deliver(
 ) -> Result<(), Error> {
     match c.return_mode.as_str() {
         "bytes" if client_read => {
-            black_box(fs::read(hit.path)?);
+            black_box(fs::read(&hit.path)?);
         }
         "bytes" => {
             black_box(payload.ok_or_else(|| Error::Reader("expected record bytes".into()))?);
@@ -217,7 +217,7 @@ fn deliver(
             );
         }
         "locator" => {
-            black_box((hit.id, hit.path, hit.range.clone()));
+            black_box((hit.id, &hit.path, hit.range.clone()));
         }
         mode => return Err(Error::Reader(format!("unknown return mode {mode}"))),
     }
@@ -884,6 +884,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .into());
         }
         return Ok(());
+    }
+    if options.open_only
+        && let Some(PersistMode::OpenCache(dir)) = &options.persist
+    {
+        return run_open_only(dir, options.build);
     }
     let cases = benchmark_cases(options.scan_comparison)?;
     let counts: Value = serde_json::from_str(include_str!("counts.json"))?;
@@ -1738,6 +1743,24 @@ fn run_save_cache(
     Ok(())
 }
 
+fn run_open_only(dir: &Path, build: BuildOptions) -> Result<(), Box<dyn std::error::Error>> {
+    let start = Instant::now();
+    let index = JsonIndex::open(dir, build, CacheOptions::default())?;
+    let open_total_ms = ms(start.elapsed());
+    let records: usize = index
+        .collections()
+        .map(|(_, col)| col.catalog().len())
+        .sum();
+    assert_eq!(index.len(), EXPECTED_COLLECTIONS);
+    assert_eq!(records, 148_486);
+    println!(
+        "{}",
+        json!({"mode":"open-only","open_total_ms":open_total_ms,
+            "collections":index.len(),"records":records})
+    );
+    Ok(())
+}
+
 fn run_open_cache(
     runtime: &tokio::runtime::Runtime,
     build: BuildOptions,
@@ -2298,6 +2321,7 @@ fn run_relocate_check(
 
 /// Command-line benchmark mode and index build options.
 struct BenchOptions {
+    open_only: bool,
     relations: bool,
     extended_only: bool,
     legacy_only: bool,
@@ -2312,6 +2336,7 @@ struct BenchOptions {
 
 fn benchmark_options() -> Result<BenchOptions, Box<dyn std::error::Error>> {
     let mut opts = BenchOptions {
+        open_only: false,
         relations: false,
         extended_only: false,
         legacy_only: false,
@@ -2326,6 +2351,7 @@ fn benchmark_options() -> Result<BenchOptions, Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--open-only" => opts.open_only = true,
             "--relations" => opts.relations = true,
             "--extended-only" => opts.extended_only = true,
             "--legacy-only" => opts.legacy_only = true,
@@ -2377,7 +2403,8 @@ fn usage_error() -> Box<dyn std::error::Error> {
     concat!(
         "usage: bench_musenalm_json [--relations|--extended-only|--legacy-only|--build-only|",
         "--delete-bench|--refresh-bench|--scan-client|--scan-bytes|--save-cache DIR|",
-        "--open-cache DIR|--persist-incremental-bench DIR|--m5-bench DIR|--relocate-check] ",
+        "--open-cache DIR [--open-only]|--persist-incremental-bench DIR|",
+        "--m5-bench DIR|--relocate-check] ",
         "[--field-backend flat|btree] [--fts-backend packed|btree] ",
         "[--segment-records N] [--segment-bytes N]",
     )
@@ -2415,6 +2442,13 @@ fn parse_path_arg(
 }
 
 fn validate_options(opts: &BenchOptions) -> Result<(), Box<dyn std::error::Error>> {
+    if opts.open_only
+        && (opts.relations
+            || opts.extended_only
+            || !matches!(opts.persist, Some(PersistMode::OpenCache(_))))
+    {
+        return Err(usage_error());
+    }
     if opts.extended_only && opts.legacy_only {
         return Err("--extended-only and --legacy-only are mutually exclusive".into());
     }

@@ -67,7 +67,7 @@ fn unavailable_creation_time_and_pre_epoch_modification_use_catalog_semantics() 
             slot: 0,
         },
         id: "id",
-        path: "example".as_ref(),
+        path: std::path::Path::new("example").into(),
         range: 0..1,
         version: FileVersion {
             len: 1,
@@ -140,7 +140,7 @@ fn integer_metadata_fast_path_matches_exact_decimal_semantics() {
             slot: 0,
         },
         id: "id",
-        path: "example".as_ref(),
+        path: std::path::Path::new("example").into(),
         range: 10..4106,
         version: FileVersion {
             len: 4096,

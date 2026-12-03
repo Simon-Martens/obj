@@ -1022,3 +1022,56 @@ async fn index_query_builder_collect_count_and_relations() {
     assert_eq!(borrowed_hits.len(), 1);
     assert_eq!(borrowed_hits[0].id, "source");
 }
+
+#[tokio::test]
+async fn reopened_target_with_delta_duplicate_preserves_universal_relation_semantics() {
+    let mut original = FileIndex::new();
+    collection(
+        &mut original,
+        "target",
+        &["v"],
+        &[json!({"id":"t","v":1})],
+        FieldBackend::Flat,
+    )
+    .await;
+    collection(
+        &mut original,
+        "docs",
+        &["r"],
+        &[json!({"id":"d","r":"@target/t"})],
+        FieldBackend::Flat,
+    )
+    .await;
+    let dir = std::env::temp_dir().join(format!("obj-mapped-relation-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    original.save(&dir).unwrap();
+    let mut opened =
+        FileIndex::<Loader>::open(&dir, BuildOptions::default(), Default::default()).unwrap();
+    for added in [false, true] {
+        if added {
+            for index in [&mut original, &mut opened] {
+                index
+                    .collection_mut("target")
+                    .unwrap()
+                    .add(br#"{"id":"t","v":2}"#, "t")
+                    .await
+                    .unwrap();
+            }
+        }
+        assert_eq!(
+            opened
+                .collection("target")
+                .unwrap()
+                .catalog
+                .has_duplicate_ids(),
+            added
+        );
+        for (expr, want) in [("r.v = 1", !added), ("r.v ?= 1", true), ("r.v ?= 2", added)] {
+            let q = Query::parse(expr).unwrap();
+            let (expected, _) = ids(&original, "docs", q.clone()).await.unwrap();
+            assert_eq!(expected.len(), usize::from(want));
+            assert_eq!(ids(&opened, "docs", q).await.unwrap().0, expected);
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

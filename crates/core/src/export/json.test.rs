@@ -262,7 +262,7 @@ fn single_hit_envelope_writers_reject_non_whitespace_indent() {
             slot: 0,
         },
         ordinal: 0,
-        path: std::path::Path::new("a.json"),
+        path: std::path::Path::new("a.json").into(),
         range: 0..2,
         version: crate::ingestion::FileVersion {
             len: 2,

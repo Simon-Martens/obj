@@ -21,7 +21,7 @@ impl Metadata {
             .map_or(Literal::Null, |s| Literal::String(s.into()))
     }
 
-    pub(super) fn value<'a>(&'a self, field: MetadataField, hit: &FileHit<'a>) -> Literal<'a> {
+    pub(super) fn value<'a>(&'a self, field: MetadataField, hit: &'a FileHit<'a>) -> Literal<'a> {
         assert!(hit.range.end >= hit.range.start);
         use MetadataField::*;
         match field {
@@ -34,7 +34,7 @@ impl Metadata {
             RecordByteLength => (hit.range.end - hit.range.start).into(),
             FileSize => hit.version.len.into(),
             FileName => Literal::String(hit.path.file_name().unwrap_or_default().to_string_lossy()),
-            FilePath => self.path_literal(hit.path),
+            FilePath => self.path_literal(&hit.path),
             FileModified => time(hit.version.modified),
             FileCreated => hit.version.created.map_or(Literal::Null, time),
         }

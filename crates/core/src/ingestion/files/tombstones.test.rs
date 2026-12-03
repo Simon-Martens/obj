@@ -155,7 +155,7 @@ impl FileLoader for MultiJsonLoader {
         self.scanned_paths
             .lock()
             .unwrap()
-            .push(query.hit().path.to_owned());
+            .push(query.hit().path.to_path_buf());
         let value: Value =
             serde_json::from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
         query.evaluate(&value, scratch)
@@ -634,7 +634,7 @@ fn delete_by_id_handles_unique_duplicate_multi_segment_partial_and_missing_ids()
             .catalog()
             .metadata("dup")
             .into_iter()
-            .map(|h| (h.handle, h.path.to_owned(), h.range))
+            .map(|h| (h.handle, h.path.into_owned(), h.range))
             .collect();
         assert_eq!(dup_hits.len(), 3);
         let dup_files: HashSet<_> = dup_hits.iter().map(|(_, p, _)| p.clone()).collect();

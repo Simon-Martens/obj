@@ -426,11 +426,12 @@ impl<L: FileLoader> FileCollection<L> {
             return Ok(ScanOutput::default());
         }
         let location = |i: &usize| {
-            let r = self.catalog.sources.row(*i).loc;
+            let r = self.catalog.sources.row_loc(*i);
             (r.file, r.start, r.end)
         };
         if !ordinals.is_sorted_by_key(location) {
-            ordinals.sort_unstable_by_key(location);
+            // Decode each packed location once while reordering the read requests.
+            ordinals.sort_by_cached_key(location);
         }
         let size = ordinals
             .len()
@@ -489,11 +490,12 @@ impl<L: FileLoader> FileCollection<L> {
             return Ok((Vec::new(), 0, 0));
         }
         let location = |i: &usize| {
-            let r = self.catalog.sources.row(*i).loc;
+            let r = self.catalog.sources.row_loc(*i);
             (r.file, r.start, r.end)
         };
         if !ordinals.is_sorted_by_key(location) {
-            ordinals.sort_unstable_by_key(location);
+            // Decode each packed location once while reordering the read requests.
+            ordinals.sort_by_cached_key(location);
         }
         let size = ordinals
             .len()

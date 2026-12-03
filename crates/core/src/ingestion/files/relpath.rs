@@ -77,18 +77,36 @@ pub(crate) fn compute_relative_from_normalized(
     from_norm: &Path,
     target: &Path,
 ) -> Result<PathBuf, Error> {
+    relative_path_cow(from_norm, target).map(Cow::into_owned)
+}
+
+/// Borrow clean nested paths directly from the target.
+pub(crate) fn relative_path_cow<'a>(
+    from_norm: &Path,
+    target: &'a Path,
+) -> Result<Cow<'a, Path>, Error> {
     assert!(from_norm.is_absolute());
     if let Ok(stripped) = target.strip_prefix(from_norm)
         && !needs_lexical_cleanup(stripped)
     {
-        return Ok(if stripped.as_os_str().is_empty() {
-            PathBuf::from(".")
+        // Path equality ignores redundant separators and interior dots. Hash canonical bytes
+        // so equivalent spellings find the same packed route after a cache is reopened.
+        let bytes = stripped.as_os_str().as_encoded_bytes();
+        let sep = |b: u8| b == b'/' || (cfg!(windows) && b == b'\\');
+        return Ok(if bytes.is_empty() {
+            Cow::Borrowed(Path::new("."))
+        } else if bytes
+            .split(|&b| sep(b))
+            .any(|part| part.is_empty() || part == b".")
+            || cfg!(windows) && bytes.contains(&b'/')
+        {
+            Cow::Owned(stripped.components().collect())
         } else {
-            stripped.to_path_buf()
+            Cow::Borrowed(stripped)
         });
     }
     let target_norm = normalize_absolute(target)?;
-    diff_normalized_paths(from_norm, &target_norm)
+    diff_normalized_paths(from_norm, &target_norm).map(Cow::Owned)
 }
 
 /// Compute the shortest relative path from `from_dir` to `target`.
@@ -148,16 +166,24 @@ pub(crate) fn canonical_key(path: &Path) -> Cow<'_, Path> {
 /// Resolve `stored` against already-normalized absolute `base_norm`, avoiding extra allocation
 /// when `stored` is a clean relative path without `.` or `..`.
 pub(crate) fn resolve_relative_from_normalized(base_norm: &Path, stored: &Path) -> Arc<Path> {
+    resolve_relative_buf(base_norm, stored).into()
+}
+
+pub(crate) fn resolve_relative_buf(base_norm: &Path, stored: &Path) -> PathBuf {
     assert!(base_norm.is_absolute());
     let joined = if stored == Path::new(".") || stored.as_os_str().is_empty() {
         base_norm.to_path_buf()
     } else if !stored.is_absolute() && !needs_lexical_cleanup(stored) {
-        base_norm.join(stored)
+        let mut path =
+            PathBuf::with_capacity(base_norm.as_os_str().len() + 1 + stored.as_os_str().len());
+        path.push(base_norm);
+        path.push(stored);
+        path
     } else {
         normalize_lexical(&base_norm.join(stored))
     };
     assert!(joined.is_absolute());
-    Arc::from(joined)
+    joined
 }
 
 /// Resolve a stored relative path against `base_dir` and lexically normalize `.` and `..`.

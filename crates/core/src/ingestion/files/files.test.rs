@@ -222,7 +222,7 @@ fn file_queries_match_direct_order_counts_and_pages() {
                 .unwrap();
             let [hit]: [_; 1] = files.catalog().metadata("a").try_into().unwrap();
             assert_eq!(
-                files.catalog().record_id(hit.path, hit.range.clone()),
+                files.catalog().record_id(&hit.path, hit.range.clone()),
                 Some("a")
             );
             assert_eq!(
@@ -327,7 +327,7 @@ fn interleaved_segments_page_in_logical_path_order() {
         let [c]: [_; 1] = files.catalog().metadata("c").try_into().unwrap();
         assert_ne!(b.handle.segment, c.handle.segment);
         assert_eq!(
-            files.catalog().record_id(b.path, b.range.clone()),
+            files.catalog().record_id(&b.path, b.range.clone()),
             Some("b")
         );
         for key in [None, Some("indexed"), Some("computed")] {
@@ -480,7 +480,7 @@ fn repeated_id_within_one_file_keeps_each_range() {
         assert_ne!(first.handle, second.handle);
         assert!(first.range.end < second.range.start);
         for hit in [first, second] {
-            assert_eq!(files.catalog().record_id(hit.path, hit.range), Some("a"));
+            assert_eq!(files.catalog().record_id(&hit.path, hit.range), Some("a"));
         }
     });
 }
@@ -757,19 +757,31 @@ fn file_table_snapshots_share_pages_without_exposing_later_entries() {
     }
 
     assert_eq!(snapshot.len(), 2);
-    assert!(snapshot.get(2).is_none());
-    assert!(std::ptr::eq(&snapshot[0], &table[0]));
-    assert!(std::ptr::eq(&snapshot[1], &table[1]));
-    assert!(snapshot[0].placed.get().is_none());
-    let placement = table[0].placed.get_or_init(|| catalog::Placement {
-        first: 0,
-        count: 1,
-        revision: 1,
-        range_order: None,
-    });
-    assert!(std::ptr::eq(snapshot[0].placed.get().unwrap(), placement));
-    assert_eq!(table[259].path.as_ref(), Path::new("259"));
-    assert!(snapshot.get(259).is_none());
+    assert!(snapshot.placement(2, u64::MAX).is_none());
+    assert!(std::ptr::eq(
+        snapshot.delta_source(0),
+        table.delta_source(0)
+    ));
+    assert!(std::ptr::eq(
+        snapshot.delta_source(1),
+        table.delta_source(1)
+    ));
+    assert!(snapshot.delta_source(0).placed.get().is_none());
+    let placement = table
+        .delta_source(0)
+        .placed
+        .get_or_init(|| catalog::Placement {
+            first: 0,
+            count: 1,
+            revision: 1,
+            range_order: None,
+        });
+    assert!(std::ptr::eq(
+        snapshot.delta_source(0).placed.get().unwrap(),
+        placement
+    ));
+    assert_eq!(table.delta_source(259).path.as_ref(), Path::new("259"));
+    assert!(snapshot.placement(259, u64::MAX).is_none());
 }
 
 #[test]

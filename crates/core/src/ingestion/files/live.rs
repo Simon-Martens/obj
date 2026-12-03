@@ -195,7 +195,7 @@ impl Publisher {
         for (file, version) in files {
             assert!(state.revision < u64::MAX);
             let revision = state.revision + 1;
-            let source = &state.files[file];
+            let source = state.files.delta_source(file);
             source.version.set(version).unwrap();
             source.opened.set(revision).unwrap();
             state.visible_files += 1;
@@ -218,10 +218,12 @@ impl Publisher {
         if state.state != BuildState::Building {
             return;
         }
-        if state.files[file].opened.get().is_none() {
+        if state.files.delta_source(file).opened.get().is_none() {
             state.visible_files += 1;
         }
-        state.files[file]
+        state
+            .files
+            .delta_source(file)
             .failure
             .set(Box::new((state.revision + 1, error.clone())))
             .unwrap();
@@ -252,8 +254,8 @@ impl Publisher {
         let mut routes = self.routes.write().unwrap();
         for mut segment in segments {
             assert_eq!(segment.rows.len(), segment.indexes.count as usize);
-            for row in &segment.rows {
-                routes.index_id(&row.id, next_row);
+            for slot in 0..segment.indexes.count {
+                routes.index_id(&segment.rows.shared_id(slot), next_row);
                 next_row += 1;
             }
             let disk_id = state.next_segment_id;
@@ -314,11 +316,11 @@ impl Publisher {
             let mut seen = std::collections::HashSet::new();
             ids.into_iter()
                 .filter(|id| seen.insert(*id))
-                .filter_map(|i| table[i].entry(i, revision))
+                .filter_map(|i| table.delta_source(i).entry(i, revision))
                 .collect()
         } else {
             (0..table.len())
-                .filter_map(|i| table[i].entry(i, revision))
+                .filter_map(|i| table.delta_source(i).entry(i, revision))
                 .collect()
         };
         FileChanges {
@@ -383,6 +385,7 @@ impl Publisher {
             state,
             failures,
             catalog: Arc::new(FileCatalog {
+                has_duplicate_ids: false,
                 seen_paths,
                 seen_relations,
                 sources,
@@ -548,15 +551,26 @@ fn record_file_placements(
     {
         if let Some(failure) = failure {
             let failure = *failure;
-            state.files[id]
+            state
+                .files
+                .delta_source(id)
                 .failure
                 .set(Box::new((revision, failure.clone())))
                 .unwrap();
             state.failures.push(failure);
         }
-        assert!(state.files[id].content_hash.set(content_hash).is_ok());
         assert!(
-            state.files[id]
+            state
+                .files
+                .delta_source(id)
+                .content_hash
+                .set(content_hash)
+                .is_ok()
+        );
+        assert!(
+            state
+                .files
+                .delta_source(id)
                 .placed
                 .set(Placement {
                     first,

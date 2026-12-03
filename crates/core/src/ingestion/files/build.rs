@@ -652,7 +652,7 @@ impl Accumulator {
             );
             jobs.push(self.job(SealWork::Ready(Arc::new(Segment {
                 disk_id: 0,
-                rows: piece.rows,
+                rows: super::mapped_catalog::SegmentRows::Owned(piece.rows),
                 indexes: piece.index,
             }))));
             return;
@@ -882,7 +882,7 @@ fn seal_work<'a>(
     assert_eq!(rows.len(), indexes.count as usize);
     Ok(Arc::new(Segment {
         disk_id: 0,
-        rows,
+        rows: super::mapped_catalog::SegmentRows::Owned(rows),
         indexes,
     }))
 }
