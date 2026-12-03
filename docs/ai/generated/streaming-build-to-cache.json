@@ -1,0 +1,2067 @@
+{
+  "task": "streaming-build-to-cache",
+  "base": "ce70354b1a",
+  "implementation": "21c90773b0",
+  "environment": "Intel Core i9-13900K, 32 logical CPUs, x86_64 Linux 7.3.3, rustc 1.100.0. Release builds, stock allocator, fresh tmpfs cache per process pair.",
+  "method": "Iteration zero is warmup. Three measured pairs alternate invocation order. Time in milliseconds. Primary process peak RSS from /usr/bin/time -f %M in KiB. Base verifies queries in a separate process. Streaming queries run inside the measured process. Musenalm also reopens in a separate process.",
+  "medians": {
+    "amazon-fts": {
+      "base": {
+        "build_ms": 1173.975625,
+        "save_ms": 1244.302954,
+        "build_plus_save_ms": 2414.71089,
+        "rss_kib": 1161924,
+        "rss_mib": 1134.69140625,
+        "separate_query_pass_ms": 31.594858000000002
+      },
+      "stream": {
+        "build_to_cache_ms": 1968.8477070000001,
+        "query_pass_ms": 28.003223000000002,
+        "rss_kib": 565104,
+        "rss_mib": 551.859375
+      }
+    },
+    "amazon-nofts": {
+      "base": {
+        "build_ms": 1079.8017550000002,
+        "save_ms": 1036.823935,
+        "build_plus_save_ms": 2109.273325,
+        "rss_kib": 819948,
+        "rss_mib": 800.73046875,
+        "separate_query_pass_ms": 3.882299
+      },
+      "stream": {
+        "build_to_cache_ms": 1420.074283,
+        "query_pass_ms": 3.2965,
+        "rss_kib": 528700,
+        "rss_mib": 516.30859375
+      }
+    },
+    "musenalm": {
+      "base": {
+        "build_ms": 296.576665,
+        "save_total_ms": 114.499583,
+        "build_plus_save_ms": 411.07624799999996,
+        "rss_kib": 375780,
+        "rss_mib": 366.97265625,
+        "separate_query_pass_ms": 500.95519899999994
+      },
+      "stream": {
+        "build_to_cache_ms": 559.023798,
+        "query_pass_ms": 459.379831,
+        "rss_kib": 211056,
+        "rss_mib": 206.109375,
+        "separate_open_only_ms": 1.491825
+      }
+    }
+  },
+  "ordered_page_checks": {
+    "amazon-fts": {
+      "rows": 300,
+      "ordered_hit_sha256": "bf321eb32d43b59b256f78e4116282c03aba196a1abf8ce28cfef2be1b7ee9b7"
+    },
+    "amazon-nofts": {
+      "rows": 200,
+      "ordered_hit_sha256": "b3b31b69eeb4632db76d7e30fba77cbf2874a27227fd84065800e1b37a51b9f0"
+    },
+    "musenalm": {
+      "rows": 6153,
+      "ordered_hit_sha256": "57cd87a01e1f4cab960aaa8ab0ca52fb6baa9b5e3fe5939ef39a4697ec510d6f"
+    },
+    "relations": {
+      "rows": 150,
+      "ordered_hit_sha256": "8ce0b21c6a6c2d1b5fa3e285e802002874f6d19fcbfedf6b5970a35a6b276422",
+      "totals": [
+        25726,
+        24962,
+        514,
+        13662,
+        95153,
+        25726
+      ]
+    }
+  },
+  "samples": [
+    {
+      "iteration": 0,
+      "dataset": "amazon-fts",
+      "revision": "base",
+      "result": {
+        "auto_fts": true,
+        "build_ms": 1261.6465269999999,
+        "cache_bytes": 434249740,
+        "cache_mib": 414.1328239440918,
+        "records": 1000000,
+        "save_ms": 1242.026551,
+        "segment_files": 245,
+        "build_plus_save_ms": 2503.673078
+      },
+      "rss_kib": 1146268,
+      "command": [
+        "/home/simon/source/obj/target/release/examples/bench_amazon_reviews",
+        "--data-dir",
+        "/home/simon/source/obj/examples/amazon-reviews-2023/data/reviews",
+        "--save-cache",
+        "<fresh-cache>"
+      ],
+      "reference_query_pass": {
+        "result": {
+          "auto_fts": true,
+          "open_ms": 1.40867,
+          "queries": [
+            {
+              "emitted": 50,
+              "ms": 0.331604,
+              "query": "eq_rating_5",
+              "total": 690759
+            },
+            {
+              "emitted": 50,
+              "ms": 1.748969,
+              "query": "range_upvotes_ge_10",
+              "total": 22381
+            },
+            {
+              "emitted": 50,
+              "ms": 2.221896,
+              "query": "compound_rating5_upvotes_ge_5",
+              "total": 32374
+            },
+            {
+              "emitted": 50,
+              "ms": 0.701116,
+              "query": "sorted_top50_upvotes_desc",
+              "total": 690759
+            },
+            {
+              "emitted": 50,
+              "ms": 18.902595,
+              "query": "fts_headphones",
+              "total": 14040
+            },
+            {
+              "emitted": 50,
+              "ms": 7.560478,
+              "query": "compound_rating5_fts_headphones",
+              "total": 8613
+            }
+          ],
+          "query_pass_ms": 31.478272,
+          "records": 1000000,
+          "total_ms": 32.886942
+        },
+        "rss_kib": 357152,
+        "command": [
+          "/home/simon/source/obj/target/release/examples/bench_amazon_reviews",
+          "--data-dir",
+          "/home/simon/source/obj/examples/amazon-reviews-2023/data/reviews",
+          "--open-cache",
+          "<fresh-cache>"
+        ]
+      }
+    },
+    {
+      "iteration": 0,
+      "dataset": "amazon-fts",
+      "revision": "stream",
+      "result": {
+        "auto_fts": true,
+        "build_to_cache_ms": 2029.7163989999997,
+        "cache_bytes": 434247446,
+        "cache_mib": 414.13063621520996,
+        "mode": "build-to-cache",
+        "queries": [
+          {
+            "emitted": 50,
+            "ms": 0.162414,
+            "query": "eq_rating_5",
+            "total": 690759
+          },
+          {
+            "emitted": 50,
+            "ms": 1.149555,
+            "query": "range_upvotes_ge_10",
+            "total": 22381
+          },
+          {
+            "emitted": 50,
+            "ms": 1.4678479999999998,
+            "query": "compound_rating5_upvotes_ge_5",
+            "total": 32374
+          },
+          {
+            "emitted": 50,
+            "ms": 0.517642,
+            "query": "sorted_top50_upvotes_desc",
+            "total": 690759
+          },
+          {
+            "emitted": 50,
+            "ms": 16.497505,
+            "query": "fts_headphones",
+            "total": 14040
+          },
+          {
+            "emitted": 50,
+            "ms": 6.976423,
+            "query": "compound_rating5_fts_headphones",
+            "total": 8613
+          }
+        ],
+        "query_pass_ms": 26.77955,
+        "records": 1000000,
+        "segment_files": 245
+      },
+      "rss_kib": 558236,
+      "command": [
+        "/home/simon/source/obj-integration-streaming-build-to-cache/target/release/examples/bench_amazon_reviews",
+        "--data-dir",
+        "/home/simon/source/obj/examples/amazon-reviews-2023/data/reviews",
+        "--build-to-cache",
+        "<fresh-cache>"
+      ]
+    },
+    {
+      "iteration": 0,
+      "dataset": "amazon-nofts",
+      "revision": "base",
+      "result": {
+        "auto_fts": false,
+        "build_ms": 1094.332394,
+        "cache_bytes": 218646390,
+        "cache_mib": 208.51744651794434,
+        "records": 1000000,
+        "save_ms": 1064.486976,
+        "segment_files": 245,
+        "build_plus_save_ms": 2158.81937
+      },
+      "rss_kib": 820632,
+      "command": [
+        "/home/simon/source/obj/target/release/examples/bench_amazon_reviews",
+        "--data-dir",
+        "/home/simon/source/obj/examples/amazon-reviews-2023/data/reviews",
+        "--no-fts",
+        "--save-cache",
+        "<fresh-cache>"
+      ],
+      "reference_query_pass": {
+        "result": {
+          "auto_fts": false,
+          "open_ms": 1.250371,
+          "queries": [
+            {
+              "emitted": 50,
+              "ms": 0.319179,
+              "query": "eq_rating_5",
+              "total": 690759
+            },
+            {
+              "emitted": 50,
+              "ms": 1.722656,
+              "query": "range_upvotes_ge_10",
+              "total": 22381
+            },
+            {
+              "emitted": 50,
+              "ms": 2.011245,
+              "query": "compound_rating5_upvotes_ge_5",
+              "total": 32374
+            },
+            {
+              "emitted": 50,
+              "ms": 0.555538,
+              "query": "sorted_top50_upvotes_desc",
+              "total": 690759
+            }
+          ],
+          "query_pass_ms": 4.614313999999999,
+          "records": 1000000,
+          "total_ms": 5.864685
+        },
+        "rss_kib": 40224,
+        "command": [
+          "/home/simon/source/obj/target/release/examples/bench_amazon_reviews",
+          "--data-dir",
+          "/home/simon/source/obj/examples/amazon-reviews-2023/data/reviews",
+          "--no-fts",
+          "--open-cache",
+          "<fresh-cache>"
+        ]
+      }
+    },
+    {
+      "iteration": 0,
+      "dataset": "amazon-nofts",
+      "revision": "stream",
+      "result": {
+        "auto_fts": false,
+        "build_to_cache_ms": 1416.109772,
+        "cache_bytes": 218646328,
+        "cache_mib": 208.51738739013672,
+        "mode": "build-to-cache",
+        "queries": [
+          {
+            "emitted": 50,
+            "ms": 0.190425,
+            "query": "eq_rating_5",
+            "total": 690759
+          },
+          {
+            "emitted": 50,
+            "ms": 1.195322,
+            "query": "range_upvotes_ge_10",
+            "total": 22381
+          },
+          {
+            "emitted": 50,
+            "ms": 1.4143370000000002,
+            "query": "compound_rating5_upvotes_ge_5",
+            "total": 32374
+          },
+          {
+            "emitted": 50,
+            "ms": 0.508703,
+            "query": "sorted_top50_upvotes_desc",
+            "total": 690759
+          }
+        ],
+        "query_pass_ms": 3.312981,
+        "records": 1000000,
+        "segment_files": 245
+      },
+      "rss_kib": 528480,
+      "command": [
+        "/home/simon/source/obj-integration-streaming-build-to-cache/target/release/examples/bench_amazon_reviews",
+        "--data-dir",
+        "/home/simon/source/obj/examples/amazon-reviews-2023/data/reviews",
+        "--no-fts",
+        "--build-to-cache",
+        "<fresh-cache>"
+      ]
+    },
+    {
+      "iteration": 0,
+      "dataset": "musenalm",
+      "revision": "base",
+      "result": {
+        "build_ms": 491.811766,
+        "collections": [
+          {
+            "build_ms": 48.425599999999996,
+            "cache_bytes": 2446829,
+            "collection": "agents",
+            "records": 4010,
+            "segment_files": 1
+          },
+          {
+            "build_ms": 370.755159,
+            "cache_bytes": 60521994,
+            "collection": "contents",
+            "records": 133948,
+            "segment_files": 33
+          },
+          {
+            "build_ms": 45.247329,
+            "cache_bytes": 2894985,
+            "collection": "entries",
+            "records": 4928,
+            "segment_files": 2
+          },
+          {
+            "build_ms": 17.916743,
+            "cache_bytes": 1244769,
+            "collection": "items",
+            "records": 4180,
+            "segment_files": 2
+          },
+          {
+            "build_ms": 0.842761,
+            "cache_bytes": 6872,
+            "collection": "pages",
+            "records": 8,
+            "segment_files": 1
+          },
+          {
+            "build_ms": 1.696955,
+            "cache_bytes": 52034,
+            "collection": "places",
+            "records": 210,
+            "segment_files": 1
+          },
+          {
+            "build_ms": 6.923749,
+            "cache_bytes": 542432,
+            "collection": "series",
+            "records": 1202,
+            "segment_files": 1
+          }
+        ],
+        "index_bin_bytes": 4022,
+        "save_total_ms": 117.213888,
+        "total_cache_bytes": 67713937,
+        "total_segment_files": 41,
+        "build_plus_save_ms": 609.025654
+      },
+      "rss_kib": 332192,
+      "command": [
+        "/home/simon/source/obj/target/release/examples/bench_musenalm_json",
+        "--legacy-only",
+        "--save-cache",
+        "<fresh-cache>"
+      ],
+      "reference_query_pass": {
+        "result": {
+          "all_page_sizes_ok": true,
+          "collections": 7,
+          "counts_matched": 150,
+          "fts_29q_ms": 105.607684,
+          "indexed_20q_ms": 11.536645,
+          "open_total_ms": 1.022778,
+          "opens": [
+            {
+              "collection": "agents",
+              "records": 4010
+            },
+            {
+              "collection": "contents",
+              "records": 133948
+            },
+            {
+              "collection": "entries",
+              "records": 4928
+            },
+            {
+              "collection": "items",
+              "records": 4180
+            },
+            {
+              "collection": "pages",
+              "records": 8
+            },
+            {
+              "collection": "places",
+              "records": 210
+            },
+            {
+              "collection": "series",
+              "records": 1202
+            }
+          ],
+          "query_pass_ms": 505.252057,
+          "setup_ms": 0.794357,
+          "total_ms": 507.088468
+        },
+        "rss_kib": 149856,
+        "command": [
+          "/home/simon/source/obj/target/release/examples/bench_musenalm_json",
+          "--legacy-only",
+          "--open-cache",
+          "<fresh-cache>"
+        ]
+      }
+    },
+    {
+      "iteration": 0,
+      "dataset": "musenalm",
+      "revision": "stream",
+      "result": {
+        "all_page_sizes_ok": true,
+        "build_to_cache_ms": 550.494026,
+        "counts_matched": 150,
+        "mode": "build-to-cache",
+        "query_pass_ms": 467.60022699999996,
+        "total_cache_bytes": 67695339,
+        "total_segment_files": 41
+      },
+      "rss_kib": 216716,
+      "command": [
+        "/home/simon/source/obj-integration-streaming-build-to-cache/target/release/examples/bench_musenalm_json",
+        "--legacy-only",
+        "--build-to-cache",
+        "<fresh-cache>"
+      ],
+      "separate_open_only": {
+        "result": {
+          "collections": 7,
+          "mode": "open-only",
+          "open_total_ms": 1.5446769999999999,
+          "records": 148486
+        },
+        "rss_kib": 26712,
+        "command": [
+          "/home/simon/source/obj-integration-streaming-build-to-cache/target/release/examples/bench_musenalm_json",
+          "--legacy-only",
+          "--open-cache",
+          "<fresh-cache>",
+          "--open-only"
+        ]
+      }
+    },
+    {
+      "iteration": 1,
+      "dataset": "amazon-fts",
+      "revision": "stream",
+      "result": {
+        "auto_fts": true,
+        "build_to_cache_ms": 1954.923261,
+        "cache_bytes": 434240396,
+        "cache_mib": 414.1239128112793,
+        "mode": "build-to-cache",
+        "queries": [
+          {
+            "emitted": 50,
+            "ms": 0.198044,
+            "query": "eq_rating_5",
+            "total": 690759
+          },
+          {
+            "emitted": 50,
+            "ms": 1.164872,
+            "query": "range_upvotes_ge_10",
+            "total": 22381
+          },
+          {
+            "emitted": 50,
+            "ms": 1.439269,
+            "query": "compound_rating5_upvotes_ge_5",
+            "total": 32374
+          },
+          {
+            "emitted": 50,
+            "ms": 0.483632,
+            "query": "sorted_top50_upvotes_desc",
+            "total": 690759
+          },
+          {
+            "emitted": 50,
+            "ms": 17.256547,
+            "query": "fts_headphones",
+            "total": 14040
+          },
+          {
+            "emitted": 50,
+            "ms": 8.913191000000001,
+            "query": "compound_rating5_fts_headphones",
+            "total": 8613
+          }
+        ],
+        "query_pass_ms": 29.466268,
+        "records": 1000000,
+        "segment_files": 245
+      },
+      "rss_kib": 565104,
+      "command": [
+        "/home/simon/source/obj-integration-streaming-build-to-cache/target/release/examples/bench_amazon_reviews",
+        "--data-dir",
+        "/home/simon/source/obj/examples/amazon-reviews-2023/data/reviews",
+        "--build-to-cache",
+        "<fresh-cache>"
+      ]
+    },
+    {
+      "iteration": 1,
+      "dataset": "amazon-fts",
+      "revision": "base",
+      "result": {
+        "auto_fts": true,
+        "build_ms": 1173.975625,
+        "cache_bytes": 434245030,
+        "cache_mib": 414.1283321380615,
+        "records": 1000000,
+        "save_ms": 1238.351199,
+        "segment_files": 245,
+        "build_plus_save_ms": 2412.3268239999998
+      },
+      "rss_kib": 1167028,
+      "command": [
+        "/home/simon/source/obj/target/release/examples/bench_amazon_reviews",
+        "--data-dir",
+        "/home/simon/source/obj/examples/amazon-reviews-2023/data/reviews",
+        "--save-cache",
+        "<fresh-cache>"
+      ],
+      "reference_query_pass": {
+        "result": {
+          "auto_fts": true,
+          "open_ms": 1.258615,
+          "queries": [
+            {
+              "emitted": 50,
+              "ms": 0.32936499999999996,
+              "query": "eq_rating_5",
+              "total": 690759
+            },
+            {
+              "emitted": 50,
+              "ms": 1.757245,
+              "query": "range_upvotes_ge_10",
+              "total": 22381
+            },
+            {
+              "emitted": 50,
+              "ms": 2.1893770000000004,
+              "query": "compound_rating5_upvotes_ge_5",
+              "total": 32374
+            },
+            {
+              "emitted": 50,
+              "ms": 0.677624,
+              "query": "sorted_top50_upvotes_desc",
+              "total": 690759
+            },
+            {
+              "emitted": 50,
+              "ms": 17.830351,
+              "query": "fts_headphones",
+              "total": 14040
+            },
+            {
+              "emitted": 50,
+              "ms": 8.899561,
+              "query": "compound_rating5_fts_headphones",
+              "total": 8613
+            }
+          ],
+          "query_pass_ms": 31.698908999999997,
+          "records": 1000000,
+          "total_ms": 32.957524
+        },
+        "rss_kib": 357708,
+        "command": [
+          "/home/simon/source/obj/target/release/examples/bench_amazon_reviews",
+          "--data-dir",
+          "/home/simon/source/obj/examples/amazon-reviews-2023/data/reviews",
+          "--open-cache",
+          "<fresh-cache>"
+        ]
+      }
+    },
+    {
+      "iteration": 1,
+      "dataset": "amazon-nofts",
+      "revision": "stream",
+      "result": {
+        "auto_fts": false,
+        "build_to_cache_ms": 1420.074283,
+        "cache_bytes": 218646323,
+        "cache_mib": 208.51738262176514,
+        "mode": "build-to-cache",
+        "queries": [
+          {
+            "emitted": 50,
+            "ms": 0.17214100000000002,
+            "query": "eq_rating_5",
+            "total": 690759
+          },
+          {
+            "emitted": 50,
+            "ms": 1.21607,
+            "query": "range_upvotes_ge_10",
+            "total": 22381
+          },
+          {
+            "emitted": 50,
+            "ms": 1.474398,
+            "query": "compound_rating5_upvotes_ge_5",
+            "total": 32374
+          },
+          {
+            "emitted": 50,
+            "ms": 0.502262,
+            "query": "sorted_top50_upvotes_desc",
+            "total": 690759
+          }
+        ],
+        "query_pass_ms": 3.36943,
+        "records": 1000000,
+        "segment_files": 245
+      },
+      "rss_kib": 528700,
+      "command": [
+        "/home/simon/source/obj-integration-streaming-build-to-cache/target/release/examples/bench_amazon_reviews",
+        "--data-dir",
+        "/home/simon/source/obj/examples/amazon-reviews-2023/data/reviews",
+        "--no-fts",
+        "--build-to-cache",
+        "<fresh-cache>"
+      ]
+    },
+    {
+      "iteration": 1,
+      "dataset": "amazon-nofts",
+      "revision": "base",
+      "result": {
+        "auto_fts": false,
+        "build_ms": 1079.8017550000002,
+        "cache_bytes": 218646439,
+        "cache_mib": 208.51749324798584,
+        "records": 1000000,
+        "save_ms": 1029.47157,
+        "segment_files": 245,
+        "build_plus_save_ms": 2109.273325
+      },
+      "rss_kib": 822580,
+      "command": [
+        "/home/simon/source/obj/target/release/examples/bench_amazon_reviews",
+        "--data-dir",
+        "/home/simon/source/obj/examples/amazon-reviews-2023/data/reviews",
+        "--no-fts",
+        "--save-cache",
+        "<fresh-cache>"
+      ],
+      "reference_query_pass": {
+        "result": {
+          "auto_fts": false,
+          "open_ms": 1.293485,
+          "queries": [
+            {
+              "emitted": 50,
+              "ms": 0.32940600000000003,
+              "query": "eq_rating_5",
+              "total": 690759
+            },
+            {
+              "emitted": 50,
+              "ms": 1.484861,
+              "query": "range_upvotes_ge_10",
+              "total": 22381
+            },
+            {
+              "emitted": 50,
+              "ms": 1.5617649999999998,
+              "query": "compound_rating5_upvotes_ge_5",
+              "total": 32374
+            },
+            {
+              "emitted": 50,
+              "ms": 0.499512,
+              "query": "sorted_top50_upvotes_desc",
+              "total": 690759
+            }
+          ],
+          "query_pass_ms": 3.8809690000000003,
+          "records": 1000000,
+          "total_ms": 5.174454000000001
+        },
+        "rss_kib": 39912,
+        "command": [
+          "/home/simon/source/obj/target/release/examples/bench_amazon_reviews",
+          "--data-dir",
+          "/home/simon/source/obj/examples/amazon-reviews-2023/data/reviews",
+          "--no-fts",
+          "--open-cache",
+          "<fresh-cache>"
+        ]
+      }
+    },
+    {
+      "iteration": 1,
+      "dataset": "musenalm",
+      "revision": "stream",
+      "result": {
+        "all_page_sizes_ok": true,
+        "build_to_cache_ms": 559.023798,
+        "counts_matched": 150,
+        "mode": "build-to-cache",
+        "query_pass_ms": 459.379831,
+        "total_cache_bytes": 67696251,
+        "total_segment_files": 41
+      },
+      "rss_kib": 211992,
+      "command": [
+        "/home/simon/source/obj-integration-streaming-build-to-cache/target/release/examples/bench_musenalm_json",
+        "--legacy-only",
+        "--build-to-cache",
+        "<fresh-cache>"
+      ],
+      "separate_open_only": {
+        "result": {
+          "collections": 7,
+          "mode": "open-only",
+          "open_total_ms": 1.710097,
+          "records": 148486
+        },
+        "rss_kib": 27144,
+        "command": [
+          "/home/simon/source/obj-integration-streaming-build-to-cache/target/release/examples/bench_musenalm_json",
+          "--legacy-only",
+          "--open-cache",
+          "<fresh-cache>",
+          "--open-only"
+        ]
+      }
+    },
+    {
+      "iteration": 1,
+      "dataset": "musenalm",
+      "revision": "base",
+      "result": {
+        "build_ms": 323.132573,
+        "collections": [
+          {
+            "build_ms": 43.623552000000004,
+            "cache_bytes": 2447212,
+            "collection": "agents",
+            "records": 4010,
+            "segment_files": 1
+          },
+          {
+            "build_ms": 225.966861,
+            "cache_bytes": 60503116,
+            "collection": "contents",
+            "records": 133948,
+            "segment_files": 33
+          },
+          {
+            "build_ms": 33.683561,
+            "cache_bytes": 2894628,
+            "collection": "entries",
+            "records": 4928,
+            "segment_files": 2
+          },
+          {
+            "build_ms": 12.203811,
+            "cache_bytes": 1245330,
+            "collection": "items",
+            "records": 4180,
+            "segment_files": 2
+          },
+          {
+            "build_ms": 0.840051,
+            "cache_bytes": 6872,
+            "collection": "pages",
+            "records": 8,
+            "segment_files": 1
+          },
+          {
+            "build_ms": 1.6418629999999999,
+            "cache_bytes": 52034,
+            "collection": "places",
+            "records": 210,
+            "segment_files": 1
+          },
+          {
+            "build_ms": 5.169702,
+            "cache_bytes": 542160,
+            "collection": "series",
+            "records": 1202,
+            "segment_files": 1
+          }
+        ],
+        "index_bin_bytes": 4022,
+        "save_total_ms": 115.37786799999999,
+        "total_cache_bytes": 67695374,
+        "total_segment_files": 41,
+        "build_plus_save_ms": 438.51044099999996
+      },
+      "rss_kib": 375780,
+      "command": [
+        "/home/simon/source/obj/target/release/examples/bench_musenalm_json",
+        "--legacy-only",
+        "--save-cache",
+        "<fresh-cache>"
+      ],
+      "reference_query_pass": {
+        "result": {
+          "all_page_sizes_ok": true,
+          "collections": 7,
+          "counts_matched": 150,
+          "fts_29q_ms": 101.723258,
+          "indexed_20q_ms": 11.509191,
+          "open_total_ms": 1.568281,
+          "opens": [
+            {
+              "collection": "agents",
+              "records": 4010
+            },
+            {
+              "collection": "contents",
+              "records": 133948
+            },
+            {
+              "collection": "entries",
+              "records": 4928
+            },
+            {
+              "collection": "items",
+              "records": 4180
+            },
+            {
+              "collection": "pages",
+              "records": 8
+            },
+            {
+              "collection": "places",
+              "records": 210
+            },
+            {
+              "collection": "series",
+              "records": 1202
+            }
+          ],
+          "query_pass_ms": 503.417758,
+          "setup_ms": 1.1010449999999998,
+          "total_ms": 506.110269
+        },
+        "rss_kib": 149416,
+        "command": [
+          "/home/simon/source/obj/target/release/examples/bench_musenalm_json",
+          "--legacy-only",
+          "--open-cache",
+          "<fresh-cache>"
+        ]
+      }
+    },
+    {
+      "iteration": 2,
+      "dataset": "amazon-fts",
+      "revision": "base",
+      "result": {
+        "auto_fts": true,
+        "build_ms": 1180.689024,
+        "cache_bytes": 434248524,
+        "cache_mib": 414.13166427612305,
+        "records": 1000000,
+        "save_ms": 1244.963625,
+        "segment_files": 245,
+        "build_plus_save_ms": 2425.652649
+      },
+      "rss_kib": 1158984,
+      "command": [
+        "/home/simon/source/obj/target/release/examples/bench_amazon_reviews",
+        "--data-dir",
+        "/home/simon/source/obj/examples/amazon-reviews-2023/data/reviews",
+        "--save-cache",
+        "<fresh-cache>"
+      ],
+      "reference_query_pass": {
+        "result": {
+          "auto_fts": true,
+          "open_ms": 1.409459,
+          "queries": [
+            {
+              "emitted": 50,
+              "ms": 0.219805,
+              "query": "eq_rating_5",
+              "total": 690759
+            },
+            {
+              "emitted": 50,
+              "ms": 1.177595,
+              "query": "range_upvotes_ge_10",
+              "total": 22381
+            },
+            {
+              "emitted": 50,
+              "ms": 1.496556,
+              "query": "compound_rating5_upvotes_ge_5",
+              "total": 32374
+            },
+            {
+              "emitted": 50,
+              "ms": 0.5720360000000001,
+              "query": "sorted_top50_upvotes_desc",
+              "total": 690759
+            },
+            {
+              "emitted": 50,
+              "ms": 17.042469,
+              "query": "fts_headphones",
+              "total": 14040
+            },
+            {
+              "emitted": 50,
+              "ms": 8.698331999999999,
+              "query": "compound_rating5_fts_headphones",
+              "total": 8613
+            }
+          ],
+          "query_pass_ms": 29.217793999999998,
+          "records": 1000000,
+          "total_ms": 30.627252999999996
+        },
+        "rss_kib": 358212,
+        "command": [
+          "/home/simon/source/obj/target/release/examples/bench_amazon_reviews",
+          "--data-dir",
+          "/home/simon/source/obj/examples/amazon-reviews-2023/data/reviews",
+          "--open-cache",
+          "<fresh-cache>"
+        ]
+      }
+    },
+    {
+      "iteration": 2,
+      "dataset": "amazon-fts",
+      "revision": "stream",
+      "result": {
+        "auto_fts": true,
+        "build_to_cache_ms": 1976.218274,
+        "cache_bytes": 434240372,
+        "cache_mib": 414.1238899230957,
+        "mode": "build-to-cache",
+        "queries": [
+          {
+            "emitted": 50,
+            "ms": 0.154519,
+            "query": "eq_rating_5",
+            "total": 690759
+          },
+          {
+            "emitted": 50,
+            "ms": 1.263539,
+            "query": "range_upvotes_ge_10",
+            "total": 22381
+          },
+          {
+            "emitted": 50,
+            "ms": 1.431355,
+            "query": "compound_rating5_upvotes_ge_5",
+            "total": 32374
+          },
+          {
+            "emitted": 50,
+            "ms": 0.518277,
+            "query": "sorted_top50_upvotes_desc",
+            "total": 690759
+          },
+          {
+            "emitted": 50,
+            "ms": 16.153054,
+            "query": "fts_headphones",
+            "total": 14040
+          },
+          {
+            "emitted": 50,
+            "ms": 8.023313,
+            "query": "compound_rating5_fts_headphones",
+            "total": 8613
+          }
+        ],
+        "query_pass_ms": 27.553089,
+        "records": 1000000,
+        "segment_files": 245
+      },
+      "rss_kib": 558980,
+      "command": [
+        "/home/simon/source/obj-integration-streaming-build-to-cache/target/release/examples/bench_amazon_reviews",
+        "--data-dir",
+        "/home/simon/source/obj/examples/amazon-reviews-2023/data/reviews",
+        "--build-to-cache",
+        "<fresh-cache>"
+      ]
+    },
+    {
+      "iteration": 2,
+      "dataset": "amazon-nofts",
+      "revision": "base",
+      "result": {
+        "auto_fts": false,
+        "build_ms": 1047.267235,
+        "cache_bytes": 218646421,
+        "cache_mib": 208.51747608184814,
+        "records": 1000000,
+        "save_ms": 1042.6920690000002,
+        "segment_files": 245,
+        "build_plus_save_ms": 2089.959304
+      },
+      "rss_kib": 817820,
+      "command": [
+        "/home/simon/source/obj/target/release/examples/bench_amazon_reviews",
+        "--data-dir",
+        "/home/simon/source/obj/examples/amazon-reviews-2023/data/reviews",
+        "--no-fts",
+        "--save-cache",
+        "<fresh-cache>"
+      ],
+      "reference_query_pass": {
+        "result": {
+          "auto_fts": false,
+          "open_ms": 1.39441,
+          "queries": [
+            {
+              "emitted": 50,
+              "ms": 0.335264,
+              "query": "eq_rating_5",
+              "total": 690759
+            },
+            {
+              "emitted": 50,
+              "ms": 1.58014,
+              "query": "range_upvotes_ge_10",
+              "total": 22381
+            },
+            {
+              "emitted": 50,
+              "ms": 1.480963,
+              "query": "compound_rating5_upvotes_ge_5",
+              "total": 32374
+            },
+            {
+              "emitted": 50,
+              "ms": 0.479468,
+              "query": "sorted_top50_upvotes_desc",
+              "total": 690759
+            }
+          ],
+          "query_pass_ms": 3.882299,
+          "records": 1000000,
+          "total_ms": 5.276709
+        },
+        "rss_kib": 40048,
+        "command": [
+          "/home/simon/source/obj/target/release/examples/bench_amazon_reviews",
+          "--data-dir",
+          "/home/simon/source/obj/examples/amazon-reviews-2023/data/reviews",
+          "--no-fts",
+          "--open-cache",
+          "<fresh-cache>"
+        ]
+      }
+    },
+    {
+      "iteration": 2,
+      "dataset": "amazon-nofts",
+      "revision": "stream",
+      "result": {
+        "auto_fts": false,
+        "build_to_cache_ms": 1411.263953,
+        "cache_bytes": 218646366,
+        "cache_mib": 208.51742362976074,
+        "mode": "build-to-cache",
+        "queries": [
+          {
+            "emitted": 50,
+            "ms": 0.16261899999999999,
+            "query": "eq_rating_5",
+            "total": 690759
+          },
+          {
+            "emitted": 50,
+            "ms": 1.160975,
+            "query": "range_upvotes_ge_10",
+            "total": 22381
+          },
+          {
+            "emitted": 50,
+            "ms": 1.489494,
+            "query": "compound_rating5_upvotes_ge_5",
+            "total": 32374
+          },
+          {
+            "emitted": 50,
+            "ms": 0.479333,
+            "query": "sorted_top50_upvotes_desc",
+            "total": 690759
+          }
+        ],
+        "query_pass_ms": 3.2965,
+        "records": 1000000,
+        "segment_files": 245
+      },
+      "rss_kib": 528672,
+      "command": [
+        "/home/simon/source/obj-integration-streaming-build-to-cache/target/release/examples/bench_amazon_reviews",
+        "--data-dir",
+        "/home/simon/source/obj/examples/amazon-reviews-2023/data/reviews",
+        "--no-fts",
+        "--build-to-cache",
+        "<fresh-cache>"
+      ]
+    },
+    {
+      "iteration": 2,
+      "dataset": "musenalm",
+      "revision": "base",
+      "result": {
+        "build_ms": 287.383027,
+        "collections": [
+          {
+            "build_ms": 37.712441999999996,
+            "cache_bytes": 2446728,
+            "collection": "agents",
+            "records": 4010,
+            "segment_files": 1
+          },
+          {
+            "build_ms": 197.393185,
+            "cache_bytes": 60503234,
+            "collection": "contents",
+            "records": 133948,
+            "segment_files": 33
+          },
+          {
+            "build_ms": 33.06604,
+            "cache_bytes": 2894265,
+            "collection": "entries",
+            "records": 4928,
+            "segment_files": 2
+          },
+          {
+            "build_ms": 12.299691,
+            "cache_bytes": 1244869,
+            "collection": "items",
+            "records": 4180,
+            "segment_files": 2
+          },
+          {
+            "build_ms": 0.7912699999999999,
+            "cache_bytes": 6872,
+            "collection": "pages",
+            "records": 8,
+            "segment_files": 1
+          },
+          {
+            "build_ms": 1.37014,
+            "cache_bytes": 52034,
+            "collection": "places",
+            "records": 210,
+            "segment_files": 1
+          },
+          {
+            "build_ms": 4.747426,
+            "cache_bytes": 542252,
+            "collection": "series",
+            "records": 1202,
+            "segment_files": 1
+          }
+        ],
+        "index_bin_bytes": 4022,
+        "save_total_ms": 113.31022899999999,
+        "total_cache_bytes": 67694276,
+        "total_segment_files": 41,
+        "build_plus_save_ms": 400.693256
+      },
+      "rss_kib": 359724,
+      "command": [
+        "/home/simon/source/obj/target/release/examples/bench_musenalm_json",
+        "--legacy-only",
+        "--save-cache",
+        "<fresh-cache>"
+      ],
+      "reference_query_pass": {
+        "result": {
+          "all_page_sizes_ok": true,
+          "collections": 7,
+          "counts_matched": 150,
+          "fts_29q_ms": 96.72184200000001,
+          "indexed_20q_ms": 11.176592,
+          "open_total_ms": 1.46469,
+          "opens": [
+            {
+              "collection": "agents",
+              "records": 4010
+            },
+            {
+              "collection": "contents",
+              "records": 133948
+            },
+            {
+              "collection": "entries",
+              "records": 4928
+            },
+            {
+              "collection": "items",
+              "records": 4180
+            },
+            {
+              "collection": "pages",
+              "records": 8
+            },
+            {
+              "collection": "places",
+              "records": 210
+            },
+            {
+              "collection": "series",
+              "records": 1202
+            }
+          ],
+          "query_pass_ms": 494.566417,
+          "setup_ms": 1.087185,
+          "total_ms": 497.137037
+        },
+        "rss_kib": 146072,
+        "command": [
+          "/home/simon/source/obj/target/release/examples/bench_musenalm_json",
+          "--legacy-only",
+          "--open-cache",
+          "<fresh-cache>"
+        ]
+      }
+    },
+    {
+      "iteration": 2,
+      "dataset": "musenalm",
+      "revision": "stream",
+      "result": {
+        "all_page_sizes_ok": true,
+        "build_to_cache_ms": 549.8929529999999,
+        "counts_matched": 150,
+        "mode": "build-to-cache",
+        "query_pass_ms": 471.027803,
+        "total_cache_bytes": 67696200,
+        "total_segment_files": 41
+      },
+      "rss_kib": 210068,
+      "command": [
+        "/home/simon/source/obj-integration-streaming-build-to-cache/target/release/examples/bench_musenalm_json",
+        "--legacy-only",
+        "--build-to-cache",
+        "<fresh-cache>"
+      ],
+      "separate_open_only": {
+        "result": {
+          "collections": 7,
+          "mode": "open-only",
+          "open_total_ms": 1.076559,
+          "records": 148486
+        },
+        "rss_kib": 26256,
+        "command": [
+          "/home/simon/source/obj-integration-streaming-build-to-cache/target/release/examples/bench_musenalm_json",
+          "--legacy-only",
+          "--open-cache",
+          "<fresh-cache>",
+          "--open-only"
+        ]
+      }
+    },
+    {
+      "iteration": 3,
+      "dataset": "amazon-fts",
+      "revision": "stream",
+      "result": {
+        "auto_fts": true,
+        "build_to_cache_ms": 1968.8477070000001,
+        "cache_bytes": 434244615,
+        "cache_mib": 414.1279363632202,
+        "mode": "build-to-cache",
+        "queries": [
+          {
+            "emitted": 50,
+            "ms": 0.16097799999999998,
+            "query": "eq_rating_5",
+            "total": 690759
+          },
+          {
+            "emitted": 50,
+            "ms": 1.171889,
+            "query": "range_upvotes_ge_10",
+            "total": 22381
+          },
+          {
+            "emitted": 50,
+            "ms": 1.47501,
+            "query": "compound_rating5_upvotes_ge_5",
+            "total": 32374
+          },
+          {
+            "emitted": 50,
+            "ms": 0.44283799999999995,
+            "query": "sorted_top50_upvotes_desc",
+            "total": 690759
+          },
+          {
+            "emitted": 50,
+            "ms": 15.841758,
+            "query": "fts_headphones",
+            "total": 14040
+          },
+          {
+            "emitted": 50,
+            "ms": 8.900971,
+            "query": "compound_rating5_fts_headphones",
+            "total": 8613
+          }
+        ],
+        "query_pass_ms": 28.003223000000002,
+        "records": 1000000,
+        "segment_files": 245
+      },
+      "rss_kib": 566872,
+      "command": [
+        "/home/simon/source/obj-integration-streaming-build-to-cache/target/release/examples/bench_amazon_reviews",
+        "--data-dir",
+        "/home/simon/source/obj/examples/amazon-reviews-2023/data/reviews",
+        "--build-to-cache",
+        "<fresh-cache>"
+      ]
+    },
+    {
+      "iteration": 3,
+      "dataset": "amazon-fts",
+      "revision": "base",
+      "result": {
+        "auto_fts": true,
+        "build_ms": 1170.4079359999998,
+        "cache_bytes": 434247792,
+        "cache_mib": 414.13096618652344,
+        "records": 1000000,
+        "save_ms": 1244.302954,
+        "segment_files": 245,
+        "build_plus_save_ms": 2414.71089
+      },
+      "rss_kib": 1161924,
+      "command": [
+        "/home/simon/source/obj/target/release/examples/bench_amazon_reviews",
+        "--data-dir",
+        "/home/simon/source/obj/examples/amazon-reviews-2023/data/reviews",
+        "--save-cache",
+        "<fresh-cache>"
+      ],
+      "reference_query_pass": {
+        "result": {
+          "auto_fts": true,
+          "open_ms": 1.657949,
+          "queries": [
+            {
+              "emitted": 50,
+              "ms": 0.339119,
+              "query": "eq_rating_5",
+              "total": 690759
+            },
+            {
+              "emitted": 50,
+              "ms": 1.7561849999999999,
+              "query": "range_upvotes_ge_10",
+              "total": 22381
+            },
+            {
+              "emitted": 50,
+              "ms": 2.192162,
+              "query": "compound_rating5_upvotes_ge_5",
+              "total": 32374
+            },
+            {
+              "emitted": 50,
+              "ms": 0.71613,
+              "query": "sorted_top50_upvotes_desc",
+              "total": 690759
+            },
+            {
+              "emitted": 50,
+              "ms": 17.694925,
+              "query": "fts_headphones",
+              "total": 14040
+            },
+            {
+              "emitted": 50,
+              "ms": 8.881476,
+              "query": "compound_rating5_fts_headphones",
+              "total": 8613
+            }
+          ],
+          "query_pass_ms": 31.594858000000002,
+          "records": 1000000,
+          "total_ms": 33.252807000000004
+        },
+        "rss_kib": 356396,
+        "command": [
+          "/home/simon/source/obj/target/release/examples/bench_amazon_reviews",
+          "--data-dir",
+          "/home/simon/source/obj/examples/amazon-reviews-2023/data/reviews",
+          "--open-cache",
+          "<fresh-cache>"
+        ]
+      }
+    },
+    {
+      "iteration": 3,
+      "dataset": "amazon-nofts",
+      "revision": "stream",
+      "result": {
+        "auto_fts": false,
+        "build_to_cache_ms": 1426.318274,
+        "cache_bytes": 218646660,
+        "cache_mib": 208.51770401000977,
+        "mode": "build-to-cache",
+        "queries": [
+          {
+            "emitted": 50,
+            "ms": 0.156148,
+            "query": "eq_rating_5",
+            "total": 690759
+          },
+          {
+            "emitted": 50,
+            "ms": 1.176999,
+            "query": "range_upvotes_ge_10",
+            "total": 22381
+          },
+          {
+            "emitted": 50,
+            "ms": 1.456659,
+            "query": "compound_rating5_upvotes_ge_5",
+            "total": 32374
+          },
+          {
+            "emitted": 50,
+            "ms": 0.49045800000000006,
+            "query": "sorted_top50_upvotes_desc",
+            "total": 690759
+          }
+        ],
+        "query_pass_ms": 3.284158,
+        "records": 1000000,
+        "segment_files": 245
+      },
+      "rss_kib": 529288,
+      "command": [
+        "/home/simon/source/obj-integration-streaming-build-to-cache/target/release/examples/bench_amazon_reviews",
+        "--data-dir",
+        "/home/simon/source/obj/examples/amazon-reviews-2023/data/reviews",
+        "--no-fts",
+        "--build-to-cache",
+        "<fresh-cache>"
+      ]
+    },
+    {
+      "iteration": 3,
+      "dataset": "amazon-nofts",
+      "revision": "base",
+      "result": {
+        "auto_fts": false,
+        "build_ms": 1084.955027,
+        "cache_bytes": 218646032,
+        "cache_mib": 208.51710510253906,
+        "records": 1000000,
+        "save_ms": 1036.823935,
+        "segment_files": 245,
+        "build_plus_save_ms": 2121.778962
+      },
+      "rss_kib": 819948,
+      "command": [
+        "/home/simon/source/obj/target/release/examples/bench_amazon_reviews",
+        "--data-dir",
+        "/home/simon/source/obj/examples/amazon-reviews-2023/data/reviews",
+        "--no-fts",
+        "--save-cache",
+        "<fresh-cache>"
+      ],
+      "reference_query_pass": {
+        "result": {
+          "auto_fts": false,
+          "open_ms": 1.239151,
+          "queries": [
+            {
+              "emitted": 50,
+              "ms": 0.33326500000000003,
+              "query": "eq_rating_5",
+              "total": 690759
+            },
+            {
+              "emitted": 50,
+              "ms": 1.728574,
+              "query": "range_upvotes_ge_10",
+              "total": 22381
+            },
+            {
+              "emitted": 50,
+              "ms": 2.23383,
+              "query": "compound_rating5_upvotes_ge_5",
+              "total": 32374
+            },
+            {
+              "emitted": 50,
+              "ms": 0.70428,
+              "query": "sorted_top50_upvotes_desc",
+              "total": 690759
+            }
+          ],
+          "query_pass_ms": 5.00772,
+          "records": 1000000,
+          "total_ms": 6.246871
+        },
+        "rss_kib": 40484,
+        "command": [
+          "/home/simon/source/obj/target/release/examples/bench_amazon_reviews",
+          "--data-dir",
+          "/home/simon/source/obj/examples/amazon-reviews-2023/data/reviews",
+          "--no-fts",
+          "--open-cache",
+          "<fresh-cache>"
+        ]
+      }
+    },
+    {
+      "iteration": 3,
+      "dataset": "musenalm",
+      "revision": "stream",
+      "result": {
+        "all_page_sizes_ok": true,
+        "build_to_cache_ms": 564.293265,
+        "counts_matched": 150,
+        "mode": "build-to-cache",
+        "query_pass_ms": 454.669539,
+        "total_cache_bytes": 67695504,
+        "total_segment_files": 41
+      },
+      "rss_kib": 211056,
+      "command": [
+        "/home/simon/source/obj-integration-streaming-build-to-cache/target/release/examples/bench_musenalm_json",
+        "--legacy-only",
+        "--build-to-cache",
+        "<fresh-cache>"
+      ],
+      "separate_open_only": {
+        "result": {
+          "collections": 7,
+          "mode": "open-only",
+          "open_total_ms": 1.491825,
+          "records": 148486
+        },
+        "rss_kib": 26400,
+        "command": [
+          "/home/simon/source/obj-integration-streaming-build-to-cache/target/release/examples/bench_musenalm_json",
+          "--legacy-only",
+          "--open-cache",
+          "<fresh-cache>",
+          "--open-only"
+        ]
+      }
+    },
+    {
+      "iteration": 3,
+      "dataset": "musenalm",
+      "revision": "base",
+      "result": {
+        "build_ms": 296.576665,
+        "collections": [
+          {
+            "build_ms": 37.485768,
+            "cache_bytes": 2446449,
+            "collection": "agents",
+            "records": 4010,
+            "segment_files": 1
+          },
+          {
+            "build_ms": 202.194727,
+            "cache_bytes": 60521439,
+            "collection": "contents",
+            "records": 133948,
+            "segment_files": 33
+          },
+          {
+            "build_ms": 37.183439,
+            "cache_bytes": 2894755,
+            "collection": "entries",
+            "records": 4928,
+            "segment_files": 2
+          },
+          {
+            "build_ms": 12.716393,
+            "cache_bytes": 1244519,
+            "collection": "items",
+            "records": 4180,
+            "segment_files": 2
+          },
+          {
+            "build_ms": 0.533941,
+            "cache_bytes": 6872,
+            "collection": "pages",
+            "records": 8,
+            "segment_files": 1
+          },
+          {
+            "build_ms": 1.5591570000000001,
+            "cache_bytes": 52035,
+            "collection": "places",
+            "records": 210,
+            "segment_files": 1
+          },
+          {
+            "build_ms": 4.899927999999999,
+            "cache_bytes": 542420,
+            "collection": "series",
+            "records": 1202,
+            "segment_files": 1
+          }
+        ],
+        "index_bin_bytes": 4022,
+        "save_total_ms": 114.499583,
+        "total_cache_bytes": 67712511,
+        "total_segment_files": 41,
+        "build_plus_save_ms": 411.07624799999996
+      },
+      "rss_kib": 391880,
+      "command": [
+        "/home/simon/source/obj/target/release/examples/bench_musenalm_json",
+        "--legacy-only",
+        "--save-cache",
+        "<fresh-cache>"
+      ],
+      "reference_query_pass": {
+        "result": {
+          "all_page_sizes_ok": true,
+          "collections": 7,
+          "counts_matched": 150,
+          "fts_29q_ms": 99.022965,
+          "indexed_20q_ms": 11.522317000000001,
+          "open_total_ms": 1.558348,
+          "opens": [
+            {
+              "collection": "agents",
+              "records": 4010
+            },
+            {
+              "collection": "contents",
+              "records": 133948
+            },
+            {
+              "collection": "entries",
+              "records": 4928
+            },
+            {
+              "collection": "items",
+              "records": 4180
+            },
+            {
+              "collection": "pages",
+              "records": 8
+            },
+            {
+              "collection": "places",
+              "records": 210
+            },
+            {
+              "collection": "series",
+              "records": 1202
+            }
+          ],
+          "query_pass_ms": 500.95519899999994,
+          "setup_ms": 1.353869,
+          "total_ms": 503.89292900000004
+        },
+        "rss_kib": 154940,
+        "command": [
+          "/home/simon/source/obj/target/release/examples/bench_musenalm_json",
+          "--legacy-only",
+          "--open-cache",
+          "<fresh-cache>"
+        ]
+      }
+    }
+  ],
+  "matched_affinity": {
+    "cpu_list": "0,2,4,6,8,10",
+    "samples": [
+      {
+        "iteration": 0,
+        "mode": "save-cache",
+        "build_and_persist_ms": 652.313743,
+        "rss_kib": 220844,
+        "result": {
+          "build_ms": 531.290524,
+          "collections": [
+            {
+              "build_ms": 60.522068,
+              "cache_bytes": 2446103,
+              "collection": "agents",
+              "records": 4010,
+              "segment_files": 1
+            },
+            {
+              "build_ms": 408.198504,
+              "cache_bytes": 60504981,
+              "collection": "contents",
+              "records": 133948,
+              "segment_files": 33
+            },
+            {
+              "build_ms": 43.882106,
+              "cache_bytes": 2894624,
+              "collection": "entries",
+              "records": 4928,
+              "segment_files": 2
+            },
+            {
+              "build_ms": 12.780408999999999,
+              "cache_bytes": 1245063,
+              "collection": "items",
+              "records": 4180,
+              "segment_files": 2
+            },
+            {
+              "build_ms": 0.35259,
+              "cache_bytes": 6872,
+              "collection": "pages",
+              "records": 8,
+              "segment_files": 1
+            },
+            {
+              "build_ms": 0.793109,
+              "cache_bytes": 52021,
+              "collection": "places",
+              "records": 210,
+              "segment_files": 1
+            },
+            {
+              "build_ms": 4.754827,
+              "cache_bytes": 542199,
+              "collection": "series",
+              "records": 1202,
+              "segment_files": 1
+            }
+          ],
+          "index_bin_bytes": 4022,
+          "save_total_ms": 121.023219,
+          "total_cache_bytes": 67695885,
+          "total_segment_files": 41
+        }
+      },
+      {
+        "iteration": 0,
+        "mode": "build-to-cache",
+        "build_and_persist_ms": 533.806155,
+        "rss_kib": 146672,
+        "result": {
+          "all_page_sizes_ok": true,
+          "build_to_cache_ms": 533.806155,
+          "counts_matched": 150,
+          "mode": "build-to-cache",
+          "query_pass_ms": 959.4972939999999,
+          "total_cache_bytes": 67695430,
+          "total_segment_files": 41
+        }
+      },
+      {
+        "iteration": 1,
+        "mode": "build-to-cache",
+        "build_and_persist_ms": 535.259598,
+        "rss_kib": 153212,
+        "result": {
+          "all_page_sizes_ok": true,
+          "build_to_cache_ms": 535.259598,
+          "counts_matched": 150,
+          "mode": "build-to-cache",
+          "query_pass_ms": 949.678623,
+          "total_cache_bytes": 67694946,
+          "total_segment_files": 41
+        }
+      },
+      {
+        "iteration": 1,
+        "mode": "save-cache",
+        "build_and_persist_ms": 643.313875,
+        "rss_kib": 222624,
+        "result": {
+          "build_ms": 528.608289,
+          "collections": [
+            {
+              "build_ms": 65.080315,
+              "cache_bytes": 2446743,
+              "collection": "agents",
+              "records": 4010,
+              "segment_files": 1
+            },
+            {
+              "build_ms": 402.337501,
+              "cache_bytes": 60504050,
+              "collection": "contents",
+              "records": 133948,
+              "segment_files": 33
+            },
+            {
+              "build_ms": 42.68498099999999,
+              "cache_bytes": 2894583,
+              "collection": "entries",
+              "records": 4928,
+              "segment_files": 2
+            },
+            {
+              "build_ms": 12.93143,
+              "cache_bytes": 1245040,
+              "collection": "items",
+              "records": 4180,
+              "segment_files": 2
+            },
+            {
+              "build_ms": 0.377662,
+              "cache_bytes": 6872,
+              "collection": "pages",
+              "records": 8,
+              "segment_files": 1
+            },
+            {
+              "build_ms": 0.750149,
+              "cache_bytes": 52034,
+              "collection": "places",
+              "records": 210,
+              "segment_files": 1
+            },
+            {
+              "build_ms": 4.443291,
+              "cache_bytes": 542159,
+              "collection": "series",
+              "records": 1202,
+              "segment_files": 1
+            }
+          ],
+          "index_bin_bytes": 4022,
+          "save_total_ms": 114.705586,
+          "total_cache_bytes": 67695503,
+          "total_segment_files": 41
+        }
+      },
+      {
+        "iteration": 2,
+        "mode": "save-cache",
+        "build_and_persist_ms": 638.529479,
+        "rss_kib": 220440,
+        "result": {
+          "build_ms": 524.290919,
+          "collections": [
+            {
+              "build_ms": 61.434788,
+              "cache_bytes": 2446360,
+              "collection": "agents",
+              "records": 4010,
+              "segment_files": 1
+            },
+            {
+              "build_ms": 402.320751,
+              "cache_bytes": 60504293,
+              "collection": "contents",
+              "records": 133948,
+              "segment_files": 33
+            },
+            {
+              "build_ms": 41.762668000000005,
+              "cache_bytes": 2894706,
+              "collection": "entries",
+              "records": 4928,
+              "segment_files": 2
+            },
+            {
+              "build_ms": 12.143949,
+              "cache_bytes": 1244892,
+              "collection": "items",
+              "records": 4180,
+              "segment_files": 2
+            },
+            {
+              "build_ms": 0.37913600000000003,
+              "cache_bytes": 6872,
+              "collection": "pages",
+              "records": 8,
+              "segment_files": 1
+            },
+            {
+              "build_ms": 0.822534,
+              "cache_bytes": 52027,
+              "collection": "places",
+              "records": 210,
+              "segment_files": 1
+            },
+            {
+              "build_ms": 5.423824,
+              "cache_bytes": 542309,
+              "collection": "series",
+              "records": 1202,
+              "segment_files": 1
+            }
+          ],
+          "index_bin_bytes": 4022,
+          "save_total_ms": 114.23856,
+          "total_cache_bytes": 67695481,
+          "total_segment_files": 41
+        }
+      },
+      {
+        "iteration": 2,
+        "mode": "build-to-cache",
+        "build_and_persist_ms": 539.643726,
+        "rss_kib": 154212,
+        "result": {
+          "all_page_sizes_ok": true,
+          "build_to_cache_ms": 539.643726,
+          "counts_matched": 150,
+          "mode": "build-to-cache",
+          "query_pass_ms": 952.451437,
+          "total_cache_bytes": 67695368,
+          "total_segment_files": 41
+        }
+      },
+      {
+        "iteration": 3,
+        "mode": "build-to-cache",
+        "build_and_persist_ms": 548.500187,
+        "rss_kib": 148216,
+        "result": {
+          "all_page_sizes_ok": true,
+          "build_to_cache_ms": 548.500187,
+          "counts_matched": 150,
+          "mode": "build-to-cache",
+          "query_pass_ms": 1315.100744,
+          "total_cache_bytes": 67695346,
+          "total_segment_files": 41
+        }
+      },
+      {
+        "iteration": 3,
+        "mode": "save-cache",
+        "build_and_persist_ms": 664.735735,
+        "rss_kib": 229168,
+        "result": {
+          "build_ms": 549.805386,
+          "collections": [
+            {
+              "build_ms": 61.878126,
+              "cache_bytes": 2446682,
+              "collection": "agents",
+              "records": 4010,
+              "segment_files": 1
+            },
+            {
+              "build_ms": 424.73938,
+              "cache_bytes": 60505785,
+              "collection": "contents",
+              "records": 133948,
+              "segment_files": 33
+            },
+            {
+              "build_ms": 44.600816,
+              "cache_bytes": 2894522,
+              "collection": "entries",
+              "records": 4928,
+              "segment_files": 2
+            },
+            {
+              "build_ms": 12.443963,
+              "cache_bytes": 1245209,
+              "collection": "items",
+              "records": 4180,
+              "segment_files": 2
+            },
+            {
+              "build_ms": 0.31925699999999996,
+              "cache_bytes": 6872,
+              "collection": "pages",
+              "records": 8,
+              "segment_files": 1
+            },
+            {
+              "build_ms": 0.7470070000000001,
+              "cache_bytes": 52034,
+              "collection": "places",
+              "records": 210,
+              "segment_files": 1
+            },
+            {
+              "build_ms": 5.07343,
+              "cache_bytes": 542221,
+              "collection": "series",
+              "records": 1202,
+              "segment_files": 1
+            }
+          ],
+          "index_bin_bytes": 4022,
+          "save_total_ms": 114.930349,
+          "total_cache_bytes": 67697347,
+          "total_segment_files": 41
+        }
+      }
+    ]
+  }
+}
