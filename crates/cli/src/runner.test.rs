@@ -1032,3 +1032,40 @@ fn cli_streaming_multi_collection_unsorted_and_sorted_export_matches_oracle() {
         }
     }
 }
+
+#[tokio::test]
+async fn open_or_build_cancellable_stops_rebuild_and_preserves_cache() {
+    let dir = TempDir::new("cancel-rebuild");
+    fs::create_dir(dir.0.join("docs")).unwrap();
+    fs::write(dir.0.join("docs/a.json"), "{}").unwrap();
+    fs::write(
+        dir.0.join("obj.json"),
+        r#"{"cache":"cache","collections":{"docs":{"path":"docs"}}}"#,
+    )
+    .unwrap();
+    let args = Arguments::try_parse_from(["obj", "--fields"]).unwrap();
+    let config = || WorkspaceConfig::resolve(&args, &dir.0).unwrap();
+    OpenedWorkspace::open_or_build(config(), false, false, false)
+        .await
+        .unwrap();
+    let top = dir.0.join("cache/index.bin");
+    let col = dir.0.join("cache/collections/docs");
+    let manifest = col.join("manifest.bin");
+    let before = (fs::read(&top).unwrap(), fs::read(&manifest).unwrap());
+    let source = obj_core::CancelSource::new();
+    source.cancel();
+    let res =
+        OpenedWorkspace::open_or_build_cancellable(config(), false, true, false, &source.token())
+            .await;
+    assert!(matches!(res, Err(RunError::Cancelled)));
+    assert_eq!(
+        before,
+        (fs::read(top).unwrap(), fs::read(manifest).unwrap())
+    );
+    assert!(
+        fs::read_dir(col)
+            .unwrap()
+            .flatten()
+            .all(|e| !e.file_name().to_string_lossy().starts_with(".build-"))
+    );
+}

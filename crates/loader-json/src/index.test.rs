@@ -1626,21 +1626,7 @@ fn json_loader_unified_schema_build_open_and_build_into() {
             "docs/a.json",
             r#"{"year":1801,"rating":3,"published":"1801-01-02","code":"a","entry":"e"}"#,
         );
-        let schema = || {
-            JsonLoader::new(ws.path("docs"))
-                .unwrap()
-                .index_fields(["year", "rating"])
-                .unwrap()
-                .index_typed_field("published", FieldType::Date)
-                .unwrap()
-                .index_id_field("code")
-                .unwrap()
-                .index_relation("entry", "entries")
-                .unwrap()
-                .index_field("year")
-                .unwrap()
-                .auto_fts(false)
-        };
+        let schema = || unified_loader(&ws);
         let build = BuildOptions::default();
         let col = schema().build(build).await.unwrap();
         assert_unified_schema(&col).await;
@@ -1694,4 +1680,44 @@ async fn assert_unified_schema(col: &FileCollection<JsonLoader>) {
             .unwrap();
         assert_eq!(stored.as_scalar(), Some(&value));
     }
+}
+
+fn unified_loader(ws: &Workspace) -> JsonLoader {
+    JsonLoader::new(ws.path("docs"))
+        .unwrap()
+        .index_fields(["year", "rating"])
+        .unwrap()
+        .index_typed_field("published", FieldType::Date)
+        .unwrap()
+        .index_id_field("code")
+        .unwrap()
+        .index_relation("entry", "entries")
+        .unwrap()
+        .index_field("year")
+        .unwrap()
+        .auto_fts(false)
+}
+
+#[tokio::test]
+async fn json_loader_build_to_cache_and_build_into_cache() {
+    let ws = Workspace::new("stream-unified");
+    ws.write(
+        "docs/a.json",
+        r#"{"year":1801,"rating":3,"published":"1801-01-02","code":"a","entry":"e"}"#,
+    );
+    let build = BuildOptions::default();
+    let open = CacheOptions::default();
+    let token = obj_core::CancelToken::none();
+    let col = unified_loader(&ws)
+        .build_to_cache(build, ws.path("cache"), open, &token)
+        .await
+        .unwrap();
+    assert_unified_schema(&col).await;
+    let mut builder = JsonIndex::cache_builder(ws.path("index"), build, open, &token).unwrap();
+    unified_loader(&ws)
+        .build_into_cache(&mut builder, "docs")
+        .await
+        .unwrap();
+    let index = builder.finish().unwrap();
+    assert_unified_schema(index.collection("docs").unwrap()).await;
 }

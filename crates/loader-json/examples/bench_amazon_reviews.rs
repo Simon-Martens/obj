@@ -37,6 +37,7 @@ const _: () = {
 /// Selected benchmark operation mode for `bench_amazon_reviews`.
 enum BenchMode {
     SaveCache(PathBuf),
+    BuildToCache(PathBuf),
     OpenCache(PathBuf),
     RamQueries,
     Lifecycle(PathBuf),
@@ -201,7 +202,8 @@ fn review_settings(auto_fts: bool) -> Settings {
 fn usage() -> Box<dyn std::error::Error> {
     concat!(
         "usage: bench_amazon_reviews [--data-dir DIR] [--no-fts] ",
-        "(--save-cache DIR | --open-cache DIR [--open-only] | --ram-queries | --lifecycle DIR)",
+        "(--build-to-cache DIR | --save-cache DIR | --open-cache DIR [--open-only] | ",
+        "--ram-queries | --lifecycle DIR)",
     )
     .into()
 }
@@ -223,6 +225,10 @@ fn parse_args() -> Result<BenchConfig, Box<dyn std::error::Error>> {
             "--save-cache" => {
                 let dir = PathBuf::from(args.next().ok_or("missing dir for --save-cache")?);
                 set_mode(&mut mode, BenchMode::SaveCache(dir))?;
+            }
+            "--build-to-cache" => {
+                let dir = PathBuf::from(args.next().ok_or("missing dir for --build-to-cache")?);
+                set_mode(&mut mode, BenchMode::BuildToCache(dir))?;
             }
             "--open-cache" => {
                 let dir = PathBuf::from(args.next().ok_or("missing dir for --open-cache")?);
@@ -400,6 +406,34 @@ fn indexed_paths(col: &FileCollection<CountingLoader>, limit: usize) -> Vec<Path
     paths.sort();
     assert_eq!(paths.len(), limit);
     paths
+}
+
+fn run_build_to_cache(
+    rt: &tokio::runtime::Runtime,
+    cfg: &BenchConfig,
+    cache_dir: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (loader, _) = make_loader(&cfg.data_dir)?;
+    let start = Instant::now();
+    let col = rt.block_on(FileCollection::build_to_cache(
+        loader,
+        review_settings(cfg.auto_fts),
+        BuildOptions::default(),
+        cache_dir,
+        CacheOptions::default(),
+        &obj_core::CancelToken::none(),
+    ))?;
+    let build_to_cache_ms = ms(start.elapsed());
+    let stats = measure_cache_dir(cache_dir)?;
+    let (query_pass_ms, queries) = run_queries(rt, &col, cfg.auto_fts)?;
+    println!(
+        "{}",
+        json!({"mode":"build-to-cache", "auto_fts":cfg.auto_fts,
+        "records":col.catalog().len(), "segment_files":stats.segment_files,
+        "cache_bytes":stats.bytes, "cache_mib":stats.bytes as f64 / (1024.0 * 1024.0),
+        "build_to_cache_ms":build_to_cache_ms, "query_pass_ms":query_pass_ms,"queries":queries})
+    );
+    Ok(())
 }
 
 fn run_save_cache(
@@ -661,6 +695,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .enable_all()
         .build()?;
     match &cfg.mode {
+        BenchMode::BuildToCache(dir) => run_build_to_cache(&rt, &cfg, dir),
         BenchMode::SaveCache(dir) => run_save_cache(&rt, &cfg, dir),
         BenchMode::OpenCache(dir) => run_open_cache(&rt, &cfg, dir),
         BenchMode::RamQueries => run_ram_queries(&rt, &cfg),

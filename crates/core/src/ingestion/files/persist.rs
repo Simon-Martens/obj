@@ -244,7 +244,7 @@ fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
         u32::try_from(fields.len()).map_err(|_| Error::Storage("too many fields".into()))?;
     let has_fts = segment.indexes.text_ref().is_some();
 
-    let mut body = Vec::new();
+    let mut body = vec![0; SEG_HEADER_BYTES];
     encode_segment_rows(&segment.rows, &mut body)?;
     let flags = encode_segment_flags(segment, has_fts, &mut body)?;
 
@@ -260,7 +260,7 @@ fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
     let field_dir_bytes =
         fields.len() * (2 + 5 * 4 + 8 * 2) + presence.iter().map(Vec::len).sum::<usize>();
     let fts_dir_bytes = if has_fts { 3 * (4 * 2 + 8 * 2) } else { 0 };
-    let mut blob_offset = (SEG_HEADER_BYTES + body.len() + field_dir_bytes + fts_dir_bytes) as u64;
+    let mut blob_offset = (body.len() + field_dir_bytes + fts_dir_bytes) as u64;
 
     for ((field, store), present) in fields.iter().zip(&flat_fields).zip(presence) {
         let (key_count, key_data_rel, posting_ends_rel, posting_data_rel, forward_rel) =
@@ -284,6 +284,9 @@ fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
     if let Some(channels) = &fts_channels {
         write_fts_directory(channels, &mut blob_offset, &mut body);
     }
+    let end =
+        usize::try_from(blob_offset).map_err(|_| Error::Storage("segment too large".into()))?;
+    body.reserve_exact(end - body.len());
     for store in &flat_fields {
         body.extend_from_slice(store.as_raw_bytes());
     }
@@ -292,19 +295,15 @@ fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
         body.extend_from_slice(channels.skip_one.as_raw_bytes());
         body.extend_from_slice(channels.codepoints.as_raw_bytes());
     }
-    assert_eq!(SEG_HEADER_BYTES as u64 + body.len() as u64, blob_offset);
-
-    let checksum = fnv1a_64(&body);
-    let mut out = Vec::with_capacity(SEG_HEADER_BYTES + body.len());
-    out.extend_from_slice(SEG_MAGIC);
-    push_u32(&mut out, SEG_FORMAT_VERSION);
-    push_u32(&mut out, record_count);
-    push_u32(&mut out, field_count);
-    push_u32(&mut out, flags);
-    push_u64(&mut out, checksum);
-    assert_eq!(out.len(), SEG_HEADER_BYTES);
-    out.extend_from_slice(&body);
-    Ok(out)
+    assert_eq!(body.len(), end);
+    let checksum = fnv1a_64(&body[SEG_HEADER_BYTES..]);
+    body[..8].copy_from_slice(SEG_MAGIC);
+    body[8..12].copy_from_slice(&SEG_FORMAT_VERSION.to_le_bytes());
+    body[12..16].copy_from_slice(&record_count.to_le_bytes());
+    body[16..20].copy_from_slice(&field_count.to_le_bytes());
+    body[20..24].copy_from_slice(&flags.to_le_bytes());
+    body[24..32].copy_from_slice(&checksum.to_le_bytes());
+    Ok(body)
 }
 
 fn encode_segment_rows(rows: &SegmentRows, out: &mut Vec<u8>) -> Result<(), Error> {
@@ -318,19 +317,20 @@ fn encode_segment_rows(rows: &SegmentRows, out: &mut Vec<u8>) -> Result<(), Erro
 }
 
 fn encode_row_catalog(rows: &[Row], out: &mut Vec<u8>) -> Result<(), Error> {
-    let mut id_bytes = Vec::new();
-    let mut id_ends = Vec::with_capacity(rows.len());
+    let length_offset = out.len();
+    let mut id_bytes = 0u32;
+    push_u32(out, 0);
     for row in rows {
-        id_bytes.extend_from_slice(row.id.as_bytes());
-        let end = u32::try_from(id_bytes.len())
-            .map_err(|_| Error::Storage("segment row IDs exceed u32".into()))?;
-        id_ends.push(end);
+        id_bytes = id_bytes
+            .checked_add(narrow(row.id.len())?)
+            .ok_or_else(|| Error::Storage("segment row IDs exceed u32".into()))?;
+        push_u32(out, id_bytes);
     }
-    push_u32(out, id_bytes.len() as u32);
-    for end in &id_ends {
-        push_u32(out, *end);
+    out[length_offset..length_offset + 4].copy_from_slice(&id_bytes.to_le_bytes());
+    out.reserve(id_bytes as usize + rows.len() * ROW_LOC_BYTES);
+    for row in rows {
+        out.extend_from_slice(row.id.as_bytes());
     }
-    out.extend_from_slice(&id_bytes);
     for row in rows {
         let file_id = u32::try_from(row.loc.file)
             .map_err(|_| Error::Storage("file ID exceeds u32".into()))?;
@@ -338,7 +338,6 @@ fn encode_row_catalog(rows: &[Row], out: &mut Vec<u8>) -> Result<(), Error> {
         push_u64(out, row.loc.start);
         push_u64(out, row.loc.end);
     }
-    assert_eq!(id_ends.len(), rows.len());
     Ok(())
 }
 
@@ -735,6 +734,7 @@ struct CatalogWriter {
     id_index: Vec<(u64, u32)>,
     order_files: Vec<u8>,
     order_bases: Vec<u8>,
+    relative_parent: Option<(PathBuf, Vec<u8>)>,
     flags: u32,
 }
 
@@ -799,7 +799,13 @@ impl CatalogWriter {
         }
         let delta_start = self.path_index.len();
         for id in base.file_count()..table.len() {
-            self.add_file(catalog, id, base_norm)?;
+            self.add_file(
+                table,
+                catalog.source_revision,
+                catalog.tombstones.is_file_removed(id),
+                id,
+                base_norm,
+            )?;
         }
         let mut delta_paths = self.path_index.split_off(delta_start);
         delta_paths.sort_unstable();
@@ -863,11 +869,11 @@ impl CatalogWriter {
 
     fn add_path(
         &mut self,
-        catalog: &FileCatalog,
+        table: &FileTable,
+        removed: bool,
         id: usize,
         base_norm: &Path,
     ) -> Result<(), Error> {
-        let table = &catalog.sources.files;
         let inline = table.is_inline(id);
         let start = self.paths.len();
         if let Some(raw) = table.raw_relative_path_if_matching_base(id, base_norm) {
@@ -877,30 +883,55 @@ impl CatalogWriter {
             if inline {
                 self.paths.extend_from_slice(path_as_bytes(&path)?);
             } else {
-                self.paths
-                    .extend_from_slice(path_as_bytes(&super::relpath::relative_path_cow(
-                        base_norm, &path,
-                    )?)?);
+                self.append_relative_path(base_norm, &path)?;
             }
         }
-        if !inline && !catalog.tombstones.is_file_removed(id) {
+        if !inline && !removed {
             self.path_index
                 .push((fnv1a_64(&self.paths[start..]), narrow(id)?));
         }
         Ok(())
     }
+    fn append_relative_path(&mut self, base_norm: &Path, path: &Path) -> Result<(), Error> {
+        let parent = path.parent();
+        let name = path.file_name().map(Path::new);
+        if let (Some((previous, prefix)), Some(parent), Some(name)) =
+            (&self.relative_parent, parent, name)
+            && previous.as_os_str() == parent.as_os_str()
+        {
+            self.paths.extend_from_slice(prefix);
+            self.paths.extend_from_slice(path_as_bytes(name)?);
+            return Ok(());
+        }
+        let rel = super::relpath::relative_path_cow(base_norm, path)?;
+        let bytes = path_as_bytes(&rel)?;
+        self.paths.extend_from_slice(bytes);
+        // An ancestor of the base can shorten to ".." instead of ending in its filename.
+        if let (Some(parent), Some(name)) = (parent, name)
+            && parent.is_absolute()
+            && (parent == base_norm || !base_norm.starts_with(parent))
+            && !super::relpath::needs_lexical_cleanup(parent)
+            && let Some(prefix) = bytes.strip_suffix(path_as_bytes(name)?)
+        {
+            self.relative_parent = Some((parent.to_owned(), prefix.to_owned()));
+        } else {
+            self.relative_parent = None;
+        }
+        Ok(())
+    }
+
     fn add_file(
         &mut self,
-        catalog: &FileCatalog,
+        table: &FileTable,
+        revision: u64,
+        removed: bool,
         id: usize,
         base_norm: &Path,
     ) -> Result<(), Error> {
-        let table = &catalog.sources.files;
         let inline = table.is_inline(id);
-        self.add_path(catalog, id, base_norm)?;
-        let placement = table.placement(id, catalog.source_revision);
-        let failed = !catalog.tombstones.is_file_removed(id)
-            && table.failure(id, catalog.source_revision).is_some();
+        self.add_path(table, removed, id, base_norm)?;
+        let placement = table.placement(id, revision);
+        let failed = !removed && table.failure(id, revision).is_some();
         let status = match (inline, failed, placement.is_some()) {
             (true, _, true) => FILE_STATUS_INLINE,
             (_, true, true) => FILE_STATUS_FAILED_RAW,
@@ -961,7 +992,13 @@ impl CatalogWriter {
         } else {
             writer.path_index.reserve(file_count);
             for id in 0..file_count {
-                writer.add_file(catalog, id, base_norm)?;
+                writer.add_file(
+                    &catalog.sources.files,
+                    catalog.source_revision,
+                    catalog.tombstones.is_file_removed(id),
+                    id,
+                    base_norm,
+                )?;
             }
             writer.path_index.sort_unstable();
         }
@@ -985,19 +1022,29 @@ impl CatalogWriter {
             }
             return Ok(());
         }
-        let order = catalog.order();
+        self.encode_order_from(
+            &catalog.sources.files,
+            catalog.source_revision,
+            catalog.order(),
+            catalog.physical_len(),
+        )
+    }
+
+    fn encode_order_from(
+        &mut self,
+        files: &FileTable,
+        source_revision: u64,
+        order: &super::catalog::FileOrder,
+        physical_len: usize,
+    ) -> Result<(), Error> {
         let mut placed = 0;
         let mut identity = order.is_monotonic;
         for &f in &order.files {
-            let p = catalog
-                .sources
-                .files
-                .placement(f, catalog.source_revision)
-                .unwrap();
+            let p = files.placement(f, source_revision).unwrap();
             identity &= p.count == 0 || p.first == order.bases[f];
             placed += p.count;
         }
-        if identity && placed == catalog.physical_len() {
+        if identity && placed == physical_len {
             self.flags |= MANIFEST_FLAG_IS_MONOTONIC;
         } else {
             self.order_files.reserve(order.files.len() * 4);
@@ -1042,18 +1089,16 @@ fn encode_entry_version(entry: &mut [u8; FILE_ENTRY_BYTES], version: Option<supe
     }
 }
 
-fn encode_failed_files(
-    catalog: &FileCatalog,
+fn encode_failed_files_with_lookup(
     failures: &[FailedFile],
     base_norm: &Path,
+    lookup: impl Fn(&Path) -> Option<usize>,
     out: &mut Vec<u8>,
 ) -> Result<(), Error> {
     assert!(base_norm.is_absolute());
     push_u32(out, failures.len() as u32);
     for f in failures {
-        let id = catalog
-            .lookup_path(&f.path)
-            .ok_or_else(|| Error::Storage("missing failure file".into()))?;
+        let id = lookup(&f.path).ok_or_else(|| Error::Storage("missing failure file".into()))?;
         push_u32(out, narrow(id)?);
         let rel = compute_relative_from_normalized(base_norm, &f.path)?;
         let path_raw = path_as_bytes(&rel)?;
@@ -1120,10 +1165,47 @@ fn serialize_manifest(
         push_u64(&mut meta, seg.disk_id);
         push_u32(&mut meta, seg.indexes.count);
     }
-    encode_failed_files(catalog, failures, base_norm, &mut meta)?;
+    encode_failed_files_with_lookup(failures, base_norm, |p| catalog.lookup_path(p), &mut meta)?;
     super::persist_codec::encode_settings_fields(&catalog.seen_paths, &mut meta)?;
     super::persist_codec::encode_seen_relations(&catalog.seen_relations, &mut meta)?;
     let writer = CatalogWriter::build(catalog, base_norm)?;
+    assemble_manifest_bytes(
+        ManifestHeaderInputs {
+            schema,
+            saved_at,
+            relative_to_source_dir,
+            file_count: catalog.sources.files.len(),
+            collection_uid: catalog.collection_uid,
+            revision: catalog.revision,
+        },
+        meta,
+        writer,
+    )
+}
+
+/// Identity and layout metadata shared by heap and streaming manifest writers.
+struct ManifestHeaderInputs {
+    schema: ManifestSchema,
+    saved_at: SystemTime,
+    relative_to_source_dir: bool,
+    file_count: usize,
+    collection_uid: u64,
+    revision: u64,
+}
+
+fn assemble_manifest_bytes(
+    inputs: ManifestHeaderInputs,
+    meta: Vec<u8>,
+    writer: CatalogWriter,
+) -> Result<Vec<u8>, Error> {
+    let ManifestHeaderInputs {
+        schema,
+        saved_at,
+        relative_to_source_dir,
+        file_count,
+        collection_uid,
+        revision,
+    } = inputs;
     let flags = schema.flags
         | writer.flags
         | if relative_to_source_dir {
@@ -1140,7 +1222,7 @@ fn serialize_manifest(
     push_u64(&mut out, schema.hash);
     push_i64(&mut out, secs);
     push_u32(&mut out, nanos);
-    push_u32(&mut out, narrow(catalog.sources.files.len())?);
+    push_u32(&mut out, narrow(file_count)?);
     push_u64(&mut out, fnv1a_64(&meta));
     push_u64(&mut out, 0);
     for len in [
@@ -1160,8 +1242,8 @@ fn serialize_manifest(
     ] {
         push_u32(&mut out, narrow(count)?);
     }
-    push_u64(&mut out, catalog.collection_uid);
-    push_u64(&mut out, catalog.revision);
+    push_u64(&mut out, collection_uid);
+    push_u64(&mut out, revision);
     assert_eq!(out.len(), MANIFEST_HEADER_BYTES);
     out.extend(meta);
     out.resize(offset, 0);
@@ -1411,6 +1493,315 @@ fn read_existing_collection_uid(path: &Path) -> Option<u64> {
     (fnv1a_64(&meta) == wide(&header, 40) && uid != 0).then_some(uid)
 }
 
+/// Scan `cache_dir` for existing `seg_<id>.idx` files and return the highest ID (`0` if none
+/// or if `cache_dir` does not exist yet).
+fn max_existing_segment_id(cache_dir: &Path) -> Result<u64, Error> {
+    let entries = match fs::read_dir(cache_dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(0),
+        Err(err) => return Err(err.into()),
+    };
+    let mut max_id = 0u64;
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        if let Some(name) = name.to_str()
+            && let Some(rest) = name.strip_prefix("seg_")
+            && let Some(stem) = rest.strip_suffix(".idx")
+            && let Ok(id) = stem.parse::<u64>()
+        {
+            max_id = max_id.max(id);
+        }
+    }
+    Ok(max_id)
+}
+
+/// Compact metadata retained in RAM after a sealed segment is spilled to disk.
+pub(super) struct SpilledSegment {
+    pub(super) disk_id: u64,
+    pub(super) count: u32,
+    /// `fnv1a_64(row.id.as_bytes())` per slot (`0..count`), computed before dropping `rows`.
+    pub(super) row_hashes: Vec<u64>,
+}
+
+/// Thread-safe worker sink writing sealed segments into a private staging directory.
+/// Automatically deletes `stage_dir` on drop unless [`Self::mark_promoted`] was called.
+pub(super) struct SegmentSpillSink {
+    stage_dir: PathBuf,
+    next_disk_id: std::sync::atomic::AtomicU64,
+    promoted: std::sync::atomic::AtomicBool,
+}
+
+/// Staged collection cache ready for two-phase promotion into `cache_dir`.
+/// Automatically cleans up its staging directory on drop unless promoted.
+pub(super) struct StagedCollectionCache {
+    pub(super) cache_dir: PathBuf,
+    pub(super) created_cache_dir: bool,
+    writer: Option<File>,
+    pub(super) sink: Arc<SegmentSpillSink>,
+    pub(super) segment_ids: Vec<u64>,
+}
+
+impl SegmentSpillSink {
+    pub(super) fn new(cache_dir: &Path, collection_uid: u64) -> Result<Self, Error> {
+        assert_ne!(collection_uid, 0);
+        let first = max_existing_segment_id(cache_dir)?
+            .checked_add(1)
+            .ok_or_else(|| Error::Storage("segment ID overflow".into()))?;
+        let stage_dir = cache_dir.join(format!(".build-{collection_uid:016x}"));
+        if stage_dir.exists() {
+            fs::remove_dir_all(&stage_dir)?;
+        }
+        fs::create_dir(&stage_dir)?;
+        Ok(Self {
+            stage_dir,
+            next_disk_id: first.into(),
+            promoted: false.into(),
+        })
+    }
+
+    pub(super) fn spill_segment(&self, segment: &Segment) -> Result<SpilledSegment, Error> {
+        use std::sync::atomic::Ordering;
+        let count = segment.indexes.count;
+        assert_eq!(segment.rows.len(), count as usize);
+        let disk_id = self
+            .next_disk_id
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .map_err(|_| Error::Storage("segment ID overflow".into()))?;
+        let row_hashes = (0..count)
+            .map(|slot| fnv1a_64(segment.rows.id(slot).as_bytes()))
+            .collect();
+        write_staged_file(
+            &segment_file_path(&self.stage_dir, disk_id),
+            &serialize_segment(segment)?,
+        )?;
+        Ok(SpilledSegment {
+            disk_id,
+            count,
+            row_hashes,
+        })
+    }
+
+    pub(super) fn next_segment_id(&self) -> u64 {
+        self.next_disk_id.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(super) fn stage_dir(&self) -> &Path {
+        &self.stage_dir
+    }
+
+    pub(super) fn mark_promoted(&self) {
+        self.promoted
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
+impl Drop for SegmentSpillSink {
+    fn drop(&mut self) {
+        if !self.promoted.load(std::sync::atomic::Ordering::Acquire) {
+            let _ = fs::remove_dir_all(&self.stage_dir);
+        }
+    }
+}
+
+impl Drop for StagedCollectionCache {
+    fn drop(&mut self) {
+        if !self
+            .sink
+            .promoted
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            let _ = fs::remove_dir_all(self.sink.stage_dir());
+            self.writer.take();
+            if self.created_cache_dir {
+                let _ = fs::remove_dir(&self.cache_dir);
+            }
+        }
+    }
+}
+fn write_staged_file(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    use std::io::Write;
+    let mut file = File::create(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    Ok(())
+}
+
+fn open_segment_rows_only(
+    path: &Path,
+    expected_count: u32,
+) -> Result<super::mapped_catalog::MappedRows, Error> {
+    let mut file = File::open(path)?;
+    let mut header = [0u8; SEG_HEADER_BYTES + 4];
+    file.read_exact(&mut header)?;
+    if &header[..8] != SEG_MAGIC
+        || word(&header, 8) != SEG_FORMAT_VERSION
+        || word(&header, 12) != expected_count
+    {
+        return Err(Error::Storage("invalid spilled segment header".into()));
+    }
+    let id_bytes_len = word(&header, SEG_HEADER_BYTES) as usize;
+    let section_len = (expected_count as usize)
+        .checked_mul(4 + ROW_LOC_BYTES)
+        .and_then(|n| n.checked_add(4))
+        .and_then(|n| n.checked_add(id_bytes_len))
+        .ok_or_else(|| Error::Storage("spilled row section overflow".into()))?;
+    if section_len as u64
+        > file
+            .metadata()?
+            .len()
+            .saturating_sub(SEG_HEADER_BYTES as u64)
+    {
+        return Err(Error::Storage("truncated spilled row catalog".into()));
+    }
+    let mut buf = vec![0u8; section_len];
+    buf[..4].copy_from_slice(&header[SEG_HEADER_BYTES..]);
+    file.read_exact(&mut buf[4..])?;
+    super::mapped_catalog::MappedRows::from_bytes(
+        FlatBytes::Owned(buf.into()),
+        expected_count,
+        false,
+        usize::MAX,
+    )
+}
+
+fn detect_spilled_duplicate_ids(
+    id_index: &[(u64, u32)],
+    segments: &[(u64, u32)],
+    ranges: &[segmentation::SegmentRange],
+    stage_dir: &Path,
+) -> Result<bool, Error> {
+    let mut cache: std::collections::HashMap<usize, super::mapped_catalog::MappedRows> =
+        std::collections::HashMap::new();
+    for group in id_index.chunk_by(|a, b| a.0 == b.0) {
+        if group.len() <= 1 {
+            continue;
+        }
+        let mut seen: HashSet<String> = HashSet::with_capacity(group.len());
+        for &(_, physical) in group {
+            let phys = physical as usize;
+            let seg_idx = ranges.partition_point(|r| r.ordinals().end <= phys);
+            let slot = (phys - ranges[seg_idx].ordinals().start) as u32;
+            let rows = match cache.entry(seg_idx) {
+                std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    let (disk_id, count) = segments[seg_idx];
+                    let path = segment_file_path(stage_dir, disk_id);
+                    e.insert(open_segment_rows_only(&path, count)?)
+                }
+            };
+            if !seen.insert(rows.id(slot).to_owned()) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Build state required to write a staged manifest after the workers have stopped.
+struct SpilledManifestInputs<'a> {
+    header: ManifestHeaderInputs,
+    base_norm: &'a Path,
+    state: super::live::State,
+    seen: &'a crate::storage::paths::SeenPathTrie,
+    routes_paths: Arc<RwLock<Routes>>,
+    id_index: Vec<(u64, u32)>,
+    has_duplicate_ids: bool,
+}
+
+impl StagedCollectionCache {
+    fn write_staged_manifest(
+        sink: &SegmentSpillSink,
+        inputs: SpilledManifestInputs<'_>,
+    ) -> Result<(), Error> {
+        let SpilledManifestInputs {
+            header,
+            base_norm,
+            state,
+            seen,
+            routes_paths,
+            id_index,
+            has_duplicate_ids,
+        } = inputs;
+        let segments = &state.spilled_segments;
+        let tombstones = serialize_tombstones(&Tombstones::new(segments.len()))?;
+        write_staged_file(&sink.stage_dir().join("tombstones.bin"), &tombstones)?;
+        let mut meta = Vec::new();
+        push_u64(&mut meta, sink.next_segment_id());
+        push_u32(&mut meta, narrow(segments.len())?);
+        for &(disk_id, count) in segments {
+            push_u64(&mut meta, disk_id);
+            push_u32(&mut meta, count);
+        }
+        {
+            let routes = routes_paths.read().unwrap();
+            encode_failed_files_with_lookup(
+                &state.failures,
+                base_norm,
+                |p| {
+                    routes.paths.get(p).copied().or_else(|| {
+                        super::relpath::needs_lexical_cleanup(p)
+                            .then(|| super::relpath::normalize_lexical(p))
+                            .and_then(|path| routes.paths.get(path.as_path()).copied())
+                    })
+                },
+                &mut meta,
+            )?;
+        }
+        drop(routes_paths);
+        super::persist_codec::encode_settings_fields(&seen.to_paths(), &mut meta)?;
+        super::persist_codec::encode_seen_relations(&seen.to_relations(), &mut meta)?;
+        let mut writer = CatalogWriter {
+            files: Vec::with_capacity(state.files.len() * FILE_ENTRY_BYTES),
+            path_index: Vec::with_capacity(state.files.len()),
+            paths: Vec::with_capacity(state.files.len() * 32),
+            flags: if has_duplicate_ids {
+                MANIFEST_FLAG_HAS_DUPLICATE_IDS
+            } else {
+                0
+            },
+            id_index,
+            ..CatalogWriter::default()
+        };
+        for file in 0..state.files.len() {
+            writer.add_file(&state.files, state.revision, false, file, base_norm)?;
+        }
+        writer.path_index.sort_unstable();
+        let order = state
+            .final_bases
+            .as_deref()
+            .expect("completed build has order");
+        writer.encode_order_from(&state.files, state.revision, order, writer.id_index.len())?;
+        // Release source pages and absolute paths before allocating the final manifest.
+        drop(state);
+        let bytes = assemble_manifest_bytes(header, meta, writer)?;
+        write_staged_file(&sink.stage_dir().join("manifest.bin"), &bytes)?;
+        sync_dir(sink.stage_dir())
+    }
+}
+
+impl StagedCollectionCache {
+    pub(super) fn promote_segments(&self) -> Result<(), Error> {
+        for &id in &self.segment_ids {
+            let from = segment_file_path(self.sink.stage_dir(), id);
+            let to = segment_file_path(&self.cache_dir, id);
+            fs::rename(from, to)?;
+        }
+        sync_dir(&self.cache_dir)
+    }
+
+    pub(super) fn promote_metadata_and_cleanup(&self) -> Result<(), Error> {
+        for name in ["tombstones.bin", "manifest.bin"] {
+            fs::rename(self.sink.stage_dir().join(name), self.cache_dir.join(name))?;
+        }
+        sync_dir(&self.cache_dir)?;
+        fs::remove_dir(self.sink.stage_dir())?;
+        self.sink.mark_promoted();
+        let live_ids = self.segment_ids.iter().copied().collect();
+        cleanup_orphaned_segments(&self.cache_dir, &live_ids)
+    }
+}
+
 fn cleanup_orphaned_segments(cache_dir: &Path, live_ids: &HashSet<u64>) -> Result<(), Error> {
     for entry in fs::read_dir(cache_dir)? {
         let entry = entry?;
@@ -1418,6 +1809,10 @@ fn cleanup_orphaned_segments(cache_dir: &Path, live_ids: &HashSet<u64>) -> Resul
         let Some(name) = name.to_str() else {
             continue;
         };
+        if name.starts_with(".build-") && entry.file_type()?.is_dir() {
+            let _ = fs::remove_dir_all(entry.path());
+            continue;
+        }
         if name.ends_with(".tmp") {
             let _ = fs::remove_file(entry.path());
             continue;
@@ -1572,6 +1967,151 @@ fn assemble_opened_collection<L: FileLoader>(
     }
 }
 
+pub(super) async fn stage_collection_to_cache<L: FileLoader>(
+    loader: Arc<L>,
+    settings: Settings,
+    options: BuildOptions,
+    cache_dir: &Path,
+    base_dir: &Path,
+    relative_to_source_dir: bool,
+    cancel: &crate::CancelToken,
+) -> Result<StagedCollectionCache, Error> {
+    cancel.check()?;
+    if cache_dir.as_os_str().is_empty() {
+        return Err(Error::Storage("empty cache directory".into()));
+    }
+    crate::collection::validate_fields(&settings.fields)?;
+    let limits = (
+        options.resolve_segment_records()?,
+        options.resolve_segment_bytes()?,
+    );
+    let base_norm = normalize_absolute(base_dir)?;
+    let collection_uid = super::live::next_collection_uid();
+    let created_cache_dir = !cache_dir.exists();
+    fs::create_dir_all(cache_dir)?;
+    let writer = super::persist_codec::cache_writer(cache_dir)?;
+    let sink = Arc::new(SegmentSpillSink::new(cache_dir, collection_uid)?);
+    let mut staged = StagedCollectionCache {
+        cache_dir: cache_dir.to_owned(),
+        created_cache_dir,
+        writer: Some(writer),
+        sink: sink.clone(),
+        segment_ids: Vec::new(),
+    };
+    let schema = ManifestSchema::new(
+        &*loader,
+        &settings,
+        loader.path_order(),
+        options.index_failed_as_raw_text,
+    );
+    let publisher = Arc::new(super::live::Publisher::new_spilled(
+        settings,
+        options,
+        loader.path_order(),
+        collection_uid,
+        sink.clone(),
+        cancel.clone(),
+    ));
+    if let Err(error) = super::build::run(loader, publisher.clone(), limits).await {
+        publisher.end(if error == Error::Cancelled {
+            BuildState::Cancelled
+        } else {
+            BuildState::Failed(error.clone())
+        });
+        return Err(error);
+    }
+    cancel.check()?;
+    publisher.end(BuildState::Complete);
+    finish_staged_collection(
+        publisher,
+        &mut staged,
+        schema,
+        &base_norm,
+        relative_to_source_dir,
+        cancel,
+    )?;
+    Ok(staged)
+}
+
+fn finish_staged_collection(
+    publisher: Arc<super::live::Publisher>,
+    staged: &mut StagedCollectionCache,
+    schema: ManifestSchema,
+    base_norm: &Path,
+    relative_to_source_dir: bool,
+    cancel: &crate::CancelToken,
+) -> Result<(), Error> {
+    let publisher = Arc::try_unwrap(publisher).ok().expect("workers joined");
+    let mut state = publisher.state.into_inner().unwrap();
+    let seen = publisher.seen.into_inner().unwrap();
+    let mut id_index = std::mem::take(&mut state.spilled_id_index);
+    id_index.sort_unstable();
+    cancel.check()?;
+    let has_duplicate_ids = detect_spilled_duplicate_ids(
+        &id_index,
+        &state.spilled_segments,
+        &state.ranges,
+        staged.sink.stage_dir(),
+    )?;
+    staged.segment_ids = state.spilled_segments.iter().map(|&(id, _)| id).collect();
+    let header = ManifestHeaderInputs {
+        schema,
+        saved_at: state.completed_at.unwrap(),
+        relative_to_source_dir,
+        file_count: state.files.len(),
+        collection_uid: state.collection_uid,
+        revision: state.revision,
+    };
+    StagedCollectionCache::write_staged_manifest(
+        &staged.sink,
+        SpilledManifestInputs {
+            header,
+            base_norm,
+            state,
+            seen: &seen,
+            routes_paths: publisher.routes,
+            id_index,
+            has_duplicate_ids,
+        },
+    )?;
+    Ok(())
+}
+
+impl<L: FileLoader> FileCollection<L> {
+    /// Build a collection while streaming each sealed segment directly to `cache_dir`, then
+    /// reopen it via zero-copy `mmap` (`CacheOptions`). Preexisting cache files in `cache_dir`
+    /// remain untouched on staging failure or cancellation before promotion.
+    pub async fn build_to_cache(
+        loader: L,
+        settings: Settings,
+        options: BuildOptions,
+        cache_dir: impl AsRef<Path>,
+        cache_options: CacheOptions,
+        cancel: &crate::CancelToken,
+    ) -> Result<Self, Error> {
+        let dir = cache_dir.as_ref();
+        let loader = Arc::new(loader);
+        let staged = stage_collection_to_cache(
+            loader.clone(),
+            settings.clone(),
+            options,
+            dir,
+            dir,
+            false,
+            cancel,
+        )
+        .await?;
+        cancel.check()?;
+        staged.promote_segments()?;
+        staged.promote_metadata_and_cleanup()?;
+        let reopened =
+            open_collection_with_base(loader, &settings, options, dir, dir, false, cache_options)
+                .map_err(|e| Error::Storage(e.to_string()));
+        drop(staged);
+        reopened
+    }
+}
+
 pub(super) fn open_collection_with_base<L: FileLoader>(
     loader: Arc<L>,
     settings: &Settings,
@@ -1624,6 +2164,7 @@ impl<L: FileLoader> FileCollection<L> {
         relative_to_source_dir: bool,
     ) -> Result<SystemTime, Error> {
         fs::create_dir_all(cache_dir)?;
+        let _writer = super::persist_codec::cache_writer(cache_dir)?;
         let base_norm = normalize_absolute(base_dir)?;
         let existing_uid = read_existing_collection_uid(&cache_dir.join("manifest.bin"));
         let overwrite_segments = existing_uid != Some(self.catalog.collection_uid);

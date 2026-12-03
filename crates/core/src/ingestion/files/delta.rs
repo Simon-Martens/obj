@@ -111,7 +111,12 @@ pub(super) async fn default_discover_metadata<L: FileLoader + ?Sized>(
         }
         paths
     });
-    let discover_result = loader.discover(Discovery { tx, workers }).await;
+    let discover_result = loader
+        .discover(Discovery {
+            tx: super::DiscoverySender::Paths(tx),
+            workers,
+        })
+        .await;
     let paths = drain.await.map_err(|e| Error::Storage(e.to_string()))?;
     discover_result?;
     let total = paths.len();

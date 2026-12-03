@@ -89,9 +89,9 @@ pub use ingestion::Records;
 #[cfg(feature = "file-ingestion")]
 pub use ingestion::{
     CacheOptions, CompactPolicy, CompactSummary, DiscoveredFile, FileCatalog, FileCollection,
-    FileDelivery, FileIndex, FileLoader, FileMutation, FilePage, FileQuerySummary, FileResult,
-    IndexLoader, OpenError, OwnedFileHit, OwnedFileResult, OwnedRawFallbackResult,
-    RawFallbackResult, RawQueryOptions, RefreshSummary, RelationEdge,
+    FileDelivery, FileIndex, FileIndexCacheBuilder, FileLoader, FileMutation, FilePage,
+    FileQuerySummary, FileResult, IndexLoader, OpenError, OwnedFileHit, OwnedFileResult,
+    OwnedRawFallbackResult, RawFallbackResult, RawQueryOptions, RefreshSummary, RelationEdge,
 };
 #[cfg(feature = "file-ingestion")]
 pub use query::{FieldColumn, FieldExtractor, FileQuery, IndexQuery};

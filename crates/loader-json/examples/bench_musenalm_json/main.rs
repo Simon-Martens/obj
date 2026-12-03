@@ -1498,6 +1498,7 @@ const _: () = {
 /// Persistence benchmark mode and optional target index directory selected on the command line.
 enum PersistMode {
     SaveCache(PathBuf),
+    BuildToCache(PathBuf),
     OpenCache(PathBuf),
     IncrementalBench(PathBuf),
     M5Bench(PathBuf),
@@ -1687,12 +1688,49 @@ fn run_persist_mode(
     assert!(!pass.cases.is_empty());
     assert!(pass.setup_ms >= 0.0);
     match mode {
+        PersistMode::BuildToCache(dir) => run_build_to_cache(runtime, build, pass, &dir),
         PersistMode::SaveCache(dir) => run_save_cache(runtime, build, &dir),
         PersistMode::OpenCache(dir) => run_open_cache(runtime, build, pass, &dir),
         PersistMode::IncrementalBench(dir) => run_persist_incremental_bench(runtime, build, &dir),
         PersistMode::M5Bench(dir) => run_m5_bench(runtime, build, &dir),
         PersistMode::RelocateCheck => run_relocate_check(runtime, build, pass),
     }
+}
+
+fn run_build_to_cache(
+    runtime: &tokio::runtime::Runtime,
+    build: BuildOptions,
+    pass: &OpenPass<'_>,
+    index_dir: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let schemas = fixture::schemas()?;
+    let start = Instant::now();
+    let mut builder = JsonIndex::cache_builder(
+        index_dir,
+        build,
+        CacheOptions::default(),
+        &obj_core::CancelToken::none(),
+    )?;
+    for (name, path, settings) in schemas {
+        runtime.block_on(builder.add_collection(name, JsonLoader::new(path)?, settings))?;
+    }
+    let mut index = builder.finish()?;
+    let build_to_cache_ms = ms(start.elapsed());
+    index.set_path_root(fixture::root().canonicalize()?);
+    let tree = measure_dir_tree(index_dir)?;
+    let refs: Vec<_> = index.collections().collect();
+    let query = run_query_pass(runtime, pass.cases, &refs, None)?;
+    let matched = count_matched_totals(pass.cases, &query.totals, pass.counts);
+    assert_eq!(matched, 150);
+    assert!(query.all_page_sizes_ok);
+    println!(
+        "{}",
+        json!({"mode":"build-to-cache","build_to_cache_ms":build_to_cache_ms,
+        "query_pass_ms":query.pass_ms, "total_cache_bytes":tree.cache_bytes,
+        "total_segment_files":tree.segment_files,"counts_matched":matched,
+        "all_page_sizes_ok":query.all_page_sizes_ok})
+    );
+    Ok(())
 }
 
 fn run_save_cache(
@@ -2367,6 +2405,10 @@ fn benchmark_options() -> Result<BenchOptions, Box<dyn std::error::Error>> {
                 let dir = parse_path_arg("--save-cache", args.next())?;
                 set_persist_mode(&mut opts.persist, PersistMode::SaveCache(dir))?;
             }
+            "--build-to-cache" => {
+                let dir = parse_path_arg("--build-to-cache", args.next())?;
+                set_persist_mode(&mut opts.persist, PersistMode::BuildToCache(dir))?;
+            }
             "--open-cache" => {
                 let dir = parse_path_arg("--open-cache", args.next())?;
                 set_persist_mode(&mut opts.persist, PersistMode::OpenCache(dir))?;
@@ -2402,7 +2444,8 @@ fn benchmark_options() -> Result<BenchOptions, Box<dyn std::error::Error>> {
 fn usage_error() -> Box<dyn std::error::Error> {
     concat!(
         "usage: bench_musenalm_json [--relations|--extended-only|--legacy-only|--build-only|",
-        "--delete-bench|--refresh-bench|--scan-client|--scan-bytes|--save-cache DIR|",
+        "--delete-bench|--refresh-bench|--scan-client|--scan-bytes|",
+        "--build-to-cache DIR|--save-cache DIR|",
         "--open-cache DIR [--open-only]|--persist-incremental-bench DIR|",
         "--m5-bench DIR|--relocate-check] ",
         "[--field-backend flat|btree] [--fts-backend packed|btree] ",
@@ -2417,7 +2460,8 @@ fn set_persist_mode(
 ) -> Result<(), Box<dyn std::error::Error>> {
     if slot.is_some() {
         return Err(concat!(
-            "--save-cache, --open-cache, --persist-incremental-bench, --m5-bench, and ",
+            "--build-to-cache, --save-cache, --open-cache, ",
+            "--persist-incremental-bench, --m5-bench, and ",
             "--relocate-check are mutually exclusive",
         )
         .into());
@@ -2469,7 +2513,8 @@ fn validate_options(opts: &BenchOptions) -> Result<(), Box<dyn std::error::Error
         && (opts.build_only || opts.scan_comparison || opts.delete_bench || opts.refresh_bench)
     {
         return Err(concat!(
-            "--save-cache, --open-cache, --persist-incremental-bench, --m5-bench, and ",
+            "--build-to-cache, --save-cache, --open-cache, ",
+            "--persist-incremental-bench, --m5-bench, and ",
             "--relocate-check cannot be combined with --build-only, --delete-bench, ",
             "--refresh-bench, --scan-client, or --scan-bytes",
         )

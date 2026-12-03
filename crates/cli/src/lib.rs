@@ -83,7 +83,7 @@ async fn run_pipeline<W: Write>(
         return ExitCode::Cancelled;
     }
     let started = Instant::now();
-    let (ws, selected, sort, source) = match prepare(args, cwd).await {
+    let (ws, selected, sort, source) = match prepare(args, cwd, cancel).await {
         Ok(run) => run,
         Err(code) => return code,
     };
@@ -129,6 +129,7 @@ async fn run_pipeline<W: Write>(
 async fn prepare(
     args: &Arguments,
     cwd: &Path,
+    cancel: &obj_core::CancelToken,
 ) -> Result<
     (
         OpenedWorkspace,
@@ -150,9 +151,18 @@ async fn prepare(
     let selected = config.selected_names(&args.collection).map_err(argument)?;
     let sort = args.parsed_sort().map_err(argument)?;
     let source = QueryLineSource::open(args).map_err(operation)?;
-    let ws = OpenedWorkspace::open_or_build(config, args.refresh, args.rebuild, args.compact)
-        .await
-        .map_err(operation)?;
+    let ws = OpenedWorkspace::open_or_build_cancellable(
+        config,
+        args.refresh,
+        args.rebuild,
+        args.compact,
+        cancel,
+    )
+    .await
+    .map_err(|err| match err {
+        runner::RunError::Cancelled => ExitCode::Cancelled,
+        runner::RunError::Failed(msg) => operation(msg),
+    })?;
     Ok((ws, selected, sort, source))
 }
 

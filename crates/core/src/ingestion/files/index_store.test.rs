@@ -112,6 +112,14 @@ impl FileLoader for TestIndexLoader {
             .as_str()
             .ok_or_else(|| Error::FileSchema("missing string id".into()))?;
         assert!(!id.is_empty());
+        if let Some(target) = value["entry_ref"].as_str() {
+            let relation = crate::Value::Relation {
+                collection: "entries".into(),
+                id: target.to_owned().into(),
+            };
+            let row = crate::Value::Object([("entry_ref".into(), relation)].into());
+            return emit(0..input.version.len, id, &row);
+        }
         emit(0..input.version.len, id, &value)
     }
 
@@ -877,4 +885,64 @@ fn file_index_internal_collection_ids_stay_consistent_across_replace_and_remove(
         let names: Vec<_> = index.collections().map(|(n, _)| n).collect();
         assert_eq!(names, ["beta", "gamma"]);
     });
+}
+
+#[tokio::test]
+async fn file_index_cache_builder_preserves_relations_and_atomicity_on_failure() {
+    let ws = TestDir::new("stream-relations");
+    let dir = ws.path("cache");
+    ws.write("entries/e.json", br#"{"id":"e","score":7}"#);
+    ws.write("contents/c.json", br#"{"id":"c","entry_ref":"e"}"#);
+    let cancel = crate::CancelSource::new();
+    let options = opts(64);
+    let builder = || {
+        FileIndex::cache_builder(&dir, options, CacheOptions::default(), &cancel.token()).unwrap()
+    };
+    let loader = |name| TestIndexLoader::new(ws.path(name), "json", true);
+    let settings = |field: &str| Settings::default().parse_field(field).unwrap();
+    let mut staged = builder();
+    staged
+        .add_collection("entries", loader("entries"), settings("score"))
+        .await
+        .unwrap();
+    staged
+        .add_collection("contents", loader("contents"), settings("entry_ref"))
+        .await
+        .unwrap();
+    let index = staged.finish().unwrap();
+    let open =
+        || FileIndex::<TestIndexLoader>::open(&dir, options, CacheOptions::default()).unwrap();
+    let query = || Query::parse("entry_ref.score = 7").unwrap();
+    for index in [index, open()] {
+        assert_eq!(index.query("contents", query()).count().await.unwrap(), 1);
+    }
+    let top = fs::read(dir.join("index.bin")).unwrap();
+    let manifest = dir.join("collections/entries/manifest.bin");
+    let before = fs::read(&manifest).unwrap();
+    ws.write("entries/e.json", br#"{"id":"e","score":9}"#);
+    let mut staged = builder();
+    staged
+        .add_collection("entries", loader("entries"), settings("score"))
+        .await
+        .unwrap();
+    cancel.cancel();
+    assert_eq!(
+        staged
+            .add_collection("contents", loader("contents"), settings("entry_ref"))
+            .await
+            .err(),
+        Some(Error::Cancelled)
+    );
+    drop(staged);
+    for name in ["entries", "contents"] {
+        assert!(
+            fs::read_dir(dir.join("collections").join(name))
+                .unwrap()
+                .flatten()
+                .all(|e| !e.file_name().to_string_lossy().starts_with(".build-"))
+        );
+    }
+    assert_eq!(fs::read(manifest).unwrap(), before);
+    assert_eq!(fs::read(dir.join("index.bin")).unwrap(), top);
+    assert_eq!(open().query("contents", query()).count().await.unwrap(), 1);
 }

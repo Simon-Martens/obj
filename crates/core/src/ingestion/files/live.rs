@@ -73,6 +73,12 @@ pub struct BuildProgress {
     pub records: usize,
 }
 
+/// One sealed segment ready for publication: heap-resident or already spilled to disk.
+pub(super) enum PublishedSegment {
+    InMemory(Arc<Segment>),
+    Spilled(super::persist::SpilledSegment),
+}
+
 /// Mutable append-only publication log guarded by the session mutex.
 pub(super) struct State {
     pub(super) visible_files: usize,
@@ -82,7 +88,9 @@ pub(super) struct State {
     pub state: BuildState,
     pub completed_at: Option<SystemTime>,
     pub files: FileTable,
-    final_bases: Option<Arc<FileOrder>>,
+    pub(super) final_bases: Option<Arc<FileOrder>>,
+    pub(super) spilled_segments: Vec<(u64, u32)>,
+    pub(super) spilled_id_index: Vec<(u64, u32)>,
     pub chunks: Vec<Arc<Segment>>,
     pub ranges: Vec<SegmentRange>,
     pub failures: Vec<FailedFile>,
@@ -106,6 +114,8 @@ pub(super) struct Publisher {
     pub notify: watch::Sender<u64>,
     pub settings: Settings,
     pub options: BuildOptions,
+    pub(super) spill: Option<Arc<super::persist::SegmentSpillSink>>,
+    pub(super) cancel: crate::CancelToken,
     pub mapped: bool,
     pub path_order: bool,
 }
@@ -129,6 +139,8 @@ impl Publisher {
                 completed_at: None,
                 files: FileTable::default(),
                 final_bases: None,
+                spilled_segments: vec![],
+                spilled_id_index: vec![],
                 chunks: vec![],
                 ranges: vec![],
                 failures: vec![],
@@ -138,9 +150,27 @@ impl Publisher {
             notify: watch::channel(0).0,
             settings,
             options,
+            spill: None,
+            cancel: crate::CancelToken::none(),
             mapped,
             path_order,
         }
+    }
+
+    pub(super) fn new_spilled(
+        settings: Settings,
+        options: BuildOptions,
+        path_order: bool,
+        collection_uid: u64,
+        sink: Arc<super::persist::SegmentSpillSink>,
+        cancel: crate::CancelToken,
+    ) -> Self {
+        let mut publisher = Self::new(settings, options, false, path_order);
+        publisher.state.get_mut().unwrap().collection_uid = collection_uid;
+        publisher.spill = Some(sink);
+        publisher.cancel = cancel;
+        *publisher.unobserved.get_mut() = true;
+        publisher
     }
 
     fn advance(&self, state: &mut State, files: impl IntoIterator<Item = usize>) {
@@ -161,6 +191,7 @@ impl Publisher {
     }
 
     pub fn register(&self, paths: Vec<PathBuf>) -> Result<Vec<(usize, Arc<Path>)>, Error> {
+        self.cancel.check()?;
         let mut state = self.state.lock().unwrap();
         if state.state != BuildState::Building {
             return Err(Error::Cancelled);
@@ -185,6 +216,7 @@ impl Publisher {
     }
 
     pub fn opened(&self, files: impl Iterator<Item = (usize, FileVersion)>) -> Result<(), Error> {
+        self.cancel.check()?;
         let mut state = self.state.lock().unwrap();
         if state.state != BuildState::Building {
             return Err(Error::Cancelled);
@@ -233,9 +265,10 @@ impl Publisher {
 
     pub fn publish(
         &self,
-        segments: Vec<Arc<Segment>>,
+        segments: Vec<PublishedSegment>,
         files: Vec<FileExtent>,
     ) -> Result<(), Error> {
+        self.cancel.check()?;
         let mut state = self.state.lock().unwrap();
         if state.state != BuildState::Building {
             return Err(Error::Cancelled);
@@ -251,21 +284,43 @@ impl Publisher {
         let revision = state.revision + 1;
         let first = state.ranges.last().map_or(0, |range| range.ordinals().end);
         let mut next_row = first;
-        let mut routes = self.routes.write().unwrap();
-        for mut segment in segments {
-            assert_eq!(segment.rows.len(), segment.indexes.count as usize);
-            segment.rows.index_into(&mut routes, next_row);
-            next_row += segment.indexes.count as usize;
-            let disk_id = state.next_segment_id;
-            state.next_segment_id += 1;
-            Arc::get_mut(&mut segment)
-                .expect("freshly sealed segment has one owner")
-                .disk_id = disk_id;
-            assert!(segment.disk_id > 0);
-            segmentation::append(&mut state.ranges, segment.indexes.count)?;
-            state.chunks.push(segment);
+        if self.spill.is_some() {
+            for item in segments {
+                let PublishedSegment::Spilled(segment) = item else {
+                    unreachable!()
+                };
+                assert_eq!(segment.row_hashes.len(), segment.count as usize);
+                state.spilled_id_index.reserve(segment.row_hashes.len());
+                for hash in segment.row_hashes {
+                    let physical = u32::try_from(next_row)
+                        .map_err(|_| Error::Storage("record count exceeds u32".into()))?;
+                    state.spilled_id_index.push((hash, physical));
+                    next_row += 1;
+                }
+                state
+                    .spilled_segments
+                    .push((segment.disk_id, segment.count));
+                segmentation::append(&mut state.ranges, segment.count)?;
+            }
+        } else {
+            let mut routes = self.routes.write().unwrap();
+            for item in segments {
+                let PublishedSegment::InMemory(mut segment) = item else {
+                    unreachable!()
+                };
+                assert_eq!(segment.rows.len(), segment.indexes.count as usize);
+                segment.rows.index_into(&mut routes, next_row);
+                next_row += segment.indexes.count as usize;
+                let disk_id = state.next_segment_id;
+                state.next_segment_id += 1;
+                Arc::get_mut(&mut segment)
+                    .expect("freshly sealed segment has one owner")
+                    .disk_id = disk_id;
+                assert!(segment.disk_id > 0);
+                segmentation::append(&mut state.ranges, segment.indexes.count)?;
+                state.chunks.push(segment);
+            }
         }
-        drop(routes);
         let observed = !self.unobserved.load(Ordering::Relaxed);
         let changed =
             record_file_placements(&mut state, files, first, next_row, revision, observed);
@@ -456,7 +511,7 @@ impl<L: FileLoader> LiveBuild<L> {
             revision: state.revision,
             state: state.state.clone(),
             visible_files: state.visible_files,
-            segments: state.chunks.len(),
+            segments: state.chunks.len() + state.spilled_segments.len(),
             records: state.ranges.last().map_or(0, |range| range.ordinals().end),
             failed_files: state.failures.len(),
         }

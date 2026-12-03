@@ -111,6 +111,29 @@ impl JsonLoader {
         self
     }
 
+    /// Build a persisted [`FileCollection`] by streaming sealed segments directly to `cache_dir`.
+    pub async fn build_to_cache(
+        self,
+        options: BuildOptions,
+        cache_dir: impl AsRef<Path>,
+        cache_options: obj_core::CacheOptions,
+        cancel: &obj_core::CancelToken,
+    ) -> Result<FileCollection<Self>, Error> {
+        let settings = self.settings.clone();
+        FileCollection::build_to_cache(self, settings, options, cache_dir, cache_options, cancel)
+            .await
+    }
+
+    /// Build this loader as a named collection inside a [`obj_core::FileIndexCacheBuilder`].
+    pub async fn build_into_cache(
+        self,
+        builder: &mut obj_core::FileIndexCacheBuilder<Self>,
+        name: impl Into<String>,
+    ) -> Result<(), Error> {
+        let settings = self.settings.clone();
+        builder.add_collection(name, self, settings).await
+    }
+
     /// Build a [`FileCollection`] using the `Settings` configured on this loader.
     pub async fn build(self, options: BuildOptions) -> Result<FileCollection<Self>, Error> {
         let settings = self.settings.clone();

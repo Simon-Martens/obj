@@ -129,6 +129,37 @@ fn encode_index_entry<L: IndexLoader>(
     index_norm: &Path,
     out: &mut Vec<u8>,
 ) -> Result<(), Error> {
+    let mut loader_meta = Vec::new();
+    col.loader().encode_config(&mut loader_meta)?;
+    encode_index_entry_parts(
+        name,
+        subdir,
+        IndexEntryParts {
+            source_dir: col.loader().source_dir(),
+            path_order: col.path_order(),
+            settings: col.settings(),
+            loader_meta: &loader_meta,
+        },
+        index_norm,
+        out,
+    )
+}
+
+/// Borrowed collection configuration for either kind of index writer.
+struct IndexEntryParts<'a> {
+    source_dir: &'a Path,
+    path_order: bool,
+    settings: &'a Settings,
+    loader_meta: &'a [u8],
+}
+
+fn encode_index_entry_parts(
+    name: &str,
+    subdir: &str,
+    entry: IndexEntryParts<'_>,
+    index_norm: &Path,
+    out: &mut Vec<u8>,
+) -> Result<(), Error> {
     assert!(!name.is_empty() && is_valid_subdir_component(subdir));
     let name_bytes = name.as_bytes();
     push_u32(
@@ -144,7 +175,7 @@ fn encode_index_entry<L: IndexLoader>(
             .map_err(|_| Error::Storage("collection subdir exceeds u32".into()))?,
     );
     out.extend_from_slice(subdir_bytes);
-    let rel = compute_relative_from_normalized(index_norm, col.loader().source_dir())?;
+    let rel = compute_relative_from_normalized(index_norm, entry.source_dir)?;
     let rel_bytes = path_as_bytes(&rel)?;
     push_u32(
         out,
@@ -153,22 +184,21 @@ fn encode_index_entry<L: IndexLoader>(
     );
     out.extend_from_slice(rel_bytes);
     let mut flags = 0u8;
-    if col.path_order() {
+    if entry.path_order {
         flags |= INDEX_FLAG_PATH_ORDER;
     }
-    if col.settings().auto_fts {
+    if entry.settings.auto_fts {
         flags |= INDEX_FLAG_AUTO_FTS;
     }
     out.push(flags);
-    encode_settings_fields(&col.settings().fields, out)?;
-    let mut loader_meta = Vec::new();
-    col.loader().encode_config(&mut loader_meta)?;
+    encode_settings_fields(&entry.settings.fields, out)?;
+    let loader_meta = entry.loader_meta;
     push_u32(
         out,
         u32::try_from(loader_meta.len())
             .map_err(|_| Error::Storage("loader_meta exceeds u32".into()))?,
     );
-    out.extend_from_slice(&loader_meta);
+    out.extend_from_slice(loader_meta);
     Ok(())
 }
 
@@ -190,8 +220,12 @@ fn serialize_index_manifest<L: IndexLoader>(
             &mut body,
         )?;
     }
+    assemble_index_manifest(body, index.len(), revision)
+}
+
+fn assemble_index_manifest(body: Vec<u8>, count: usize, revision: u64) -> Result<Vec<u8>, Error> {
     let checksum = fnv1a_64(&body);
-    let count = u32::try_from(index.len())
+    let count = u32::try_from(count)
         .map_err(|_| Error::Storage("too many collections in FileIndex".into()))?;
     let mut out = Vec::with_capacity(INDEX_HEADER_BYTES + body.len());
     out.extend_from_slice(INDEX_MAGIC);
@@ -334,6 +368,188 @@ pub struct RelationEdge {
     pub target_loaded: bool,
 }
 
+/// Pending metadata for one staged collection inside a [`FileIndexCacheBuilder`].
+struct StagedIndexEntry {
+    name: String,
+    subdir: String,
+    source_dir: PathBuf,
+    path_order: bool,
+    settings: Settings,
+    loader_meta: Vec<u8>,
+    staged: super::persist::StagedCollectionCache,
+}
+
+/// Scoped multi-collection streaming cache builder.
+///
+/// Each collection is built directly into a private staging directory and its build state is
+/// dropped immediately. Dropping the builder before promotion removes all staged collections.
+/// Promotion replaces the individual collection manifests before committing `index.bin`.
+pub struct FileIndexCacheBuilder<L: IndexLoader> {
+    index_dir: PathBuf,
+    index_norm: PathBuf,
+    collections_dir: PathBuf,
+    writer: Option<fs::File>,
+    created_index_dir: bool,
+    created_collections_dir: bool,
+    options: BuildOptions,
+    cache_options: CacheOptions,
+    cancel: crate::CancelToken,
+    entries: Vec<StagedIndexEntry>,
+    seen_names: HashSet<String>,
+    seen_subdirs_lower: HashSet<String>,
+    finished: bool,
+    _loader: std::marker::PhantomData<L>,
+}
+
+impl<L: IndexLoader> FileIndex<L> {
+    /// Start a scoped streaming build of a multi-collection index.
+    pub fn cache_builder(
+        index_dir: impl AsRef<Path>,
+        options: BuildOptions,
+        cache_options: CacheOptions,
+        cancel: &crate::CancelToken,
+    ) -> Result<FileIndexCacheBuilder<L>, Error> {
+        cancel.check()?;
+        let dir = index_dir.as_ref();
+        if dir.as_os_str().is_empty() {
+            return Err(Error::Storage("empty index directory".into()));
+        }
+        options.resolve_segment_records()?;
+        options.resolve_segment_bytes()?;
+        let index_norm = normalize_absolute(dir)?;
+        let collections_dir = dir.join("collections");
+        Ok(FileIndexCacheBuilder {
+            index_dir: dir.to_owned(),
+            index_norm,
+            writer: None,
+            created_index_dir: !dir.exists(),
+            created_collections_dir: !collections_dir.exists(),
+            collections_dir,
+            options,
+            cache_options,
+            cancel: cancel.clone(),
+            entries: Vec::new(),
+            seen_names: HashSet::new(),
+            seen_subdirs_lower: HashSet::new(),
+            finished: false,
+            _loader: std::marker::PhantomData,
+        })
+    }
+}
+
+impl<L: IndexLoader> FileIndexCacheBuilder<L> {
+    fn acquire_writer(&mut self) -> Result<(), Error> {
+        if self.writer.is_none() {
+            fs::create_dir_all(&self.index_dir)?;
+            self.writer = Some(super::persist_codec::cache_writer(&self.index_dir)?);
+        }
+        Ok(())
+    }
+
+    /// Stage one named collection and release its ingestion state.
+    pub async fn add_collection(
+        &mut self,
+        name: impl Into<String>,
+        loader: L,
+        settings: Settings,
+    ) -> Result<(), Error> {
+        self.cancel.check()?;
+        let name = name.into();
+        if name.is_empty() || self.seen_names.contains(&name) {
+            return Err(Error::Reader("empty or duplicate collection name".into()));
+        }
+        let subdir = safe_collection_subdir(&name);
+        let lower = subdir.to_ascii_lowercase();
+        if self.seen_subdirs_lower.contains(&lower) {
+            return Err(Error::Storage("collection subdirectory collision".into()));
+        }
+        let source_dir = loader.source_dir().to_owned();
+        let path_order = loader.path_order();
+        let mut loader_meta = Vec::new();
+        loader.encode_config(&mut loader_meta)?;
+        self.acquire_writer()?;
+        let staged = super::persist::stage_collection_to_cache(
+            Arc::new(loader),
+            settings.clone(),
+            self.options,
+            &self.collections_dir.join(&subdir),
+            &source_dir,
+            true,
+            &self.cancel,
+        )
+        .await?;
+        self.seen_names.insert(name.clone());
+        self.seen_subdirs_lower.insert(lower);
+        self.entries.push(StagedIndexEntry {
+            name,
+            subdir,
+            source_dir,
+            path_order,
+            settings,
+            loader_meta,
+            staged,
+        });
+        Ok(())
+    }
+
+    /// Promote staged segments and metadata, commit index.bin, then reopen the index.
+    pub fn finish(mut self) -> Result<FileIndex<L>, Error> {
+        self.cancel.check()?;
+        self.acquire_writer()?;
+        self.entries.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        let bytes = self.serialize_staged_index_manifest()?;
+        fs::create_dir_all(&self.collections_dir)?;
+        for entry in &self.entries {
+            entry.staged.promote_segments()?;
+        }
+        for entry in &self.entries {
+            entry.staged.promote_metadata_and_cleanup()?;
+        }
+        sync_dir(&self.collections_dir)?;
+        write_atomic(&self.index_dir.join("index.bin"), &bytes)?;
+        sync_dir(&self.index_dir)?;
+        let live = self.entries.iter().map(|e| e.subdir.clone()).collect();
+        cleanup_orphan_subdirs(&self.collections_dir, &live)?;
+        self.finished = true;
+        FileIndex::open(&self.index_dir, self.options, self.cache_options)
+            .map_err(|e| Error::Storage(e.to_string()))
+    }
+
+    fn serialize_staged_index_manifest(&self) -> Result<Vec<u8>, Error> {
+        let mut body = Vec::new();
+        for entry in &self.entries {
+            encode_index_entry_parts(
+                &entry.name,
+                &entry.subdir,
+                IndexEntryParts {
+                    source_dir: &entry.source_dir,
+                    path_order: entry.path_order,
+                    settings: &entry.settings,
+                    loader_meta: &entry.loader_meta,
+                },
+                &self.index_norm,
+                &mut body,
+            )?;
+        }
+        assemble_index_manifest(body, self.entries.len(), self.entries.len() as u64)
+    }
+}
+
+impl<L: IndexLoader> Drop for FileIndexCacheBuilder<L> {
+    fn drop(&mut self) {
+        if !self.finished && self.writer.is_some() {
+            self.entries.clear();
+            if self.created_collections_dir {
+                let _ = fs::remove_dir(&self.collections_dir);
+            }
+            self.writer.take();
+            if self.created_index_dir {
+                let _ = fs::remove_dir(&self.index_dir);
+            }
+        }
+    }
+}
+
 impl<L: IndexLoader> FileIndex<L> {
     fn entry(&self, id: CollectionId) -> Option<&CollectionEntry<L>> {
         self.entries.get(id.0 as usize).and_then(Option::as_ref)
@@ -470,6 +686,8 @@ impl<L: IndexLoader> FileIndex<L> {
         let dir = index_dir.as_ref();
         assert!(!dir.as_os_str().is_empty());
         let collections_dir = dir.join("collections");
+        fs::create_dir_all(dir)?;
+        let _writer = super::persist_codec::cache_writer(dir)?;
         fs::create_dir_all(&collections_dir)?;
         let index_norm = normalize_absolute(dir)?;
         let mut subdirs = Vec::with_capacity(self.len());

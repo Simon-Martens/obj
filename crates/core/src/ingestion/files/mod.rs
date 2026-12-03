@@ -21,7 +21,7 @@ pub use delivery::{
 pub use delta::{DiscoveredFile, FileMutation, RefreshSummary};
 pub use failure::{FailedFile, FailureKind};
 pub(crate) use index_store::CollectionId;
-pub use index_store::{FileIndex, IndexLoader, RelationEdge};
+pub use index_store::{FileIndex, FileIndexCacheBuilder, IndexLoader, RelationEdge};
 pub use live::{BuildProgress, BuildState, FileChanges, FileEntry, FileStatus, LiveBuild};
 pub use persist::{CacheOptions, OpenError};
 pub(crate) use relpath::canonical_key;
@@ -136,9 +136,18 @@ pub trait FileLoader: Send + Sync + 'static {
     }
 }
 
+/// The streaming writer registers persistent file metadata on the discovery thread.
+enum DiscoverySender {
+    Paths(tokio::sync::mpsc::Sender<Vec<PathBuf>>),
+    Registered(
+        Arc<live::Publisher>,
+        tokio::sync::mpsc::Sender<input::SourcesBatch>,
+    ),
+}
+
 /// Bounded source channel; a batch must contain at most 64 paths.
 pub struct Discovery {
-    pub(super) tx: tokio::sync::mpsc::Sender<Vec<PathBuf>>,
+    tx: DiscoverySender,
     pub(super) workers: usize,
 }
 
@@ -158,12 +167,24 @@ impl Discovery {
 
     pub async fn send(&self, paths: Vec<PathBuf>) -> Result<(), Error> {
         self.check(&paths)?;
-        self.tx.send(paths).await.map_err(|_| Error::Cancelled)
+        match &self.tx {
+            DiscoverySender::Paths(tx) => tx.send(paths).await.map_err(|_| Error::Cancelled),
+            DiscoverySender::Registered(publisher, tx) => {
+                let paths = publisher.register(paths)?.into();
+                tx.send(paths).await.map_err(|_| Error::Cancelled)
+            }
+        }
     }
 
     pub fn blocking_send(&self, paths: Vec<PathBuf>) -> Result<(), Error> {
         self.check(&paths)?;
-        self.tx.blocking_send(paths).map_err(|_| Error::Cancelled)
+        match &self.tx {
+            DiscoverySender::Paths(tx) => tx.blocking_send(paths).map_err(|_| Error::Cancelled),
+            DiscoverySender::Registered(publisher, tx) => {
+                let paths = publisher.register(paths)?.into();
+                tx.blocking_send(paths).map_err(|_| Error::Cancelled)
+            }
+        }
     }
 
     fn check(&self, paths: &[PathBuf]) -> Result<(), Error> {

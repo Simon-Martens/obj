@@ -2,7 +2,7 @@
 use super::{
     catalog::{FileExtent, Location, Row, Segment},
     input::Input,
-    live::Publisher,
+    live::{PublishedSegment, Publisher},
     pack::{Fill, Piece},
     *,
 };
@@ -22,7 +22,15 @@ pub(super) async fn run<L: FileLoader>(
     publisher: Arc<Publisher>,
     limits: (u32, usize),
 ) -> Result<(), Error> {
-    let workers = publisher.options.workers(usize::MAX).max(1);
+    // Bound the default number of simultaneous FTS builders and serialization buffers.
+    // Callers can still request higher parallelism for throughput-oriented builds.
+    const DEFAULT_SPILL_WORKERS: usize = 6;
+    let limit = if publisher.spill.is_some() && publisher.options.max_workers.is_none() {
+        DEFAULT_SPILL_WORKERS
+    } else {
+        usize::MAX
+    };
+    let workers = publisher.options.workers(limit).max(1);
     run_workers(loader, publisher, workers, None, limits).await
 }
 
@@ -42,6 +50,89 @@ pub(super) async fn run_paths<L: FileLoader>(
 struct Shared {
     accumulator: Mutex<Accumulator>,
     queue: Mutex<PublishQueue>,
+    workers_remaining: std::sync::atomic::AtomicUsize,
+}
+
+/// Streaming builds register long-lived path and file metadata on one thread so that
+/// temporary worker allocations can be released independently after sealing.
+enum WorkerInput {
+    Pending(mpsc::Receiver<Vec<PathBuf>>),
+    Registered(mpsc::Receiver<input::SourcesBatch>),
+}
+
+impl WorkerInput {
+    fn channel(publisher: &Arc<Publisher>, workers: usize) -> (Discovery, Self) {
+        let (tx, rx) = if publisher.spill.is_some() {
+            let (tx, rx) = mpsc::channel(workers * 2);
+            (
+                DiscoverySender::Registered(publisher.clone(), tx),
+                Self::Registered(rx),
+            )
+        } else {
+            let (tx, rx) = mpsc::channel(workers * 2);
+            (DiscoverySender::Paths(tx), Self::Pending(rx))
+        };
+        (Discovery { tx, workers }, rx)
+    }
+
+    async fn receive(
+        &mut self,
+        publisher: &Publisher,
+    ) -> Result<Option<input::SourcesBatch>, Error> {
+        publisher.cancel.check()?;
+        match self {
+            Self::Pending(rx) => rx
+                .recv()
+                .await
+                .map(|batch| publisher.register(batch).map(Into::into))
+                .transpose(),
+            Self::Registered(rx) => Ok(rx.recv().await),
+        }
+    }
+}
+
+/// Keep each streaming sealer and its scratch buffers on the same thread across batches.
+/// Joining these threads on drop also orders staging cleanup after every in-flight write.
+#[derive(Default)]
+struct SpillWorkers {
+    threads: Vec<std::thread::JoinHandle<()>>,
+    shutdown: crate::CancelSource,
+}
+
+impl SpillWorkers {
+    fn spawn(
+        &mut self,
+        work: impl Future<Output = Result<(), Error>> + Send + 'static,
+        tasks: &mut JoinSet<Result<(), Error>>,
+    ) -> Result<(), Error> {
+        let shutdown = self.shutdown.token();
+        let runtime = tokio::runtime::Handle::current();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let thread = std::thread::Builder::new()
+            .name("catalog-spill".into())
+            .spawn(move || {
+                let result = runtime.block_on(async move {
+                    tokio::select! {
+                        () = shutdown.cancelled() => Err(Error::Cancelled),
+                        result = work => result,
+                    }
+                });
+                let _ = tx.send(result);
+            })?;
+        self.threads.push(thread);
+        tasks.spawn(async move { rx.await.map_err(|err| Error::Storage(err.to_string()))? });
+        Ok(())
+    }
+}
+
+impl Drop for SpillWorkers {
+    fn drop(&mut self) {
+        self.shutdown.cancel();
+        for thread in self.threads.drain(..) {
+            // A panic already closed the worker's result channel and surfaced as a build error.
+            let _ = thread.join();
+        }
+    }
 }
 
 async fn run_workers<L: FileLoader>(
@@ -57,37 +148,39 @@ async fn run_workers<L: FileLoader>(
     let shared = Arc::new(Shared {
         accumulator: Mutex::new(Accumulator::new(records, bytes)),
         queue: Default::default(),
+        workers_remaining: workers.into(),
     });
-    let (tx, rx) = mpsc::channel(workers * 2);
+    let (discovery, rx) = WorkerInput::channel(&publisher, workers);
     let rx = Arc::new(AsyncMutex::new(rx));
     let budget = Arc::new(RwLock::new(()));
     let mut tasks = JoinSet::new();
+    let mut spill_workers = publisher.spill.as_ref().map(|_| SpillWorkers::default());
     for _ in 0..workers {
-        tasks.spawn(worker(
+        let work = worker(
             loader.clone(),
             publisher.clone(),
             rx.clone(),
             budget.clone(),
             shared.clone(),
             (records, bytes),
-        ));
+        );
+        if let Some(threads) = &mut spill_workers {
+            threads.spawn(work, &mut tasks)?;
+        } else {
+            tasks.spawn(work);
+        }
     }
     tasks.spawn(async move {
-        let discovery = Discovery { tx, workers };
         match paths {
             Some(paths) => discovery.ordered(paths.into_iter()).await,
             None => loader.discover(discovery).await,
         }
     });
-    while let Some(outcome) = tasks.join_next().await {
-        if let Err(error) = outcome
-            .map_err(|error| Error::Storage(error.to_string()))
-            .and_then(|result| result)
-        {
-            tasks.abort_all();
-            while tasks.join_next().await.is_some() {}
-            return Err(error);
-        }
+    drop(rx);
+    join_workers(&mut tasks, &publisher.cancel).await?;
+    if publisher.spill.is_some() {
+        assert!(shared.queue.lock().unwrap().groups.is_empty());
+        return Ok(());
     }
     let eof = shared.accumulator.lock().unwrap().finish();
     if let Some((job, close)) = eof {
@@ -107,6 +200,27 @@ async fn run_workers<L: FileLoader>(
     }
     assert!(shared.queue.lock().unwrap().groups.is_empty());
     Ok(())
+}
+
+async fn join_workers(
+    tasks: &mut JoinSet<Result<(), Error>>,
+    cancel: &crate::CancelToken,
+) -> Result<(), Error> {
+    loop {
+        let result = tokio::select! {
+            () = cancel.cancelled() => Err(Error::Cancelled),
+            outcome = tasks.join_next() => match outcome {
+                None => return Ok(()),
+                Some(outcome) => outcome.map_err(|e| Error::Storage(e.to_string()))
+                    .and_then(|result| result),
+            }
+        };
+        if let Err(error) = result {
+            tasks.abort_all();
+            while tasks.join_next().await.is_some() {}
+            return Err(error);
+        }
+    }
 }
 
 /// A single file's validated projections and bounded spills, discarded together on parser error.
@@ -457,7 +571,7 @@ fn stage_failure(
 async fn worker<L: FileLoader>(
     loader: Arc<L>,
     publisher: Arc<Publisher>,
-    rx: Arc<AsyncMutex<mpsc::Receiver<Vec<PathBuf>>>>,
+    rx: Arc<AsyncMutex<WorkerInput>>,
     budget: Arc<RwLock<()>>,
     shared: Arc<Shared>,
     limits: (u32, usize),
@@ -466,10 +580,8 @@ async fn worker<L: FileLoader>(
     let mut scratch = L::Scratch::default();
     let mut worker = Worker::new(&publisher, limits);
     loop {
-        let mut paths: input::SourcesBatch = {
-            let mut rx = rx.lock().await;
-            let Some(paths) = rx.recv().await else { break };
-            publisher.register(paths)?.into()
+        let Some(mut paths) = rx.lock().await.receive(&publisher).await? else {
+            break;
         };
         while !paths.is_empty() || input.pending() {
             let large = !publisher.mapped && input.oversized();
@@ -483,14 +595,19 @@ async fn worker<L: FileLoader>(
             } else {
                 None
             };
-            let publisher = publisher.clone();
-            (input, paths) = tokio::task::spawn_blocking(move || {
+            if publisher.spill.is_some() {
                 input.read(&mut paths, &publisher, large)?;
-                Ok::<_, Error>((input, paths))
-            })
-            .await
-            .map_err(|error| Error::Storage(error.to_string()))??;
+            } else {
+                let publisher = publisher.clone();
+                (input, paths) = tokio::task::spawn_blocking(move || {
+                    input.read(&mut paths, &publisher, large)?;
+                    Ok::<_, Error>((input, paths))
+                })
+                .await
+                .map_err(|error| Error::Storage(error.to_string()))??;
+            }
             for file in &input.files {
+                worker.publisher.cancel.check()?;
                 parse(
                     &*loader,
                     input.record(file),
@@ -508,6 +625,28 @@ async fn worker<L: FileLoader>(
             }
             worker.flush(&shared)?;
             input.clear(large);
+        }
+    }
+    if publisher.spill.is_some() {
+        finish_spill_worker(&shared, &mut worker.sealer, &publisher)?;
+    }
+    Ok(())
+}
+
+fn finish_spill_worker<'a>(
+    shared: &Shared,
+    sealer: &mut Option<SegmentBuilder<'a>>,
+    publisher: &'a Publisher,
+) -> Result<(), Error> {
+    if shared
+        .workers_remaining
+        .fetch_sub(1, std::sync::atomic::Ordering::AcqRel)
+        == 1
+    {
+        // The last worker owns the remaining jobs and can reuse its sealer's scratch space.
+        let eof = shared.accumulator.lock().unwrap().finish();
+        if let Some((job, close)) = eof {
+            complete_jobs(vec![job], vec![close], sealer, publisher, shared, 1)?;
         }
     }
     Ok(())
@@ -758,7 +897,7 @@ impl Accumulator {
 /// Sealed slots can arrive in any order before or after their final file extent.
 #[derive(Default)]
 struct PendingGroup {
-    segments: Vec<Option<Arc<Segment>>>,
+    segments: Vec<Option<PublishedSegment>>,
     ready: u32,
     closed: Option<(u32, Vec<FileExtent>)>,
 }
@@ -769,7 +908,7 @@ struct PublishQueue {
     groups: std::collections::HashMap<u64, PendingGroup>,
 }
 
-type Publication = (Vec<Arc<Segment>>, Vec<FileExtent>);
+type Publication = (Vec<PublishedSegment>, Vec<FileExtent>);
 
 impl PublishQueue {
     fn take_ready(&mut self, id: u64) -> Option<Publication> {
@@ -802,12 +941,12 @@ impl PublishQueue {
         self.take_ready(close.group_id)
     }
 
-    fn insert(&mut self, id: u64, slot: u32, segment: Arc<Segment>) -> Option<Publication> {
+    fn insert(&mut self, id: u64, slot: u32, segment: PublishedSegment) -> Option<Publication> {
         let group = self.groups.entry(id).or_default();
         assert!(group.closed.as_ref().is_none_or(|(total, _)| slot < *total));
         let slot = slot as usize;
         if slot >= group.segments.len() {
-            group.segments.resize(slot + 1, None);
+            group.segments.resize_with(slot + 1, || None);
         }
         assert!(group.segments[slot].replace(segment).is_none());
         group.ready += 1;
@@ -846,40 +985,58 @@ fn seal_work<'a>(
     sealer: &mut Option<SegmentBuilder<'a>>,
     publisher: &'a Publisher,
     workers: usize,
-) -> Result<Arc<Segment>, Error> {
-    let (rows, indexes) = match work {
-        SealWork::Ready(segment) => return Ok(segment),
-        SealWork::Build(rows) => seal_projected(rows.into_iter(), sealer, publisher, workers)?,
-        SealWork::Repack(parts) => {
-            #[cfg(test)]
-            publisher
-                .repack_calls
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let mut rows = Vec::new();
-            let mut slices = Vec::with_capacity(parts.len());
-            for part in parts {
-                let (mut segment_rows, slice) = match part {
-                    Chunk::SealedSlice { rows, slice } => (rows, slice),
-                    Chunk::Projected(rows) => {
-                        let (rows, index) =
-                            seal_projected(rows.into_iter(), sealer, publisher, workers)?;
-                        (
-                            rows,
-                            IndexSlice {
-                                range: 0..index.count,
-                                index,
-                            },
-                        )
-                    }
-                };
-                rows.append(&mut segment_rows);
-                slices.push(slice);
-            }
-            let count = u32::try_from(rows.len()).expect("segment count fits u32");
-            (rows, repack(slices, count, publisher.options, workers)?)
+) -> Result<PublishedSegment, Error> {
+    let segment = match work {
+        SealWork::Ready(segment) => segment,
+        SealWork::Build(rows) => {
+            let (rows, indexes) = seal_projected(rows.into_iter(), sealer, publisher, workers)?;
+            assert_eq!(rows.len(), indexes.count as usize);
+            Arc::new(Segment {
+                disk_id: 0,
+                rows: super::mapped_catalog::SegmentRows::Owned(rows),
+                indexes,
+            })
         }
+        SealWork::Repack(parts) => repack_work(parts, sealer, publisher, workers)?,
     };
-    assert_eq!(rows.len(), indexes.count as usize);
+    if let Some(sink) = &publisher.spill {
+        publisher.cancel.check()?;
+        return Ok(PublishedSegment::Spilled(sink.spill_segment(&segment)?));
+    }
+    Ok(PublishedSegment::InMemory(segment))
+}
+
+fn repack_work<'a>(
+    parts: Vec<Chunk>,
+    sealer: &mut Option<SegmentBuilder<'a>>,
+    publisher: &'a Publisher,
+    workers: usize,
+) -> Result<Arc<Segment>, Error> {
+    #[cfg(test)]
+    publisher
+        .repack_calls
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut rows = Vec::new();
+    let mut slices = Vec::with_capacity(parts.len());
+    for part in parts {
+        let (mut segment_rows, slice) = match part {
+            Chunk::SealedSlice { rows, slice } => (rows, slice),
+            Chunk::Projected(rows) => {
+                let (rows, index) = seal_projected(rows.into_iter(), sealer, publisher, workers)?;
+                (
+                    rows,
+                    IndexSlice {
+                        range: 0..index.count,
+                        index,
+                    },
+                )
+            }
+        };
+        rows.append(&mut segment_rows);
+        slices.push(slice);
+    }
+    let count = u32::try_from(rows.len()).expect("segment count fits u32");
+    let indexes = repack(slices, count, publisher.options, workers)?;
     Ok(Arc::new(Segment {
         disk_id: 0,
         rows: super::mapped_catalog::SegmentRows::Owned(rows),

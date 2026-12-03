@@ -52,6 +52,8 @@ impl Drop for TestDir {
 #[derive(Default)]
 struct OpenTracker {
     disk_opens: AtomicUsize,
+    single_batch: std::sync::atomic::AtomicBool,
+    interrupt: std::sync::Mutex<Option<(PathBuf, Option<crate::CancelSource>)>>,
 }
 
 impl OpenTracker {
@@ -125,6 +127,9 @@ impl FileLoader for PersistJsonLoader {
             }
         }
         paths.sort();
+        if self.tracker.single_batch.load(Ordering::Relaxed) {
+            return sender.send(paths).await;
+        }
         sender.ordered(paths.into_iter()).await
     }
 
@@ -138,6 +143,26 @@ impl FileLoader for PersistJsonLoader {
         _: &mut String,
         emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
+        if input.path.ends_with("reverse.jsonl") && input.bytes == b"01" {
+            let mut emit = emit;
+            emit(1..2, "second", &json!({}))?;
+            return emit(0..1, "first", &json!({}));
+        }
+        if input.bytes == b"stop after spill"
+            && let Some((dir, cancel)) = self.tracker.interrupt.lock().unwrap().take()
+        {
+            assert!(fs::read_dir(dir).unwrap().flatten().any(|e| {
+                e.file_name().to_string_lossy().starts_with(".build-")
+                    && list_cache_files(&e.path())
+                        .iter()
+                        .any(|n| n.ends_with(".idx"))
+            }));
+            if let Some(source) = cancel {
+                source.cancel();
+                return Ok(());
+            }
+            return Err(Error::Storage("injected loader failure".into()));
+        }
         self.tracker.disk_opens.fetch_add(1, Ordering::SeqCst);
         emit_jsonl(input, None, emit)
     }
@@ -2597,4 +2622,314 @@ async fn open_corrupt_manifest_meta_and_catalog_checksums() {
             assert!(matches!(result, Err(OpenError::CorruptCache(_))));
         }
     }
+}
+
+fn stream_build<'a>(
+    data: &TestDir,
+    cache: &'a TestDir,
+    options: BuildOptions,
+    cache_options: CacheOptions,
+    cancel: &'a crate::CancelToken,
+) -> impl Future<Output = Result<FileCollection<PersistJsonLoader>, Error>> + 'a {
+    FileCollection::build_to_cache(
+        PersistJsonLoader::new(data),
+        roundtrip_settings(),
+        options,
+        &cache.0,
+        cache_options,
+        cancel,
+    )
+}
+
+fn assert_no_staging(dir: &Path) {
+    assert!(
+        list_cache_files(dir)
+            .iter()
+            .all(|n| !n.starts_with(".build-"))
+    );
+}
+
+#[tokio::test]
+async fn build_to_cache_matches_build_save_open_across_all_features() {
+    for use_mmap in [true, false] {
+        let data = TestDir::new("stream-data");
+        let cache = TestDir::new("stream-cache");
+        let reference = TestDir::new("stream-reference");
+        let (multi, ranges, single, broken) = write_roundtrip_dataset(&data);
+        write_numbered_docs(&data, 20);
+        data.write("empty.jsonl", b"");
+        data.write("reverse.jsonl", b"01");
+        fs::write(&broken, b"broken-file!!").unwrap();
+        let build = BuildOptions {
+            index_failed_as_raw_text: true,
+            ..opts(1, Some(64))
+        };
+        let open = CacheOptions {
+            use_mmap,
+            verify_segment_checksums: true,
+        };
+        let reopen = |cache: &TestDir| {
+            FileCollection::open(
+                PersistJsonLoader::new(&data),
+                roundtrip_settings(),
+                build,
+                &cache.0,
+                open,
+            )
+            .unwrap()
+        };
+        let heap =
+            FileCollection::build(PersistJsonLoader::new(&data), roundtrip_settings(), build)
+                .await
+                .unwrap();
+        heap.save(&reference.0).unwrap();
+        let expected = reopen(&reference);
+        let mut col = stream_build(&data, &cache, build, open, &crate::CancelToken::none())
+            .await
+            .unwrap();
+        assert_no_staging(&cache.0);
+        assert!(col.catalog.unchanged_base().is_some());
+        assert!(col.catalog.routes.read().unwrap().ids_empty());
+        assert!(col.catalog.routes.read().unwrap().paths.is_empty());
+        assert!(col.catalog.has_duplicate_ids());
+        assert_eq!(col.catalog.metadata("dup-id").len(), 3);
+        assert_eq!(
+            col.catalog.record_id(&multi, ranges[0].1.clone()),
+            Some("multi-00")
+        );
+        assert_eq!(
+            col.catalog.record_id(&data.path("reverse.jsonl"), 0..1),
+            Some("first")
+        );
+        assert_stream_parity(&col, &expected).await;
+        fs::write(&single, br#"{"id":"replacement"}"#).unwrap();
+        col.update_file(&single).await.unwrap();
+        fs::remove_file(&broken).unwrap();
+        col.remove_file(&broken).unwrap();
+        col.refresh().await.unwrap();
+        col.save(&cache.0).unwrap();
+        let mut reopened = reopen(&cache);
+        reopened.compact(CompactPolicy::default()).await.unwrap();
+        assert_eq!(reopened.catalog.metadata("replacement").len(), 1);
+        assert!(reopened.file_entry(&broken).is_none());
+    }
+}
+
+async fn assert_stream_parity(
+    col: &FileCollection<PersistJsonLoader>,
+    expected: &FileCollection<PersistJsonLoader>,
+) {
+    assert_eq!(owned_file_entries(col), owned_file_entries(expected));
+    assert_eq!(
+        owned_failures(col.failed_files()),
+        owned_failures(expected.failed_files())
+    );
+    assert_raw_cache_hits(col, &["z_broken.json"]).await;
+    for q in [Query::default(), Query::parse("score >= 0").unwrap()] {
+        let hits = |h: Vec<OwnedHit>| h.into_iter().map(hit_content_key).collect::<Vec<_>>();
+        let (left, _) = run_query(expected, q.clone(), FileDelivery::Locator).await;
+        let (right, _) = run_query(col, q, FileDelivery::Locator).await;
+        assert_eq!(hits(left), hits(right));
+    }
+}
+
+#[tokio::test]
+async fn build_to_cache_rebuild_uses_fresh_disk_ids_and_cleans_old_segments() {
+    let data = TestDir::new("stream-rebuild");
+    let cache = TestDir::new("stream-rebuild-cache");
+    write_numbered_docs(&data, 150);
+    let cancel = crate::CancelToken::none();
+    let build = || {
+        stream_build(
+            &data,
+            &cache,
+            opts(2, Some(64)),
+            CacheOptions::default(),
+            &cancel,
+        )
+    };
+    let old = build().await.unwrap();
+    let files = list_cache_files(&cache.0);
+    for id in 1..=3 {
+        assert!(files.contains(&format!("seg_{id:08}.idx")));
+    }
+    let new = build().await.unwrap();
+    let files = list_cache_files(&cache.0);
+    for id in 1..=3 {
+        assert!(!files.contains(&format!("seg_{id:08}.idx")));
+    }
+    for id in 4..=6 {
+        assert!(files.contains(&format!("seg_{id:08}.idx")));
+    }
+    for col in [&old, &new] {
+        assert_eq!(
+            col.query(Query::default())
+                .collect()
+                .await
+                .unwrap()
+                .summary
+                .total,
+            150
+        );
+    }
+    assert_no_staging(&cache.0);
+}
+
+#[tokio::test]
+async fn build_to_cache_empty_collection_roundtrips() {
+    let data = TestDir::new("stream-empty");
+    let cache = TestDir::new("stream-empty-cache");
+    let opt = BuildOptions::default();
+    let c = stream_build(
+        &data,
+        &cache,
+        opt,
+        CacheOptions::default(),
+        &crate::CancelToken::none(),
+    )
+    .await
+    .unwrap();
+    assert!(c.catalog.is_empty());
+    assert!(cache.path("manifest.bin").is_file());
+    let opened = FileCollection::open(
+        PersistJsonLoader::new(&data),
+        roundtrip_settings(),
+        opt,
+        &cache.0,
+        CacheOptions::default(),
+    )
+    .unwrap();
+    assert!(opened.catalog.is_empty());
+}
+
+#[tokio::test]
+async fn build_to_cache_failure_and_cancellation_preserve_existing_cache() {
+    let data = TestDir::new("stream-fail-data");
+    let cache = TestDir::new("stream-fail-cache");
+    let options = opts(1, Some(64));
+    let source = crate::CancelSource::new();
+    write_numbered_docs(&data, 150);
+    stream_build(
+        &data,
+        &cache,
+        options,
+        CacheOptions::default(),
+        &source.token(),
+    )
+    .await
+    .unwrap();
+    let manifest = fs::read(cache.path("manifest.bin")).unwrap();
+    data.write("zzz-error.json", b"stop after spill");
+    for cancel in [false, true] {
+        let loader = PersistJsonLoader::new(&data);
+        loader
+            .tracker
+            .interrupt
+            .lock()
+            .unwrap()
+            .replace((cache.0.clone(), cancel.then(|| source.clone())));
+        let result = FileCollection::build_to_cache(
+            loader,
+            roundtrip_settings(),
+            options,
+            &cache.0,
+            CacheOptions::default(),
+            &source.token(),
+        )
+        .await;
+        let error = result.err().unwrap();
+        if cancel {
+            assert_eq!(error, Error::Cancelled);
+        } else {
+            assert_eq!(error, Error::Storage("injected loader failure".into()));
+        }
+        assert_no_staging(&cache.0);
+        assert_eq!(manifest, fs::read(cache.path("manifest.bin")).unwrap());
+        let reopened = FileCollection::open(
+            PersistJsonLoader::new(&data),
+            roundtrip_settings(),
+            options,
+            &cache.0,
+            CacheOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(reopened.query(Query::default()).count().await.unwrap(), 150);
+    }
+    assert_eq!(
+        stream_build(
+            &data,
+            &cache,
+            options,
+            CacheOptions::default(),
+            &source.token()
+        )
+        .await
+        .err(),
+        Some(Error::Cancelled)
+    );
+}
+
+#[tokio::test]
+async fn build_to_cache_giant_file_repack_spills_cleanly() {
+    let data = TestDir::new("stream-repack");
+    let cache = TestDir::new("stream-repack-cache");
+    write_numbered_docs(&data, 10);
+    let rows = (0..200)
+        .map(|i| format!(r#"{{"id":"giant-{i:03}"}}"#))
+        .collect::<Vec<_>>();
+    data.write("z-giant.jsonl", rows.join("\n").as_bytes());
+    // Keep the ten small files and the giant file in one ordered discovery batch so that
+    // the giant file's sealed pieces must be repacked into the partially filled first segment.
+    let loader = PersistJsonLoader::new(&data);
+    loader.tracker.single_batch.store(true, Ordering::Relaxed);
+    let col = FileCollection::build_to_cache(
+        loader,
+        roundtrip_settings(),
+        opts(4, Some(64)),
+        &cache.0,
+        CacheOptions::default(),
+        &crate::CancelToken::none(),
+    )
+    .await
+    .unwrap();
+    let (hits, summary) = run_query(&col, Query::default(), FileDelivery::Locator).await;
+    assert_eq!(summary.total, 210);
+    assert_eq!(hits.len(), 210);
+    for (i, hit) in hits[10..].iter().enumerate() {
+        assert_eq!(hit.id, format!("giant-{i:03}"));
+    }
+    assert_no_staging(&cache.0);
+}
+
+#[tokio::test]
+async fn overlapping_writers_preserve_staging_and_prior_cache() {
+    let data = TestDir::new("stream-exclusive");
+    let cache = TestDir::new("stream-exclusive-cache");
+    write_numbered_docs(&data, 2);
+    let cancel = crate::CancelToken::none();
+    let options = opts(1, Some(64));
+    let live = stream_build(&data, &cache, options, CacheOptions::default(), &cancel)
+        .await
+        .unwrap();
+    let staged = super::persist::stage_collection_to_cache(
+        Arc::new(PersistJsonLoader::new(&data)),
+        roundtrip_settings(),
+        options,
+        &cache.0,
+        &cache.0,
+        false,
+        &cancel,
+    )
+    .await
+    .unwrap();
+    assert!(live.save(&cache.0).is_err());
+    assert!(
+        stream_build(&data, &cache, options, CacheOptions::default(), &cancel)
+            .await
+            .is_err()
+    );
+    assert!(staged.sink.stage_dir().join("manifest.bin").is_file());
+    drop(staged);
+    live.save(&cache.0).unwrap();
+    assert_no_staging(&cache.0);
 }

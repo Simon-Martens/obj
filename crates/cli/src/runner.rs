@@ -373,33 +373,28 @@ impl OpenedWorkspace {
         do_rebuild: bool,
         do_compact: bool,
     ) -> Result<Self, String> {
-        let started = Instant::now();
-        let (mut index, startup_mode) = if let Some(cache_dir) = &config.cache_dir {
-            let opened = if do_rebuild {
-                None
-            } else {
-                try_open_matching_cache(&config, cache_dir)?
-            };
-            match opened {
-                Some(opened) => (opened, StartupMode::OpenedCache),
-                None => {
-                    let built = build_index(&config).await?;
-                    let had_cache = cache_dir.join("index.bin").exists();
-                    built
-                        .save(cache_dir)
-                        .map_err(|err| format!("save index {}: {err}", cache_dir.display()))?;
-                    let mode = if had_cache || do_rebuild {
-                        StartupMode::RebuiltCache
-                    } else {
-                        StartupMode::BuiltAndSaved
-                    };
-                    (built, mode)
-                }
-            }
-        } else {
-            (build_index(&config).await?, StartupMode::BuiltInMemory)
-        };
+        Self::open_or_build_cancellable(
+            config,
+            do_refresh,
+            do_rebuild,
+            do_compact,
+            &obj_core::CancelToken::none(),
+        )
+        .await
+        .map_err(|e| e.to_string())
+    }
 
+    /// Open a workspace, allowing cancellation while building a persistent cache.
+    pub async fn open_or_build_cancellable(
+        config: WorkspaceConfig,
+        do_refresh: bool,
+        do_rebuild: bool,
+        do_compact: bool,
+        cancel: &obj_core::CancelToken,
+    ) -> Result<Self, RunError> {
+        check_query(cancel)?;
+        let started = Instant::now();
+        let (mut index, startup_mode) = open_workspace_index(&config, do_rebuild, cancel).await?;
         config.set_metadata_roots(&mut index);
         let mut refreshed = Vec::new();
         let mut dirty_cache = false;
@@ -553,6 +548,57 @@ fn try_open_matching_cache(
         }
     }
     Ok(Some(opened))
+}
+
+async fn open_workspace_index(
+    config: &WorkspaceConfig,
+    rebuild: bool,
+    cancel: &obj_core::CancelToken,
+) -> Result<(JsonIndex, StartupMode), RunError> {
+    let Some(dir) = &config.cache_dir else {
+        return Ok((build_index(config).await?, StartupMode::BuiltInMemory));
+    };
+    if !rebuild && let Some(index) = try_open_matching_cache(config, dir)? {
+        return Ok((index, StartupMode::OpenedCache));
+    }
+    let had_cache = dir.join("index.bin").exists();
+    let index = build_index_to_cache(config, dir, cancel).await?;
+    let mode = if had_cache || rebuild {
+        StartupMode::RebuiltCache
+    } else {
+        StartupMode::BuiltAndSaved
+    };
+    Ok((index, mode))
+}
+
+async fn build_index_to_cache(
+    config: &WorkspaceConfig,
+    cache_dir: &std::path::Path,
+    cancel: &obj_core::CancelToken,
+) -> Result<JsonIndex, RunError> {
+    let map_error = |err: obj_core::Error| match err {
+        obj_core::Error::Cancelled => RunError::Cancelled,
+        err => RunError::Failed(err.to_string()),
+    };
+    let mut builder = JsonIndex::cache_builder(
+        cache_dir,
+        config.build_options,
+        config.cache_options,
+        cancel,
+    )
+    .map_err(map_error)?;
+    for spec in &config.collections {
+        spec.make_loader()?
+            .build_into_cache(&mut builder, spec.name.clone())
+            .await
+            .map_err(|err| match map_error(err) {
+                RunError::Failed(msg) => {
+                    RunError::Failed(format!("build collection `{}`: {msg}", spec.name))
+                }
+                err => err,
+            })?;
+    }
+    builder.finish().map_err(map_error)
 }
 
 async fn build_index(config: &WorkspaceConfig) -> Result<JsonIndex, String> {

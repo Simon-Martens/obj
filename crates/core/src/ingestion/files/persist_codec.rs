@@ -509,6 +509,32 @@ pub(super) fn write_atomic(target: &Path, bytes: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
+/// Hold exclusive writer access to the cache directory across ID allocation and orphan cleanup.
+/// Lock the directory itself because all live metadata files can be atomically replaced.
+pub(super) fn cache_writer(dir: &std::path::Path) -> Result<std::fs::File, Error> {
+    #[cfg(not(windows))]
+    {
+        let handle = std::fs::File::open(dir)?;
+        handle.try_lock().map_err(|error| {
+            Error::Storage(format!("cannot lock cache {}: {error}", dir.display()))
+        })?;
+        Ok(handle)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const DELETE_ACCESS: u32 = 0x0001_0000;
+        const SHARE_READ_WRITE: u32 = 3;
+        const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        // A second writer requests DELETE access, which this handle excludes from sharing.
+        Ok(std::fs::OpenOptions::new()
+            .access_mode(DELETE_ACCESS)
+            .share_mode(SHARE_READ_WRITE)
+            .custom_flags(BACKUP_SEMANTICS)
+            .open(dir)?)
+    }
+}
+
 /// Flush directory rename entries to durable storage on Unix (no-op on platforms without dir sync).
 pub(super) fn sync_dir(dir: &Path) -> Result<(), Error> {
     assert!(dir.is_dir());
