@@ -232,6 +232,9 @@ impl FileTable {
     pub fn base_len(&self) -> usize {
         self.base().map_or(0, |base| base.file_count())
     }
+    pub fn version_overrides(&self) -> impl Iterator<Item = (usize, FileVersion)> + '_ {
+        self.version_overrides.iter().map(|(&id, &v)| (id, v))
+    }
     fn mapped_file(&self, id: usize) -> Option<&MappedCatalog> {
         self.base.as_deref().filter(|b| id < b.file_count())
     }
@@ -258,10 +261,9 @@ impl FileTable {
     }
     pub fn version(&self, id: usize) -> Option<FileVersion> {
         match self.mapped_file(id) {
-            Some(base) => self
-                .version_overrides
-                .get(&id)
-                .copied()
+            Some(base) => (!self.version_overrides.is_empty())
+                .then(|| self.version_overrides.get(&id).copied())
+                .flatten()
                 .or_else(|| base.version(id)),
             None => self.delta_source(id).version.get().copied(),
         }
@@ -443,12 +445,20 @@ impl FileTable {
     }
 
     pub fn order(&self, revision: u64, path_order: bool) -> Arc<FileOrder> {
-        let mut files: Vec<_> = (0..self.len())
-            .filter(|&i| self.placement(i, revision).is_some())
-            .collect();
-        if path_order && files.len() > 1 {
-            self.sort_by_path(&mut files);
-        }
+        let files = if path_order
+            && let Some(base) = self.base.as_deref()
+            && !base.is_monotonic()
+        {
+            self.merge_ordered_with_base(base, revision)
+        } else {
+            let mut files: Vec<_> = (0..self.len())
+                .filter(|&i| self.placement(i, revision).is_some())
+                .collect();
+            if path_order && files.len() > 1 {
+                self.sort_by_path(&mut files);
+            }
+            files
+        };
         let mut bases = vec![0; self.len()];
         let mut next = 0;
         let mut prev_physical_end = 0;
@@ -474,8 +484,83 @@ impl FileTable {
         })
     }
 
+    /// Merge already-sorted base file IDs with newly placed delta files in `O(base + delta log delta)`.
+    fn merge_ordered_with_base(&self, base: &MappedCatalog, revision: u64) -> Vec<usize> {
+        let base_count = base.order_files_len();
+        let mut delta: Vec<(PathBuf, usize)> = (base.file_count()..self.len())
+            .filter(|&id| self.placement(id, revision).is_some())
+            .map(|id| (self.delta_source(id).path.to_path_buf(), id))
+            .collect();
+        delta.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        let mut merged = Vec::with_capacity(base_count + delta.len());
+        let mut bi = 0usize;
+        let base_norm = base.base_norm();
+        for (d_path, d_id) in delta {
+            let d_nested = d_path
+                .strip_prefix(base_norm)
+                .ok()
+                .filter(|p| !relpath::needs_lexical_cleanup(p) && !p.as_os_str().is_empty());
+            let mut lo = bi;
+            let mut hi = base_count;
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                let b_id = base.order_file(mid);
+                let cmp = match (base.nested_rel_path(b_id), d_nested) {
+                    (Some(b_rel), Some(d_rel)) => b_rel.cmp(d_rel),
+                    _ => base.resolve_path(b_id).as_path().cmp(d_path.as_path()),
+                };
+                if cmp == std::cmp::Ordering::Less
+                    || (cmp == std::cmp::Ordering::Equal && b_id < d_id)
+                {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            while bi < lo {
+                merged.push(base.order_file(bi));
+                bi += 1;
+            }
+            merged.push(d_id);
+        }
+        while bi < base_count {
+            merged.push(base.order_file(bi));
+            bi += 1;
+        }
+        merged
+    }
+
     fn sort_by_path(&self, files: &mut Vec<usize>) {
-        if self.base.is_some() {
+        if let Some(base) = self.base.as_deref() {
+            let base_norm = base.base_norm();
+            let mut nested: Vec<(&Path, usize)> = Vec::with_capacity(files.len());
+            let mut all_nested = true;
+            for &id in files.iter() {
+                let rel = if id < base.file_count() {
+                    base.nested_rel_path(id)
+                } else {
+                    self.delta_source(id)
+                        .path
+                        .strip_prefix(base_norm)
+                        .ok()
+                        .filter(|p| !relpath::needs_lexical_cleanup(p) && !p.as_os_str().is_empty())
+                };
+                if let Some(rel) = rel {
+                    nested.push((rel, id));
+                } else {
+                    all_nested = false;
+                    break;
+                }
+            }
+            if all_nested {
+                if !nested.is_sorted_by_key(|&(path, _)| path) {
+                    nested.sort_unstable_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.cmp(&b.1)));
+                }
+                files.clear();
+                files.extend(nested.into_iter().map(|(_, id)| id));
+                return;
+            }
+            drop(nested);
             files.sort_by_cached_key(|&id| self.file_path(id));
             return;
         }

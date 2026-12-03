@@ -943,7 +943,7 @@ fn collection_query_builder_collect_for_each_count_and_diagnostics() {
         3
     );
     let built = Query::default()
-        .with_fts("faust", CaseSensitivity::Insensitive)
+        .with_fts("ger", CaseSensitivity::Insensitive)
         .with_sort(Sort {
             path: Path::field("year").into(),
             direction: SortDirection::Descending,

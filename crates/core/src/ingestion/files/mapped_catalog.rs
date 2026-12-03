@@ -153,6 +153,23 @@ impl SegmentRows {
         }
     }
 
+    /// Insert every row's ID into `routes` starting at `first_row`, avoiding extra `Arc` clones
+    /// for freshly built owned segments.
+    pub(super) fn index_into(&self, routes: &mut super::catalog::Routes, first_row: usize) {
+        match self {
+            Self::Owned(rows) => {
+                for (offset, row) in rows.iter().enumerate() {
+                    routes.index_id(&row.id, first_row + offset);
+                }
+            }
+            Self::Mapped(rows) => {
+                for slot in 0..rows.count {
+                    routes.index_id(&Arc::from(rows.id(slot)), first_row + slot as usize);
+                }
+            }
+        }
+    }
+
     pub(super) fn to_owned_remapped(&self, map_file: impl Fn(usize) -> usize) -> Vec<Row> {
         (0..self.len() as u32)
             .map(|slot| {
@@ -339,6 +356,47 @@ impl MappedCatalog {
     }
     pub(super) fn has_duplicate_ids(&self) -> bool {
         self.has_duplicate_ids
+    }
+    pub(super) fn id_index_len(&self) -> usize {
+        self.id_index_len
+    }
+    pub(super) fn raw_files_slice(&self) -> &[u8] {
+        &self.bytes.as_slice()[self.files_off..self.files_off + self.file_count * FILE_ENTRY_BYTES]
+    }
+    pub(super) fn raw_paths_slice(&self) -> &[u8] {
+        &self.bytes.as_slice()[self.paths()]
+    }
+    pub(super) fn raw_aux_slice(&self) -> &[u8] {
+        &self.bytes.as_slice()[self.aux()]
+    }
+    pub(super) fn path_index_entries(&self) -> impl Iterator<Item = (u64, u32)> + '_ {
+        self.bytes.as_slice()[self.path_index()]
+            .as_chunks::<HASH_ENTRY_BYTES>()
+            .0
+            .iter()
+            .map(|entry| (wide(entry, 0), word(entry, 8)))
+    }
+    pub(super) fn id_index_entries(&self) -> impl Iterator<Item = (u64, u32)> + '_ {
+        self.bytes.as_slice()[self.id_index()]
+            .as_chunks::<HASH_ENTRY_BYTES>()
+            .0
+            .iter()
+            .map(|entry| (wide(entry, 0), word(entry, 8)))
+    }
+    pub(super) fn failure_ids(&self) -> impl Iterator<Item = usize> + '_ {
+        self.failures.keys().copied()
+    }
+    /// Borrow the stored relative path directly when it is a clean nested path under `base_norm`.
+    pub(super) fn nested_rel_path(&self, id: usize) -> Option<&Path> {
+        if self.is_inline(id) {
+            return None;
+        }
+        let path = bytes_to_path(self.raw_path_bytes(id)).ok()?;
+        (!path.is_absolute()
+            && !super::relpath::needs_lexical_cleanup(path)
+            && path != Path::new(".")
+            && !path.as_os_str().is_empty())
+        .then_some(path)
     }
     pub(super) fn flags(&self, id: usize) -> u8 {
         self.entry(id)[1]

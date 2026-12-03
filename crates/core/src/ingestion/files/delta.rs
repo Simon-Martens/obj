@@ -15,8 +15,8 @@ use super::{
     build::run_paths,
     catalog::{FileTable, Location, Placement, Routes, Row, Segment, Source},
     live::Publisher,
-    persist_codec::content_hash_64,
-    relpath::canonical_key,
+    persist_codec::{bytes_to_path, content_hash_64},
+    relpath::{canonical_key, relative_path_cow},
 };
 use crate::{
     BuildOptions, Error, Record, Settings, segmentation,
@@ -350,27 +350,49 @@ fn classify_active_file(
     false
 }
 
+fn discovered_key<'a>(base_norm: Option<&Path>, path: &'a Path) -> Cow<'a, Path> {
+    if let Some(base) = base_norm
+        && let Ok(rel) = relative_path_cow(base, path)
+    {
+        return rel;
+    }
+    canonical_key(path)
+}
+
+fn active_key<'a>(table: &'a FileTable, id: usize, base_norm: Option<&Path>) -> Cow<'a, Path> {
+    if let Some(base) = table.base()
+        && id < base.file_count()
+    {
+        return Cow::Borrowed(bytes_to_path(base.raw_path_bytes(id)).expect("valid path"));
+    }
+    discovered_key(base_norm, &table.delta_source(id).path)
+}
+
 /// Diff `discovered` metadata against active non-inline catalog sources without opening clean
 /// files.
 fn diff_discovered_files(
     catalog: &FileCatalog,
     discovered: &[DiscoveredFile],
 ) -> (FileMutation, Vec<HashCandidate>, u64) {
-    let disc_map: HashMap<Cow<'_, Path>, FileVersion> = discovered
-        .iter()
-        .map(|entry| (canonical_key(entry.path.as_path()), entry.version))
-        .collect();
     let table = &catalog.sources.files;
+    let base_norm = table.base().map(|b| b.base_norm());
+    let mut disc_map: HashMap<Cow<'_, Path>, (usize, FileVersion, bool)> =
+        HashMap::with_capacity(discovered.len());
+    for (idx, entry) in discovered.iter().enumerate() {
+        disc_map.insert(
+            discovered_key(base_norm, entry.path.as_path()),
+            (idx, entry.version, false),
+        );
+    }
+    let all_unique = disc_map.len() == discovered.len();
+    let mut matched = vec![false; if all_unique { discovered.len() } else { 0 }];
     let saved_at = catalog.saved_at;
-    let mut seen_active: HashSet<Cow<'_, Path>> = HashSet::with_capacity(table.len());
+    let mut active_count = 0u64;
     let mut mutation = FileMutation::default();
     let mut candidates = Vec::new();
     let mut unchanged = 0u64;
     for id in 0..table.len() {
-        if catalog.tombstones.is_file_removed(id) {
-            continue;
-        }
-        if table.is_inline(id) {
+        if catalog.tombstones.is_file_removed(id) || table.is_inline(id) {
             continue;
         }
         let is_indexed = catalog.placement(id).is_some();
@@ -378,12 +400,15 @@ fn diff_discovered_files(
         if !is_indexed && !is_failed {
             continue;
         }
-        let key = match table.file_path(id) {
-            Cow::Borrowed(p) => canonical_key(p),
-            Cow::Owned(p) => Cow::Owned(p),
-        };
-        let disc = disc_map.get(&key).copied();
-        seen_active.insert(key);
+        active_count += 1;
+        let key = active_key(table, id, base_norm);
+        let disc = disc_map.get_mut(&key).map(|entry| {
+            entry.2 = true;
+            if all_unique {
+                matched[entry.0] = true;
+            }
+            entry.1
+        });
         if classify_active_file(
             id,
             table,
@@ -396,8 +421,13 @@ fn diff_discovered_files(
             unchanged += 1;
         }
     }
-    for entry in discovered {
-        if !seen_active.contains(&canonical_key(entry.path.as_path())) {
+    for (idx, entry) in discovered.iter().enumerate() {
+        let was_seen = if all_unique {
+            matched[idx]
+        } else {
+            disc_map[&discovered_key(base_norm, entry.path.as_path())].2
+        };
+        if !was_seen {
             mutation.added.push(entry.path.clone());
         }
     }
@@ -406,7 +436,7 @@ fn diff_discovered_files(
             + candidates.len() as u64
             + mutation.updated.len() as u64
             + mutation.removed.len() as u64,
-        seen_active.len() as u64
+        active_count
     );
     (mutation, candidates, unchanged)
 }

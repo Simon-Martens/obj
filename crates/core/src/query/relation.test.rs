@@ -1025,6 +1025,13 @@ async fn index_query_builder_collect_count_and_relations() {
 
 #[tokio::test]
 async fn reopened_target_with_delta_duplicate_preserves_universal_relation_semantics() {
+    struct TempDir(std::path::PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let mut original = FileIndex::new();
     collection(
         &mut original,
@@ -1042,11 +1049,14 @@ async fn reopened_target_with_delta_duplicate_preserves_universal_relation_seman
         FieldBackend::Flat,
     )
     .await;
-    let dir = std::env::temp_dir().join(format!("obj-mapped-relation-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
-    original.save(&dir).unwrap();
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = TempDir(
+        std::env::temp_dir().join(format!("obj-mapped-relation-{}-{id}", std::process::id())),
+    );
+    std::fs::create_dir(&dir.0).unwrap();
+    original.save(&dir.0).unwrap();
     let mut opened =
-        FileIndex::<Loader>::open(&dir, BuildOptions::default(), Default::default()).unwrap();
+        FileIndex::<Loader>::open(&dir.0, BuildOptions::default(), Default::default()).unwrap();
     for added in [false, true] {
         if added {
             for index in [&mut original, &mut opened] {
@@ -1073,5 +1083,4 @@ async fn reopened_target_with_delta_duplicate_preserves_universal_relation_seman
             assert_eq!(ids(&opened, "docs", q).await.unwrap().0, expected);
         }
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }

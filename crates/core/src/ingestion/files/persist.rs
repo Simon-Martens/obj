@@ -742,7 +742,125 @@ fn narrow(n: usize) -> Result<u32, Error> {
     u32::try_from(n).map_err(|_| Error::Storage("manifest section exceeds u32".into()))
 }
 
+fn merge_sorted_pairs(
+    base: impl Iterator<Item = (u64, u32)>,
+    delta: &[(u64, u32)],
+    out: &mut Vec<(u64, u32)>,
+) {
+    let mut di = 0;
+    for b in base {
+        while di < delta.len() && delta[di] < b {
+            out.push(delta[di]);
+            di += 1;
+        }
+        out.push(b);
+    }
+    out.extend_from_slice(&delta[di..]);
+}
+
 impl CatalogWriter {
+    fn byte_len(&self) -> usize {
+        self.files.len()
+            + self.paths.len()
+            + self.aux.len()
+            + (self.path_index.len() + self.id_index.len()) * 12
+            + self.order_files.len()
+            + self.order_bases.len()
+    }
+
+    fn copy_matching_base(
+        &mut self,
+        catalog: &FileCatalog,
+        base: &MappedCatalog,
+        base_norm: &Path,
+    ) -> Result<(), Error> {
+        let table = &catalog.sources.files;
+        self.files.extend_from_slice(base.raw_files_slice());
+        self.paths.extend_from_slice(base.raw_paths_slice());
+        self.aux.extend_from_slice(base.raw_aux_slice());
+        for (id, version) in table.version_overrides() {
+            let entry: &mut [u8; FILE_ENTRY_BYTES] = (&mut self.files
+                [id * FILE_ENTRY_BYTES..(id + 1) * FILE_ENTRY_BYTES])
+                .try_into()
+                .unwrap();
+            entry[1] &= !(FILE_FLAG_HAS_VERSION | FILE_FLAG_HAS_CREATED);
+            entry[24..56].fill(0);
+            encode_entry_version(entry, Some(version));
+        }
+        for id in base.failure_ids() {
+            if catalog.tombstones.is_file_removed(id) {
+                let status = &mut self.files[id * FILE_ENTRY_BYTES];
+                if *status == FILE_STATUS_FAILED_RAW {
+                    *status = FILE_STATUS_INDEXED;
+                } else if *status == FILE_STATUS_FAILED {
+                    *status = FILE_STATUS_UNPLACED;
+                }
+            }
+        }
+        let delta_start = self.path_index.len();
+        for id in base.file_count()..table.len() {
+            self.add_file(catalog, id, base_norm)?;
+        }
+        let mut delta_paths = self.path_index.split_off(delta_start);
+        delta_paths.sort_unstable();
+        self.path_index = Vec::with_capacity(base.file_count() + delta_paths.len());
+        merge_sorted_pairs(
+            base.path_index_entries()
+                .filter(|&(_, id)| !catalog.tombstones.is_file_removed(id as usize)),
+            &delta_paths,
+            &mut self.path_index,
+        );
+        Ok(())
+    }
+
+    fn build_id_index(&mut self, catalog: &FileCatalog) -> Result<(), Error> {
+        if let Some(base) = catalog.sources.files.base() {
+            let base_rows = base.id_index_len();
+            let mut delta = Vec::with_capacity(catalog.physical_len().saturating_sub(base_rows));
+            for (chunk, range) in catalog.sources.chunks.iter().zip(&catalog.sources.ranges) {
+                let seg_start = range.ordinals().start;
+                if range.ordinals().end <= base_rows {
+                    continue;
+                }
+                let start_slot = base_rows.saturating_sub(seg_start) as u32;
+                for slot in start_slot..chunk.indexes.count {
+                    let physical = seg_start + slot as usize;
+                    delta.push((fnv1a_64(chunk.rows.id(slot).as_bytes()), narrow(physical)?));
+                }
+            }
+            delta.sort_unstable();
+            self.id_index = Vec::with_capacity(catalog.physical_len());
+            merge_sorted_pairs(base.id_index_entries(), &delta, &mut self.id_index);
+            if base.has_duplicate_ids() || catalog.has_duplicate_ids() {
+                self.flags |= MANIFEST_FLAG_HAS_DUPLICATE_IDS;
+            }
+            return Ok(());
+        }
+        let mut physical = 0;
+        self.id_index.reserve(catalog.physical_len());
+        for chunk in &catalog.sources.chunks {
+            for slot in 0..chunk.indexes.count {
+                self.id_index
+                    .push((fnv1a_64(chunk.rows.id(slot).as_bytes()), narrow(physical)?));
+                physical += 1;
+            }
+        }
+        self.id_index.sort_unstable();
+        for group in self.id_index.chunk_by(|a, b| a.0 == b.0) {
+            if group.len() > 1 {
+                let mut seen = HashSet::new();
+                if group
+                    .iter()
+                    .any(|&(_, n)| !seen.insert(catalog.row_id(n as usize)))
+                {
+                    self.flags |= MANIFEST_FLAG_HAS_DUPLICATE_IDS;
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn add_path(
         &mut self,
         catalog: &FileCatalog,
@@ -824,33 +942,30 @@ impl CatalogWriter {
     }
 
     fn build(catalog: &FileCatalog, base_norm: &Path) -> Result<Self, Error> {
-        let mut writer = Self::default();
-        for id in 0..catalog.sources.files.len() {
-            writer.add_file(catalog, id, base_norm)?;
-        }
-        writer.path_index.sort_unstable();
-        let mut physical = 0;
-        for chunk in &catalog.sources.chunks {
-            for slot in 0..chunk.indexes.count {
-                writer
-                    .id_index
-                    .push((fnv1a_64(chunk.rows.id(slot).as_bytes()), narrow(physical)?));
-                physical += 1;
+        let file_count = catalog.sources.files.len();
+        let matching_base = catalog
+            .sources
+            .files
+            .base()
+            .filter(|b| b.base_norm() == base_norm);
+        let path_cap = matching_base.map_or(file_count * 24, |b| {
+            b.raw_paths_slice().len() + (file_count - b.file_count()) * 32
+        });
+        let mut writer = Self {
+            files: Vec::with_capacity(file_count * FILE_ENTRY_BYTES),
+            paths: Vec::with_capacity(path_cap),
+            ..Self::default()
+        };
+        if let Some(base) = matching_base {
+            writer.copy_matching_base(catalog, base, base_norm)?;
+        } else {
+            writer.path_index.reserve(file_count);
+            for id in 0..file_count {
+                writer.add_file(catalog, id, base_norm)?;
             }
+            writer.path_index.sort_unstable();
         }
-        writer.id_index.sort_unstable();
-        for group in writer.id_index.chunk_by(|a, b| a.0 == b.0) {
-            if group.len() > 1 {
-                let mut seen = HashSet::new();
-                if group
-                    .iter()
-                    .any(|&(_, n)| !seen.insert(catalog.row_id(n as usize)))
-                {
-                    writer.flags |= MANIFEST_FLAG_HAS_DUPLICATE_IDS;
-                    break;
-                }
-            }
-        }
+        writer.build_id_index(catalog)?;
         writer.encode_order(catalog)?;
         Ok(writer)
     }
@@ -859,6 +974,8 @@ impl CatalogWriter {
             if base.is_monotonic() {
                 self.flags |= MANIFEST_FLAG_IS_MONOTONIC;
             } else {
+                self.order_files.reserve(base.order_files_len() * 4);
+                self.order_bases.reserve(base.file_count() * 8);
                 for k in 0..base.order_files_len() {
                     push_u32(&mut self.order_files, narrow(base.order_file(k))?);
                 }
@@ -883,6 +1000,8 @@ impl CatalogWriter {
         if identity && placed == catalog.physical_len() {
             self.flags |= MANIFEST_FLAG_IS_MONOTONIC;
         } else {
+            self.order_files.reserve(order.files.len() * 4);
+            self.order_bases.reserve(order.bases.len() * 8);
             for &f in &order.files {
                 push_u32(&mut self.order_files, narrow(f)?);
             }
@@ -1014,7 +1133,7 @@ fn serialize_manifest(
         };
     let (secs, nanos) = encode_system_time(saved_at);
     let offset = (MANIFEST_HEADER_BYTES + meta.len()).next_multiple_of(8);
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(offset + writer.byte_len());
     out.extend_from_slice(MANIFEST_MAGIC);
     push_u32(&mut out, MANIFEST_FORMAT_VERSION);
     push_u32(&mut out, flags);

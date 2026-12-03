@@ -254,10 +254,8 @@ impl Publisher {
         let mut routes = self.routes.write().unwrap();
         for mut segment in segments {
             assert_eq!(segment.rows.len(), segment.indexes.count as usize);
-            for slot in 0..segment.indexes.count {
-                routes.index_id(&segment.rows.shared_id(slot), next_row);
-                next_row += 1;
-            }
+            segment.rows.index_into(&mut routes, next_row);
+            next_row += segment.indexes.count as usize;
             let disk_id = state.next_segment_id;
             state.next_segment_id += 1;
             Arc::get_mut(&mut segment)
@@ -331,40 +329,28 @@ impl Publisher {
     }
 
     pub fn snapshot<L: FileLoader>(&self, loader: Arc<L>) -> FileCollection<L> {
-        let (
-            sources,
-            revision,
-            next_segment_id,
-            collection_uid,
-            state,
-            completed_at,
-            failures,
-            bases,
-        ) = {
-            let state = self.state.lock().unwrap();
+        let (sources, revision, next_segment_id, collection_uid, state, saved_at, failures, bases) = {
+            let st = self.state.lock().unwrap();
+            let sources = Sources::new(
+                st.files.clone(),
+                st.chunks.clone(),
+                st.ranges.clone(),
+                self.mapped,
+            );
             (
-                Sources::new(
-                    state.files.clone(),
-                    state.chunks.clone(),
-                    state.ranges.clone(),
-                    self.mapped,
-                ),
-                state.revision,
-                state.next_segment_id,
-                state.collection_uid,
-                state.state.clone(),
-                state.completed_at,
-                state.failures.clone(),
-                state.final_bases.clone(),
+                sources,
+                st.revision,
+                st.next_segment_id,
+                st.collection_uid,
+                st.state.clone(),
+                st.completed_at,
+                st.failures.clone(),
+                st.final_bases.clone(),
             )
         };
         let indexes = SegmentIndexes::assemble(
             self.settings.clone(),
-            sources
-                .chunks
-                .iter()
-                .map(|segment| segment.indexes.clone())
-                .collect(),
+            sources.chunks.iter().map(|s| s.indexes.clone()).collect(),
             None,
         );
         let segments = sources.ranges.clone();
@@ -395,7 +381,7 @@ impl Publisher {
                 source_revision: revision,
                 next_segment_id,
                 collection_uid,
-                saved_at: completed_at,
+                saved_at,
                 bases: bases.map(OnceLock::from).unwrap_or_default(),
                 tombstones,
             }),
