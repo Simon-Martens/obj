@@ -786,3 +786,40 @@ for 50 touches, ten updates, 1,000 removals, resave, reopen and compaction.
 Its no-op refresh increased from 1.09 to 1.44 s and delta save from 1.13 to
 1.58 s. Its reopen fell from 878 ms to 1.35 ms. The raw results include the
 other lifecycle phases and build/save measurements.
+
+### Review follow-up (`5e7a55299c`)
+
+- Fixed the pre-existing `query.test.rs` FTS assertion (`"faust"` → `"ger"`) and removed
+  `docs/ai/issues/bug/query-builder-fts-fixture.md`; all 466 workspace tests, 187 minimal core
+  tests, 37 minimal CLI tests, 6 doctests, `cargo fmt --check`, and all 3 Clippy passes
+  (`-D warnings`) now pass cleanly.
+- Eliminated redundant per-row `Arc` refcount clones in `live.rs::publish` via
+  `SegmentRows::index_into` and trimmed `live.rs::snapshot` under 70 lines.
+- Added an RAII temp-dir drop guard to `relation.test.rs`.
+- Optimized delta `save()` and `refresh()` on reopened `MappedCatalog` snapshots:
+  - `FileTable::merge_ordered_with_base` merges already-sorted base `order_files` with delta files
+    in `O(base + delta log delta)` without allocating `PathBuf`s for base files; `sort_by_path`
+    uses borrowed nested relative paths when available.
+  - `CatalogWriter` pre-allocates section buffers and bulk-copies matching-base `files`/`paths`/
+    `aux` slices, patching only `version_overrides` and removed-failed statuses, and merges sorted
+    base + delta hash indexes without touching base `seg_*.idx` files.
+  - `delta.rs::diff_discovered_files` matches relative paths zero-copy against `MappedCatalog`
+    using a compact `Vec<bool>` instead of allocating a 1M-entry `HashSet<PathBuf>`.
+  - `FileTable::version` skips the `version_overrides` hash probe when empty.
+
+#### Paired follow-up release benchmarks (1 warmup + 3 alternating runs, medians)
+
+| Workload | Metric | Base (`f80b1ae3f8`) | Integration (`5e7a55299c`) | Change |
+| --- | --- | ---: | ---: | ---: |
+| Amazon 1M FTS | Build / Save (ms) | 1210.51 / 1162.45 | 1172.28 / 1278.49 | -3.2% / +10.0% |
+| Amazon 1M FTS | Build+Save RSS (MiB) | 1205.99 | 1142.99 | -5.2% |
+| Amazon 1M FTS | Open-only (ms / MiB) | — | 1.12 / 70.00 | — |
+| Amazon 1M FTS | Open / 6Q pass / RSS | 829.96 / 33.50 / 683.12 | 1.24 / 28.27 / 353.41 | -99.9% / -15.6% / -48.3% |
+| Amazon 1M FTS lifecycle | `save_delta_ms` / `reopen_ms` / RSS | 1066.16 / 838.89 / 1450.75 | 283.72 / 2.37 / 826.09 | -73.4% / -99.7% / -43.1% |
+| Amazon 1M no-FTS | Build / Save / RSS | 1094.82 / 966.18 / 867.33 | 1088.20 / 1048.18 / 808.07 | -0.6% / +8.5% / -6.8% |
+| Amazon 1M no-FTS | Open-only (ms / MiB) | — | 1.04 / 28.89 | — |
+| Amazon 1M no-FTS | Open / 4Q pass / RSS | 834.44 / 2.99 / 519.32 | 1.22 / 3.93 / 40.30 | -99.9% / +31.4% / -92.2% |
+| Musenalm | Build / Save / RSS | 301.91 / 106.20 / 373.88 | 307.74 / 116.89 / 372.56 | +1.9% / +10.1% / -0.4% |
+| Musenalm | Open-only (ms / MiB) | — | 1.34 / 26.04 | — |
+| Musenalm | Open / 150Q pass / RSS | 73.95 / 680.18 / 220.77 | 1.47 / 479.33 / 144.00 | -98.0% / -29.5% / -34.8% |
+| Musenalm incremental | `save_delta_ms` / End-to-end / RSS | 58.02 / 202.02 / 136.20 | 29.10 / 33.55 / 68.45 | -49.8% / -83.4% / -49.7% |
