@@ -738,3 +738,22 @@ It captured query ID, record ID, ordinal, path, byte range and FileVersion for e
 the newly returned streaming collection or index and the conventionally saved and reopened
 cache. All 6,153 Musenalm hits, 300 Amazon FTS hits and 200 Amazon no-FTS hits matched.
 The six relation cases also matched on all 150 emitted hits and on all six total counts.
+
+### Review follow-up
+
+Replaced the fixed six-worker streaming cap with dynamic worker sizing (`spill_worker_limit` in
+`crates/core/src/ingestion/files/build.rs`) derived from available CPUs, Linux host/cgroup
+available memory, `auto_fts`, and segment limits (selecting 8 FTS / 16 no-FTS workers on the
+32-CPU host), switched the Windows directory writer lock to `FILE_ADD_FILE` +
+`FILE_SHARE_READ | FILE_SHARE_DELETE`, added mid-batch `Shared::shutdown` checks for sibling
+failures/drops, cleaned up newly created empty cache/index directories on early lock/sink errors,
+and made `.build-*` orphan cleanup tolerant of `file_type()` errors. All `fmt`, `clippy`, and
+test checks passed (`481` all-feature workspace tests).
+
+Updated paired medians (1 warmup + 3 measured pairs, alternating order):
+
+| Dataset | Build + save | Streaming build (dynamic) | Build + save peak | Streaming peak |
+| --- | ---: | ---: | ---: | ---: |
+| Amazon 1M, FTS | 2,475.1 ms | 1,867.4 ms (-24.6%) | 1,144.0 MiB | 563.1 MiB (-50.8%) |
+| Amazon 1M, no FTS | 2,174.7 ms | 1,283.3 ms (-41.0%) | 808.8 MiB | 535.4 MiB (-33.8%) |
+| Musenalm, seven collections | 424.8 ms | 484.8 ms (+14.1%) | 365.8 MiB | 215.0 MiB (-41.2%) |

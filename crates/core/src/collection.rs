@@ -131,8 +131,8 @@ pub enum FtsBackend {
 pub struct BuildOptions {
     /// Publish readable malformed files as searchable raw records.
     pub index_failed_as_raw_text: bool,
-    /// Defaults to available CPUs. Streaming cache builds default to at most six workers
-    /// to bound simultaneous parsing, full-text indexing, and serialization buffers.
+    /// Defaults to available CPUs. Streaming cache builds scale the default worker count
+    /// dynamically from available CPUs, available memory, and segment/FTS settings.
     pub max_workers: Option<NonZeroUsize>,
     /// Maximum records per sealed segment. `None` uses `RECORDS_PER_SEGMENT` (4,096).
     /// Must be a positive multiple of 64 and at most 65,536.

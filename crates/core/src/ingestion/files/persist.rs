@@ -1809,7 +1809,7 @@ fn cleanup_orphaned_segments(cache_dir: &Path, live_ids: &HashSet<u64>) -> Resul
         let Some(name) = name.to_str() else {
             continue;
         };
-        if name.starts_with(".build-") && entry.file_type()?.is_dir() {
+        if name.starts_with(".build-") && entry.file_type().is_ok_and(|ft| ft.is_dir()) {
             let _ = fs::remove_dir_all(entry.path());
             continue;
         }
@@ -1989,8 +1989,20 @@ pub(super) async fn stage_collection_to_cache<L: FileLoader>(
     let collection_uid = super::live::next_collection_uid();
     let created_cache_dir = !cache_dir.exists();
     fs::create_dir_all(cache_dir)?;
-    let writer = super::persist_codec::cache_writer(cache_dir)?;
-    let sink = Arc::new(SegmentSpillSink::new(cache_dir, collection_uid)?);
+    let cleanup_dir = || {
+        if created_cache_dir {
+            let _ = fs::remove_dir(cache_dir);
+        }
+    };
+    let writer = super::persist_codec::cache_writer(cache_dir).inspect_err(|_| cleanup_dir())?;
+    let sink = match SegmentSpillSink::new(cache_dir, collection_uid) {
+        Ok(sink) => Arc::new(sink),
+        Err(error) => {
+            drop(writer);
+            cleanup_dir();
+            return Err(error);
+        }
+    };
     let mut staged = StagedCollectionCache {
         cache_dir: cache_dir.to_owned(),
         created_cache_dir,

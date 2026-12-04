@@ -441,7 +441,12 @@ impl<L: IndexLoader> FileIndexCacheBuilder<L> {
     fn acquire_writer(&mut self) -> Result<(), Error> {
         if self.writer.is_none() {
             fs::create_dir_all(&self.index_dir)?;
-            self.writer = Some(super::persist_codec::cache_writer(&self.index_dir)?);
+            let writer = super::persist_codec::cache_writer(&self.index_dir).inspect_err(|_| {
+                if self.created_index_dir {
+                    let _ = fs::remove_dir(&self.index_dir);
+                }
+            })?;
+            self.writer = Some(writer);
         }
         Ok(())
     }

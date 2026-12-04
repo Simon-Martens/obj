@@ -2933,3 +2933,60 @@ async fn overlapping_writers_preserve_staging_and_prior_cache() {
     live.save(&cache.0).unwrap();
     assert_no_staging(&cache.0);
 }
+
+#[test]
+fn dynamic_spill_worker_limit_scales_with_cpus_memory_and_settings() {
+    const MIB: usize = 1024 * 1024;
+    let defaults = (4096, 8 * MIB);
+    let big_mem = Some(32 * 1024 * MIB);
+    assert_eq!(
+        super::build::spill_worker_limit(1, big_mem, true, defaults),
+        1
+    );
+    assert_eq!(
+        super::build::spill_worker_limit(4, big_mem, true, defaults),
+        4
+    );
+    assert_eq!(
+        super::build::spill_worker_limit(32, big_mem, true, defaults),
+        8
+    );
+    assert_eq!(
+        super::build::spill_worker_limit(32, big_mem, false, defaults),
+        16
+    );
+    assert!(
+        super::build::spill_worker_limit(64, big_mem, true, defaults)
+            > super::build::spill_worker_limit(32, big_mem, true, defaults)
+    );
+    // Tight container memory clamps concurrency automatically to avoid OOM.
+    assert_eq!(
+        super::build::spill_worker_limit(32, Some(200 * MIB), true, defaults),
+        1
+    );
+    assert_eq!(
+        super::build::spill_worker_limit(32, Some(512 * MIB), true, defaults),
+        4
+    );
+    // Larger segment limits reduce concurrency proportionally to per-worker scratch cost.
+    assert!(
+        super::build::spill_worker_limit(32, big_mem, true, (16384, 32 * MIB))
+            < super::build::spill_worker_limit(32, big_mem, true, defaults)
+    );
+}
+
+#[test]
+fn parse_meminfo_available_reads_available_and_falls_back_to_free() {
+    let meminfo =
+        "MemTotal:       32465240 kB\nMemFree:         1884924 kB\nMemAvailable:   22637508 kB\n";
+    assert_eq!(
+        super::build::parse_meminfo_available(meminfo),
+        Some(22_637_508 * 1024)
+    );
+    let no_avail = "MemTotal: 1000 kB\nMemFree: 512 kB\n";
+    assert_eq!(
+        super::build::parse_meminfo_available(no_avail),
+        Some(512 * 1024)
+    );
+    assert_eq!(super::build::parse_meminfo_available("invalid"), None);
+}

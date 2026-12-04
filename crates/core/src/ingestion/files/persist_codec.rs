@@ -523,15 +523,19 @@ pub(super) fn cache_writer(dir: &std::path::Path) -> Result<std::fs::File, Error
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        const DELETE_ACCESS: u32 = 0x0001_0000;
-        const SHARE_READ_WRITE: u32 = 3;
+        const FILE_ADD_FILE: u32 = 0x0000_0002;
+        const SHARE_READ_DELETE: u32 = 0x0000_0001 | 0x0000_0004;
         const BACKUP_SEMANTICS: u32 = 0x0200_0000;
-        // A second writer requests DELETE access, which this handle excludes from sharing.
-        Ok(std::fs::OpenOptions::new()
-            .access_mode(DELETE_ACCESS)
-            .share_mode(SHARE_READ_WRITE)
+        // Require write-entry permission on the directory while excluding FILE_SHARE_WRITE so a
+        // second writer fails with sharing violation without needing DELETE permission on the dir.
+        std::fs::OpenOptions::new()
+            .access_mode(FILE_ADD_FILE)
+            .share_mode(SHARE_READ_DELETE)
             .custom_flags(BACKUP_SEMANTICS)
-            .open(dir)?)
+            .open(dir)
+            .map_err(|error| {
+                Error::Storage(format!("cannot lock cache {}: {error}", dir.display()))
+            })
     }
 }
 

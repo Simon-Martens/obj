@@ -22,16 +22,141 @@ pub(super) async fn run<L: FileLoader>(
     publisher: Arc<Publisher>,
     limits: (u32, usize),
 ) -> Result<(), Error> {
-    // Bound the default number of simultaneous FTS builders and serialization buffers.
-    // Callers can still request higher parallelism for throughput-oriented builds.
-    const DEFAULT_SPILL_WORKERS: usize = 6;
     let limit = if publisher.spill.is_some() && publisher.options.max_workers.is_none() {
-        DEFAULT_SPILL_WORKERS
+        default_spill_workers(&publisher.settings, limits)
     } else {
         usize::MAX
     };
     let workers = publisher.options.workers(limit).max(1);
     run_workers(loader, publisher, workers, None, limits).await
+}
+
+fn default_spill_workers(settings: &Settings, limits: (u32, usize)) -> usize {
+    let cpus = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    spill_worker_limit(cpus, available_memory_bytes(), settings.auto_fts, limits)
+}
+
+/// Derive a dynamic streaming worker cap from CPU count, available memory, FTS mode,
+/// and configured segment limits so worker scratch buffers stay bounded without a fixed cap.
+pub(super) fn spill_worker_limit(
+    cpus: usize,
+    available_mem: Option<usize>,
+    auto_fts: bool,
+    (segment_records, segment_bytes): (u32, usize),
+) -> usize {
+    const MIB: usize = 1024 * 1024;
+    let cpus = cpus.max(1);
+    let default_records = crate::segmentation::RECORDS_PER_SEGMENT as usize;
+    let record_scale = (segment_records as usize).div_ceil(default_records).max(1);
+    let base_bytes = (segment_bytes / 2)
+        .max(4 * MIB)
+        .saturating_mul(record_scale)
+        .saturating_add(4 * MIB);
+    let fts_bytes = if auto_fts {
+        (4 * MIB).saturating_add((4 * MIB).saturating_mul(record_scale))
+    } else {
+        0
+    };
+    let per_worker = base_bytes.saturating_add(fts_bytes).max(1);
+    let cpu_budget = (96 * MIB)
+        .saturating_add(cpus.saturating_mul(MIB))
+        .min(256 * MIB);
+    let budget = available_mem.map_or(cpu_budget, |avail| cpu_budget.min(avail / 8));
+    (budget / per_worker).clamp(1, cpus)
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn parse_meminfo_available(text: &str) -> Option<usize> {
+    let parse_kib = |key: &str| -> Option<usize> {
+        let line = text.lines().find(|line| line.starts_with(key))?;
+        let kib: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+        let bytes = kib.saturating_mul(1024);
+        Some(usize::try_from(bytes).unwrap_or(usize::MAX))
+    };
+    parse_kib("MemAvailable:").or_else(|| parse_kib("MemFree:"))
+}
+
+#[cfg(target_os = "linux")]
+fn cgroup_v2_headroom(rel: &str) -> Option<usize> {
+    let root = Path::new("/sys/fs/cgroup");
+    let mut dir = root.join(rel.trim_start_matches('/'));
+    let mut best: Option<usize> = None;
+    loop {
+        if let Ok(raw) = std::fs::read_to_string(dir.join("memory.max"))
+            && let Ok(limit) = raw.trim().parse::<u64>()
+        {
+            let current = std::fs::read_to_string(dir.join("memory.current"))
+                .ok()
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .unwrap_or(0);
+            let headroom = usize::try_from(limit.saturating_sub(current)).unwrap_or(usize::MAX);
+            best = Some(best.map_or(headroom, |prev| prev.min(headroom)));
+        }
+        if dir == root || !dir.pop() || !dir.starts_with(root) {
+            break;
+        }
+    }
+    best
+}
+
+#[cfg(target_os = "linux")]
+fn cgroup_v1_headroom(rel: &str) -> Option<usize> {
+    let dir = Path::new("/sys/fs/cgroup/memory").join(rel.trim_start_matches('/'));
+    let limit: u64 = std::fs::read_to_string(dir.join("memory.limit_in_bytes"))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    if limit >= (1u64 << 60) {
+        return None;
+    }
+    let usage: u64 = std::fs::read_to_string(dir.join("memory.usage_in_bytes"))
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(0);
+    Some(usize::try_from(limit.saturating_sub(usage)).unwrap_or(usize::MAX))
+}
+
+#[cfg(target_os = "linux")]
+fn cgroup_available_memory() -> Option<usize> {
+    let text = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    let mut best: Option<usize> = None;
+    for line in text.lines() {
+        let mut parts = line.splitn(3, ':');
+        let (Some(_id), Some(controllers), Some(rel)) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let headroom = if controllers.is_empty() {
+            cgroup_v2_headroom(rel)
+        } else if controllers.split(',').any(|c| c == "memory") {
+            cgroup_v1_headroom(rel)
+        } else {
+            None
+        };
+        if let Some(bytes) = headroom {
+            best = Some(best.map_or(bytes, |prev| prev.min(bytes)));
+        }
+    }
+    best
+}
+
+fn available_memory_bytes() -> Option<usize> {
+    #[cfg(target_os = "linux")]
+    {
+        let host = std::fs::read_to_string("/proc/meminfo")
+            .ok()
+            .and_then(|text| parse_meminfo_available(&text));
+        let cgroup = cgroup_available_memory();
+        match (host, cgroup) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
 }
 
 pub(super) async fn run_paths<L: FileLoader>(
@@ -51,6 +176,7 @@ struct Shared {
     accumulator: Mutex<Accumulator>,
     queue: Mutex<PublishQueue>,
     workers_remaining: std::sync::atomic::AtomicUsize,
+    shutdown: crate::CancelToken,
 }
 
 /// Streaming builds register long-lived path and file metadata on one thread so that
@@ -145,16 +271,20 @@ async fn run_workers<L: FileLoader>(
     assert!(records > 0);
     assert!(bytes > 0);
     assert!(workers > 0);
+    let mut tasks = JoinSet::new();
+    let mut spill_workers = publisher.spill.as_ref().map(|_| SpillWorkers::default());
+    let shutdown = spill_workers
+        .as_ref()
+        .map_or_else(crate::CancelToken::none, |w| w.shutdown.token());
     let shared = Arc::new(Shared {
         accumulator: Mutex::new(Accumulator::new(records, bytes)),
         queue: Default::default(),
         workers_remaining: workers.into(),
+        shutdown,
     });
     let (discovery, rx) = WorkerInput::channel(&publisher, workers);
     let rx = Arc::new(AsyncMutex::new(rx));
     let budget = Arc::new(RwLock::new(()));
-    let mut tasks = JoinSet::new();
-    let mut spill_workers = publisher.spill.as_ref().map(|_| SpillWorkers::default());
     for _ in 0..workers {
         let work = worker(
             loader.clone(),
@@ -607,6 +737,7 @@ async fn worker<L: FileLoader>(
                 .map_err(|error| Error::Storage(error.to_string()))??;
             }
             for file in &input.files {
+                shared.shutdown.check()?;
                 worker.publisher.cancel.check()?;
                 parse(
                     &*loader,
@@ -638,6 +769,7 @@ fn finish_spill_worker<'a>(
     sealer: &mut Option<SegmentBuilder<'a>>,
     publisher: &'a Publisher,
 ) -> Result<(), Error> {
+    shared.shutdown.check()?;
     if shared
         .workers_remaining
         .fetch_sub(1, std::sync::atomic::Ordering::AcqRel)
@@ -1059,6 +1191,7 @@ fn complete_jobs<'a>(
         } else if close.total_segments == 1
             && let Some(i) = jobs.iter().position(|job| job.group_id == close.group_id)
         {
+            shared.shutdown.check()?;
             let job = jobs.remove(i);
             assert_eq!(job.slot_in_group, 0);
             publisher.publish(
@@ -1073,6 +1206,7 @@ fn complete_jobs<'a>(
         }
     }
     for job in jobs {
+        shared.shutdown.check()?;
         let segment = seal_work(job.work, sealer, publisher, workers)?;
         let ready = shared
             .queue
