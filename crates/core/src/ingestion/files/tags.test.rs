@@ -262,3 +262,51 @@ fn invalid_inline_tags_and_truncated_tagged_cache_are_rejected() {
         }
     });
 }
+
+#[test]
+fn indexed_tag_membership_agrees_with_unindexed_array_predicates() {
+    let dir = Folder::new();
+    runtime().block_on(async {
+        let collection = FileCollection::build(projected(&dir), Settings::default(), workers(1))
+            .await
+            .unwrap();
+        let names = ["root", "item", "other", "a"];
+        let rows = [
+            vec!["entries"],
+            vec!["items", "rare", "quoted tag"],
+            vec!["items"],
+            vec![],
+        ]
+        .map(|tags| serde_json::json!({"tags": tags, "title": "Faust"}));
+        let oracle = Collection::build(
+            &rows,
+            Settings {
+                auto_fts: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for (file, plain) in [
+            ("", ""),
+            ("#items", "tags ?= 'items'"),
+            ("#'quoted tag'", "tags ?= 'quoted tag'"),
+            ("!(#items)", "!(tags ?= 'items')"),
+            ("#items && #rare", "tags ?= 'items' && tags ?= 'rare'"),
+            ("#items || #entries", "tags ?= 'items' || tags ?= 'entries'"),
+            ("@record.tags = 'items'", "tags = 'items'"),
+            ("@record.tags = []", "tags = []"),
+            ("@record.tags != []", "tags != []"),
+            ("@record.tags ?~ 'item%'", "tags ?~ 'item%'"),
+            ("@record.tags ?=i 'ITEMS'", "tags:lower ?= 'items'"),
+            ("@record.tags ?!= 'rare'", "tags ?!= 'rare'"),
+            ("@record.tags:length = 3", "tags:length = 3"),
+        ] {
+            let mut expected = Vec::new();
+            oracle
+                .query(&Query::parse(plain).unwrap())
+                .for_each(|h| expected.push(names[h.ordinal as usize]))
+                .unwrap();
+            check(&collection, file, &expected).await;
+        }
+    });
+}
