@@ -97,6 +97,7 @@ fn deferred_workers_overlap_after_pending_hits_fill_the_byte_budget() {
             let settings = Settings {
                 auto_fts: false,
                 fields: vec![field("certain")],
+                ..Default::default()
             };
             let files = FileCollection::build(loader, settings, workers(2))
                 .await
@@ -141,6 +142,7 @@ fn packed_records_use_scan_bytes_or_one_delivery_open() {
             let settings = Settings {
                 auto_fts: false,
                 fields: vec![field("group")],
+                ..Default::default()
             };
             let files = if mapped {
                 // This private input stays immutable until the mapped collection drops.
@@ -284,6 +286,7 @@ fn certain_and_scanned_hits_are_interleaved_in_page_order() {
             Settings {
                 auto_fts: false,
                 fields: vec![field("rank")],
+                ..Default::default()
             },
             workers(1),
         )

@@ -16,6 +16,7 @@ fn segments_share_slots_and_cover_records_even_with_missing_fields() {
     let settings = Settings {
         auto_fts: false,
         fields: vec![tags(), Path::default()],
+        ..Default::default()
     };
     let empty = Collection::<crate::Literal>::build_segmented(&[], settings.clone(), 2).unwrap();
     assert!(empty.segments.is_empty());
@@ -52,6 +53,7 @@ fn build_rejects_duplicate_fields_and_out_of_range_numeric_keys() {
     let settings = Settings {
         auto_fts: false,
         fields: vec![tags(), tags()],
+        ..Default::default()
     };
     let duplicate = Collection::<crate::Literal>::build(&[], settings);
     assert!(matches!(duplicate, Err(Error::DuplicateField(path)) if path == tags()));
@@ -61,6 +63,7 @@ fn build_rejects_duplicate_fields_and_out_of_range_numeric_keys() {
     let settings = Settings {
         auto_fts: false,
         fields: vec![tags()],
+        ..Default::default()
     };
     assert!(matches!(
         Collection::build(&records, settings),
@@ -80,6 +83,7 @@ fn an_uncovered_segment_scans_and_prevents_index_order() {
     let settings = Settings {
         auto_fts: false,
         fields: vec![path.clone()],
+        ..Default::default()
     };
     let mut collection = Collection::build_segmented(&records, settings.clone(), 2).unwrap();
     let prefix = Collection::build_segmented(&records[..2], settings, 2).unwrap();

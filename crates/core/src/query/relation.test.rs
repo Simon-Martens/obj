@@ -75,6 +75,7 @@ async fn collection(index: &mut FileIndex<Loader>, name: &str, fields: &[&str], 
     let settings = Settings {
         auto_fts: true,
         fields: fields.iter().map(|p| p.parse().unwrap()).collect(),
+        ..Default::default()
     };
     let build = BuildOptions::default();
     let col = index

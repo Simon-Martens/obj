@@ -16,6 +16,7 @@ fn field_indexes_and_ordering_agree_with_scans() {
     let settings = Settings {
         auto_fts: false,
         fields: vec![path("tag"), each.clone(), path("year")],
+        ..Default::default()
     };
     let indexed = Collection::build_segmented(&records, settings, 2).unwrap();
     for term in [
@@ -80,6 +81,7 @@ fn ranges_are_bounded_to_the_literal_type_and_keep_exact_decimals() {
     let settings = Settings {
         auto_fts: false,
         fields: vec![root.clone()],
+        ..Default::default()
     };
     let indexed = Collection::build_segmented(&records, settings, 3).unwrap();
 
@@ -118,6 +120,7 @@ fn scalar_ranges_use_exact_postings_without_terminal_arrays() {
         Settings {
             auto_fts: false,
             fields: vec![root.clone()],
+            ..Default::default()
         },
     )
     .unwrap();
@@ -177,6 +180,7 @@ fn ordered_merge_preserves_ties_and_missing_across_segments() {
     let settings = Settings {
         auto_fts: false,
         fields: vec![path("v")],
+        ..Default::default()
     };
     let oracle = scan(&records);
     for size in [1, 2, 4, 9] {
@@ -214,6 +218,7 @@ fn a_container_in_an_excluded_record_allows_computed_order() {
         Settings {
             auto_fts: false,
             fields: vec![path("v")],
+            ..Default::default()
         },
     )
     .unwrap();

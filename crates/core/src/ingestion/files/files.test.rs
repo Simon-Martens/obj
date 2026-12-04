@@ -375,6 +375,7 @@ fn exact_index_and_sort_need_no_source_and_stale_scans_fail() {
             Settings {
                 auto_fts: true,
                 fields: vec![field("rank")],
+                ..Default::default()
             },
             workers(1),
         )
@@ -797,6 +798,7 @@ fn file_and_resident_sort_validate_the_same_pages() {
         let settings = Settings {
             auto_fts: false,
             fields: Vec::new(),
+            ..Default::default()
         };
         let rows = lines.map(|line| serde_json::from_str::<Value>(line).unwrap());
         let direct = Collection::build(&rows, settings.clone()).unwrap();
