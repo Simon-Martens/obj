@@ -276,6 +276,7 @@ impl QueryRun<'_> {
             args.offset,
             args.limit,
         )?;
+        runner::append_tag_filters(&mut query, &args.tags)?;
         runner::apply_default_collation(&mut query, self.collation);
         if let Some(pattern) = &args.regex {
             query

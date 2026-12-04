@@ -30,6 +30,9 @@ pub enum OutputFormat {
     about = "Index, query, and interactively explore JSON document collections"
 )]
 pub struct Arguments {
+    /// Require each of the supplied record tags.
+    #[arg(long = "tag")]
+    pub tags: Vec<String>,
     /// Filter expression and/or `SORT BY <path> [ASC|DESC]` (or quoted FTS literal).
     pub query: Option<String>,
 
@@ -252,6 +255,9 @@ impl Arguments {
     /// Validate mutually exclusive modes and required inputs before opening collections.
     pub fn validate(&self) -> Result<(), String> {
         self.validate_export()?;
+        if let Some(tag) = self.tags.iter().find(|tag| !obj_core::is_valid_tag(tag)) {
+            return Err(format!("invalid record tag {tag:?}"));
+        }
         if self.facets.is_none()
             && (self.facet_null || self.facet_prefix.is_some() || self.facet_order.is_some())
         {
@@ -284,6 +290,7 @@ impl Arguments {
             && !self.fields
             && self.facets.is_none()
             && self.sort.is_none()
+            && self.tags.is_empty()
             && self.query.is_none()
             && self.fts.is_none()
             && self.regex.is_none()

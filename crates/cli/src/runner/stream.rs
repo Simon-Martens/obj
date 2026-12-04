@@ -503,6 +503,7 @@ impl From<&ExecutedQuery> for StreamQuerySummary {
 impl OwnedHit {
     pub(crate) fn file_hit(&self) -> FileHit<'_> {
         FileHit {
+            tags: obj_core::RecordTags::from_strings(&self.tags),
             is_raw_fallback: false,
             id: &self.id,
             handle: self.handle,
@@ -516,6 +517,7 @@ impl OwnedHit {
 impl OwnedRawHit {
     pub(crate) fn file_hit(&self) -> FileHit<'_> {
         FileHit {
+            tags: obj_core::RecordTags::empty(),
             is_raw_fallback: true,
             id: &self.id,
             handle: self.handle,

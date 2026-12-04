@@ -723,3 +723,95 @@ fn tui_cancelled_export_preserves_target() {
             .any(|e| e.path().extension().is_some_and(|x| x == "tmp"))
     );
 }
+
+#[test]
+fn picker_tags_drive_pages_exports_completion_and_scrolling() {
+    use super::super::snapshot::{buffer_to_plain_text, render_buffer};
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let temp = TempDir::new("tag-picker");
+    fs::create_dir(temp.0.join("a")).unwrap();
+    fs::create_dir(temp.0.join("b")).unwrap();
+    fs::write(temp.0.join("a/row.json"), r#"{"items":[{}]}"#).unwrap();
+    fs::write(temp.0.join("b/row.json"), "{}").unwrap();
+    let tags: Vec<_> = (0..26).map(|i| format!("tag{i:02}")).collect();
+    let config = serde_json::json!({"collections":{"a":{"path":"a","tags":["entry"],"sub_records":[{"field":"items","tags":["entry_item","quoted tag"]}]},"b":{"path":"b","tags":tags}}});
+    fs::write(temp.0.join("obj.json"), config.to_string()).unwrap();
+    let args = Arguments::try_parse_from(["obj", "--no-cache", "--tui"]).unwrap();
+    let cfg = WorkspaceConfig::resolve(&args, &temp.0).unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let ws = rt
+        .block_on(OpenedWorkspace::open_or_build(cfg, false, false, false))
+        .unwrap();
+    let mut app = App::from_opened(ws, rt.handle().clone(), false);
+    let key = |app: &mut App, code| {
+        super::super::handle_key(app, KeyEvent::new(code, KeyModifiers::NONE))
+    };
+    let pick = |app: &mut App, name: &str| {
+        app.overlay = Some(Overlay::Collections);
+        app.collection_picker = app
+            .scope_picker_items()
+            .iter()
+            .position(|item| matches!(item,ScopePickerItem::Tag{name:tag,..} if tag==name))
+            .unwrap();
+    };
+    pick(&mut app, "tag25");
+    let text = buffer_to_plain_text(&render_buffer(&mut app, 90, 19));
+    assert!(text.contains("Collections & Tags"));
+    assert!(text.contains("#tag25"));
+    pick(&mut app, "entry_item");
+    key(&mut app, KeyCode::Enter);
+    assert!(app.overlay.is_none());
+    pick(&mut app, "quoted tag");
+    key(&mut app, KeyCode::Char(' '));
+    assert_eq!(app.overlay, Some(Overlay::Collections));
+    assert_eq!(app.selected_tags, ["entry_item", "quoted tag"]);
+    key(&mut app, KeyCode::Esc);
+    app.execute_query_blocking();
+    assert_eq!(app.total, 1);
+    assert!(app.scope_label().ends_with("#entry_item #quoted tag"));
+    let ExportJob::AllMatches { query, .. } = app.export_job(ExportScope::AllMatches).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(query.terms.len(), 2);
+    app.open_selected_record_detail();
+    for width in [72, 120] {
+        let text = buffer_to_plain_text(&render_buffer(&mut app, width, 25));
+        assert!(text.contains("#entry_item"), "{text}");
+    }
+    app.view = View::Records;
+    for (prefix, name, insert) in [
+        ("#en", "#entry_item", "#entry_item"),
+        ("#qu", "#\"quoted tag\"", "#\"quoted tag\""),
+    ] {
+        app.filter.set_text(prefix);
+        app.complete_filter(false);
+        let item = app
+            .autocomplete
+            .items
+            .iter()
+            .find(|i| i.display == name)
+            .unwrap();
+        assert_eq!(item.insert, insert);
+        assert_eq!(item.hint, "(1)");
+    }
+    app.filter.clear();
+    app.overlay = Some(Overlay::Collections);
+    app.collection_picker = 2;
+    key(&mut app, KeyCode::Enter);
+    assert!(app.selected_tags.is_empty());
+    assert_eq!(app.scope, Scope::Single(1));
+    pick(&mut app, "tag00");
+    key(&mut app, KeyCode::Char(' '));
+    app.collection_picker = app
+        .scope_picker_items()
+        .iter()
+        .position(|i| *i == ScopePickerItem::AllTags)
+        .unwrap();
+    key(&mut app, KeyCode::Enter);
+    assert!(app.selected_tags.is_empty());
+}

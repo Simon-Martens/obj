@@ -9,8 +9,8 @@ use obj_core::ingestion::{
     BuildProgress, BuildState, FileEntry, FileStatus, FileVersion, RecordHandle,
 };
 use obj_core::{
-    CompactPolicy, CompactSummary, FileCollection, FileDelivery, IndexInfo, IndexTarget, OpenError,
-    Query, RefreshSummary, SortDirection, Value,
+    CompactPolicy, CompactSummary, FileCollection, FileDelivery, IndexInfo, IndexTarget, Query,
+    RefreshSummary, SortDirection, Value,
 };
 use obj_loader_json::{JsonIndex, JsonLoader};
 use ratatui::layout::Rect;
@@ -79,6 +79,15 @@ pub enum Scope {
     Single(usize),
 }
 
+/// One selectable row in the `Ctrl+O` Collections & Tags overlay.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ScopePickerItem {
+    AllCollections,
+    Collection(usize),
+    AllTags,
+    Tag { name: String, count: u64 },
+}
+
 /// Commands exposed in the `Ctrl+K` Command Palette.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PaletteAction {
@@ -118,7 +127,7 @@ impl PaletteAction {
 
     pub fn label(self) -> (&'static str, &'static str) {
         match self {
-            Self::SwitchCollection => ("Switch collection", "Ctrl+O"),
+            Self::SwitchCollection => ("Switch collection / tags", "Ctrl+O"),
             Self::ToggleFilesView => ("Toggle Files / Records view", "Ctrl+I"),
             Self::ToggleCaseSensitivity => ("Toggle FTS case sensitivity", "Alt+C"),
             Self::ToggleDeliveryMode => ("Cycle Record / Bytes / Locator delivery", "Alt+D"),
@@ -412,6 +421,7 @@ pub struct App {
     pub detail_standalone_hit: Option<OwnedHit>,
 
     // Overlay picker cursors
+    pub selected_tags: Vec<String>,
     pub collection_picker: usize,
     pub sort_picker: usize,
     pub sort_descending: bool,
@@ -521,6 +531,7 @@ impl App {
             detail_find_input: None,
             detail_return_view: View::Records,
             detail_standalone_hit: None,
+            selected_tags: Vec::new(),
             collection_picker: 0,
             sort_picker: 0,
             sort_descending: false,
@@ -627,6 +638,7 @@ impl App {
             detail_find_input: None,
             detail_return_view: View::Records,
             detail_standalone_hit: None,
+            selected_tags: Vec::new(),
             collection_picker: 0,
             sort_picker: 0,
             sort_descending: false,
@@ -691,24 +703,15 @@ impl App {
                 return;
             };
             let started = Instant::now();
-            match JsonIndex::open(cache_dir, cfg.build_options, cfg.cache_options) {
-                Ok(mut opened) if cache_matches_config(&opened, &cfg) => {
+            match crate::runner::try_open_matching_cache(&cfg, cache_dir) {
+                Ok(Some(mut opened)) => {
                     cfg.set_metadata_roots(&mut opened);
                     let _ = tx.send(AppEvent::CacheOpened {
                         index: opened,
                         elapsed_ns: started.elapsed().as_nanos(),
                     });
                 }
-                Ok(_)
-                | Err(
-                    OpenError::MissingCache
-                    | OpenError::IncompatibleVersion
-                    | OpenError::SchemaChanged
-                    | OpenError::CorruptCache(_),
-                ) => {
-                    let _ = tx.send(AppEvent::CacheMissStartLive);
-                }
-                Err(OpenError::Io(_) | OpenError::InvalidSettings(_)) => {
+                Ok(None) | Err(_) => {
                     let _ = tx.send(AppEvent::CacheMissStartLive);
                 }
             }
@@ -1300,6 +1303,7 @@ impl App {
         let fts = (!self.search.text.is_empty()).then_some(self.search.text.as_str());
         let literal = fts.filter(|_| !self.regex_search);
         let mut query = build_query(filter, literal, self.case_sensitive, vec![], offset, limit)?;
+        crate::runner::append_tag_filters(&mut query, &self.selected_tags)?;
         let specs = self
             .slots
             .iter()
@@ -1362,15 +1366,105 @@ impl App {
         (index, selected)
     }
 
+    /// Enumerate tags for the active collection scope.
+    pub fn available_tags(&self) -> Vec<(String, u64)> {
+        let mut counts = std::collections::BTreeMap::new();
+        for (i, slot) in self.slots.iter().enumerate() {
+            if let Scope::Single(j) = self.scope
+                && i != j
+            {
+                continue;
+            }
+            if let Some(col) = &slot.collection {
+                for (tag, count) in col.tag_counts_sync() {
+                    *counts.entry(tag).or_insert(0u64) += count;
+                }
+            }
+        }
+        let mut counts: Vec<_> = counts.into_iter().collect();
+        counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        counts
+    }
+    pub fn has_any_tags(&self) -> bool {
+        self.slots
+            .iter()
+            .filter_map(|s| s.collection.as_ref())
+            .any(|col| !col.tag_counts_sync().is_empty())
+    }
+    pub fn scope_picker_items(&self) -> Vec<ScopePickerItem> {
+        let mut items = vec![ScopePickerItem::AllCollections];
+        items.extend((0..self.slots.len()).map(ScopePickerItem::Collection));
+        let tags = self.available_tags();
+        if !tags.is_empty() {
+            items.push(ScopePickerItem::AllTags);
+            items.extend(
+                tags.into_iter()
+                    .map(|(name, count)| ScopePickerItem::Tag { name, count }),
+            );
+        }
+        items
+    }
+    pub fn toggle_tag(&mut self, tag: &str) {
+        match self
+            .selected_tags
+            .binary_search_by(|name| name.as_str().cmp(tag))
+        {
+            Ok(i) => {
+                self.selected_tags.remove(i);
+            }
+            Err(i) => self.selected_tags.insert(i, tag.into()),
+        }
+    }
+    pub fn select_scope_picker_item(&mut self, toggle: bool) {
+        let Some(item) = self
+            .scope_picker_items()
+            .get(self.collection_picker)
+            .cloned()
+        else {
+            return;
+        };
+        match item {
+            ScopePickerItem::AllCollections if !toggle => {
+                self.scope = Scope::All;
+                self.column_offset = 0;
+            }
+            ScopePickerItem::Collection(i) if !toggle => {
+                self.scope = Scope::Single(i);
+                self.column_offset = 0;
+                if self.slots[i].collection.is_some() {
+                    let available = self.available_tags();
+                    self.selected_tags
+                        .retain(|tag| available.iter().any(|(name, _)| name == tag));
+                }
+            }
+            ScopePickerItem::AllTags => self.selected_tags.clear(),
+            ScopePickerItem::Tag { name, .. } if toggle => self.toggle_tag(&name),
+            ScopePickerItem::Tag { name, .. } => self.selected_tags = vec![name],
+            _ => return,
+        }
+        if !toggle {
+            self.overlay = None;
+        }
+        self.launch_query(false);
+    }
+
     /// Human-readable active scope name shown in the top bar.
     pub fn scope_label(&self) -> String {
-        match self.scope {
+        let mut label = match self.scope {
             Scope::All => format!("{} · all ({})", self.config.label, self.slots.len()),
             Scope::Single(idx) => self
                 .slots
                 .get(idx)
                 .map_or_else(|| self.config.label.clone(), |s| s.spec.name.clone()),
+        };
+        if !self.selected_tags.is_empty() {
+            label.push_str(" ·");
+            for tag in &self.selected_tags {
+                label.push_str(" #");
+                label.push_str(tag);
+            }
         }
+        label
     }
 
     /// Display columns for the active scope (configured `columns`, falling back to indexed fields).
@@ -1616,6 +1710,7 @@ impl App {
         });
         let end = version.len;
         let mut hit = OwnedHit {
+            tags: Vec::new(),
             evidence: None,
             collection: row.collection,
             id: row.relative_path,
@@ -1951,21 +2046,6 @@ fn col_segments(col: &FileCollection<JsonLoader>) -> usize {
         .map(|info| info.covered_segments as usize)
         .max()
         .unwrap_or(0)
-}
-
-fn cache_matches_config(opened: &JsonIndex, config: &WorkspaceConfig) -> bool {
-    if opened.len() != config.collections.len() {
-        return false;
-    }
-    for spec in &config.collections {
-        let Some(col) = opened.collection(&spec.name) else {
-            return false;
-        };
-        if col.settings() != &spec.settings {
-            return false;
-        }
-    }
-    true
 }
 
 fn file_entry_to_row(col: &str, root: &std::path::Path, entry: FileEntry) -> FileListRow {

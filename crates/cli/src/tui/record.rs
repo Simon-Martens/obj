@@ -300,6 +300,7 @@ pub fn decode_hit_value(hit: &OwnedHit) -> Option<Value> {
         .or_else(|_| JsonLoader::new("."))
         .ok()?;
     let file_hit = FileHit {
+        tags: obj_core::RecordTags::from_strings(&hit.tags),
         is_raw_fallback: false,
         id: &hit.id,
         handle: hit.handle,

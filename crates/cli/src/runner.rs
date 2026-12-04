@@ -45,6 +45,7 @@ impl StartupMode {
 /// Owned search hit collected from one `FileQuery` call.
 #[derive(Clone, Debug)]
 pub struct OwnedHit {
+    pub tags: Vec<String>,
     pub evidence: Option<obj_core::MatchEvidence>,
     pub collection: String,
     pub id: String,
@@ -99,6 +100,7 @@ impl OwnedHit {
             .transpose()
             .map_err(|e| e.to_string())?;
         Ok(Self {
+            tags: res.hit.tags.to_vec(),
             evidence: res.evidence,
             collection: name.to_owned(),
             id: res.hit.id.to_owned(),
@@ -184,6 +186,7 @@ impl QueryLineSource {
         }
         let direct = if args.sort.is_some()
             || args.facets.is_some()
+            || !args.tags.is_empty()
             || args.query.is_some()
             || args.fts.is_some()
             || args.regex.is_some()
@@ -266,6 +269,22 @@ pub(crate) fn regex_term(pattern: &str, case_sensitive: bool) -> Term<'static> {
             ..Default::default()
         },
     }
+}
+
+/// Add exact tag predicates as independent conjunctions without parsing or interpolating names.
+pub fn append_tag_filters(query: &mut Query<'static>, tags: &[String]) -> Result<(), String> {
+    for tag in tags {
+        if !obj_core::is_valid_tag(tag) {
+            return Err(format!("invalid record tag {tag:?}"));
+        }
+        query.terms.push(obj_core::Term::Predicate {
+            path: obj_core::Target::Metadata(obj_core::MetadataField::RecordTags),
+            comparison: obj_core::Comparison::Eq,
+            quantifier: obj_core::Quantifier::Any,
+            operand: obj_core::Operand::Literal(obj_core::Literal::String(tag.clone().into())),
+        });
+    }
+    Ok(())
 }
 
 /// Build an `obj_core::Query` from optional filter text, optional `--fts` text, case sensitivity,
@@ -522,7 +541,7 @@ impl WorkspaceQuery<'_, '_, '_> {
 }
 
 /// Try opening `cache_dir`; returns `Ok(None)` when missing or stale relative to `config`.
-fn try_open_matching_cache(
+pub(crate) fn try_open_matching_cache(
     config: &WorkspaceConfig,
     cache_dir: &std::path::Path,
 ) -> Result<Option<JsonIndex>, String> {
@@ -545,9 +564,16 @@ fn try_open_matching_cache(
         let Some(col) = opened.collection(&spec.name) else {
             return Ok(None);
         };
-        if col.settings() != &spec.settings
-            || col.loader().configured_field_types() != &spec.field_types
-        {
+        use obj_core::IndexLoader;
+        let mut stored = Vec::new();
+        let mut requested = Vec::new();
+        col.loader()
+            .encode_config(&mut stored)
+            .map_err(|e| e.to_string())?;
+        spec.make_loader()?
+            .encode_config(&mut requested)
+            .map_err(|e| e.to_string())?;
+        if stored != requested || col.settings() != &spec.settings {
             return Ok(None);
         }
     }

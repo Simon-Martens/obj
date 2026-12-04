@@ -55,10 +55,25 @@ impl Default for BuildConfigFile {
     }
 }
 
+/// One declarative sub-record rule inside a collection block of `obj.json`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SubRecordConfigFile {
+    field: String,
+    #[serde(default)]
+    id_field: Option<String>,
+    #[serde(default)]
+    tags: Vec<String>,
+}
+
 /// One collection entry inside `obj.json`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CollectionConfigFile {
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default)]
+    sub_records: Vec<SubRecordConfigFile>,
     #[serde(default)]
     field_types: BTreeMap<String, obj_core::FieldType>,
     #[serde(default)]
@@ -89,6 +104,8 @@ fn default_true() -> bool {
 /// Fully validated runtime specification for one JSON collection.
 #[derive(Clone, Debug)]
 pub struct CollectionSpec {
+    pub tags: Vec<String>,
+    pub sub_records: Vec<obj_loader_json::SubRecordRule>,
     pub default_collation: Option<obj_core::SortCollation>,
     pub name: String,
     pub path: PathBuf,
@@ -110,6 +127,18 @@ impl CollectionSpec {
             .recursive(self.recursive)
             .extensions(&self.extensions)
             .map_err(|err| format!("collection `{}`: {err}", self.name))?;
+        let loader = if self.tags.is_empty() {
+            loader
+        } else {
+            loader.tags(&self.tags).map_err(|e| e.to_string())?
+        };
+        let loader = if self.sub_records.is_empty() {
+            loader
+        } else {
+            loader
+                .sub_records(self.sub_records.clone())
+                .map_err(|e| e.to_string())?
+        };
         loader
             .field_types(self.field_types.clone())
             .map_err(|e| e.to_string())?
@@ -188,6 +217,16 @@ fn collection_from_config(
         name,
         path: dir,
         default_collation: default_collation(args, configured)?,
+        tags: entry.tags,
+        sub_records: entry
+            .sub_records
+            .into_iter()
+            .map(|r| obj_loader_json::SubRecordRule {
+                field: r.field,
+                id_field: r.id_field,
+                tags: r.tags,
+            })
+            .collect(),
         recursive: entry.recursive,
         extensions,
         field_types,
@@ -224,6 +263,8 @@ fn adhoc_collection(
         name,
         path: dir,
         default_collation: collation,
+        tags: Vec::new(),
+        sub_records: Vec::new(),
         recursive: args.recursive,
         extensions: extensions.to_vec(),
         field_types: Default::default(),

@@ -8,6 +8,7 @@ use unicode_casefold::UnicodeCaseFold;
 #[derive(Debug, PartialEq)]
 /// Dictionary to search at the editing cursor.
 enum CompletionKind {
+    Tag,
     Field,
     Value(Path),
 }
@@ -162,7 +163,15 @@ fn parse_completion_context(input: &Input) -> Option<Context> {
     let typed = s[begin..cursor].trim_start();
     let begin = cursor - typed.len();
     let mut end = cursor;
-    let quoted = matches!(kind, CompletionKind::Value(_)) && typed.starts_with(['\'', '"']);
+    let (kind, typed) = if matches!(kind, CompletionKind::Field)
+        && let Some(prefix) = typed.strip_prefix('#')
+    {
+        (CompletionKind::Tag, prefix)
+    } else {
+        (kind, typed)
+    };
+    let quoted = matches!(kind, CompletionKind::Value(_) | CompletionKind::Tag)
+        && typed.starts_with(['\'', '"']);
     let prefix = if quoted {
         let q = typed.chars().next()?;
         let mut value = String::new();
@@ -255,6 +264,34 @@ impl AutocompleteState {
                 self.items = field_items(index, selected, &ctx.prefix);
             }
             CompletionKind::Field => {}
+            CompletionKind::Tag => {
+                let names: Vec<_> = selected.iter().map(String::as_str).collect();
+                let prefix: String = ctx.prefix.case_fold().collect();
+                self.items = index
+                    .tag_counts_sync(Some(&names))
+                    .into_iter()
+                    .filter(|(tag, _)| tag.case_fold().collect::<String>().starts_with(&prefix))
+                    .take(12)
+                    .map(|(tag, count)| {
+                        let quote = tag
+                            .chars()
+                            .any(|ch| ch.is_whitespace() || "()&|=<>~!?,'\"#".contains(ch));
+                        let insert = format!(
+                            "#{}",
+                            if quote {
+                                quoted_value(&tag, false)
+                            } else {
+                                tag
+                            }
+                        );
+                        Item {
+                            display: insert.clone(),
+                            insert,
+                            hint: format!("({count})"),
+                        }
+                    })
+                    .collect();
+            }
             CompletionKind::Value(path) => {
                 let mut targets = std::collections::BTreeSet::new();
                 for name in selected {
@@ -440,6 +477,31 @@ fn match_relation_prefix(rest: &str, rel: &Path) -> Option<(String, bool)> {
 }
 
 fn field_items(index: &JsonIndex, selected: &[String], prefix: &str) -> Vec<Item> {
+    if prefix.starts_with('@') {
+        return [
+            "@record.tags",
+            "@record.id",
+            "@record.collection",
+            "@record.raw",
+            "@record.ordinal",
+            "@record.byte_start",
+            "@record.byte_end",
+            "@record.byte_length",
+            "@file.path",
+            "@file.name",
+            "@file.size",
+            "@file.created",
+            "@file.modified",
+        ]
+        .into_iter()
+        .filter(|name| name.starts_with(prefix))
+        .map(|name| Item {
+            display: name.into(),
+            insert: name.into(),
+            hint: String::new(),
+        })
+        .collect();
+    }
     let mut fields = BTreeMap::new();
     let prefix: String = prefix.case_fold().collect();
     for name in selected {

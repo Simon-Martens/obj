@@ -80,7 +80,7 @@ fn draw_header(frame: &mut Frame<'_>, app: &App, theme: &Theme, area: Rect) {
     let [left_area, right_area] =
         Layout::horizontal([Constraint::Fill(1), Constraint::Length(right_w)]).areas(area);
 
-    let multi = app.slots.len() > 1;
+    let multi = app.slots.len() > 1 || app.has_any_tags();
     let mut left_spans = vec![
         Span::styled(
             " ◆ obj ",
@@ -772,7 +772,7 @@ fn draw_preview_pane(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: 
     ])
     .areas(area);
 
-    let title = Line::from(vec![
+    let mut title = Line::from(vec![
         Span::styled(" ", Style::new()),
         Span::styled(
             &hit.collection,
@@ -784,6 +784,12 @@ fn draw_preview_pane(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: 
             Style::new().fg(theme.text).add_modifier(Modifier::BOLD),
         ),
     ]);
+    if !hit.tags.is_empty() {
+        title.spans.push(Span::styled(
+            format!(" · #{}", hit.tags.join(" #")),
+            Style::new().fg(theme.green),
+        ));
+    }
     frame.render_widget(Paragraph::new(title), title_row);
 
     let meta = format!(
@@ -1251,7 +1257,7 @@ fn draw_detail_header(
     } else {
         " Structured "
     };
-    let title = Line::from(vec![
+    let mut title = Line::from(vec![
         Span::styled("  ← Esc  ", Style::new().fg(theme.faint)),
         Span::styled(
             &hit.collection,
@@ -1266,6 +1272,12 @@ fn draw_detail_header(
         Span::raw("  "),
         Span::styled(mode_pill, Style::new().fg(theme.accent).bg(theme.badge_bg)),
     ]);
+    if !hit.tags.is_empty() {
+        title.spans.push(Span::styled(
+            format!(" · #{}", hit.tags.join(" #")),
+            Style::new().fg(theme.green),
+        ));
+    }
     frame.render_widget(Paragraph::new(title), title_row);
 
     let meta = format!(
@@ -1388,73 +1400,58 @@ fn modal_block<'a>(title: &'a str, theme: &Theme) -> Block<'a> {
 }
 
 fn draw_collections_overlay(frame: &mut Frame<'_>, app: &App, theme: &Theme, area: Rect) {
-    let count = app.slots.len() + 1;
-    let rect = centered_modal(area, 64, (count as u16 + 2).min(20));
+    use super::app::ScopePickerItem::*;
+    let items = app.scope_picker_items();
+    let has_tags = items.contains(&AllTags);
+    let height = (items.len() + usize::from(has_tags) + 2).min(24) as u16;
+    let rect = centered_modal(area, 70, height);
     frame.render_widget(Clear, rect);
-    let block = modal_block("Collections · Enter select · Esc close", theme);
+    let title = if has_tags {
+        "Collections & Tags · Enter select · Space toggle tag · Esc close"
+    } else {
+        "Collections · Enter select · Esc close"
+    };
+    let block = modal_block(title, theme);
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
-
-    let mut lines = Vec::with_capacity(count);
-    let all_sel = app.collection_picker == 0;
-    let all_bg = if all_sel {
-        theme.selected_bg
-    } else {
-        theme.surface
-    };
-    let (_, total_rec, total_segs, _) = app.total_progress();
-    lines.push(
-        Line::from(vec![
-            Span::styled(
-                if all_sel { "▌ " } else { "  " },
-                Style::new().fg(theme.accent).bg(all_bg),
-            ),
-            Span::styled(
-                format!("{:<20}", "All collections"),
-                Style::new()
-                    .fg(theme.text)
-                    .bg(all_bg)
-                    .add_modifier(if all_sel {
-                        Modifier::BOLD
-                    } else {
-                        Modifier::empty()
-                    }),
-            ),
-            Span::styled(
-                format!(
-                    "{} rec · {} segs",
-                    fmt_count(total_rec),
-                    fmt_count(total_segs)
-                ),
-                Style::new().fg(theme.dim).bg(all_bg),
-            ),
-        ])
-        .style(Style::new().bg(all_bg)),
-    );
-    for (idx, slot) in app.slots.iter().enumerate() {
-        let sel = app.collection_picker == idx + 1;
-        let bg = if sel {
-            theme.selected_bg
-        } else {
-            theme.surface
-        };
-        lines.push(
-            Line::from(vec![
-                Span::styled(
-                    if sel { "▌ " } else { "  " },
-                    Style::new().fg(theme.accent).bg(bg),
-                ),
-                Span::styled(
-                    format!("{:<20}", clip_width(&slot.spec.name, 19)),
-                    Style::new().fg(theme.violet).bg(bg).add_modifier(if sel {
-                        Modifier::BOLD
-                    } else {
-                        Modifier::empty()
-                    }),
-                ),
-                Span::styled(
+    let mut lines = Vec::new();
+    let mut selected_line = 0;
+    for (i, item) in items.iter().enumerate() {
+        if *item == AllTags {
+            lines.push(Line::styled("  ── Tags ──", Style::new().fg(theme.faint)));
+        }
+        let selected = i == app.collection_picker;
+        if selected {
+            selected_line = lines.len();
+        }
+        let (text, color) = match item {
+            AllCollections => {
+                let (_, records, segments, _) = app.total_progress();
+                let mark = if app.scope == Scope::All {
+                    "● "
+                } else {
+                    "  "
+                };
+                (
                     format!(
-                        "{} rec · {} fields{}",
+                        "{mark}All collections      {} rec · {} segs",
+                        fmt_count(records),
+                        fmt_count(segments)
+                    ),
+                    theme.text,
+                )
+            }
+            Collection(i) => {
+                let slot = &app.slots[*i];
+                let mark = if app.scope == Scope::Single(*i) {
+                    "● "
+                } else {
+                    "  "
+                };
+                (
+                    format!(
+                        "{mark}{:<20} {} rec · {} fields{}",
+                        clip_width(&slot.spec.name, 19),
                         fmt_count(slot.records()),
                         slot.spec.field_labels.len(),
                         if slot.spec.settings.auto_fts {
@@ -1463,13 +1460,53 @@ fn draw_collections_overlay(frame: &mut Frame<'_>, app: &App, theme: &Theme, are
                             ""
                         }
                     ),
-                    Style::new().fg(theme.dim).bg(bg),
+                    theme.violet,
+                )
+            }
+            AllTags => (
+                format!(
+                    "[{}] All tags",
+                    if app.selected_tags.is_empty() {
+                        "x"
+                    } else {
+                        " "
+                    }
                 ),
+                theme.text,
+            ),
+            Tag { name, count } => (
+                format!(
+                    "[{}] #{name}   {count} rec",
+                    if app.selected_tags.contains(name) {
+                        "x"
+                    } else {
+                        " "
+                    }
+                ),
+                theme.green,
+            ),
+        };
+        let bg = if selected {
+            theme.selected_bg
+        } else {
+            theme.surface
+        };
+        lines.push(
+            Line::from(vec![
+                Span::styled(
+                    if selected { "▌ " } else { "  " },
+                    Style::new().fg(theme.accent),
+                ),
+                Span::styled(text, Style::new().fg(color)),
             ])
             .style(Style::new().bg(bg)),
         );
     }
-    frame.render_widget(Paragraph::new(lines), inner);
+    let scroll = (selected_line + 1).saturating_sub(inner.height as usize);
+    frame.render_widget(
+        Paragraph::new(lines.into_iter().skip(scroll).collect::<Vec<_>>()),
+        inner,
+    );
 }
 
 fn draw_sort_overlay(frame: &mut Frame<'_>, app: &App, theme: &Theme, area: Rect) {

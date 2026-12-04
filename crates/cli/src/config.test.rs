@@ -206,3 +206,20 @@ fn config_rejects_conflicting_types_and_ignores_absent_relation_names() {
     assert!(error.contains("ref"));
     assert!(error.contains("relation"));
 }
+
+#[test]
+fn musenalm_entries_configures_tagged_children() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/musenalm");
+    let args = Arguments::try_parse_from(["obj", "--tui"]).unwrap();
+    let cfg = WorkspaceConfig::resolve(&args, &root).unwrap();
+    let entries = cfg
+        .collections
+        .iter()
+        .find(|c| c.name == "entries")
+        .unwrap();
+    assert_eq!(entries.tags, ["entry"]);
+    assert_eq!(entries.sub_records.len(), 2);
+    assert_eq!(entries.sub_records[0].tags, ["entry_item"]);
+    assert_eq!(entries.sub_records[1].tags, ["entry_agent"]);
+    entries.make_loader().unwrap();
+}

@@ -65,6 +65,9 @@ pub fn run_tui(
             args.refresh,
             args.rebuild,
         );
+        app.selected_tags = args.tags.clone();
+        app.selected_tags.sort();
+        app.selected_tags.dedup();
         while !app.done {
             app.tick(Instant::now());
             terminal
@@ -510,7 +513,8 @@ fn handle_overlay_key(app: &mut App, overlay: Overlay, key: KeyEvent) {
         },
         KeyCode::Down | KeyCode::Char('j') => match overlay {
             Overlay::Collections => {
-                app.collection_picker = (app.collection_picker + 1).min(app.slots.len());
+                app.collection_picker = (app.collection_picker + 1)
+                    .min(app.scope_picker_items().len().saturating_sub(1));
             }
             Overlay::Sort => {
                 let max_idx = app.sort_choices().len().saturating_sub(1);
@@ -530,20 +534,12 @@ fn handle_overlay_key(app: &mut App, overlay: Overlay, key: KeyEvent) {
         KeyCode::PageDown if overlay == Overlay::Diagnostics => {
             app.diag_scroll += 8;
         }
+        KeyCode::Char(' ') if overlay == Overlay::Collections => app.select_scope_picker_item(true),
         KeyCode::Char(' ') if overlay == Overlay::Sort => {
             app.sort_descending = !app.sort_descending;
         }
         KeyCode::Enter => match overlay {
-            Overlay::Collections => {
-                app.scope = if app.collection_picker == 0 {
-                    Scope::All
-                } else {
-                    Scope::Single(app.collection_picker - 1)
-                };
-                app.overlay = None;
-                app.column_offset = 0;
-                app.launch_query(false);
-            }
+            Overlay::Collections => app.select_scope_picker_item(false),
             Overlay::Sort => {
                 let choice = app.sort_choices().get(app.sort_picker).cloned();
                 app.overlay = None;

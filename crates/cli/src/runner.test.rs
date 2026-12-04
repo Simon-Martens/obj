@@ -1072,3 +1072,39 @@ async fn open_or_build_cancellable_stops_rebuild_and_preserves_cache() {
             .all(|e| !e.file_name().to_string_lossy().starts_with(".build-"))
     );
 }
+
+#[test]
+fn repeated_tag_flags_filter_exports_and_changed_rules_invalidate_cache() {
+    let dir = TempDir::new("tags-cache");
+    fs::create_dir(dir.0.join("docs")).unwrap();
+    fs::write(dir.0.join("docs/r.json"), r#"{"items":[{"x":1}]}"#).unwrap();
+    let config = r#"{"cache":"cache","collections":{"docs":{"path":"docs","tags":["root","common"],"sub_records":[{"field":"items","tags":["item","common"]}]}}}"#;
+    fs::write(dir.0.join("obj.json"), config).unwrap();
+    let args = [
+        "--format",
+        "json",
+        "--envelope",
+        "--tag",
+        "item",
+        "--tag",
+        "common",
+    ];
+    for expected in [1, 0] {
+        let mut out = Vec::new();
+        assert_eq!(
+            run_export(&dir.0, &args, &mut out),
+            crate::ExitCode::Success
+        );
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&out).unwrap();
+        assert_eq!(rows.len(), expected);
+        if expected == 1 {
+            assert_eq!(rows[0]["tags"], serde_json::json!(["item", "common"]));
+            assert_eq!(rows[0]["data"]["x"], 1);
+            fs::write(
+                dir.0.join("obj.json"),
+                config.replace("\"item\"", "\"renamed\""),
+            )
+            .unwrap();
+        }
+    }
+}
