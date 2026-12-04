@@ -222,7 +222,7 @@ impl RelationTruthTable {
             return Ok(None);
         };
         let bind = |t| match BoundTerm::bind_with(t, self.now)? {
-            BoundTerm::Predicate(p) => Ok(p),
+            BoundTerm::Predicate(p) => Ok::<_, Error>(p),
             _ => unreachable!("inline relation fallback uses only field predicates"),
         };
         let bound_nonempty = match nonempty {

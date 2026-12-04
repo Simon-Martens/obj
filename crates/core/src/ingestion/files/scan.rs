@@ -355,7 +355,7 @@ impl<L: FileLoader> ScanPass<L> {
         let local_bindings = self.filter.local_bindings()?;
         let mut reader = read::Reader::default();
         let mut scratch = L::Scratch::default();
-        let mut raw_scratch = crate::TextScratch::default();
+        let mut text_scratch = crate::TextScratch::default();
         let mut verified = Vec::new();
         let mut scanned = 0;
         loop {
@@ -371,7 +371,8 @@ impl<L: FileLoader> ScanPass<L> {
                 for (j, &ordinal) in group.iter().enumerate() {
                     let hit = self.catalog.hit(ordinal);
                     let logical = hit.ordinal as usize;
-                    let request = ScanQuery {
+                    let mut request = ScanQuery {
+                        worker_text: Some(&mut text_scratch),
                         filter: &self.filter,
                         bindings: &bindings,
                         local_bindings: &local_bindings,
@@ -388,10 +389,8 @@ impl<L: FileLoader> ScanPass<L> {
                     scanned += 1;
                     let bytes = window.reader.bytes(j);
                     let result = if request.hit.is_raw_fallback {
-                        request.evaluate(
-                            &crate::helpers::RawTextRecord::fallback(bytes),
-                            &mut raw_scratch,
-                        )?
+                        let text = request.worker_text.take().expect("file scan worker");
+                        request.evaluate(&crate::helpers::RawTextRecord::fallback(bytes), text)?
                     } else {
                         self.loader.scan(request, bytes, &mut scratch).await?
                     };

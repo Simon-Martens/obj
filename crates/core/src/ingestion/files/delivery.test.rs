@@ -491,7 +491,7 @@ fn record_and_bytes_and_record_delivery_and_load_value_work_across_disk_and_inli
 /// Test loader whose `decode` intentionally emits two records for one hit.
 struct DoubleEmitLoader(JsonLoader);
 impl FileLoader for DoubleEmitLoader {
-    type Scratch = String;
+    type Scratch = crate::TextScratch;
     async fn discover(&self, sender: Discovery) -> Result<(), Error> {
         self.0.discover(sender).await
     }
@@ -501,7 +501,7 @@ impl FileLoader for DoubleEmitLoader {
     async fn records(
         &self,
         input: FileInput<'_>,
-        scratch: &mut String,
+        scratch: &mut crate::TextScratch,
         emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         self.0.records(input, scratch, emit).await
@@ -510,7 +510,7 @@ impl FileLoader for DoubleEmitLoader {
         &self,
         query: ScanQuery<'_>,
         bytes: &[u8],
-        scratch: &mut String,
+        scratch: &mut crate::TextScratch,
     ) -> Result<ScanResult, Error> {
         self.0.scan(query, bytes, scratch).await
     }

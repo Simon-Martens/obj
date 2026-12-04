@@ -37,7 +37,7 @@ pub(crate) struct CompiledRegex {
 }
 
 impl CompiledRegex {
-    pub(super) fn new(pattern: &str, flags: RegexFlags) -> Result<Self, Error> {
+    pub(crate) fn new(pattern: &str, flags: RegexFlags) -> Result<Self, Error> {
         if pattern.is_empty() || pattern.len() > MAX_PATTERN_BYTES {
             return Err(Error::InvalidRegex(
                 "expected a pattern of 1 to 4096 bytes".into(),

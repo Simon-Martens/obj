@@ -1340,6 +1340,7 @@ impl<L: IndexLoader> FileIndex<L> {
                     }
                     let handle = hit.handle;
                     let scan = super::file_filter::ScanQuery {
+                        worker_text: None,
                         filter,
                         bindings: &bindings,
                         local_bindings: &local_bindings,
@@ -1372,6 +1373,7 @@ async fn filter_pending_non_columns<L: IndexLoader>(
         let local_bindings = filter_ref.local_bindings()?;
         let mut scratch = super::TextScratch::default();
         let scan = super::file_filter::ScanQuery {
+            worker_text: None,
             filter: &filter_ref,
             bindings: &bindings,
             local_bindings: &local_bindings,

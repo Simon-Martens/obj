@@ -539,6 +539,8 @@ pub(crate) enum ScanSort {
 
 /// All residual predicates and the optional sort for one borrowed candidate.
 pub struct ScanQuery<'a> {
+    // Worker-owned buffers for loaders using the default decode-and-evaluate path.
+    pub(crate) worker_text: Option<&'a mut super::TextScratch>,
     pub(crate) filter: &'a FileFilter,
     pub(crate) bindings: &'a [BoundTerm<'a>],
     pub(crate) local_bindings: &'a [Option<super::relation::BoundLocal<'a>>],

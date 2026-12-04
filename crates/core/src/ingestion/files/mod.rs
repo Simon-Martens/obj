@@ -125,14 +125,14 @@ pub trait FileLoader: Send + Sync + 'static {
     /// scans.
     fn scan(
         &self,
-        query: ScanQuery<'_>,
+        mut query: ScanQuery<'_>,
         bytes: &[u8],
         scratch: &mut Self::Scratch,
     ) -> impl Future<Output = Result<ScanResult, Error>> + Send {
+        let text = query.worker_text.take().expect("file scan worker");
         let mut outcome = None;
         let result = self.decode(query.hit().clone(), bytes, scratch, &mut |record| {
-            let mut text = crate::TextScratch::default();
-            outcome = Some(query.evaluate(record, &mut text)?);
+            outcome = Some(query.evaluate(record, text)?);
             Ok(())
         });
         async move {

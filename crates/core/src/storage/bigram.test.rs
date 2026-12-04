@@ -73,6 +73,7 @@ fn only_indexed_execution_prepares_a_text_probe_once_per_term() {
             Settings {
                 auto_fts,
                 fields: vec![],
+                ..Default::default()
             },
             2,
         )

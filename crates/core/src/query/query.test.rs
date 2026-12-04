@@ -38,7 +38,6 @@ pub(super) fn fts(needle: &str, case: CaseSensitivity) -> Term<'static> {
     Term::Fts {
         index: None,
         needle: needle.into(),
-        index: None,
         case,
     }
 }
