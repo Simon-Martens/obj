@@ -47,7 +47,6 @@ struct Rank {
     ordinal: usize,
     keys: Box<[Option<Key>]>,
 }
-const WINDOW_MAX: usize = 4096;
 
 pub(super) fn validate(sorts: &[Sort]) -> Result<Vec<CompiledSort>, Error> {
     if sorts
@@ -76,7 +75,7 @@ pub(super) fn computed_order<R>(
 ) -> Result<impl Iterator<Item = Result<usize, Error>>, Error> {
     assert!(end > 0 && !sorts.is_empty());
     let compare = |left: &Rank, right: &Rank| compare(left, right, records, sorts, compiled);
-    let mut keys = matches.enumerate().map(|(i, ordinal)| {
+    let keys = matches.enumerate().map(|(i, ordinal)| {
         cancel.check_stride(i)?;
         let record = records.view(ordinal);
         let keys = sorts
@@ -85,21 +84,7 @@ pub(super) fn computed_order<R>(
             .collect::<Result<_, Error>>()?;
         Ok(Rank { ordinal, keys })
     });
-    let mut ranks = if end <= WINDOW_MAX {
-        top_ranks(cancel, &mut keys, end, &compare)?
-    } else {
-        // Repeated passes over all matches cost more than retaining their bounded keys.
-        let mut ranks: Vec<_> = keys.collect::<Result<_, _>>()?;
-        heapify(cancel, &mut ranks, &compare)?;
-        ranks
-    };
-    assert!(end <= ranks.len());
-    for last in (1..ranks.len()).rev() {
-        cancel.check_stride(last)?;
-        ranks.swap(0, last);
-        sift_down(&mut ranks[..last], 0, &compare)?;
-    }
-    ranks.truncate(end);
+    let ranks = super::pager::select_top_try(cancel, keys, end, compare)?;
     Ok(ranks.into_iter().map(|rank| Ok(rank.ordinal)))
 }
 
@@ -199,59 +184,4 @@ fn compare<R>(
         }
     }
     Ok(a.ordinal.cmp(&b.ordinal))
-}
-
-/// Retain the smallest page prefix in a max heap while validating every key.
-fn top_ranks(
-    cancel: &crate::CancelToken,
-    keys: &mut impl Iterator<Item = Result<Rank, Error>>,
-    end: usize,
-    compare: &impl Fn(&Rank, &Rank) -> Result<Ordering, Error>,
-) -> Result<Vec<Rank>, Error> {
-    assert!((1..=WINDOW_MAX).contains(&end));
-    let mut ranks = Vec::with_capacity(end);
-    for item in keys.take(end) {
-        ranks.push(item?);
-    }
-    assert_eq!(ranks.len(), end);
-    heapify(cancel, &mut ranks, compare)?;
-    for item in keys {
-        let item = item?;
-        if compare(&item, &ranks[0])?.is_lt() {
-            ranks[0] = item;
-            sift_down(&mut ranks, 0, compare)?;
-        }
-    }
-    Ok(ranks)
-}
-
-fn heapify(
-    cancel: &crate::CancelToken,
-    ranks: &mut [Rank],
-    compare: &impl Fn(&Rank, &Rank) -> Result<Ordering, Error>,
-) -> Result<(), Error> {
-    for root in (0..ranks.len() / 2).rev() {
-        cancel.check_stride(root)?;
-        sift_down(ranks, root, compare)?;
-    }
-    Ok(())
-}
-
-fn sift_down(
-    heap: &mut [Rank],
-    mut parent: usize,
-    compare: &impl Fn(&Rank, &Rank) -> Result<Ordering, Error>,
-) -> Result<(), Error> {
-    while parent * 2 + 1 < heap.len() {
-        let mut child = parent * 2 + 1;
-        if child + 1 < heap.len() && compare(&heap[child + 1], &heap[child])?.is_gt() {
-            child += 1;
-        }
-        if !compare(&heap[child], &heap[parent])?.is_gt() {
-            break;
-        }
-        heap.swap(parent, child);
-        parent = child;
-    }
-    Ok(())
 }

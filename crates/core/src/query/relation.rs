@@ -319,11 +319,7 @@ fn nonempty(path: &[PathStep], whole: bool) -> Term<'static> {
 pub struct IndexQuery<'idx, 'name, L: IndexLoader> {
     index: &'idx FileIndex<L>,
     collection: &'name str,
-    query: Arc<Query<'static>>,
-    delivery: FileDelivery,
-    evidence: Option<crate::EvidenceOptions>,
-    raw: Option<crate::RawQueryOptions>,
-    cancel: CancelToken,
+    config: super::request::FileQueryConfig,
 }
 
 impl<L: IndexLoader> FileIndex<L> {
@@ -337,11 +333,7 @@ impl<L: IndexLoader> FileIndex<L> {
         IndexQuery {
             index: self,
             collection,
-            query: query.into(),
-            delivery: FileDelivery::Locator,
-            evidence: None,
-            raw: None,
-            cancel: crate::CancelToken::none(),
+            config: super::request::FileQueryConfig::new(query),
         }
     }
 
@@ -358,54 +350,55 @@ impl<L: IndexLoader> FileIndex<L> {
 impl<'idx, L: IndexLoader> IndexQuery<'idx, '_, L> {
     /// Set the number of matching records to skip.
     pub fn offset(mut self, offset: u64) -> Self {
-        Arc::make_mut(&mut self.query).offset = offset;
+        self.config.set_offset(offset);
         self
     }
 
     /// Cap the number of records emitted in the page.
     pub fn limit(mut self, limit: u64) -> Self {
-        Arc::make_mut(&mut self.query).limit = Some(limit);
+        self.config.set_limit(Some(limit));
         self
     }
 
     /// Set or clear the page limit.
     pub fn limit_opt(mut self, limit: Option<u64>) -> Self {
-        Arc::make_mut(&mut self.query).limit = limit;
+        self.config.set_limit(limit);
         self
     }
 
     /// Attach bounded match evidence to each emitted hit.
     pub fn evidence(mut self, options: crate::EvidenceOptions) -> Self {
-        self.evidence = Some(options);
+        self.config.set_evidence(Some(options));
         self
     }
 
     /// Optionally attach match evidence to each emitted hit.
     pub fn evidence_opt(mut self, options: Option<crate::EvidenceOptions>) -> Self {
-        self.evidence = options;
+        self.config.set_evidence(options);
         self
     }
 
     /// Attach a cooperative cancellation token.
     pub fn cancel(mut self, cancel: &crate::CancelToken) -> Self {
-        self.cancel = cancel.clone();
+        self.config.set_cancel(cancel);
         self
     }
 
     /// Select which payloads to deliver.
     pub fn delivery(mut self, delivery: FileDelivery) -> Self {
-        self.delivery = delivery;
+        self.config.set_delivery(delivery);
         self
     }
 
     /// Include a separately paginated raw fallback section.
-    pub fn raw(self, options: crate::RawQueryOptions) -> Self {
-        self.raw_opt(Some(options))
+    pub fn raw(mut self, options: crate::RawQueryOptions) -> Self {
+        self.config.set_raw(Some(options));
+        self
     }
 
     /// Set or disable raw fallback delivery.
     pub fn raw_opt(mut self, options: Option<crate::RawQueryOptions>) -> Self {
-        self.raw = options;
+        self.config.set_raw(options);
         self
     }
 
@@ -415,17 +408,7 @@ impl<'idx, L: IndexLoader> IndexQuery<'idx, '_, L> {
         emit: impl for<'b> FnMut(FileResult<'idx, 'b>) -> Result<(), E>,
         emit_raw: impl for<'b> FnMut(crate::RawFallbackResult<'idx, 'b>) -> Result<(), E>,
     ) -> Result<FileQuerySummary, ExecuteError<E>> {
-        self.index
-            .execute_sections_inner(
-                self.collection,
-                self.query,
-                self.delivery,
-                self.evidence,
-                self.raw,
-                &self.cancel,
-                emit,
-                emit_raw,
-            )
+        super::pipeline::execute_indexed(self.index, self.collection, self.config, emit, emit_raw)
             .await
     }
 
@@ -443,23 +426,19 @@ impl<'idx, L: IndexLoader> IndexQuery<'idx, '_, L> {
         mut emit: impl for<'b> FnMut(FileResult<'idx, 'b>),
         mut emit_raw: impl for<'b> FnMut(crate::RawFallbackResult<'idx, 'b>),
     ) -> Result<FileQuerySummary, Error> {
-        match self
-            .try_for_each_with_raw(
+        super::request::unwrap_infallible(
+            self.try_for_each_with_raw(
                 |hit| {
                     emit(hit);
-                    Ok::<_, std::convert::Infallible>(())
+                    Ok(())
                 },
                 |hit| {
                     emit_raw(hit);
                     Ok(())
                 },
             )
-            .await
-        {
-            Ok(summary) => Ok(summary),
-            Err(ExecuteError::Query(error)) => Err(error),
-            Err(ExecuteError::Callback(never)) => match never {},
-        }
+            .await,
+        )
     }
 
     /// Stream structured hits to infallible callbacks.
@@ -474,8 +453,8 @@ impl<'idx, L: IndexLoader> IndexQuery<'idx, '_, L> {
     pub async fn collect(self) -> Result<crate::FilePage, Error> {
         let mut hits = Vec::new();
         let mut raw = Vec::new();
-        let summary = self
-            .try_for_each_with_raw(
+        let summary = super::request::flatten_error(
+            self.try_for_each_with_raw(
                 |res| {
                     hits.push(crate::OwnedFileResult::from_borrowed(res)?);
                     Ok(())
@@ -485,24 +464,15 @@ impl<'idx, L: IndexLoader> IndexQuery<'idx, '_, L> {
                     Ok(())
                 },
             )
-            .await
-            .map_err(|err| match err {
-                ExecuteError::Query(e) | ExecuteError::Callback(e) => e,
-            })?;
-        assert_eq!(hits.len() as u64, summary.emitted);
-        assert_eq!(raw.len() as u64, summary.raw_emitted);
-        Ok(crate::FilePage { summary, hits, raw })
+            .await,
+        )?;
+        Ok(super::request::finish_file_page(summary, hits, raw))
     }
 
     /// Count all structured matches.
-    pub async fn count(self) -> Result<u64, Error> {
-        let summary = self
-            .delivery(FileDelivery::Locator)
-            .limit(0)
-            .evidence_opt(None)
-            .raw_opt(None)
-            .for_each(|_| {})
-            .await?;
+    pub async fn count(mut self) -> Result<u64, Error> {
+        self.config = self.config.into_count_only();
+        let summary = self.for_each(|_| {}).await?;
         assert_eq!(summary.emitted, 0);
         Ok(summary.total)
     }
@@ -575,7 +545,11 @@ impl<L: IndexLoader> FileIndex<L> {
         Ok(related)
     }
 
-    fn relation_query(&self, col: &FileCollection<L>, query: &Query) -> Result<bool, Error> {
+    pub(super) fn relation_query(
+        &self,
+        col: &FileCollection<L>,
+        query: &Query,
+    ) -> Result<bool, Error> {
         let mut related = self.relation_filters(col, query)?;
         for sort in &query.sort {
             if let Some(p) = sort.path.data() {
@@ -583,6 +557,14 @@ impl<L: IndexLoader> FileIndex<L> {
             }
         }
         Ok(related)
+    }
+
+    pub(super) fn has_relation_sort(&self, col: &FileCollection<L>, query: &Query) -> bool {
+        query.sort.iter().any(|s| {
+            s.path
+                .data()
+                .is_some_and(|p| split(self, col, &p.0).is_some())
+        })
     }
 
     /// Describe source-side access without opening source or target files.
@@ -1122,74 +1104,6 @@ fn union_references<L: IndexLoader>(
 }
 
 use crate::{ExecuteError, FileDelivery, FileQuerySummary, FileResult};
-impl<L: IndexLoader> FileIndex<L> {
-    #[allow(clippy::too_many_arguments)]
-    async fn execute_sections_inner<'a, E>(
-        &'a self,
-        name: &str,
-        mut query: Arc<Query<'static>>,
-        delivery: FileDelivery,
-        evidence: Option<crate::EvidenceOptions>,
-        raw_options: Option<crate::RawQueryOptions>,
-        cancel: &crate::CancelToken,
-        emit_structured: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
-        emit_raw: impl for<'b> FnMut(crate::RawFallbackResult<'a, 'b>) -> Result<(), E>,
-    ) -> Result<FileQuerySummary, ExecuteError<E>> {
-        cancel.check()?;
-        let (col, has_relations) = self.query_source(name)?;
-        if !has_relations || !self.relation_query(col, &query)? {
-            return col
-                .execute_sections_with_relations(
-                    super::files::SectionRequest {
-                        query,
-                        delivery,
-                        evidence,
-                        raw: raw_options,
-                        cancel,
-                    },
-                    None,
-                    None,
-                    emit_structured,
-                    emit_raw,
-                )
-                .await;
-        }
-        let started = std::time::Instant::now();
-        Arc::make_mut(&mut query).now_utc_ns = Some(plan::clock(&query));
-        let with_evidence =
-            evidence.is_some() || raw_options.as_ref().is_some_and(|r| r.evidence.is_some());
-        let mut relations = self.resolve(col, &query, 0, with_evidence, cancel).await?;
-        let related_sort = query.sort.iter().any(|s| {
-            s.path
-                .data()
-                .is_some_and(|p| split(self, col, &p.0).is_some())
-        });
-        let context = super::relation_cache::RelationPageContext {
-            index: self,
-            source: col,
-            sort: related_sort,
-        };
-        let resolved = started.elapsed().as_nanos();
-        let mut summary = col
-            .execute_sections_with_relations(
-                super::files::SectionRequest {
-                    query,
-                    delivery,
-                    evidence,
-                    raw: raw_options,
-                    cancel,
-                },
-                Some(&mut relations),
-                Some(&context),
-                emit_structured,
-                emit_raw,
-            )
-            .await?;
-        summary.elapsed_ns = started.elapsed().as_nanos();
-        summary.first_hit_ns = summary.first_hit_ns.map(|n| n + resolved);
-        Ok(summary)
-    }
-}
 
 impl<L: IndexLoader> FileIndex<L> {
     /// Count source facet buckets within a relation-aware filter.

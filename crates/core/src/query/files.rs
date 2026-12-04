@@ -17,7 +17,7 @@ use crate::{
 use std::{sync::Arc, time::Instant};
 
 /// One sort term resolved to an in-memory metadata or forward-column source.
-enum ForwardSortSource<'a> {
+pub(super) enum ForwardSortSource<'a> {
     Metadata(crate::MetadataField),
     Field(&'a crate::storage::field::FieldIndex),
 }
@@ -25,17 +25,8 @@ const SMALL_INDEXED_SORT_MAX: usize = 256;
 const SMALL_INDEXED_MIN_SEGMENTS: usize = 5;
 const _: () = assert!(SMALL_INDEXED_SORT_MAX > 0 && SMALL_INDEXED_MIN_SEGMENTS > 1);
 
-/// Bundled request parameters for a file-collection query execution.
-pub(super) struct SectionRequest<'a> {
-    pub(super) query: Arc<Query<'static>>,
-    pub(super) delivery: FileDelivery,
-    pub(super) evidence: Option<crate::EvidenceOptions>,
-    pub(super) raw: Option<crate::RawQueryOptions>,
-    pub(super) cancel: &'a crate::CancelToken,
-}
-
 /// Single source of truth for file-query scan sorting, payload retention, and page selection.
-enum FileSortPlan<'a> {
+pub(super) enum FileSortPlan<'a> {
     InputOrder,
     Indexed {
         index: usize,
@@ -50,7 +41,18 @@ enum FileSortPlan<'a> {
         prefix: usize,
     },
     ComputedScan,
-    RelationOrder(&'a dyn super::relation_cache::RelationPage),
+    RelationOrder,
+}
+
+/// Output of Stage 2 (Filter & Partition) handed into Stage 3 (Rank & Paginate).
+pub(super) struct ScannedSelection<'a> {
+    pub(super) sort_plan: FileSortPlan<'a>,
+    pub(super) hits: Vec<SegmentHits>,
+    pub(super) deferred: Vec<usize>,
+    pub(super) strategy: RetainStrategy,
+    pub(super) scan: ScanOutput,
+    pub(super) raw_hits: Vec<usize>,
+    pub(super) raw_total: u64,
 }
 
 /// Validated pagination slice `[start .. start + count)` within `total` surviving hits.
@@ -62,14 +64,14 @@ struct PageWindow {
 }
 
 /// Prepared delivery configuration shared across structured and raw result sections.
-struct DeliveryStage<'a> {
-    started: Instant,
-    delivery: FileDelivery,
-    internal: FileDelivery,
-    prepared: Option<&'a super::evidence::PreparedEvidence<'a>>,
-    raw_evidence: Option<&'a super::evidence::PreparedEvidence<'a>>,
-    relations: Option<&'a ResolvedRelations>,
-    cancel: &'a crate::CancelToken,
+pub(super) struct DeliveryStage<'a> {
+    pub(super) started: Instant,
+    pub(super) delivery: FileDelivery,
+    pub(super) internal: FileDelivery,
+    pub(super) prepared: Option<&'a super::evidence::PreparedEvidence<'a>>,
+    pub(super) raw_evidence: Option<&'a super::evidence::PreparedEvidence<'a>>,
+    pub(super) relations: Option<&'a ResolvedRelations>,
+    pub(super) cancel: &'a crate::CancelToken,
 }
 
 impl<'a> FileSortPlan<'a> {
@@ -77,10 +79,10 @@ impl<'a> FileSortPlan<'a> {
         collection: &'a FileCollection<L>,
         route: SortRoute,
         sorts: &[crate::Sort],
-        order: Option<&'a dyn super::relation_cache::RelationPage>,
+        relation_sort: bool,
     ) -> Self {
-        if let Some(order) = order {
-            return Self::RelationOrder(order);
+        if relation_sort {
+            return Self::RelationOrder;
         }
         match route {
             SortRoute::InputOrder => Self::InputOrder,
@@ -121,9 +123,7 @@ impl<'a> FileSortPlan<'a> {
         delivery: FileDelivery,
         compiled: &Arc<[super::collation::CompiledSort]>,
     ) -> RetainStrategy {
-        if matches!(self, Self::RelationOrder(_))
-            || !delivery.needs_bytes()
-            || query.limit == Some(0)
+        if matches!(self, Self::RelationOrder) || !delivery.needs_bytes() || query.limit == Some(0)
         {
             return RetainStrategy::None;
         }
@@ -143,7 +143,7 @@ impl<'a> FileSortPlan<'a> {
     }
 }
 
-type SelectedPages = (Vec<usize>, Vec<usize>, ScanOutput, FileQuerySummary);
+pub(super) type SelectedPages = (Vec<usize>, Vec<usize>, ScanOutput, FileQuerySummary);
 
 /// Pre-resolved handle to one indexed field column for repeated `O(1)` forward lookups.
 #[derive(Clone, Copy)]
@@ -166,11 +166,7 @@ impl<'a> FieldColumn<'a> {
 /// Fluent query runner bound to one [`FileCollection`].
 pub struct FileQuery<'col, L: FileLoader> {
     collection: &'col FileCollection<L>,
-    query: Arc<Query<'static>>,
-    delivery: FileDelivery,
-    evidence: Option<crate::EvidenceOptions>,
-    raw: Option<crate::RawQueryOptions>,
-    cancel: crate::CancelToken,
+    config: super::request::FileQueryConfig,
 }
 
 impl<L: FileLoader> FileCollection<L> {
@@ -179,11 +175,7 @@ impl<L: FileLoader> FileCollection<L> {
     pub fn query(&self, query: impl Into<Arc<Query<'static>>>) -> FileQuery<'_, L> {
         FileQuery {
             collection: self,
-            query: query.into(),
-            delivery: FileDelivery::Locator,
-            evidence: None,
-            raw: None,
-            cancel: crate::CancelToken::none(),
+            config: super::request::FileQueryConfig::new(query),
         }
     }
 
@@ -196,54 +188,55 @@ impl<L: FileLoader> FileCollection<L> {
 impl<'col, L: FileLoader> FileQuery<'col, L> {
     /// Set the number of matching records to skip.
     pub fn offset(mut self, offset: u64) -> Self {
-        Arc::make_mut(&mut self.query).offset = offset;
+        self.config.set_offset(offset);
         self
     }
 
     /// Cap the number of records emitted in the page.
     pub fn limit(mut self, limit: u64) -> Self {
-        Arc::make_mut(&mut self.query).limit = Some(limit);
+        self.config.set_limit(Some(limit));
         self
     }
 
     /// Set or clear the page limit.
     pub fn limit_opt(mut self, limit: Option<u64>) -> Self {
-        Arc::make_mut(&mut self.query).limit = limit;
+        self.config.set_limit(limit);
         self
     }
 
     /// Attach bounded match evidence to each emitted hit.
     pub fn evidence(mut self, options: crate::EvidenceOptions) -> Self {
-        self.evidence = Some(options);
+        self.config.set_evidence(Some(options));
         self
     }
 
     /// Optionally attach match evidence to each emitted hit.
     pub fn evidence_opt(mut self, options: Option<crate::EvidenceOptions>) -> Self {
-        self.evidence = options;
+        self.config.set_evidence(options);
         self
     }
 
     /// Attach a cooperative cancellation token.
     pub fn cancel(mut self, cancel: &crate::CancelToken) -> Self {
-        self.cancel = cancel.clone();
+        self.config.set_cancel(cancel);
         self
     }
 
     /// Select which payloads to deliver.
     pub fn delivery(mut self, delivery: FileDelivery) -> Self {
-        self.delivery = delivery;
+        self.config.set_delivery(delivery);
         self
     }
 
     /// Include a separately paginated raw fallback section.
-    pub fn raw(self, options: crate::RawQueryOptions) -> Self {
-        self.raw_opt(Some(options))
+    pub fn raw(mut self, options: crate::RawQueryOptions) -> Self {
+        self.config.set_raw(Some(options));
+        self
     }
 
     /// Set or disable raw fallback delivery.
     pub fn raw_opt(mut self, options: Option<crate::RawQueryOptions>) -> Self {
-        self.raw = options;
+        self.config.set_raw(options);
         self
     }
 
@@ -253,21 +246,7 @@ impl<'col, L: FileLoader> FileQuery<'col, L> {
         emit: impl for<'b> FnMut(FileResult<'col, 'b>) -> Result<(), E>,
         emit_raw: impl for<'b> FnMut(crate::RawFallbackResult<'col, 'b>) -> Result<(), E>,
     ) -> Result<FileQuerySummary, ExecuteError<E>> {
-        self.collection
-            .execute_sections_with_relations(
-                SectionRequest {
-                    query: self.query,
-                    delivery: self.delivery,
-                    evidence: self.evidence,
-                    raw: self.raw,
-                    cancel: &self.cancel,
-                },
-                None,
-                None,
-                emit,
-                emit_raw,
-            )
-            .await
+        super::pipeline::execute_standalone(self.collection, self.config, emit, emit_raw).await
     }
 
     /// Stream structured hits to fallible callbacks.
@@ -284,23 +263,19 @@ impl<'col, L: FileLoader> FileQuery<'col, L> {
         mut emit: impl for<'b> FnMut(FileResult<'col, 'b>),
         mut emit_raw: impl for<'b> FnMut(crate::RawFallbackResult<'col, 'b>),
     ) -> Result<FileQuerySummary, Error> {
-        match self
-            .try_for_each_with_raw(
+        super::request::unwrap_infallible(
+            self.try_for_each_with_raw(
                 |hit| {
                     emit(hit);
-                    Ok::<_, std::convert::Infallible>(())
+                    Ok(())
                 },
                 |hit| {
                     emit_raw(hit);
                     Ok(())
                 },
             )
-            .await
-        {
-            Ok(summary) => Ok(summary),
-            Err(ExecuteError::Query(error)) => Err(error),
-            Err(ExecuteError::Callback(never)) => match never {},
-        }
+            .await,
+        )
     }
 
     /// Stream structured hits to infallible callbacks.
@@ -315,8 +290,8 @@ impl<'col, L: FileLoader> FileQuery<'col, L> {
     pub async fn collect(self) -> Result<crate::FilePage, Error> {
         let mut hits = Vec::new();
         let mut raw = Vec::new();
-        let summary = self
-            .try_for_each_with_raw(
+        let summary = super::request::flatten_error(
+            self.try_for_each_with_raw(
                 |res| {
                     hits.push(crate::OwnedFileResult::from_borrowed(res)?);
                     Ok(())
@@ -326,24 +301,15 @@ impl<'col, L: FileLoader> FileQuery<'col, L> {
                     Ok(())
                 },
             )
-            .await
-            .map_err(|err| match err {
-                ExecuteError::Query(e) | ExecuteError::Callback(e) => e,
-            })?;
-        assert_eq!(hits.len() as u64, summary.emitted);
-        assert_eq!(raw.len() as u64, summary.raw_emitted);
-        Ok(crate::FilePage { summary, hits, raw })
+            .await,
+        )?;
+        Ok(super::request::finish_file_page(summary, hits, raw))
     }
 
     /// Count all structured matches.
-    pub async fn count(self) -> Result<u64, Error> {
-        let summary = self
-            .delivery(FileDelivery::Locator)
-            .limit(0)
-            .evidence_opt(None)
-            .raw_opt(None)
-            .for_each(|_| {})
-            .await?;
+    pub async fn count(mut self) -> Result<u64, Error> {
+        self.config = self.config.into_count_only();
+        let summary = self.for_each(|_| {}).await?;
         assert_eq!(summary.emitted, 0);
         Ok(summary.total)
     }
@@ -845,78 +811,7 @@ impl<L: FileLoader> FileCollection<L> {
         );
         Ok(explanation)
     }
-    pub(super) async fn execute_sections_with_relations<'a, E>(
-        &'a self,
-        SectionRequest {
-            mut query,
-            delivery,
-            evidence,
-            raw,
-            cancel,
-        }: SectionRequest<'_>,
-        mut relations: Option<&mut ResolvedRelations>,
-        order: Option<&dyn super::relation_cache::RelationPage>,
-        emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
-        emit_raw: impl for<'b> FnMut(crate::RawFallbackResult<'a, 'b>) -> Result<(), E>,
-    ) -> Result<FileQuerySummary, ExecuteError<E>> {
-        cancel.check()?;
-        let started = Instant::now();
-        let raw_opts = raw.as_ref().and_then(|r| r.evidence);
-        freeze_evidence_clock(&mut query, evidence.or(raw_opts));
-        let prepare = |opts| super::evidence::PreparedEvidence::new(&query, opts, true);
-        let prepared = evidence.map(prepare).transpose()?;
-        let raw_evidence = raw_opts.map(prepare).transpose()?;
-        let internal = evidence_delivery(
-            delivery,
-            prepared.as_ref().filter(|p| {
-                !relations
-                    .as_deref()
-                    .is_some_and(|r| p.catalog_with_relations(r))
-            }),
-        );
-        let bound = prepared.as_ref().or(raw_evidence.as_ref());
-        let (route, filter) = self.section_filter(&query, bound, relations.as_deref(), cancel)?;
-        let (page, raw_page, scan, mut summary) = self
-            .select_sections(
-                route,
-                filter,
-                internal,
-                raw.as_ref(),
-                order.filter(|p| p.orders()),
-            )
-            .await?;
-        if let (Some(ctx), Some(rel)) = (order, relations.as_deref_mut())
-            && (prepared.is_some() || raw_evidence.is_some())
-            && rel.deferred.is_some()
-        {
-            let mut delivered = Vec::new();
-            if prepared.is_some() {
-                delivered.extend_from_slice(&page);
-            }
-            if raw_evidence.is_some() {
-                delivered.extend_from_slice(&raw_page);
-            }
-            ctx.complete_evidence(rel, &delivered, cancel).await?;
-        }
-        let relations = relations.as_deref();
-        if let Some(rel) = relations {
-            summary.scan_files_opened += rel.opened;
-            summary.candidates_scanned += rel.scanned;
-        }
-        let stage = DeliveryStage {
-            started,
-            delivery,
-            internal,
-            prepared: prepared.as_ref(),
-            raw_evidence: raw_evidence.as_ref(),
-            relations,
-            cancel,
-        };
-        self.deliver_sections(&stage, (page, raw_page, scan, summary), emit, emit_raw)
-            .await
-    }
-
-    async fn deliver_sections<'a, E>(
+    pub(super) async fn deliver_sections<'a, E>(
         &'a self,
         stage: &DeliveryStage<'_>,
         selection: SelectedPages,
@@ -1006,14 +901,14 @@ impl<L: FileLoader> FileCollection<L> {
         .map_err(flatten_callback)
     }
 
-    async fn select_sections(
+    pub(super) async fn scan_stage(
         &self,
         route: SortRoute,
         filter: Arc<FileFilter>,
         delivery: FileDelivery,
         raw: Option<&crate::RawQueryOptions>,
-        order: Option<&dyn super::relation_cache::RelationPage>,
-    ) -> Result<SelectedPages, Error> {
+        relation_sort: bool,
+    ) -> Result<ScannedSelection<'_>, Error> {
         let (mut hits, mut pending) = self.collect_segment_bounds(&filter)?;
         let mut raw_hits = Vec::new();
         let collect_raw = raw.is_some_and(|options| options.limit != Some(0));
@@ -1022,7 +917,7 @@ impl<L: FileLoader> FileCollection<L> {
             .split_raw_segment_hits(&mut hits, collect_raw.then_some(&mut raw_hits));
         let certain: u64 = hits.iter().map(|hit| hit.slots.len()).sum();
         let query = &filter.query;
-        let sort_plan = FileSortPlan::resolve(self, route, &query.sort, order);
+        let sort_plan = FileSortPlan::resolve(self, route, &query.sort, relation_sort);
         let (sort, deferred) = scan_order(query, &sort_plan, certain, &hits, &mut pending);
         let strategy = sort_plan.retain_strategy(query, delivery, &filter.compiled);
         let mut scan = self
@@ -1037,25 +932,28 @@ impl<L: FileLoader> FileCollection<L> {
         raw_total += self
             .catalog
             .split_raw_verified(&mut scan.verified, collect_raw.then_some(&mut raw_hits));
-        let raw_page = match raw {
-            Some(options) if !raw_hits.is_empty() => self.raw_page(raw_hits, &filter, options)?,
-            _ => Vec::new(),
-        };
-        let (total, page) = self
-            .select_page(filter, &sort_plan, hits, deferred, strategy, &mut scan)
-            .await?;
-        let mut summary = self.file_summary(total, page.len(), &scan);
-        summary.raw_total = raw_total;
-        summary.raw_emitted = raw_page.len() as u64;
-        Ok((page, raw_page, scan, summary))
+        self.include_verified_hits(&mut hits, &scan, &filter.cancel)?;
+        Ok(ScannedSelection {
+            sort_plan,
+            hits,
+            deferred,
+            strategy,
+            scan,
+            raw_hits,
+            raw_total,
+        })
     }
 
-    fn raw_page(
+    pub(super) fn raw_page(
         &self,
         rows: Vec<usize>,
         filter: &FileFilter,
         options: &crate::RawQueryOptions,
     ) -> Result<Vec<usize>, Error> {
+        let bounds = super::pager::page_bounds(rows.len() as u64, options.offset, options.limit);
+        if bounds.is_empty() {
+            return Ok(Vec::new());
+        }
         let sorts: Vec<_> = filter
             .query
             .sort
@@ -1073,7 +971,7 @@ impl<L: FileLoader> FileCollection<L> {
                 .collect::<Result<Vec<_>, _>>()?;
             ranks.push((keys, hit.ordinal, ordinal));
         }
-        ranks.sort_unstable_by(|a, b| {
+        let page = super::pager::select_page_by(&mut ranks, bounds, |a, b| {
             for (i, (_, cmp)) in sorts.iter().enumerate() {
                 let order =
                     scan::compare_key_slices(&a.0[i..=i], &b.0[i..=i], std::slice::from_ref(*cmp));
@@ -1083,17 +981,7 @@ impl<L: FileLoader> FileCollection<L> {
             }
             a.1.cmp(&b.1)
         });
-        Ok(ranks
-            .into_iter()
-            .skip(options.offset.try_into().unwrap_or(usize::MAX))
-            .take(
-                options
-                    .limit
-                    .and_then(|n| n.try_into().ok())
-                    .unwrap_or(usize::MAX),
-            )
-            .map(|(_, _, i)| i)
-            .collect())
+        Ok(page.into_iter().map(|(_, _, i)| i).collect())
     }
 
     async fn deliver_page<'a, E>(
@@ -1214,7 +1102,7 @@ impl<L: FileLoader> FileCollection<L> {
         Ok(())
     }
 
-    fn section_filter(
+    pub(super) fn section_filter(
         &self,
         query: &Arc<Query<'static>>,
         prepared: Option<&super::evidence::PreparedEvidence<'_>>,
@@ -1288,7 +1176,12 @@ impl<L: FileLoader> FileCollection<L> {
         Ok((hits, pending))
     }
 
-    fn file_summary(&self, total: u64, emitted: usize, scan: &ScanOutput) -> FileQuerySummary {
+    pub(super) fn file_summary(
+        &self,
+        total: u64,
+        emitted: usize,
+        scan: &ScanOutput,
+    ) -> FileQuerySummary {
         assert!(total <= self.catalog.len() as u64);
         assert!(emitted as u64 <= total);
         FileQuerySummary {
@@ -1308,33 +1201,28 @@ impl<L: FileLoader> FileCollection<L> {
         }
     }
 
-    async fn select_page(
+    pub(super) async fn select_local_page(
         &self,
         filter: Arc<FileFilter>,
         sort_plan: &FileSortPlan<'_>,
-        mut hits: Vec<SegmentHits>,
+        hits: Vec<SegmentHits>,
         deferred: Vec<usize>,
         strategy: RetainStrategy,
         scan: &mut ScanOutput,
     ) -> Result<(u64, Vec<usize>), Error> {
         filter.cancel.check()?;
         debug_assert!(deferred.is_empty() || sort_plan.needs_scan_sort());
-        self.include_verified_hits(&mut hits, scan, &filter.cancel)?;
-        if let FileSortPlan::RelationOrder(order) = sort_plan {
-            return order.page(&filter, &hits, scan).await;
-        }
         let total = hits.iter().map(|hit| hit.slots.len()).sum();
         let query = &filter.query;
-        let start = query.offset.min(total) as usize;
-        let count = query.limit.unwrap_or(total).min(total - start as u64) as usize;
-        if count == 0 {
+        let bounds = super::pager::page_bounds(total, query.offset, query.limit);
+        if bounds.is_empty() {
             return Ok((total, Vec::new()));
         }
-        assert!(start < total as usize);
+        assert!(bounds.start < total as usize);
         let window = PageWindow {
             total,
-            start,
-            count,
+            start: bounds.start,
+            count: bounds.count,
         };
         let page = match sort_plan {
             FileSortPlan::InputOrder => self.input_order_page(&hits, window),
@@ -1355,8 +1243,8 @@ impl<L: FileLoader> FileCollection<L> {
                 query.sort[0].direction,
                 self.catalog.is_monotonic(),
                 |ordinal| self.catalog.ordinal(ordinal),
-                start,
-                count,
+                bounds.start,
+                bounds.count,
             )?,
             FileSortPlan::IndexedPrefix { index } => {
                 self.indexed_prefix_page(filter, *index, hits, window, strategy, scan)
@@ -1366,13 +1254,13 @@ impl<L: FileLoader> FileCollection<L> {
                 self.metadata_prefix_page(filter, *prefix, &hits, window, strategy, scan)
                     .await?
             }
-            FileSortPlan::RelationOrder(_) => unreachable!(),
+            FileSortPlan::RelationOrder => unreachable!("relation sort uses RelationRanker"),
             FileSortPlan::ComputedScan => {
                 self.computed_sort_page(filter, deferred, strategy, scan, window)
                     .await?
             }
         };
-        assert_eq!(page.len(), count);
+        assert_eq!(page.len(), bounds.count);
         Ok((total, page))
     }
 
@@ -1634,21 +1522,12 @@ impl<L: FileLoader> FileCollection<L> {
             ranks.push((keys, logical, n));
         }
         assert_eq!(ranks.len(), total);
-        let cmp = |a: &(Vec<Option<crate::model::ScalarKey>>, u64, usize),
-                   b: &(Vec<Option<crate::model::ScalarKey>>, u64, usize)| {
+        let bounds = super::pager::PageBounds { start, count };
+        let selected = super::pager::select_page_by(&mut ranks, bounds, |a, b| {
             scan::compare_key_slices(&a.0, &b.0, &filter.compiled).then_with(|| a.1.cmp(&b.1))
-        };
-        let end = start + count;
-        if end < total {
-            ranks.select_nth_unstable_by(end - 1, cmp);
-            ranks.truncate(end);
-        }
-        if start > 0 {
-            ranks.select_nth_unstable_by(start, cmp);
-        }
-        ranks[start..end].sort_unstable_by(cmp);
+        });
         filter.cancel.check()?;
-        let page: Vec<_> = ranks[start..end].iter().map(|row| row.2).collect();
+        let page: Vec<_> = selected.into_iter().map(|row| row.2).collect();
         assert_eq!(page.len(), count);
         Ok(page)
     }
@@ -1672,24 +1551,19 @@ impl<L: FileLoader> FileCollection<L> {
             })
             .collect::<Result<Vec<_>, Error>>()?;
         cancel.check()?;
-        ranks.sort_unstable_by(|(left, left_order, _), (right, right_order, _)| {
-            scan::compare_key_slices(left, right, compiled)
-                .then_with(|| left_order.cmp(right_order))
-        });
-        Ok(ranks
+        let bounds = super::pager::PageBounds { start, count };
+        let selected = super::pager::select_page_by(
+            &mut ranks,
+            bounds,
+            |(left, left_order, _), (right, right_order, _)| {
+                scan::compare_key_slices(left, right, compiled)
+                    .then_with(|| left_order.cmp(right_order))
+            },
+        );
+        Ok(selected
             .into_iter()
-            .skip(start)
-            .take(count)
             .map(|(_, _, physical)| physical)
             .collect())
-    }
-}
-
-/// Evidence and planning must see one instant even when both result sections request evidence.
-fn freeze_evidence_clock(query: &mut Arc<Query<'static>>, options: Option<crate::EvidenceOptions>) {
-    if query.now_utc_ns.is_none() && options.is_some() {
-        Arc::make_mut(query).now_utc_ns =
-            Some(crate::DatetimeKey::from_system_time(std::time::SystemTime::now()).0);
     }
 }
 
@@ -1736,19 +1610,6 @@ fn attach_evidence(
         }
     }
     Ok(())
-}
-
-fn evidence_delivery(
-    delivery: FileDelivery,
-    prepared: Option<&super::evidence::PreparedEvidence<'_>>,
-) -> FileDelivery {
-    if prepared.is_none_or(|p| p.catalog_only()) || delivery.needs_record() {
-        delivery
-    } else if delivery.exposes_bytes() {
-        FileDelivery::BytesAndRecord
-    } else {
-        FileDelivery::Record
-    }
 }
 
 fn flatten_callback<E>(err: ExecuteError<ExecuteError<E>>) -> ExecuteError<E> {

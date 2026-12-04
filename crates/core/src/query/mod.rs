@@ -11,10 +11,15 @@ pub use execute::{CollectionPage, CollectionQuery};
 mod facet;
 pub use facet::{FacetBucket, FacetOrder, FacetPage, FacetRequest, KnownField};
 mod merge;
+mod pager;
 mod parser;
+#[cfg(feature = "file-ingestion")]
+mod pipeline;
 mod plan;
 pub(crate) mod predicate;
 pub(crate) mod regex;
+#[cfg(feature = "file-ingestion")]
+mod request;
 mod size_literal;
 pub use parser::{parse_filter, parse_filter_with};
 pub(crate) mod collation;

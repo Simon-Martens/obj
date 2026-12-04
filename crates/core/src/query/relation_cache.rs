@@ -15,17 +15,13 @@ use crate::{
 };
 use std::{
     cmp::Ordering,
-    collections::{BinaryHeap, HashMap},
-    future::Future,
+    collections::HashMap,
     ops::ControlFlow::{Break, Continue},
-    pin::Pin,
     sync::Arc,
 };
 
 const TARGET_CACHE_BYTES_MAX: usize = 64 * 1024 * 1024;
-const TOPK_HEAP_MAX: usize = 4096;
 const _: () = assert!(TARGET_CACHE_BYTES_MAX >= 1024 * 1024);
-const _: () = assert!(TOPK_HEAP_MAX > 0);
 
 /// Decoded targets are keyed by identity within a single immutable index snapshot.
 pub(super) struct TargetValueCache<'a, L: IndexLoader> {
@@ -405,75 +401,44 @@ impl PartialEq for TopEntry {
 
 impl Eq for TopEntry {}
 
-/// Relation-aware ordering is available only on a multi-collection snapshot.
-pub(super) struct RelationPageContext<'a, L: IndexLoader> {
+/// Concrete relation-aware ranker and deferred evidence resolver for an indexed query.
+pub(super) struct RelationRanker<'a, L: IndexLoader> {
     pub(super) index: &'a FileIndex<L>,
-    pub(super) sort: bool,
     pub(super) source: &'a FileCollection<L>,
 }
 
 type OrderedPage = Result<(u64, Vec<usize>), Error>;
-pub(super) trait RelationPage: Sync {
-    fn orders(&self) -> bool;
-    fn complete_evidence<'a>(
-        &'a self,
-        relations: &'a mut ResolvedRelations,
-        page: &'a [usize],
-        cancel: &'a CancelToken,
-    ) -> Pin<Box<dyn Future<Output = Result<(), Error>> + Send + 'a>>;
 
-    fn page<'a>(
-        &'a self,
-        filter: &'a FileFilter,
-        hits: &'a [SegmentHits],
-        scan: &'a mut ScanOutput,
-    ) -> Pin<Box<dyn Future<Output = OrderedPage> + Send + 'a>>;
-}
-
-impl<L: IndexLoader> RelationPage for RelationPageContext<'_, L> {
-    fn orders(&self) -> bool {
-        self.sort
-    }
-    fn complete_evidence<'a>(
-        &'a self,
-        relations: &'a mut ResolvedRelations,
-        page: &'a [usize],
-        cancel: &'a CancelToken,
-    ) -> Pin<Box<dyn Future<Output = Result<(), Error>> + Send + 'a>> {
-        Box::pin(async move {
-            let Some(deferred) = relations.deferred.take() else {
-                return Ok(());
-            };
-            let mut cache = TargetValueCache::new(self.index);
-            for &n in page {
-                let hit = self.source.catalog.hit(n);
-                let h = hit.handle;
-                if hit.is_raw_fallback || !deferred.certain[h.segment].contains(h.slot) {
-                    continue;
-                }
-                cancel.check()?;
-                let row = self.source.load_value(h).await?;
-                relations.scanned += 1;
-                relations.opened += u64::from(!self.source.catalog.is_inline_ordinal(n));
-                for (i, t) in &deferred.terms {
-                    if cache.compare(self.source, &hit, &row, t, cancel).await? {
-                        insert_proof(relations, *i, h);
-                    }
+impl<L: IndexLoader> RelationRanker<'_, L> {
+    pub(super) async fn complete_evidence(
+        &self,
+        relations: &mut ResolvedRelations,
+        page: &[usize],
+        cancel: &CancelToken,
+    ) -> Result<(), Error> {
+        let Some(deferred) = relations.deferred.take() else {
+            return Ok(());
+        };
+        let mut cache = TargetValueCache::new(self.index);
+        for &n in page {
+            let hit = self.source.catalog.hit(n);
+            let h = hit.handle;
+            if hit.is_raw_fallback || !deferred.certain[h.segment].contains(h.slot) {
+                continue;
+            }
+            cancel.check()?;
+            let row = self.source.load_value(h).await?;
+            relations.scanned += 1;
+            relations.opened += u64::from(!self.source.catalog.is_inline_ordinal(n));
+            for (i, t) in &deferred.terms {
+                if cache.compare(self.source, &hit, &row, t, cancel).await? {
+                    insert_proof(relations, *i, h);
                 }
             }
-            relations.scanned += cache.scanned;
-            relations.opened += cache.files;
-            Ok(())
-        })
-    }
-
-    fn page<'a>(
-        &'a self,
-        filter: &'a FileFilter,
-        hits: &'a [SegmentHits],
-        scan: &'a mut ScanOutput,
-    ) -> Pin<Box<dyn Future<Output = OrderedPage> + Send + 'a>> {
-        Box::pin(self.rank(filter, hits, scan))
+        }
+        relations.scanned += cache.scanned;
+        relations.opened += cache.files;
+        Ok(())
     }
 }
 
@@ -586,7 +551,7 @@ enum SourceSortPlan<'a> {
     },
 }
 
-impl<L: IndexLoader> RelationPageContext<'_, L> {
+impl<L: IndexLoader> RelationRanker<'_, L> {
     fn plan_forward_source_sorts(&self, sorts: &[crate::Sort]) -> Option<Vec<SourceSortPlan<'_>>> {
         let mut plans = Vec::with_capacity(sorts.len());
         for sort in sorts {
@@ -614,23 +579,19 @@ impl<L: IndexLoader> RelationPageContext<'_, L> {
         }
         Some(plans)
     }
-    async fn rank(
+
+    pub(super) async fn rank(
         &self,
         filter: &FileFilter,
         hits: &[SegmentHits],
         scan: &mut ScanOutput,
     ) -> OrderedPage {
         let total = hits.iter().map(|h| h.slots.len()).sum::<u64>();
-        let start = filter.query.offset.min(total) as usize;
-        let count = filter
-            .query
-            .limit
-            .unwrap_or(total)
-            .min(total - start as u64) as usize;
-        if count == 0 {
+        let bounds = super::pager::page_bounds(total, filter.query.offset, filter.query.limit);
+        if bounds.is_empty() {
             return Ok((total, Vec::new()));
         }
-        if let Some(page) = self.grouped_relation_page(filter, hits, start, count)? {
+        if let Some(page) = self.grouped_relation_page(filter, hits, bounds.start, bounds.count)? {
             return Ok((total, page));
         }
         let ordinals = execute::input_order(hits).collect::<Vec<_>>();
@@ -642,7 +603,7 @@ impl<L: IndexLoader> RelationPageContext<'_, L> {
         self.prefetch_sort_targets(&filter.query.sort, &rows, &mut cache, &filter.cancel)
             .await?;
         let page = self
-            .select_top_page(filter, rows, &mut cache, start, count)
+            .select_top_page(filter, rows, &mut cache, bounds)
             .await?;
         scan.candidates_scanned += cache.scanned;
         scan.files_opened += cache.files;
@@ -822,44 +783,23 @@ impl<L: IndexLoader> RelationPageContext<'_, L> {
         filter: &FileFilter,
         rows: Vec<(usize, u64, Vec<SortCell>)>,
         cache: &mut TargetValueCache<'_, L>,
-        start: usize,
-        count: usize,
+        bounds: super::pager::PageBounds,
     ) -> Result<Vec<usize>, Error> {
-        let end = start + count;
-        let use_heap = end <= TOPK_HEAP_MAX;
-        let mut heap = BinaryHeap::with_capacity(if use_heap { end + 1 } else { 0 });
-        let mut all = Vec::with_capacity(if use_heap { 0 } else { rows.len() });
+        let mut top = super::pager::TopKHeap::with_total_hint(bounds, Some(rows.len()));
         for (idx, (physical, logical, cells)) in rows.into_iter().enumerate() {
             filter.cancel.check_stride(idx)?;
             let keys =
                 resolve_sort_cells(cells, &filter.query.sort, logical, cache, &filter.cancel)
                     .await?;
-            let entry = TopEntry {
+            top.push(TopEntry {
                 keys,
                 logical,
                 physical,
                 compiled: filter.compiled.clone(),
-            };
-            if use_heap {
-                if heap.len() < end {
-                    heap.push(entry);
-                } else if entry < *heap.peek().expect("nonempty heap") {
-                    heap.pop();
-                    heap.push(entry);
-                }
-            } else {
-                all.push(entry);
-            }
+            });
         }
         filter.cancel.check()?;
-        let mut winners = if use_heap { heap.into_vec() } else { all };
-        winners.sort_unstable();
-        Ok(winners
-            .into_iter()
-            .skip(start)
-            .take(count)
-            .map(|e| e.physical)
-            .collect())
+        Ok(top.finish().into_iter().map(|e| e.physical).collect())
     }
 }
 

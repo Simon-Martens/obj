@@ -265,10 +265,11 @@ impl<'a, R> Collection<'a, R> {
         let matches = self.select(cancel, plan, trace)?;
         cancel.check()?;
         let total: u64 = matches.iter().map(|hits| hits.slots.len()).sum();
-        let start = query.offset.min(total);
-        let count = query.limit.unwrap_or(total).min(total - start);
-        let page = start..start + count;
-        if page.is_empty() {
+        let bounds = super::pager::page_bounds(total, query.offset, query.limit);
+        let page = bounds.start as u64..bounds.end() as u64;
+        let start = bounds.start as u64;
+        let count = bounds.count as u64;
+        if bounds.is_empty() {
             return Ok(QuerySummary { total, emitted: 0 });
         }
         match plan.sort {

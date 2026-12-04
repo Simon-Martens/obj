@@ -8,11 +8,6 @@ use crate::{
 
 use super::{Error, SortDirection, execute::SegmentHits};
 
-#[cfg(feature = "file-ingestion")]
-const TOPK_HEAP_MAX: usize = 4096;
-#[cfg(feature = "file-ingestion")]
-const _: () = assert!(TOPK_HEAP_MAX > 0);
-
 /// Merge the ordered posting groups of the covered segments and then emit missing rows.
 struct Merge<'index> {
     cancel: crate::CancelToken,
@@ -279,65 +274,16 @@ pub(super) fn select_logical_page(
     count: usize,
     ordinal: impl Fn(usize) -> usize,
 ) -> Vec<usize> {
-    assert!(count > 0);
-    let end = start + count;
-    assert!(end <= total);
-    let page = if end <= TOPK_HEAP_MAX && end < total {
-        select_logical_heap(physical, start, end, ordinal)
-    } else {
-        select_logical_partition(physical, total, start, end, ordinal)
-    };
+    let bounds = super::pager::PageBounds { start, count };
+    assert!(!bounds.is_empty());
+    assert!(bounds.end() <= total);
+    let mut top = super::pager::TopKHeap::with_total_hint(bounds, Some(total));
+    for phys in physical {
+        top.push((ordinal(phys), phys));
+    }
+    let page: Vec<_> = top.finish().into_iter().map(|(_, phys)| phys).collect();
     assert_eq!(page.len(), count);
     page
-}
-
-#[cfg(feature = "file-ingestion")]
-fn select_logical_heap(
-    physical: impl Iterator<Item = usize>,
-    start: usize,
-    end: usize,
-    ordinal: impl Fn(usize) -> usize,
-) -> Vec<usize> {
-    assert!(end > 0);
-    assert!(start < end);
-    // Max-heap keeps the `end` smallest `(logical, physical)` pairs; root is the largest kept.
-    let mut heap: BinaryHeap<(usize, usize)> = BinaryHeap::with_capacity(end);
-    for phys in physical {
-        let key = ordinal(phys);
-        if heap.len() < end {
-            heap.push((key, phys));
-        } else if key < heap.peek().unwrap().0 {
-            *heap.peek_mut().unwrap() = (key, phys);
-        }
-    }
-    assert_eq!(heap.len(), end);
-    let sorted = heap.into_sorted_vec();
-    sorted[start..end].iter().map(|&(_, phys)| phys).collect()
-}
-
-#[cfg(feature = "file-ingestion")]
-fn select_logical_partition(
-    physical: impl Iterator<Item = usize>,
-    total: usize,
-    start: usize,
-    end: usize,
-    ordinal: impl Fn(usize) -> usize,
-) -> Vec<usize> {
-    assert!(start < end);
-    assert!(end <= total);
-    let mut keyed: Vec<(usize, usize)> = Vec::with_capacity(total);
-    keyed.extend(physical.map(|phys| (ordinal(phys), phys)));
-    assert_eq!(keyed.len(), total);
-    if end < total {
-        keyed.select_nth_unstable_by_key(end - 1, |&(logical, _)| logical);
-        keyed.truncate(end);
-    }
-    if start > 0 {
-        keyed.select_nth_unstable_by_key(start, |&(logical, _)| logical);
-    }
-    let slice = &mut keyed[start..end];
-    slice.sort_unstable_by_key(|&(logical, _)| logical);
-    slice.iter().map(|&(_, phys)| phys).collect()
 }
 
 /// Resolve ties by logical input order when live segments interleave.
