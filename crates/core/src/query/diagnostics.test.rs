@@ -3,7 +3,6 @@ use serde_json::json;
 use crate::{
     CaseSensitivity, Collection, Comparison, Query, QuerySummary, Settings, Sort, SortDirection,
     diagnostics::{AccessRoute, ExplainedTerm, ScanReason, SortRoute, TermWork},
-    storage::DictionaryBackend,
 };
 
 use super::tests::{compare, fts, path, run, worked_records};
@@ -25,8 +24,7 @@ fn trace_counts_exact_work_in_caller_order() {
         fields: vec![path("year")],
         auto_fts: true,
     };
-    let indexed =
-        Collection::build_segmented(&records, settings, 2, DictionaryBackend::Memory).unwrap();
+    let indexed = Collection::build_segmented(&records, settings, 2).unwrap();
     let query = worked_query();
 
     let mut ordinals = vec![];
@@ -92,8 +90,7 @@ fn reversed_work_and_empty_delivery_are_reported() {
         fields: vec![path("year")],
         auto_fts: true,
     };
-    let indexed =
-        Collection::build_segmented(&records, settings, 2, DictionaryBackend::Memory).unwrap();
+    let indexed = Collection::build_segmented(&records, settings, 2).unwrap();
     let mut query = worked_query();
     query.terms.reverse();
     query.limit = Some(0);
@@ -233,9 +230,7 @@ fn inventory_counts_shared_field_keys_and_grams_once_across_segments() {
         fields: vec![crate::Path::default()],
         auto_fts: true,
     };
-    let collection =
-        Collection::build_segmented(&records, settings.clone(), 2, DictionaryBackend::Memory)
-            .unwrap();
+    let collection = Collection::build_segmented(&records, settings.clone(), 2).unwrap();
     let (_, first) = Collection::build_with_diagnostics(&records[..2], settings.clone()).unwrap();
     let (_, second) = Collection::build_with_diagnostics(&records[2..], settings).unwrap();
     for ((index, first), second) in collection

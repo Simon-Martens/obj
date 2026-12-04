@@ -106,27 +106,7 @@ impl Settings {
     }
 }
 
-/// Physical per-segment dictionary representation for field indexes.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum FieldBackend {
-    /// Direct flat sorted byte arena (`FlatFieldStore`), built without `BTreeMap`.
-    #[default]
-    Flat,
-    /// Legacy in-memory `BTreeMap<ScalarKey, Slots>` backend retained for benchmarking.
-    BTree,
-}
-
-/// Physical per-segment posting representation for whole-record bigram FTS.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum FtsBackend {
-    /// Packed sparse LEB128 / dense bitset columns (`Packed`).
-    #[default]
-    Packed,
-    /// Legacy `BTreeMap<u16, Slots>` bigram channels retained for benchmarking.
-    BTree,
-}
-
-/// Construction limits and backend selection for a single collection.
+/// Construction limits for a single collection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BuildOptions {
     /// Publish readable malformed files as searchable raw records.
@@ -139,10 +119,6 @@ pub struct BuildOptions {
     pub segment_records: Option<u32>,
     /// Maximum field-staging bytes before sealing a segment early. `None` uses 8 MiB.
     pub segment_bytes: Option<usize>,
-    /// Field-index dictionary backend.
-    pub field_backend: FieldBackend,
-    /// Whole-record bigram FTS storage backend.
-    pub fts_backend: FtsBackend,
 }
 
 impl Default for BuildOptions {
@@ -152,8 +128,6 @@ impl Default for BuildOptions {
             max_workers: None,
             segment_records: None,
             segment_bytes: None,
-            field_backend: FieldBackend::default(),
-            fts_backend: FtsBackend::default(),
         }
     }
 }

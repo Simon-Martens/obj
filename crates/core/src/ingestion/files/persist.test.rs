@@ -1,9 +1,8 @@
 //! Exhaustive tests for on-disk segment persistence (`save` / `open`) and zero-copy `mmap`.
 use super::*;
 use crate::{
-    CaseSensitivity, Comparison, FieldBackend, FtsBackend, Literal, Operand, PathStep, Quantifier,
-    Query, Sort, SortDirection, Term,
-    storage::{Store, bigram::BigramIndex},
+    CaseSensitivity, Comparison, Literal, Operand, PathStep, Quantifier, Query, Sort,
+    SortDirection, Term, storage::Store,
 };
 use serde_json::{Value, json};
 use std::{
@@ -782,14 +781,8 @@ fn assert_all_segments_mapped<L: FileLoader>(col: &FileCollection<L>, expect_fts
             Some(text) => {
                 assert!(expect_fts);
                 assert!(text.is_mapped(), "BigramIndex must be mmap-backed");
-                let BigramIndex::Packed {
-                    adjacent,
-                    skip_one,
-                    codepoints,
-                } = text
-                else {
-                    panic!("expected persisted Packed BigramIndex");
-                };
+                let (adjacent, skip_one, codepoints) =
+                    (text.adjacent(), text.skip_one(), text.codepoints());
                 assert!(adjacent.is_mapped());
                 assert!(skip_one.is_mapped());
                 assert!(codepoints.is_mapped());
@@ -1310,72 +1303,6 @@ fn zero_copy_mmap_verification_contrasts_in_memory_and_loaded_segments() {
             assert_eq!(empty_store.len(), 0);
             assert!(empty_store.is_mapped());
             assert!(empty_store.as_raw_bytes().is_empty());
-        }
-    });
-}
-
-#[test]
-fn btree_backend_save_converts_to_mapped_flat_and_packed() {
-    let data = TestDir::new("btree-data");
-    let cache = TestDir::new("btree-cache");
-    let _docs = write_numbered_docs(&data, 96);
-    let btree_opts = BuildOptions {
-        max_workers: NonZeroUsize::new(1),
-        segment_records: Some(64),
-        field_backend: FieldBackend::BTree,
-        fts_backend: FtsBackend::BTree,
-        ..BuildOptions::default()
-    };
-    runtime().block_on(async {
-        let orig =
-            FileCollection::build(PersistJsonLoader::new(&data), base_settings(), btree_opts)
-                .await
-                .unwrap();
-        assert_eq!(orig.segments.len(), 2);
-        for seg in &orig.catalog.sources.chunks {
-            for field_seg in seg.indexes.fields_slice() {
-                assert!(matches!(field_seg.store_ref(), Store::Memory(_)));
-            }
-            let text = seg.indexes.text_ref().unwrap();
-            assert!(matches!(text, BigramIndex::BTree { .. }));
-            assert!(!text.is_mapped());
-        }
-        orig.save(&cache.0).unwrap();
-        let reopened = FileCollection::open(
-            PersistJsonLoader::new(&data),
-            base_settings(),
-            btree_opts,
-            &cache.0,
-            CacheOptions {
-                verify_segment_checksums: true,
-                ..CacheOptions::default()
-            },
-        )
-        .unwrap();
-        assert_all_segments_mapped(&reopened, true);
-        for query in [
-            Query::default(),
-            Query::parse(r#"group = "alpha""#).unwrap(),
-            Query::parse("score >= 0").unwrap(),
-            Query::parse(r#""needle""#).unwrap(),
-            Query {
-                sort: vec![Sort {
-                    collation: None,
-                    path: field("score").into(),
-                    direction: SortDirection::Descending,
-                }],
-                ..Query::default()
-            },
-            Query {
-                sort: vec![Sort {
-                    collation: None,
-                    path: field("rank").into(),
-                    direction: SortDirection::Ascending,
-                }],
-                ..Query::default()
-            },
-        ] {
-            assert_query_parity(&orig, &reopened, query).await;
         }
     });
 }

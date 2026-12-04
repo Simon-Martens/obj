@@ -33,7 +33,7 @@ use crate::{
     BuildOptions, Error, Record, Settings,
     index::Index,
     segmentation::{self, SegmentRange},
-    storage::{DictionaryBackend, SegmentBuilder, SegmentIndexes},
+    storage::{SegmentBuilder, SegmentIndexes},
 };
 
 #[cfg(test)]

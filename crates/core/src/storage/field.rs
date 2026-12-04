@@ -31,7 +31,7 @@ pub(crate) const DOMAIN_RELATION: u8 = 32;
 #[derive(Clone)]
 pub(crate) struct FieldSegment {
     pub(crate) domain_flags: u8,
-    pub(crate) store: Arc<Store<ScalarKey>>,
+    pub(crate) store: Arc<Store>,
     pub(super) scalar_order: bool,
     pub(crate) present: Option<Arc<Slots>>,
     pub(crate) count: u32,
@@ -91,36 +91,20 @@ impl FieldSegment {
                 .expect("single builder")
                 .truncate_from(start_slot);
         }
-        self.writable().rollback_slots(start_slot, ELEMENT_BASE);
     }
 
     /// Append all indexed `ScalarKey`s for `slot` (ascending key order) into `out`.
-    pub(crate) fn forward_keys(&self, slot: u32, out: &mut Vec<ScalarKey>) -> Result<(), Error> {
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn forward_keys(&self, slot: u32, out: &mut Vec<ScalarKey>) {
         assert!(slot < self.count);
-        if let Store::Flat(store) = self.store.as_ref() {
-            store.forward_keys(slot, out);
-            return Ok(());
-        }
-        let element_slot = ELEMENT_BASE + slot;
-        for entry in self.store.range((Unbounded, Unbounded))? {
-            let entry = entry?;
-            if entry.slots.contains(slot)
-                || (self.has_terminal_array && entry.slots.contains(element_slot))
-            {
-                out.push(entry.key.into_owned());
-            }
-        }
-        Ok(())
+        self.store.as_flat().forward_keys(slot, out);
     }
-    /// Resolve indexed values by slot, scanning the dictionary on BTree backends.
-    pub(crate) fn forward_value(&self, slot: u32) -> Result<crate::IndexedFieldValue, Error> {
+    /// Resolve indexed values from the forward column.
+    pub(crate) fn forward_value(&self, slot: u32) -> crate::IndexedFieldValue {
         assert!(slot < self.count);
-        if let Store::Flat(store) = self.store.as_ref() {
-            return Ok(store.forward_value(slot, &self.relation_targets));
-        }
-        let mut keys = Vec::new();
-        self.forward_keys(slot, &mut keys)?;
-        Ok(classify_indexed_keys(&keys, &self.relation_targets))
+        self.store
+            .as_flat()
+            .forward_value(slot, &self.relation_targets)
     }
     #[cfg(feature = "file-ingestion")]
     pub(crate) fn flags_byte(&self) -> u8 {
@@ -146,7 +130,7 @@ impl FieldSegment {
 
     #[cfg(feature = "file-ingestion")]
     pub(super) fn from_store(
-        store: Store<ScalarKey>,
+        store: Store,
         flags: u8,
         domain_flags: u8,
         present: Option<Slots>,
@@ -172,14 +156,14 @@ impl FieldSegment {
     }
 
     #[cfg(feature = "file-ingestion")]
-    pub(crate) fn store_ref(&self) -> &Store<ScalarKey> {
+    pub(crate) fn store_ref(&self) -> &Store {
         &self.store
     }
 
-    pub(super) fn new(backend: super::DictionaryBackend) -> Self {
+    pub(super) fn new() -> Self {
         Self {
             domain_flags: 0,
-            store: backend.create(),
+            store: Arc::new(Store::Flat(super::flat::FlatFieldStore::empty())),
             repeated_targets: false,
             direct_strings: false,
             element_strings: false,
@@ -193,17 +177,13 @@ impl FieldSegment {
     }
 
     /// Local integers for the same collection can differ between dictionary segments.
-    fn contains_target(&self, i: usize) -> Result<bool, Error> {
+    fn contains_target(&self, i: usize) -> bool {
         let (lo, hi) = relation_bounds(u32::try_from(i).expect("segment target"));
-        if let Store::Flat(store) = self.store.as_ref() {
-            return Ok(store.raw_range((lo.as_ref(), hi.as_ref())).next().is_some());
-        }
-        Ok(self
-            .store
-            .range((lo.as_ref(), hi.as_ref()))?
+        self.store
+            .as_flat()
+            .raw_range((lo.as_ref(), hi.as_ref()))
             .next()
-            .transpose()?
-            .is_some())
+            .is_some()
     }
 
     pub(super) fn finish_order(&mut self) {
@@ -217,7 +197,7 @@ impl FieldSegment {
             && self.relation_targets.len() > 1
         {
             self.scalar_order = (0..self.relation_targets.len())
-                .filter(|&i| self.contains_target(i).expect("sealed relation field"))
+                .filter(|&i| self.contains_target(i))
                 .take(2)
                 .count()
                 <= 1;
@@ -235,16 +215,6 @@ impl FieldSegment {
             Event::Relation { .. } => DOMAIN_RELATION,
             _ => 0,
         };
-    }
-
-    // Only sealed dictionaries are shared with snapshots.
-    fn writable(&mut self) -> &mut Store<ScalarKey> {
-        Arc::get_mut(&mut self.store).expect("open segment has one owner")
-    }
-
-    pub(super) fn insert(&mut self, slot: u32, key: ScalarKey) -> Result<(), Error> {
-        self.writable().insert(key, slot)?;
-        Ok(())
     }
 
     pub(super) fn mark_present(&mut self, slot: u32) {
@@ -282,53 +252,6 @@ impl FieldSegment {
         self.store = Arc::new(Store::Flat(store));
         assert_eq!(Arc::strong_count(&self.store), 1);
     }
-
-    pub(super) fn container(&mut self, slot: u32, key: ScalarKey) -> Result<(), Error> {
-        self.mark_container(&key);
-        self.writable().insert(key, slot)?;
-        Ok(())
-    }
-
-    pub(super) fn scalar(
-        &mut self,
-        slot: u32,
-        event: crate::Event<'_>,
-        buffer: &mut String,
-    ) -> Result<(), Error> {
-        let key = match event {
-            crate::Event::Null => ScalarKey::Null,
-            crate::Event::Bool(b) => ScalarKey::Bool(b),
-            crate::Event::Number(n) => ScalarKey::Number(crate::model::NumberKey::parse(n)?),
-            crate::Event::Id(s) => ScalarKey::Id(s.into()),
-            crate::Event::Text(s) => {
-                if buffer.capacity() > 0 {
-                    buffer.clear();
-                    buffer.push_str(s);
-                    let key = ScalarKey::String(std::mem::take(buffer));
-                    let found = self.writable().insert_existing(&key, slot)?;
-                    let ScalarKey::String(probe) = key else {
-                        unreachable!("probe is a string")
-                    };
-                    *buffer = probe;
-                    if found {
-                        return Ok(());
-                    }
-                }
-                // Give the dictionary an exact-sized string and retain the reusable probe.
-                if self
-                    .writable()
-                    .insert(ScalarKey::String(s.to_owned()), slot)?
-                {
-                    buffer.reserve(s.len().max(16));
-                }
-                return Ok(());
-            }
-            v if let Some(key) = v.domain_key() => key,
-            _ => unreachable!("expected scalar event"),
-        };
-        self.writable().insert(key, slot)?;
-        Ok(())
-    }
 }
 
 /// Ordered field postings, one dictionary per covered segment.
@@ -347,7 +270,7 @@ pub(crate) struct FieldIndex {
 impl FieldIndex {
     /// True when every segment has a single-valued flat forward column (at most one key per slot).
     ///
-    /// Rejects multivalued/array fields, legacy BTree stores, and duplicate JSON object keys
+    /// Rejects multivalued/array fields and duplicate JSON object keys
     /// whose segment encoded `FWD_MULTI_CSR`.
     #[cfg(feature = "file-ingestion")]
     pub(crate) fn is_single_valued_forward(&self) -> bool {
@@ -377,7 +300,7 @@ impl FieldIndex {
             .get(segment)
             .ok_or_else(|| Error::Storage("missing segment for forward sort key".into()))?;
         scratch.clear();
-        seg.forward_keys(slot, scratch)?;
+        seg.forward_keys(slot, scratch);
         assert!(scratch.len() <= 1);
         let Some(key) = scratch.pop() else {
             return Ok(None);
@@ -411,7 +334,7 @@ impl FieldIndex {
             .get(segment)
             .ok_or_else(|| Error::Storage("missing segment for relation hop".into()))?;
         scratch.clear();
-        seg.forward_keys(slot, scratch)?;
+        seg.forward_keys(slot, scratch);
         assert!(scratch.len() <= 1);
         match scratch.pop() {
             Some(ScalarKey::Relation { target, id }) => {
@@ -431,7 +354,7 @@ impl FieldIndex {
         let Some(seg) = self.stores.get(segment) else {
             return Ok(None);
         };
-        Ok(Some(seg.forward_value(slot)?))
+        Ok(Some(seg.forward_value(slot)))
     }
     pub(crate) fn segments(&self) -> &[FieldSegment] {
         &self.stores
@@ -475,25 +398,19 @@ impl FieldIndex {
 
     pub(super) fn seal(mut self, path: crate::Path, covered_slots: u64) -> Index {
         if self.domain_flags & DOMAIN_RELATION != 0 {
-            self.has_non_empty_object =
-                self.stores
-                    .iter()
-                    .any(|segment| match segment.store.as_ref() {
-                        Store::Flat(store) => {
-                            store.contains_raw(&[super::flat::TAG_NON_EMPTY_OBJECT])
-                        }
-                        store => store
-                            .get(&ScalarKey::NonEmptyObject)
-                            .expect("sealed field")
-                            .is_some(),
-                    });
+            self.has_non_empty_object = self.stores.iter().any(|segment| {
+                segment
+                    .store
+                    .as_flat()
+                    .contains_raw(&[super::flat::TAG_NON_EMPTY_OBJECT])
+            });
             let mut names = Vec::new();
             for seg in &self.stores {
                 if seg.domain_flags & DOMAIN_RELATION == 0 {
                     continue;
                 }
                 for (i, name) in seg.relation_targets.names().iter().enumerate() {
-                    if seg.contains_target(i).expect("sealed relation field") {
+                    if seg.contains_target(i) {
                         names.push(name.to_string());
                     }
                 }
@@ -684,10 +601,7 @@ impl FieldIndex {
             comparison,
             Comparison::Contains | Comparison::ContainsInsensitive
         );
-        let (good, bad) = match seg.store.as_ref() {
-            Store::Flat(store) => scan_flat_pattern(store, pattern, positive, universal),
-            _ => scan_store_pattern(seg, pattern, positive, universal)?,
-        };
+        let (good, bad) = scan_flat_pattern(seg.store.as_flat(), pattern, positive, universal);
         let mut rows = if seg.has_terminal_array {
             selected_slots(seg, &good, true)
         } else {
@@ -777,8 +691,8 @@ impl FieldIndex {
                 };
                 let mut rows = Slots::default();
                 // For broad joins a dictionary pass visits each encoded posting at most once.
+                let store = seg.store.as_flat();
                 if let Some(ids) = ids
-                    && let Store::Flat(store) = seg.store.as_ref()
                     && !ids.is_empty()
                     && ids.len() >= (store.len() as usize).div_ceil(4)
                 {
@@ -792,19 +706,11 @@ impl FieldIndex {
                 if let Some(ids) = ids {
                     for (i, id) in ids.iter().enumerate() {
                         cancel.check_stride(i)?;
-                        let posting = match seg.store.as_ref() {
-                            Store::Flat(store) => {
-                                probe.clear();
-                                probe.push(super::flat::TAG_RELATION);
-                                probe.extend_from_slice(&target.to_be_bytes());
-                                probe.extend_from_slice(id.as_ref().as_bytes());
-                                store.get_raw(&probe).map(Cow::Owned)
-                            }
-                            store => store.get(&ScalarKey::Relation {
-                                target,
-                                id: id.as_ref().into(),
-                            })?,
-                        };
+                        probe.clear();
+                        probe.push(super::flat::TAG_RELATION);
+                        probe.extend_from_slice(&target.to_be_bytes());
+                        probe.extend_from_slice(id.as_ref().as_bytes());
+                        let posting = store.get_raw(&probe);
                         if let Some(slots) = posting {
                             rows.union(&slots);
                         }
@@ -992,7 +898,7 @@ impl FieldIndex {
         &self,
         segment: usize,
         bounds: KeyBounds<'_, ScalarKey>,
-    ) -> Result<Cursor<'_, ScalarKey>, Error> {
+    ) -> Result<Cursor<'_>, Error> {
         let store = self
             .stores
             .get(segment)
@@ -1174,33 +1080,6 @@ fn scan_flat_pattern(
     (good, bad)
 }
 
-fn scan_store_pattern(
-    seg: &FieldSegment,
-    pattern: &crate::query::predicate::Pattern,
-    positive: bool,
-    universal: bool,
-) -> Result<(Slots, Slots), Error> {
-    let mut scratch = String::new();
-    let mut good = Slots::default();
-    let mut bad = Slots::default();
-    for entry in seg.store.range((Unbounded, Unbounded))? {
-        let entry = entry?;
-        let matched = match entry.key.as_ref() {
-            ScalarKey::Id(id) | ScalarKey::Relation { id, .. } => {
-                pattern.matches(id, &mut scratch) == positive
-            }
-            ScalarKey::EmptyArray | ScalarKey::NonEmptyArray => continue,
-            _ => false,
-        };
-        if matched {
-            good.union(&entry.slots);
-        } else if universal {
-            bad.union(&entry.slots);
-        }
-    }
-    Ok((good, bad))
-}
-
 fn matching_relation_rows(
     store: &super::flat::FlatFieldStore,
     target: u32,
@@ -1275,7 +1154,7 @@ fn posting_key(value: &BoundValue<'_>) -> ScalarKey {
 }
 
 fn field_probe<'index>(
-    store: &'index Store<ScalarKey>,
+    store: &'index Store,
     comparison: Comparison,
     key: &ScalarKey,
     input: Option<&Slots>,

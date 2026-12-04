@@ -164,11 +164,9 @@ impl<'a> Routes<'a> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn add(
         &mut self,
         batch: &mut SegmentIndexes,
-        buffers: &mut [String],
         field_builders: &mut [FlatFieldBuilder],
         text: &mut Option<BigramBuilder>,
         seen: &mut SeenPathTrie,
@@ -178,9 +176,8 @@ impl<'a> Routes<'a> {
         if self.field_count == 0 && text.is_none() {
             return Ok(());
         }
-        assert!(field_builders.is_empty() || field_builders.len() == batch.fields.len());
         assert_eq!(self.field_count, batch.fields.len());
-        assert_eq!(field_builders.len() + buffers.len(), self.field_count);
+        assert_eq!(field_builders.len(), self.field_count);
         assert_eq!(self.active.first(), Some(&(0, Mode::Direct)));
 
         let start = measure.then(Instant::now);
@@ -189,7 +186,6 @@ impl<'a> Routes<'a> {
         self.active.truncate(1);
         let mut sink = IndexSink {
             seen,
-            buffers,
             batch,
             field_builders,
             text,
@@ -357,7 +353,6 @@ fn visit_scalar<S: VisitSink>(
 /// Write routed memberships directly into the active segment.
 struct IndexSink<'a> {
     seen: &'a mut SeenPathTrie,
-    buffers: &'a mut [String],
     batch: &'a mut SegmentIndexes,
     field_builders: &'a mut [FlatFieldBuilder],
     text: &'a mut Option<BigramBuilder>,
@@ -390,13 +385,8 @@ impl VisitSink for IndexSink<'_> {
         if !element {
             self.batch.fields[field].mark_present(self.batch.count);
         }
-        if let Some(builder) = self.field_builders.get_mut(field) {
-            self.batch.fields[field].mark_container(key);
-            builder.push_key(slot, key);
-        } else {
-            assert!(self.field_builders.is_empty());
-            self.batch.fields[field].container(slot, key.clone())?;
-        }
+        self.batch.fields[field].mark_container(key);
+        self.field_builders[field].push_key(slot, key);
         Ok(())
     }
 
@@ -409,23 +399,7 @@ impl VisitSink for IndexSink<'_> {
         self.batch.fields[field].observe_event(scalar);
         self.batch.fields[field].direct_strings |= !element && matches!(scalar, Event::Text(_));
         self.batch.fields[field].element_strings |= element && matches!(scalar, Event::Text(_));
-        if let Some(builder) = self.field_builders.get_mut(field) {
-            builder.push_event(slot, scalar, &mut self.batch.relation_targets)
-        } else if let Event::Relation { collection, id } = scalar {
-            let target =
-                std::sync::Arc::make_mut(&mut self.batch.relation_targets).intern(collection)?;
-            self.batch.fields[field].insert(
-                slot,
-                ScalarKey::Relation {
-                    target,
-                    id: id.into(),
-                },
-            )
-        } else {
-            assert!(self.field_builders.is_empty());
-            assert_eq!(self.buffers.len(), self.batch.fields.len());
-            self.batch.fields[field].scalar(slot, scalar, &mut self.buffers[field])
-        }
+        self.field_builders[field].push_event(slot, scalar, &mut self.batch.relation_targets)
     }
 
     fn scalar_text(&mut self, scalar: Event<'_>) {

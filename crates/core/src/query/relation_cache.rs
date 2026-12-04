@@ -683,9 +683,7 @@ impl<L: IndexLoader> RelationPageContext<'_, L> {
                 continue;
             }
             let segment = hit.segment.index() as usize;
-            let crate::storage::Store::Flat(store) = field.segments()[segment].store_ref() else {
-                return Ok(None);
-            };
+            let store = field.segments()[segment].store_ref().as_flat();
             let mut symbols = vec![None; store.len() as usize + 1];
             for (i, slot) in hit.slots.iter().enumerate() {
                 filter.cancel.check_stride(i)?;

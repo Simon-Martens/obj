@@ -10,10 +10,7 @@ use super::{
     flat::FlatFieldBuilder,
     text::TextIndex,
 };
-use crate::{
-    Error, FtsBackend, Settings, diagnostics::BuildDiagnostics, index::Index,
-    storage::DictionaryBackend,
-};
+use crate::{Error, Settings, diagnostics::BuildDiagnostics, index::Index};
 
 /// Sealed dictionaries in settings order, plus optional worker phase measurements.
 #[derive(Clone)]
@@ -63,9 +60,6 @@ impl SegmentIndexes {
 /// Temporary buffers shared by successive segments on one worker.
 pub(crate) struct SegmentBuilder<'a> {
     routes: super::walk::Routes<'a>,
-    buffers: Vec<String>,
-    field_count: usize,
-    backend: DictionaryBackend,
     field_builders: Vec<FlatFieldBuilder>,
     text: Option<BigramBuilder>,
 }
@@ -82,35 +76,14 @@ pub(crate) struct SegmentCheckpoint {
 }
 
 impl<'a> SegmentBuilder<'a> {
-    pub(crate) fn new(
-        settings: &'a Settings,
-        backend: DictionaryBackend,
-        fts_backend: FtsBackend,
-    ) -> Self {
-        let field_builders = if backend == DictionaryBackend::Flat {
-            (0..settings.fields.len())
-                .map(|_| FlatFieldBuilder::default())
-                .collect()
-        } else {
-            Vec::new()
-        };
-        assert!(
-            backend != DictionaryBackend::Flat || field_builders.len() == settings.fields.len()
-        );
-        assert!(backend == DictionaryBackend::Flat || field_builders.is_empty());
+    pub(crate) fn new(settings: &'a Settings) -> Self {
+        let field_builders = (0..settings.fields.len())
+            .map(|_| FlatFieldBuilder::default())
+            .collect();
         Self {
             routes: super::walk::Routes::new(settings),
-            buffers: if backend != DictionaryBackend::Flat {
-                vec![String::new(); settings.fields.len()]
-            } else {
-                Vec::new()
-            },
-            field_count: settings.fields.len(),
-            backend,
             field_builders,
-            text: settings
-                .auto_fts
-                .then(|| BigramBuilder::with_backend(fts_backend)),
+            text: settings.auto_fts.then(BigramBuilder::new),
         }
     }
 
@@ -143,14 +116,10 @@ impl<'a> SegmentBuilder<'a> {
 
     /// Bytes currently staged across flat field builders for the open segment.
     pub(crate) fn staging_bytes(&self) -> usize {
-        assert!(self.field_builders.is_empty() || self.field_builders.len() == self.field_count);
-        let bytes: usize = self
-            .field_builders
+        self.field_builders
             .iter()
             .map(FlatFieldBuilder::staging_bytes)
-            .sum();
-        assert!(self.backend == DictionaryBackend::Flat || bytes == 0);
-        bytes
+            .sum()
     }
 
     pub(crate) fn empty_indexes(&self) -> SegmentIndexes {
@@ -158,8 +127,8 @@ impl<'a> SegmentBuilder<'a> {
             #[cfg(feature = "file-ingestion")]
             raw_fallback: None,
             relation_targets: Default::default(),
-            fields: (0..self.field_count)
-                .map(|_| FieldSegment::new(self.backend))
+            fields: (0..self.field_builders.len())
+                .map(|_| FieldSegment::new())
                 .collect(),
             count: 0,
             text: None,
@@ -182,7 +151,6 @@ impl<'a> SegmentBuilder<'a> {
         let mut seen = std::mem::take(&mut batch.seen);
         let result = self.routes.add(
             batch,
-            &mut self.buffers,
             &mut self.field_builders,
             &mut self.text,
             &mut seen,
@@ -193,7 +161,7 @@ impl<'a> SegmentBuilder<'a> {
         result?;
         batch.count += 1;
         assert_eq!(batch.count, before + 1);
-        assert_eq!(batch.fields.len(), self.field_count);
+        assert_eq!(batch.fields.len(), self.field_builders.len());
         Ok(())
     }
 
@@ -266,7 +234,6 @@ impl<'a> SegmentBuilder<'a> {
         }
         self.routes.add(
             batch,
-            &mut self.buffers,
             &mut self.field_builders,
             &mut self.text,
             seen,
@@ -288,11 +255,9 @@ impl<'a> SegmentBuilder<'a> {
         workers: usize,
     ) -> Option<std::sync::Arc<BigramIndex>> {
         assert!(workers > 0);
-        assert!(self.field_builders.is_empty() || self.field_builders.len() == fields.len());
+        assert_eq!(self.field_builders.len(), fields.len());
         let seal_chunk = |fields: &mut [FieldSegment], builders: &mut [FlatFieldBuilder]| {
-            if !builders.is_empty() {
-                assert_eq!(fields.len(), builders.len());
-            }
+            assert_eq!(fields.len(), builders.len());
             for (field, builder) in fields.iter_mut().zip(builders) {
                 field.seal_flat(builder.finish(count));
             }
@@ -337,8 +302,7 @@ impl<'a> SegmentBuilder<'a> {
         measure: bool,
         workers: usize,
     ) -> SegmentIndexes {
-        assert_eq!(batch.fields.len(), self.field_count);
-        assert!(self.field_builders.is_empty() || self.field_builders.len() == self.field_count);
+        assert_eq!(batch.fields.len(), self.field_builders.len());
         assert!(batch.text.is_none());
         let started = measure.then(Instant::now);
         debug_assert!(batch.relation_targets.is_empty() || batch.count > 0);

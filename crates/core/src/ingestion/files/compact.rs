@@ -99,7 +99,7 @@ fn pack_compacted(
     let start = scan_from + offset;
     assert!(start < scan_end);
     let old_ranges = state.ranges.split_off(start);
-    let (pieces, original_ids) = extract_pieces(state, start, options)?;
+    let (pieces, original_ids) = extract_pieces(state, start);
     let old_tombstones = std::mem::take(&mut state.tombstones);
     let mut deleted = old_ranges
         .iter()
@@ -141,11 +141,7 @@ fn pack_compacted(
     Ok(still_reused as u32)
 }
 
-fn extract_pieces(
-    state: &mut CompactedState,
-    start: usize,
-    options: BuildOptions,
-) -> Result<(Vec<super::pack::Piece>, Vec<u64>), Error> {
+fn extract_pieces(state: &mut CompactedState, start: usize) -> (Vec<super::pack::Piece>, Vec<u64>) {
     assert!(start < state.chunks.len());
     let mut pieces = Vec::with_capacity(state.chunks.len() - start);
     let mut original_ids = Vec::with_capacity(state.chunks.len() - start);
@@ -156,10 +152,7 @@ fn extract_pieces(
         original_ids.push(segment.disk_id);
         pieces.push(super::pack::Piece {
             // Sealed postings retain distinct memberships after duplicate staging entries collapse.
-            field_bytes: crate::storage::repack::field_costs(
-                &segment.indexes,
-                options.field_backend,
-            )?,
+            field_bytes: crate::storage::repack::field_costs(&segment.indexes),
             index: segment.indexes,
             rows: match segment.rows {
                 super::mapped_catalog::SegmentRows::Owned(rows) => rows,
@@ -168,7 +161,7 @@ fn extract_pieces(
         });
     }
     assert_eq!(pieces.len(), original_ids.len());
-    Ok((pieces, original_ids))
+    (pieces, original_ids)
 }
 
 fn classify_segments(

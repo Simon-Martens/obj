@@ -1,6 +1,6 @@
 use serde_json::{Number, json};
 
-use crate::{Collection, Error, NumberError, Path, PathStep, Settings, storage::DictionaryBackend};
+use crate::{Collection, Error, NumberError, Path, PathStep, Settings};
 
 fn tags() -> Path {
     Path(vec![PathStep::Key("tag".into()), PathStep::Each])
@@ -17,38 +17,33 @@ fn segments_share_slots_and_cover_records_even_with_missing_fields() {
         auto_fts: false,
         fields: vec![tags(), Path::default()],
     };
-    for backend in [DictionaryBackend::Memory, DictionaryBackend::Sorted] {
-        let empty =
-            Collection::<crate::Literal>::build_segmented(&[], settings.clone(), 2, backend)
-                .unwrap();
-        assert!(empty.segments.is_empty());
-        assert!(empty.indexes().all(|index| index.covered_segments == 0));
+    let empty = Collection::<crate::Literal>::build_segmented(&[], settings.clone(), 2).unwrap();
+    assert!(empty.segments.is_empty());
+    assert!(empty.indexes().all(|index| index.covered_segments == 0));
 
-        let collection =
-            Collection::build_segmented(&records, settings.clone(), 2, backend).unwrap();
-        assert_eq!(collection.segments[0].ordinals(), 0..2);
-        assert_eq!(collection.segments[1].ordinals(), 2..3);
-        assert_eq!(collection.segments[1].count(), 1);
-        assert!(
-            collection
-                .indexes()
-                .all(|index| index.covered_segments == 2)
-        );
-        assert!(collection.indexes().all(|index| index.covered_slots == 3));
-        assert!(collection.indexes().all(|index| !index.scalar_order));
+    let collection = Collection::build_segmented(&records, settings.clone(), 2).unwrap();
+    assert_eq!(collection.segments[0].ordinals(), 0..2);
+    assert_eq!(collection.segments[1].ordinals(), 2..3);
+    assert_eq!(collection.segments[1].count(), 1);
+    assert!(
+        collection
+            .indexes()
+            .all(|index| index.covered_segments == 2)
+    );
+    assert!(collection.indexes().all(|index| index.covered_slots == 3));
+    assert!(collection.indexes().all(|index| !index.scalar_order));
 
-        let term = crate::Term::Predicate {
-            path: tags().into(),
-            comparison: crate::Comparison::Eq,
-            quantifier: crate::Quantifier::Any,
-            operand: crate::Operand::Literal("ger".into()),
-        };
-        let predicate = crate::query::term::BoundTerm::bind(&term).unwrap();
-        let probe = collection.indexes[0].prepare(&predicate).unwrap();
-        assert!(!probe.needs_verify());
-        for segment in 0..2 {
-            assert!(probe.lookup(segment, None).unwrap().unwrap().iter().eq([0]));
-        }
+    let term = crate::Term::Predicate {
+        path: tags().into(),
+        comparison: crate::Comparison::Eq,
+        quantifier: crate::Quantifier::Any,
+        operand: crate::Operand::Literal("ger".into()),
+    };
+    let predicate = crate::query::term::BoundTerm::bind(&term).unwrap();
+    let probe = collection.indexes[0].prepare(&predicate).unwrap();
+    assert!(!probe.needs_verify());
+    for segment in 0..2 {
+        assert!(probe.lookup(segment, None).unwrap().unwrap().iter().eq([0]));
     }
 }
 
@@ -86,11 +81,8 @@ fn an_uncovered_segment_scans_and_prevents_index_order() {
         auto_fts: false,
         fields: vec![path.clone()],
     };
-    let mut collection =
-        Collection::build_segmented(&records, settings.clone(), 2, DictionaryBackend::Memory)
-            .unwrap();
-    let prefix =
-        Collection::build_segmented(&records[..2], settings, 2, DictionaryBackend::Memory).unwrap();
+    let mut collection = Collection::build_segmented(&records, settings.clone(), 2).unwrap();
+    let prefix = Collection::build_segmented(&records[..2], settings, 2).unwrap();
     collection.indexes = prefix.indexes;
 
     let query = Query {
@@ -151,62 +143,59 @@ fn worker_caps_preserve_exact_dictionaries_and_coverage() {
         ],
         auto_fts: true,
     };
-    for backend in [DictionaryBackend::Memory, DictionaryBackend::Sorted] {
-        let build = |cap| {
-            let mut report = BuildDiagnostics::default();
-            let built = Collection::construct(
-                &records,
-                settings.clone(),
-                64,
-                backend,
-                BuildOptions {
-                    max_workers: NonZeroUsize::new(cap),
-                    ..BuildOptions::default()
-                },
-                Some(&mut report),
-            )
-            .unwrap();
-            (built, report.workers)
-        };
-        let (one, serial_workers) = build(1);
-        let (many, parallel_workers) = build(2);
-        assert_eq!(serial_workers, 1);
+    let build = |cap| {
+        let mut report = BuildDiagnostics::default();
+        let built = Collection::construct(
+            &records,
+            settings.clone(),
+            64,
+            BuildOptions {
+                max_workers: NonZeroUsize::new(cap),
+                ..BuildOptions::default()
+            },
+            Some(&mut report),
+        )
+        .unwrap();
+        (built, report.workers)
+    };
+    let (one, serial_workers) = build(1);
+    let (many, parallel_workers) = build(2);
+    assert_eq!(serial_workers, 1);
+    assert_eq!(
+        parallel_workers,
+        std::thread::available_parallelism()
+            .map_or(1, NonZeroUsize::get)
+            .min(2)
+    );
+    for (serial, parallel) in one.indexes.iter().zip(&many.indexes) {
+        assert_eq!(serial.inventory().unwrap(), parallel.inventory().unwrap());
+        assert_eq!(parallel.info.covered_slots, 131);
+        assert_eq!(parallel.info.covered_segments, 3);
         assert_eq!(
-            parallel_workers,
-            std::thread::available_parallelism()
-                .map_or(1, NonZeroUsize::get)
-                .min(2)
+            parallel.info.scalar_order,
+            parallel.info.target == crate::IndexTarget::Field(bucket.clone())
         );
-        for (serial, parallel) in one.indexes.iter().zip(&many.indexes) {
-            assert_eq!(serial.inventory().unwrap(), parallel.inventory().unwrap());
-            assert_eq!(parallel.info.covered_slots, 131);
-            assert_eq!(parallel.info.covered_segments, 3);
-            assert_eq!(
-                parallel.info.scalar_order,
-                parallel.info.target == crate::IndexTarget::Field(bucket.clone())
-            );
-        }
-        for collection in [&one, &many] {
-            let mut hits = Vec::new();
-            let query = crate::Query {
-                sort: vec![crate::Sort {
-                    collation: None,
-                    path: bucket.clone().into(),
-                    direction: crate::SortDirection::Ascending,
-                }],
-                offset: 1,
-                limit: Some(3),
-                ..Default::default()
-            };
-            let result = collection
-                .query(&query)
-                .for_each(|hit| {
-                    hits.push(hit.ordinal);
-                })
-                .unwrap();
-            assert_eq!(result.total, 131);
-            assert_eq!(hits, [5, 10, 15]);
-        }
+    }
+    for collection in [&one, &many] {
+        let mut hits = Vec::new();
+        let query = crate::Query {
+            sort: vec![crate::Sort {
+                collation: None,
+                path: bucket.clone().into(),
+                direction: crate::SortDirection::Ascending,
+            }],
+            offset: 1,
+            limit: Some(3),
+            ..Default::default()
+        };
+        let result = collection
+            .query(&query)
+            .for_each(|hit| {
+                hits.push(hit.ordinal);
+            })
+            .unwrap();
+        assert_eq!(result.total, 131);
+        assert_eq!(hits, [5, 10, 15]);
     }
 }
 
@@ -219,13 +208,11 @@ fn parallel_build_reports_the_first_invalid_input_number() {
         fields: vec![Path::default()],
         auto_fts: true,
     };
-    for backend in [DictionaryBackend::Memory, DictionaryBackend::Sorted] {
-        let result = Collection::build_segmented(&records, settings.clone(), 2, backend);
-        assert!(matches!(
-            result,
-            Err(Error::Number(NumberError::ExponentOutOfRange))
-        ));
-    }
+    let result = Collection::build_segmented(&records, settings.clone(), 2);
+    assert!(matches!(
+        result,
+        Err(Error::Number(NumberError::ExponentOutOfRange))
+    ));
 }
 
 #[test]

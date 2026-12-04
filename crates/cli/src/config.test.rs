@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use clap::Parser;
-use obj_core::{FieldBackend, FtsBackend};
 
 use super::*;
 
@@ -36,7 +35,7 @@ fn auto_discovers_obj_json_and_respects_no_config_and_overrides() {
         tmp.0.join("obj.json"),
         r#"{
             "cache": ".obj-cache",
-            "build": { "workers": 2, "segment_records": 128, "use_mmap": true, "field_backend": "flat", "fts_backend": "packed" },
+            "build": { "workers": 2, "segment_records": 128, "use_mmap": true },
             "collections": {
                 "docs": {
                     "path": "data/docs",
@@ -61,8 +60,6 @@ fn auto_discovers_obj_json_and_respects_no_config_and_overrides() {
     assert_eq!(ws.cache_dir, Some(tmp.0.join(".obj-cache")));
     assert!(!ws.cache_options.use_mmap);
     assert_eq!(ws.build_options.segment_records, Some(128));
-    assert_eq!(ws.build_options.field_backend, FieldBackend::Flat);
-    assert_eq!(ws.build_options.fts_backend, FtsBackend::Packed);
     assert_eq!(ws.collections.len(), 1);
     assert_eq!(ws.collections[0].name, "docs");
 

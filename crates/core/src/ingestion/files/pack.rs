@@ -53,13 +53,13 @@ struct Job {
 }
 
 impl Job {
-    fn seal(self, options: BuildOptions, workers: usize) -> Result<Arc<Segment>, Error> {
+    fn seal(self, workers: usize) -> Result<Arc<Segment>, Error> {
         assert!(!self.rows.is_empty());
         assert!(!self.slices.is_empty());
         let count = u32::try_from(self.rows.len()).expect("segment count fits in u32");
         Ok(Arc::new(Segment {
             disk_id: 0,
-            indexes: repack(self.slices, count, options, workers)?,
+            indexes: repack(self.slices, count, workers)?,
             rows: super::mapped_catalog::SegmentRows::Owned(self.rows),
         }))
     }
@@ -75,7 +75,7 @@ pub(super) fn segments(
     let records = options.resolve_segment_records()?;
     let bytes = options.resolve_segment_bytes()?;
     let jobs = plan_jobs(pieces, records, bytes);
-    let segments = seal_jobs(jobs, options, workers)?;
+    let segments = seal_jobs(jobs, workers)?;
     assert_eq!(
         segments
             .iter()
@@ -139,17 +139,13 @@ fn plan_jobs(pieces: Vec<Piece>, records: u32, bytes: usize) -> Vec<Job> {
     jobs
 }
 
-fn seal_jobs(
-    jobs: Vec<Job>,
-    options: BuildOptions,
-    workers: usize,
-) -> Result<Vec<Arc<Segment>>, Error> {
+fn seal_jobs(jobs: Vec<Job>, workers: usize) -> Result<Vec<Arc<Segment>>, Error> {
     assert!(workers > 0 || jobs.is_empty());
     let per_job = workers.checked_div(jobs.len()).unwrap_or(1).max(1);
     let workers = workers.min(jobs.len());
     let segments = if workers <= 1 {
         jobs.into_iter()
-            .map(|job| job.seal(options, per_job))
+            .map(|job| job.seal(per_job))
             .collect::<Result<_, _>>()?
     } else {
         let count = jobs.len().div_ceil(workers);
@@ -162,7 +158,7 @@ fn seal_jobs(
                 handles.push(scope.spawn(move || {
                     chunk
                         .into_iter()
-                        .map(|job| job.seal(options, per_job))
+                        .map(|job| job.seal(per_job))
                         .collect::<Result<Vec<_>, _>>()
                 }));
             }

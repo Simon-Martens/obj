@@ -1426,7 +1426,7 @@ fn touch_without_byte_change_updates_metadata_only() {
 }
 
 #[test]
-fn uniform_builds_pack_worker_tails_and_preserve_backend_query_results() {
+fn uniform_builds_pack_worker_tails_and_preserve_query_results() {
     runtime().block_on(async {
         for (workers, n) in [(1, 23), (4, 64), (8, 65), (32, 209)] {
             let dir = TestDir::new();
@@ -1436,38 +1436,30 @@ fn uniform_builds_pack_worker_tails_and_preserve_backend_query_results() {
                 .enumerate()
                 .map(|(i, (_, json))| (format!("doc-{i:03}"), json.clone()))
                 .collect();
-            for fields in [crate::FieldBackend::Flat, crate::FieldBackend::BTree] {
-                for fts in [crate::FtsBackend::Packed, crate::FtsBackend::BTree] {
-                    let options = BuildOptions {
-                        field_backend: fields,
-                        fts_backend: fts,
-                        ..opts(workers, Some(64))
-                    };
-                    let (loader, tracker) = CountingJsonLoader::new(&dir, true);
-                    let col = FileCollection::build(loader, delta_settings(), options)
-                        .await
-                        .unwrap();
-                    assert_eq!(tracker.disk_opens(), n);
-                    let sizes: Vec<_> = col.segments.iter().map(|s| s.count()).collect();
-                    assert_eq!(
-                        sizes,
-                        (0..n)
-                            .step_by(64)
-                            .map(|start| 64.min(n - start) as u32)
-                            .collect::<Vec<_>>()
-                    );
-                    assert_full_parity(&col, &expected).await;
-                    let sorted = Query::parse("score >= 3 SORT BY score DESC").unwrap();
-                    let (hits, _) = collect_query(&col, sorted, FileDelivery::Locator).await;
-                    assert_eq!(
-                        hits.into_iter().map(|(id, _)| id).collect::<Vec<_>>(),
-                        (3..n)
-                            .rev()
-                            .map(|i| format!("doc-{i:03}"))
-                            .collect::<Vec<_>>()
-                    );
-                }
-            }
+            let options = opts(workers, Some(64));
+            let (loader, tracker) = CountingJsonLoader::new(&dir, true);
+            let col = FileCollection::build(loader, delta_settings(), options)
+                .await
+                .unwrap();
+            assert_eq!(tracker.disk_opens(), n);
+            let sizes: Vec<_> = col.segments.iter().map(|s| s.count()).collect();
+            assert_eq!(
+                sizes,
+                (0..n)
+                    .step_by(64)
+                    .map(|start| 64.min(n - start) as u32)
+                    .collect::<Vec<_>>()
+            );
+            assert_full_parity(&col, &expected).await;
+            let sorted = Query::parse("score >= 3 SORT BY score DESC").unwrap();
+            let (hits, _) = collect_query(&col, sorted, FileDelivery::Locator).await;
+            assert_eq!(
+                hits.into_iter().map(|(id, _)| id).collect::<Vec<_>>(),
+                (3..n)
+                    .rev()
+                    .map(|i| format!("doc-{i:03}"))
+                    .collect::<Vec<_>>()
+            );
         }
     });
 }

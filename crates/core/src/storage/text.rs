@@ -202,12 +202,12 @@ impl TextIndex {
             segment.visit(|key, column| {
                 keys.insert(key);
                 inventory.posting_memberships += column.members();
-                inventory.payload_bytes += size_of::<u16>() as u64 + column.payload_bytes();
+                inventory.payload_bytes += size_of::<u16>() as u64 + column.length() as u64;
             });
             segment.visit_codepoints(|key, column| {
                 scalars.insert(key);
                 inventory.posting_memberships += column.members();
-                inventory.payload_bytes += size_of::<u32>() as u64 + column.payload_bytes();
+                inventory.payload_bytes += size_of::<u32>() as u64 + column.length() as u64;
             });
         }
         inventory.distinct_keys = (keys.len() + scalars.len()) as u64;

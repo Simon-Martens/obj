@@ -6,7 +6,7 @@ use crate::{
     index::Index,
     ingestion,
     segmentation::{self, SegmentRange},
-    storage::{DictionaryBackend, SegmentBuilder, SegmentIndexes},
+    storage::{SegmentBuilder, SegmentIndexes},
 };
 use std::time::Instant;
 
@@ -26,14 +26,7 @@ impl<'a, R: Sync> Collection<'a, R> {
         let _ = options.resolve_segment_bytes()?;
         assert!(segment_records > 0);
         assert!(segment_records.is_multiple_of(64));
-        Self::construct(
-            records,
-            settings,
-            segment_records,
-            DictionaryBackend::from_field_backend(options.field_backend),
-            options,
-            None,
-        )
+        Self::construct(records, settings, segment_records, options, None)
     }
 
     /// Build with phase timings and a logical payload inventory.
@@ -55,14 +48,7 @@ impl<'a, R: Sync> Collection<'a, R> {
         assert!(segment_records > 0);
         assert!(segment_records.is_multiple_of(64));
         Self::measure_build(|report| {
-            Self::construct(
-                records,
-                settings,
-                segment_records,
-                DictionaryBackend::from_field_backend(options.field_backend),
-                options,
-                Some(report),
-            )
+            Self::construct(records, settings, segment_records, options, Some(report))
         })
     }
 
@@ -71,13 +57,11 @@ impl<'a, R: Sync> Collection<'a, R> {
         records: impl Into<Records<'a, R>>,
         settings: Settings,
         segment_size: u32,
-        backend: DictionaryBackend,
     ) -> Result<Self, Error> {
         Self::construct(
             records,
             settings,
             segment_size,
-            backend,
             BuildOptions::default(),
             None,
         )
@@ -87,7 +71,6 @@ impl<'a, R: Sync> Collection<'a, R> {
         records: impl Into<Records<'a, R>>,
         settings: Settings,
         segment_size: u32,
-        backend: DictionaryBackend,
         options: BuildOptions,
         report: Option<&mut BuildDiagnostics>,
     ) -> Result<Self, Error> {
@@ -105,7 +88,7 @@ impl<'a, R: Sync> Collection<'a, R> {
                 ingestion::dispatch(
                     segments,
                     options.workers(segments.len()),
-                    || SegmentBuilder::new(settings, backend, options.fts_backend),
+                    || SegmentBuilder::new(settings),
                     |builder, segment| builder.build(records.range(segment.ordinals()), measure),
                 )
             },
@@ -137,7 +120,6 @@ impl<'a, R> Collection<'a, R> {
     ) -> Result<Self, Error> {
         let options = BuildOptions::default();
         let segment_records = options.resolve_segment_records()?;
-        let backend = DictionaryBackend::from_field_backend(options.field_backend);
         let records = records.into();
         assert!(segment_records > 0);
         assert!(segment_records.is_multiple_of(64));
@@ -147,7 +129,7 @@ impl<'a, R> Collection<'a, R> {
             segment_records,
             report,
             |segments, settings, measure| {
-                let mut builder = SegmentBuilder::new(settings, backend, options.fts_backend);
+                let mut builder = SegmentBuilder::new(settings);
                 let built = segments
                     .iter()
                     .map(|s| builder.build(records.range(s.ordinals()), measure))

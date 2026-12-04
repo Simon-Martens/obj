@@ -67,7 +67,7 @@ impl Index {
         &self,
         segment: usize,
         bounds: crate::storage::KeyBounds<'_, ScalarKey>,
-    ) -> Result<Cursor<'_, ScalarKey>, Error> {
+    ) -> Result<Cursor<'_>, Error> {
         assert!(self.info.scalar_order);
         self.backend.ordered_range(segment, bounds)
     }

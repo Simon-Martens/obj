@@ -5,7 +5,7 @@ use std::fs;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
-use obj_core::{BuildOptions, CacheOptions, FieldBackend, FtsBackend, Path as FieldPath, Settings};
+use obj_core::{BuildOptions, CacheOptions, Path as FieldPath, Settings};
 use obj_loader_json::JsonLoader;
 use serde::Deserialize;
 
@@ -27,7 +27,7 @@ struct ConfigFile {
     collections: BTreeMap<String, CollectionConfigFile>,
 }
 
-/// Optional build and storage backend overrides inside `obj.json`.
+/// Optional build options inside `obj.json`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BuildConfigFile {
@@ -41,10 +41,6 @@ struct BuildConfigFile {
     segment_bytes: Option<usize>,
     #[serde(default)]
     use_mmap: Option<bool>,
-    #[serde(default)]
-    field_backend: Option<FieldBackendName>,
-    #[serde(default)]
-    fts_backend: Option<FtsBackendName>,
 }
 
 impl Default for BuildConfigFile {
@@ -55,26 +51,8 @@ impl Default for BuildConfigFile {
             segment_records: None,
             segment_bytes: None,
             use_mmap: None,
-            field_backend: None,
-            fts_backend: None,
         }
     }
-}
-
-/// JSON-friendly spelling for [`FieldBackend`].
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum FieldBackendName {
-    Flat,
-    Btree,
-}
-
-/// JSON-friendly spelling for [`FtsBackend`].
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum FtsBackendName {
-    Packed,
-    Btree,
 }
 
 /// One collection entry inside `obj.json`.
@@ -497,22 +475,12 @@ fn resolve_build_options(file: &BuildConfigFile, args: &Arguments) -> Result<Bui
     if file.segment_bytes == Some(0) {
         return Err("build.segment_bytes must be nonzero".into());
     }
-    let field_backend = match file.field_backend {
-        None | Some(FieldBackendName::Flat) => FieldBackend::Flat,
-        Some(FieldBackendName::Btree) => FieldBackend::BTree,
-    };
-    let fts_backend = match file.fts_backend {
-        None | Some(FtsBackendName::Packed) => FtsBackend::Packed,
-        Some(FtsBackendName::Btree) => FtsBackend::BTree,
-    };
     Ok(BuildOptions {
         index_failed_as_raw_text: args.fallback_raw_text
             || (!args.no_fallback_raw_text && file.fallback_raw_text),
         max_workers,
         segment_records,
         segment_bytes: file.segment_bytes,
-        field_backend,
-        fts_backend,
     })
 }
 

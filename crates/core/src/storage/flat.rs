@@ -1004,40 +1004,6 @@ impl FlatFieldStore {
         self.validate_forward()
     }
 
-    /// Convert an in-memory `BTreeMap` field store into an owned `FlatFieldStore` for persistence.
-    #[cfg(feature = "file-ingestion")]
-    pub(crate) fn from_memory_map(
-        map: &std::collections::BTreeMap<ScalarKey, Slots>,
-        record_count: u32,
-    ) -> Self {
-        if map.is_empty() {
-            return Self::empty();
-        }
-        let mut key_ends = Vec::with_capacity(map.len());
-        let mut key_data = Vec::new();
-        let mut posting_ends = Vec::with_capacity(map.len());
-        let mut posting_data = Vec::new();
-        let mut slots_buf = Vec::new();
-        for (key, slots) in map {
-            encode_key(key, &mut key_data);
-            key_ends.push(u32::try_from(key_data.len()).expect("flat key data exceeds u32"));
-            slots_buf.clear();
-            slots_buf.extend(slots.iter());
-            encode_slots(&slots_buf, &mut posting_data);
-            posting_ends
-                .push(u32::try_from(posting_data.len()).expect("flat posting data exceeds u32"));
-        }
-        let store = FlatFieldBuilder::pack_sections(
-            &key_ends,
-            &key_data,
-            &posting_ends,
-            &posting_data,
-            record_count,
-        );
-        assert_eq!(store.len() as usize, map.len());
-        store
-    }
-
     fn u32_at(buf: &[u8], offset: usize) -> usize {
         assert!(offset <= buf.len());
         assert!(buf.len() - offset >= size_of::<u32>());

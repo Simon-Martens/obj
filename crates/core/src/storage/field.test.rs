@@ -51,21 +51,17 @@ fn a_covered_storage_read_error_is_propagated() {
 
 #[test]
 fn a_short_new_key_does_not_keep_the_previous_long_probe_buffer() {
-    use crate::storage::DictionaryBackend;
     use std::ops::Bound::Unbounded;
 
-    let mut field = super::FieldSegment::new(DictionaryBackend::Memory);
-    let mut buffer = String::new();
+    let mut builder = super::super::flat::FlatFieldBuilder::default();
     let long = "a".repeat(8192);
     for (slot, text) in [&long[..], &long, &long, "b"].into_iter().enumerate() {
-        field
-            .scalar(slot as u32, crate::Event::Text(text), &mut buffer)
-            .unwrap();
+        builder.push_key(slot as u32, &ScalarKey::String(text.into()));
     }
-    assert!(buffer.capacity() > 0);
-    let mut entries = field.store.range((Unbounded, Unbounded)).unwrap();
-    assert!(entries.next().unwrap().unwrap().slots.iter().eq([0, 1, 2]));
-    let short = entries.next().unwrap().unwrap();
+    let field = builder.finish(4);
+    let mut entries = field.range((Unbounded, Unbounded));
+    assert!(entries.next().unwrap().slots.iter().eq([0, 1, 2]));
+    let short = entries.next().unwrap();
     let ScalarKey::String(key) = short.key.as_ref() else {
         panic!("expected text key")
     };

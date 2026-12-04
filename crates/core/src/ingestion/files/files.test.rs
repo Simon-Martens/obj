@@ -1026,7 +1026,7 @@ fn byte_budget_sealing_and_custom_segment_records_preserve_catalog_and_queries()
     let options = BuildOptions {
         segment_records: Some(64),
         segment_bytes: Some(4096),
-        field_backend: crate::FieldBackend::Flat,
+
         ..workers(1)
     };
     runtime().block_on(async {

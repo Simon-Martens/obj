@@ -20,7 +20,7 @@ use super::{
 };
 use crate::{
     BuildOptions, Error, Record, Settings, segmentation,
-    storage::{DictionaryBackend, SegmentBuilder, SegmentIndexes},
+    storage::{SegmentBuilder, SegmentIndexes},
 };
 
 const STAT_PARALLEL_THRESHOLD: usize = 256;
@@ -624,8 +624,7 @@ pub(super) struct InlineBuilder<'a> {
 
 impl<'a> InlineBuilder<'a> {
     pub(super) fn new(settings: &'a Settings, options: BuildOptions) -> Result<Self, Error> {
-        let backend = DictionaryBackend::from_field_backend(options.field_backend);
-        let mut builder = SegmentBuilder::new(settings, backend, options.fts_backend);
+        let mut builder = SegmentBuilder::new(settings);
         let index = builder.start();
         Ok(Self {
             builder,
@@ -967,8 +966,7 @@ impl<L: FileLoader> FileCollection<L> {
         };
         let path: Arc<Path> = Arc::from(PathBuf::from(format!("<memory>/{id}")));
         let next_file_id = self.catalog.sources.files.len();
-        let backend = DictionaryBackend::from_field_backend(self.options.field_backend);
-        let mut builder = SegmentBuilder::new(&self.settings, backend, self.options.fts_backend);
+        let mut builder = SegmentBuilder::new(&self.settings);
         let mut index = builder.start();
         builder.add(&mut index, record, false)?;
         let segment = Arc::new(Segment {

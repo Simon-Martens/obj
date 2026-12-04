@@ -3,7 +3,7 @@ use std::convert::Infallible;
 use super::tests::{path, run, scan};
 use crate::{
     Collection, Error, Literal, Path, PathStep, Query, Settings, Term, diagnostics::AccessRoute,
-    parse_filter, parse_filter_with, storage::DictionaryBackend,
+    parse_filter, parse_filter_with,
 };
 use serde_json::{Value, json};
 
@@ -28,7 +28,6 @@ fn check(rows: &[Value], cases: &[(&str, &[u64])]) {
             auto_fts: true,
         },
         2,
-        DictionaryBackend::Memory,
     )
     .unwrap();
     for (source, expected) in cases {
@@ -100,7 +99,6 @@ fn boolean_routes_verify_before_complement_and_observe_only_remaining_slots() {
             auto_fts: true,
         },
         2,
-        DictionaryBackend::Sorted,
     )
     .unwrap();
     let mut query = Query::parse("n = 1 || !('abc')").unwrap();
@@ -1031,33 +1029,31 @@ fn check_domain_queries(rows: &[Literal<'static>], cases: &[(&str, &[u64], bool)
         fields: vec![path("v")],
         auto_fts: true,
     };
-    for backend in [DictionaryBackend::Memory, DictionaryBackend::Flat] {
-        let indexed = Collection::build_segmented(rows, settings.clone(), 2, backend).unwrap();
-        for &(filter, expected, exact) in cases {
-            let mut query = Query::parse_with(filter, |key| {
-                (key == "empty_object").then(|| Literal::Object(Default::default()))
-            })
-            .unwrap();
-            query.now_utc_ns = Some(crate::DatetimeKey::parse("2026-03-02 00:00:00").unwrap().0);
-            let route = indexed.explain(&query).unwrap().terms[0].route;
-            assert_eq!(
-                matches!(route, AccessRoute::Exact { .. }),
-                exact,
-                "{filter}: {route:?}"
-            );
-            if !exact {
-                assert!(matches!(route, AccessRoute::Scan(_)), "{filter}: {route:?}");
-            }
-            for collection in [&scan, &indexed] {
-                let mut hits = Vec::new();
-                collection
-                    .query(&query)
-                    .for_each(|hit| {
-                        hits.push(hit.ordinal);
-                    })
-                    .unwrap();
-                assert_eq!(hits, expected, "{filter} ({backend:?})");
-            }
+    let indexed = Collection::build_segmented(rows, settings.clone(), 2).unwrap();
+    for &(filter, expected, exact) in cases {
+        let mut query = Query::parse_with(filter, |key| {
+            (key == "empty_object").then(|| Literal::Object(Default::default()))
+        })
+        .unwrap();
+        query.now_utc_ns = Some(crate::DatetimeKey::parse("2026-03-02 00:00:00").unwrap().0);
+        let route = indexed.explain(&query).unwrap().terms[0].route;
+        assert_eq!(
+            matches!(route, AccessRoute::Exact { .. }),
+            exact,
+            "{filter}: {route:?}"
+        );
+        if !exact {
+            assert!(matches!(route, AccessRoute::Scan(_)), "{filter}: {route:?}");
+        }
+        for collection in [&scan, &indexed] {
+            let mut hits = Vec::new();
+            collection
+                .query(&query)
+                .for_each(|hit| {
+                    hits.push(hit.ordinal);
+                })
+                .unwrap();
+            assert_eq!(hits, expected, "{filter}");
         }
     }
 }
@@ -1223,30 +1219,27 @@ fn indexed_relations_resolve_target_names_for_queries_and_facets() {
         row("places", "321"),
         row("agents", "123"),
     ];
-    for backend in [DictionaryBackend::Memory, DictionaryBackend::Flat] {
-        let c = Collection::build_segmented(
-            &rows,
-            Settings {
-                fields: vec![path("ref"), path("id")],
-                auto_fts: false,
-            },
-            2,
-            backend,
-        )
-        .unwrap();
-        assert_eq!(c.relations().next().unwrap().1, ["agents", "places"]);
-        assert_eq!(c.id_fields().collect::<Vec<_>>(), [&path("id")]);
-        let slots = c.relation_slots(&path("ref"), "agents", &["123"]).unwrap();
-        assert_eq!(slots[0].iter().collect::<Vec<_>>(), [0]);
-        assert_eq!(slots[1].iter().collect::<Vec<_>>(), [1]);
-        let facets = c.facets(&FacetRequest::new(path("ref"))).unwrap();
-        assert_eq!(facets.distinct_total, 3);
-        assert_eq!(facets.buckets[0].count, 2);
-        for (filter, count) in [(r#"ref = "123""#, 3), (r#"ref >= "2""#, 1), ("ref = id", 4)] {
-            let query = Query::parse(filter).unwrap();
-            let diag = c.query(&query).diagnostics(|_| {}).unwrap();
-            assert_eq!(diag.summary.total, count, "{filter}");
-        }
+    let c = Collection::build_segmented(
+        &rows,
+        Settings {
+            fields: vec![path("ref"), path("id")],
+            auto_fts: false,
+        },
+        2,
+    )
+    .unwrap();
+    assert_eq!(c.relations().next().unwrap().1, ["agents", "places"]);
+    assert_eq!(c.id_fields().collect::<Vec<_>>(), [&path("id")]);
+    let slots = c.relation_slots(&path("ref"), "agents", &["123"]).unwrap();
+    assert_eq!(slots[0].iter().collect::<Vec<_>>(), [0]);
+    assert_eq!(slots[1].iter().collect::<Vec<_>>(), [1]);
+    let facets = c.facets(&FacetRequest::new(path("ref"))).unwrap();
+    assert_eq!(facets.distinct_total, 3);
+    assert_eq!(facets.buckets[0].count, 2);
+    for (filter, count) in [(r#"ref = "123""#, 3), (r#"ref >= "2""#, 1), ("ref = id", 4)] {
+        let query = Query::parse(filter).unwrap();
+        let diag = c.query(&query).diagnostics(|_| {}).unwrap();
+        assert_eq!(diag.summary.total, count, "{filter}");
     }
 }
 
@@ -1336,7 +1329,6 @@ fn declared_field_indexes_mixed_plain_id_and_relation_values() {
             auto_fts: false,
         },
         2,
-        DictionaryBackend::Flat,
     )
     .unwrap();
     let mut req = FacetRequest::new(path("ref"));

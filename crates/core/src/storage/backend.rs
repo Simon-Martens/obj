@@ -116,7 +116,7 @@ impl Backend {
         &self,
         segment: usize,
         bounds: super::KeyBounds<'_, ScalarKey>,
-    ) -> Result<Cursor<'_, ScalarKey>, Error> {
+    ) -> Result<Cursor<'_>, Error> {
         match self {
             Self::Field(index) => index.ordered_range(segment, bounds),
             _ => Err(Error::Storage(

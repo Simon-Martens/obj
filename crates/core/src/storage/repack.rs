@@ -1,41 +1,19 @@
 //! Rebase already indexed slot intervals when workers share a final segment.
 use super::field::ELEMENT_BASE;
 use super::{
-    FieldSegment, Memory, SegmentIndexes, Slots, Store,
-    bigram::{BigramIndex, GramColumn, SlotBlock},
+    FieldSegment, SegmentIndexes, Slots, Store,
+    bigram::{BigramIndex, SlotBlock},
     flat::{self, FlatFieldBuilder, FlatFieldStore},
     packed::{Column, Packed, PackedBuilder, PackedKey},
     slots::window_words,
 };
-use crate::{BuildOptions, Error, FieldBackend, FtsBackend};
-use std::{
-    collections::BTreeMap,
-    ops::{Bound::Unbounded, Range},
-    sync::Arc,
-};
+use crate::Error;
+use std::{ops::Range, sync::Arc};
 
 /// A contiguous run of records from a worker's sealed segment.
 pub(crate) struct IndexSlice {
     pub(crate) index: SegmentIndexes,
     pub(crate) range: Range<u32>,
-}
-
-fn append<K: Ord>(
-    target: &mut BTreeMap<K, Slots>,
-    key: K,
-    slots: &Slots,
-    range: &Range<u32>,
-    base: u32,
-) {
-    assert!(range.start < range.end);
-    assert!(base.checked_add(range.end - range.start).is_some());
-    let shifted = slots.window(range.clone(), base);
-    if !shifted.is_empty() {
-        target
-            .entry(key)
-            .and_modify(|previous| previous.union(&shifted))
-            .or_insert(shifted);
-    }
 }
 
 /// Sorted nonempty words per posting avoid repeatedly copying the preceding worker tails.
@@ -45,14 +23,7 @@ struct Channel<K: PackedKey> {
 }
 
 impl<K: PackedKey> Channel<K> {
-    fn append(
-        &mut self,
-        key: K,
-        source: GramColumn<'_>,
-        range: &Range<u32>,
-        base: u32,
-        count: u32,
-    ) {
+    fn append(&mut self, key: K, source: Column<'_>, range: &Range<u32>, base: u32, count: u32) {
         assert!(range.start < range.end);
         assert!(base + (range.end - range.start) <= count);
         let blocks = &mut self.blocks;
@@ -75,7 +46,7 @@ impl<K: PackedKey> Channel<K> {
                 });
             }
         };
-        let mut push_slot = |slot| {
+        let push_slot = |slot| {
             if range.contains(&slot) {
                 let dest = base + (slot - range.start);
                 assert!(dest < count);
@@ -83,7 +54,7 @@ impl<K: PackedKey> Channel<K> {
             }
         };
         match source {
-            GramColumn::Packed(Column::Dense(bytes)) => {
+            Column::Dense(bytes) => {
                 let words = bytes.as_chunks::<8>().0;
                 window_words(
                     range,
@@ -93,16 +64,9 @@ impl<K: PackedKey> Channel<K> {
                     push_word,
                 );
             }
-            GramColumn::BTree(Slots::Dense { words, .. }) => {
-                window_words(range, base, words.len(), |i| words[i], push_word)
-            }
-            GramColumn::Packed(Column::Sparse(bytes)) => super::packed::positions(bytes)
+            Column::Sparse(bytes) => super::packed::positions(bytes)
                 .take_while(|&slot| slot < range.end)
                 .for_each(push_slot),
-            GramColumn::BTree(slots) => slots
-                .iter()
-                .take_while(|&slot| slot < range.end)
-                .for_each(&mut push_slot),
         }
     }
 
@@ -134,59 +98,27 @@ impl<K: PackedKey> Channel<K> {
         }
         builder.seal()
     }
-
-    fn memory(mut self) -> BTreeMap<K, Slots> {
-        self.coalesce();
-        self.blocks
-            .chunk_by(|a, b| a.key == b.key)
-            .map(|group| {
-                (
-                    group[0].key,
-                    Slots::from_sorted(group.iter().flat_map(SlotBlock::slots)),
-                )
-            })
-            .collect()
-    }
 }
 
 /// Recover the flat staging cost of each distinct stored field membership during compaction.
-pub(crate) fn field_costs(
-    index: &SegmentIndexes,
-    backend: FieldBackend,
-) -> Result<Vec<usize>, Error> {
+pub(crate) fn field_costs(index: &SegmentIndexes) -> Vec<usize> {
     assert!(index.count > 0);
     let mut costs = vec![0; index.count as usize];
-    if backend == FieldBackend::Flat {
-        let mut bytes = Vec::new();
-        for field in index.fields_slice() {
-            if let Store::Flat(store) = field.store_ref() {
-                store.visit_raw(|key, posting| {
-                    let cost = key.len() + flat::ENTRY_BYTES;
-                    flat::visit_posting_slots(posting, |slot| {
-                        costs[(slot % ELEMENT_BASE) as usize] += cost
-                    });
-                });
-                continue;
-            }
-            for posting in field.store_ref().range((Unbounded, Unbounded))? {
-                let posting = posting?;
-                bytes.clear();
-                super::flat::encode_key(&posting.key, &mut bytes);
-                let cost = bytes.len() + flat::ENTRY_BYTES;
-                for slot in posting.slots.iter() {
-                    costs[(slot % ELEMENT_BASE) as usize] += cost;
-                }
-            }
-        }
+    for field in index.fields_slice() {
+        field.store_ref().as_flat().visit_raw(|key, posting| {
+            let cost = key.len() + flat::ENTRY_BYTES;
+            flat::visit_posting_slots(posting, |slot| {
+                costs[(slot % ELEMENT_BASE) as usize] += cost
+            });
+        });
     }
     assert_eq!(costs.len(), index.count as usize);
-    Ok(costs)
+    costs
 }
 
 pub(crate) fn repack(
     parts: Vec<IndexSlice>,
     count: u32,
-    options: BuildOptions,
     workers: usize,
 ) -> Result<SegmentIndexes, Error> {
     assert!(!parts.is_empty());
@@ -218,16 +150,12 @@ pub(crate) fn repack(
     let mut indexes = if parts[0].index.text_ref().is_some() {
         let (fields, text) = join(
             workers,
-            |workers| repack_fields(&parts, count, options.field_backend, workers, &targets),
-            |workers| repack_text(&parts, count, options.fts_backend, workers),
+            |workers| repack_fields(&parts, count, workers, &targets),
+            |workers| repack_text(&parts, count, workers),
         );
-        SegmentIndexes::from_persisted(count, fields?, Some(Arc::new(text)))
+        SegmentIndexes::from_persisted(count, fields, Some(Arc::new(text)))
     } else {
-        SegmentIndexes::from_persisted(
-            count,
-            repack_fields(&parts, count, options.field_backend, workers, &targets)?,
-            None,
-        )
+        SegmentIndexes::from_persisted(count, repack_fields(&parts, count, workers, &targets), None)
     };
     for field in &mut indexes.fields {
         field.relation_targets = targets.clone();
@@ -405,9 +333,7 @@ fn repack_flat_field(
                 .iter()
                 .map(|name| targets.lookup(name).expect("merged relation target")),
         );
-        let Store::Flat(store) = index.fields_slice()[field].store_ref() else {
-            unreachable!()
-        };
+        let store = index.fields_slice()[field].store_ref().as_flat();
         store.visit_raw(|key, posting| {
             let remapped = RemappedKey::from_raw(key, &remap);
             if index.fields_slice()[field].flags_byte() & 4 != 0 {
@@ -453,20 +379,17 @@ fn repack_one_field(
     parts: &[IndexSlice],
     field: usize,
     count: u32,
-    backend: FieldBackend,
     targets: &super::relations::RelationTargets,
-) -> Result<FieldSegment, Error> {
+) -> FieldSegment {
     assert!(!parts.is_empty());
     assert!(count > 0);
     let mut flags = 1;
-    let mut all_flat = backend == FieldBackend::Flat;
     for part in parts {
         let field = &part.index.fields_slice()[field];
         let source = field.flags_byte();
         // Recompute bits 2 (has_terminal_array), 3 (all_present), 5 (direct_strings), and 6
         // (element_strings) from the surviving postings rather than inheriting dead flags.
         flags = (flags & source & 1) | ((flags | source) & 0b0001_0010);
-        all_flat &= matches!(field.store_ref(), Store::Flat(_));
     }
     let mut present = Slots::default();
     for (index, range, base) in slices(parts) {
@@ -479,84 +402,35 @@ fn repack_one_field(
     let present = (present.len() != u64::from(count)).then_some(present);
     flags |= u8::from(present.is_none()) << 3;
     let mut observed = ObservedKeys::default();
-    let store = if all_flat {
-        Store::Flat(repack_flat_field(
-            parts,
-            field,
-            count,
-            &mut observed,
-            targets,
-        ))
-    } else {
-        repack_field_map(parts, field, count, backend, &mut observed, targets)?
-    };
-    Ok(FieldSegment::from_store(
+    let store = Store::Flat(repack_flat_field(
+        parts,
+        field,
+        count,
+        &mut observed,
+        targets,
+    ));
+    FieldSegment::from_store(
         store,
         flags | observed.flags,
         observed.domain_flags,
         present,
         count,
-    ))
-}
-
-fn repack_field_map(
-    parts: &[IndexSlice],
-    field: usize,
-    count: u32,
-    backend: FieldBackend,
-    observed: &mut ObservedKeys,
-    targets: &super::relations::RelationTargets,
-) -> Result<Store, Error> {
-    let mut map = BTreeMap::new();
-    for (index, range, base) in slices(parts) {
-        for posting in index.fields_slice()[field]
-            .store_ref()
-            .range((Unbounded, Unbounded))?
-        {
-            let posting = posting?;
-            let mut key = posting.key.into_owned();
-            if let crate::model::ScalarKey::Relation { target, .. } = &mut key {
-                let name = index.relation_targets.name(*target);
-                *target = targets.lookup(name).expect("merged relation target");
-            }
-            if index.fields_slice()[field].has_terminal_array {
-                append(
-                    &mut map,
-                    key.clone(),
-                    &posting.slots,
-                    &(range.start + ELEMENT_BASE..range.end + ELEMENT_BASE),
-                    base + ELEMENT_BASE,
-                );
-            }
-            append(&mut map, key, posting.slots.as_ref(), range, base);
-        }
-    }
-    for (key, slots) in &map {
-        let mut iter = slots.iter();
-        let first = iter.next().expect("nonempty posting");
-        let last = iter.last().unwrap_or(first);
-        observed.observe(flat::key_tag(key), first, last);
-    }
-    Ok(match backend {
-        FieldBackend::Flat => Store::Flat(FlatFieldStore::from_memory_map(&map, count)),
-        FieldBackend::BTree => Store::Memory(Memory(map)),
-    })
+    )
 }
 
 fn repack_fields(
     parts: &[IndexSlice],
     count: u32,
-    backend: FieldBackend,
     workers: usize,
     targets: &super::relations::RelationTargets,
-) -> Result<Vec<FieldSegment>, Error> {
+) -> Vec<FieldSegment> {
     assert!(!parts.is_empty());
     assert!(count > 0);
     let fields = parts[0].index.fields.len();
     let make = |range: Range<usize>| {
         range
-            .map(|field| repack_one_field(parts, field, count, backend, targets))
-            .collect::<Result<Vec<_>, _>>()
+            .map(|field| repack_one_field(parts, field, count, targets))
+            .collect::<Vec<_>>()
     };
     if fields < 2 || workers < 2 {
         return make(0..fields);
@@ -569,19 +443,14 @@ fn repack_fields(
             .collect::<Vec<_>>();
         let mut result = Vec::with_capacity(fields);
         for task in tasks {
-            result.extend(task.join().expect("field repacking worker panicked")?);
+            result.extend(task.join().expect("field repacking worker panicked"));
         }
         assert_eq!(result.len(), fields);
-        Ok(result)
+        result
     })
 }
 
-fn repack_text(
-    parts: &[IndexSlice],
-    count: u32,
-    backend: FtsBackend,
-    workers: usize,
-) -> BigramIndex {
+fn repack_text(parts: &[IndexSlice], count: u32, workers: usize) -> BigramIndex {
     assert!(!parts.is_empty());
     assert!(count > 0);
     let pairs = |skip| {
@@ -603,34 +472,18 @@ fn repack_text(
         }
         channel
     };
-    match backend {
-        FtsBackend::BTree => {
-            let (adjacent, (skip_one, codepoints)) = join(
+    let (adjacent, (skip_one, codepoints)) = join(
+        workers,
+        |_| pairs(false).packed(count),
+        |workers| {
+            join(
                 workers,
-                |_| pairs(false).memory(),
-                |workers| join(workers, |_| pairs(true).memory(), |_| codepoints().memory()),
-            );
-            BigramIndex::BTree {
-                adjacent,
-                skip_one,
-                codepoints,
-            }
-        }
-        FtsBackend::Packed => {
-            let (adjacent, (skip_one, codepoints)) = join(
-                workers,
-                |_| pairs(false).packed(count),
-                |workers| {
-                    join(
-                        workers,
-                        |_| pairs(true).packed(count),
-                        |_| codepoints().packed(count),
-                    )
-                },
-            );
-            BigramIndex::from_packed(adjacent, skip_one, codepoints)
-        }
-    }
+                |_| pairs(true).packed(count),
+                |_| codepoints().packed(count),
+            )
+        },
+    );
+    BigramIndex::from_packed(adjacent, skip_one, codepoints)
 }
 
 #[cfg(test)]

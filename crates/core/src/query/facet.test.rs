@@ -1,8 +1,8 @@
 use super::*;
-use crate::{Settings, storage::DictionaryBackend};
+use crate::Settings;
 use serde_json::json;
 #[test]
-fn dictionary_counts_match_across_backends_and_segments() {
+fn dictionary_counts_match_across_segments() {
     let rows = [
         json!({"items":[{"v":"Straße"},{"v":["Straße",""]}],"unseen":[{"sub":3}]}),
         json!({"items":[{"v":["straße","Straße"]}]}),
@@ -12,70 +12,66 @@ fn dictionary_counts_match_across_backends_and_segments() {
         json!({"items":{"v":{}}}),
     ];
     let path: Path = "items.v".parse().unwrap();
-    for backend in [DictionaryBackend::Memory, DictionaryBackend::Flat] {
-        for size in [3, 20] {
-            let mut col = Collection::build_segmented(
-                &rows,
-                Settings {
-                    fields: vec![path.clone()],
-                    auto_fts: true,
-                },
-                size,
-                backend,
-            )
-            .unwrap();
-            assert!(
-                col.known_fields()
-                    .iter()
-                    .any(|f| f.path == "unseen.sub".parse().unwrap() && !f.indexed)
-            );
-            let mut r = FacetRequest::new(path.clone());
-            let p = col.facets(&r).unwrap();
-            assert_eq!(p.distinct_total, 4);
-            assert_eq!(
-                p.buckets[0],
-                FacetBucket {
-                    value: "Straße".into(),
-                    count: 2
-                }
-            );
-            r.prefix = Some("strass".into());
-            r.prefix_case = CaseSensitivity::Insensitive;
-            assert_eq!(col.facets(&r).unwrap().distinct_total, 2);
-            r.prefix = Some("Str".into());
-            r.prefix_case = CaseSensitivity::Sensitive;
-            assert_eq!(col.facets(&r).unwrap().distinct_total, 1);
-            r.prefix = Some(String::new());
-            assert_eq!(col.facets(&r).unwrap().distinct_total, 3);
-            r.prefix = None;
-            r.include_null = true;
-            r.order = FacetOrder::KeyAsc;
-            let p = col.facets(&r).unwrap();
-            assert_eq!(p.distinct_total, 5);
-            assert_eq!(p.buckets[0].value, Value::Null);
-            r.order = FacetOrder::KeyDesc;
-            r.limit = 0;
-            assert!(col.facets(&r).unwrap().truncated);
-            r.offset = u64::MAX;
-            assert!(!col.facets(&r).unwrap().truncated);
-            let mut query = Query::parse("unseen.sub = 3 SORT BY items[*]").unwrap();
-            query.limit = Some(0);
-            query.offset = 100;
-            r.query = Some(&query);
-            r.offset = 0;
-            r.limit = 10;
-            assert_eq!(col.facets(&r).unwrap().distinct_total, 2);
-            col.indexes[0].info.covered_segments = 0;
-            assert!(matches!(col.facets(&r), Err(Error::InvalidPredicate(_))));
-            r.path = "missing".parse().unwrap();
-            assert!(matches!(col.facets(&r), Err(Error::InvalidPredicate(_))));
-        }
+    for size in [3, 20] {
+        let mut col = Collection::build_segmented(
+            &rows,
+            Settings {
+                fields: vec![path.clone()],
+                auto_fts: true,
+            },
+            size,
+        )
+        .unwrap();
+        assert!(
+            col.known_fields()
+                .iter()
+                .any(|f| f.path == "unseen.sub".parse().unwrap() && !f.indexed)
+        );
+        let mut r = FacetRequest::new(path.clone());
+        let p = col.facets(&r).unwrap();
+        assert_eq!(p.distinct_total, 4);
+        assert_eq!(
+            p.buckets[0],
+            FacetBucket {
+                value: "Straße".into(),
+                count: 2
+            }
+        );
+        r.prefix = Some("strass".into());
+        r.prefix_case = CaseSensitivity::Insensitive;
+        assert_eq!(col.facets(&r).unwrap().distinct_total, 2);
+        r.prefix = Some("Str".into());
+        r.prefix_case = CaseSensitivity::Sensitive;
+        assert_eq!(col.facets(&r).unwrap().distinct_total, 1);
+        r.prefix = Some(String::new());
+        assert_eq!(col.facets(&r).unwrap().distinct_total, 3);
+        r.prefix = None;
+        r.include_null = true;
+        r.order = FacetOrder::KeyAsc;
+        let p = col.facets(&r).unwrap();
+        assert_eq!(p.distinct_total, 5);
+        assert_eq!(p.buckets[0].value, Value::Null);
+        r.order = FacetOrder::KeyDesc;
+        r.limit = 0;
+        assert!(col.facets(&r).unwrap().truncated);
+        r.offset = u64::MAX;
+        assert!(!col.facets(&r).unwrap().truncated);
+        let mut query = Query::parse("unseen.sub = 3 SORT BY items[*]").unwrap();
+        query.limit = Some(0);
+        query.offset = 100;
+        r.query = Some(&query);
+        r.offset = 0;
+        r.limit = 10;
+        assert_eq!(col.facets(&r).unwrap().distinct_total, 2);
+        col.indexes[0].info.covered_segments = 0;
+        assert!(matches!(col.facets(&r), Err(Error::InvalidPredicate(_))));
+        r.path = "missing".parse().unwrap();
+        assert!(matches!(col.facets(&r), Err(Error::InvalidPredicate(_))));
     }
 }
 
 #[test]
 fn relation_prefix_matches_colon_ids_and_qualified_names() {
-    use crate::storage::DictionaryBackend;
     let rows = [
         Value::Object(
             [(
@@ -104,24 +100,22 @@ fn relation_prefix_matches_colon_ids_and_qualified_names() {
         fields: vec!["ref".parse().unwrap()],
         auto_fts: false,
     };
-    for backend in [DictionaryBackend::Flat, DictionaryBackend::Memory] {
-        let col = Collection::build_segmented(&rows, settings.clone(), 2, backend).unwrap();
-        for (prefix, case, expected) in [
-            ("urn:", CaseSensitivity::Sensitive, 4),
-            ("URN:", CaseSensitivity::Insensitive, 4),
-            ("books:urn:", CaseSensitivity::Sensitive, 1),
-            ("BOOKS:URN:", CaseSensitivity::Insensitive, 1),
-            ("urn:isbn", CaseSensitivity::Sensitive, 1),
-        ] {
-            let mut req = FacetRequest::new("ref".parse().unwrap());
-            req.prefix = Some(prefix.into());
-            req.prefix_case = case;
-            assert_eq!(
-                col.facets(&req).unwrap().distinct_total,
-                expected,
-                "prefix={prefix} case={case:?} backend={backend:?}"
-            );
-        }
+    let col = Collection::build_segmented(&rows, settings.clone(), 2).unwrap();
+    for (prefix, case, expected) in [
+        ("urn:", CaseSensitivity::Sensitive, 4),
+        ("URN:", CaseSensitivity::Insensitive, 4),
+        ("books:urn:", CaseSensitivity::Sensitive, 1),
+        ("BOOKS:URN:", CaseSensitivity::Insensitive, 1),
+        ("urn:isbn", CaseSensitivity::Sensitive, 1),
+    ] {
+        let mut req = FacetRequest::new("ref".parse().unwrap());
+        req.prefix = Some(prefix.into());
+        req.prefix_case = case;
+        assert_eq!(
+            col.facets(&req).unwrap().distinct_total,
+            expected,
+            "prefix={prefix} case={case:?}"
+        );
     }
 }
 
@@ -162,10 +156,9 @@ fn scoped_forward_facets_match_posting_counts_and_order() {
         fields: vec![path.clone(), "n".parse().unwrap()],
         auto_fts: false,
     };
-    let build =
-        |backend| Collection::build_segmented(&rows, settings.clone(), 384, backend).unwrap();
-    let flat = build(DictionaryBackend::Flat);
-    let memory = build(DictionaryBackend::Memory);
+    let flat = Collection::build_segmented(&rows, settings.clone(), 384).unwrap();
+    // Single-row segments force posting counts even when the larger segments use forward keys.
+    let postings = Collection::build_segmented(&rows, settings, 1).unwrap();
     for hits in [5, 20, 200] {
         let q = Query::parse(&format!("n < {hits}")).unwrap();
         for order in [
@@ -184,7 +177,7 @@ fn scoped_forward_facets_match_posting_counts_and_order() {
                         req.prefix_case = case;
                         req.offset = 1;
                         req.limit = 10;
-                        assert_eq!(flat.facets(&req).unwrap(), memory.facets(&req).unwrap());
+                        assert_eq!(flat.facets(&req).unwrap(), postings.facets(&req).unwrap());
                     }
                 }
             }

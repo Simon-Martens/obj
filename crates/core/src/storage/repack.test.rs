@@ -1,12 +1,10 @@
 use super::*;
-use crate::{
-    Records, Settings,
-    storage::{DictionaryBackend, SegmentBuilder},
-};
+use crate::{Records, Settings, storage::SegmentBuilder};
 use serde_json::json;
+use std::{collections::BTreeMap, ops::Bound::Unbounded};
 
 #[test]
-fn sliced_postings_and_decoded_costs_match_direct_build_for_every_backend() {
+fn sliced_postings_and_decoded_costs_match_direct_build() {
     let settings = Settings {
         fields: ["key", "tags[*]", "shape"]
             .map(|s| s.parse().unwrap())
@@ -26,8 +24,7 @@ fn sliced_postings_and_decoded_costs_match_direct_build_for_every_backend() {
         .flatten()
         .map(|s| rows[s as usize].clone())
         .collect::<Vec<_>>();
-    let mut reference =
-        SegmentBuilder::new(&settings, DictionaryBackend::Memory, FtsBackend::BTree);
+    let mut reference = SegmentBuilder::new(&settings);
     let expected = reference.build(Records::from(&selected), false).unwrap();
     let fts_entries = |segment: &SegmentIndexes| {
         let text = segment.text_ref().unwrap();
@@ -41,68 +38,52 @@ fn sliced_postings_and_decoded_costs_match_direct_build_for_every_backend() {
         });
         (pairs, cps)
     };
-    for (field_backend, dictionary) in [
-        (FieldBackend::Flat, DictionaryBackend::Flat),
-        (FieldBackend::BTree, DictionaryBackend::Memory),
-    ] {
-        for fts_backend in [FtsBackend::Packed, FtsBackend::BTree] {
-            let mut builder = SegmentBuilder::new(&settings, dictionary, fts_backend);
-            let source = builder.build(Records::from(&rows), false).unwrap();
-            let options = BuildOptions {
-                field_backend,
-                fts_backend,
-                ..Default::default()
-            };
-            for workers in [1, 4] {
-                let parts = ranges
-                    .iter()
-                    .cloned()
-                    .map(|range| IndexSlice {
-                        index: source.clone(),
-                        range,
+    let mut builder = SegmentBuilder::new(&settings);
+    let source = builder.build(Records::from(&rows), false).unwrap();
+    for workers in [1, 4] {
+        let parts = ranges
+            .iter()
+            .cloned()
+            .map(|range| IndexSlice {
+                index: source.clone(),
+                range,
+            })
+            .collect();
+        let actual = repack(parts, expected.count, workers).unwrap();
+        let mut costs = vec![0; selected.len()];
+        for (field, reference) in actual.fields_slice().iter().zip(expected.fields_slice()) {
+            let entries = |field: &FieldSegment| {
+                field
+                    .store_ref()
+                    .range((Unbounded, Unbounded))
+                    .unwrap()
+                    .map(|p| {
+                        let p = p.unwrap();
+                        (p.key.into_owned(), p.slots.iter().collect::<Vec<_>>())
                     })
-                    .collect();
-                let actual = repack(parts, expected.count, options, workers).unwrap();
-                let mut costs = vec![0; selected.len()];
-                for (field, reference) in actual.fields_slice().iter().zip(expected.fields_slice())
-                {
-                    let entries = |field: &FieldSegment| {
-                        field
-                            .store_ref()
-                            .range((Unbounded, Unbounded))
-                            .unwrap()
-                            .map(|p| {
-                                let p = p.unwrap();
-                                (p.key.into_owned(), p.slots.iter().collect::<Vec<_>>())
-                            })
-                            .collect::<Vec<_>>()
-                    };
-                    let postings = entries(reference);
-                    assert_eq!(entries(field), postings);
-                    for (key, slots) in postings {
-                        assert!(
-                            field
-                                .store_ref()
-                                .get(&key)
-                                .unwrap()
-                                .unwrap()
-                                .iter()
-                                .eq(slots.iter().copied())
-                        );
-                        let mut buf = Vec::new();
-                        flat::encode_key(&key, &mut buf);
-                        for s in slots {
-                            costs[(s % super::ELEMENT_BASE) as usize] +=
-                                buf.len() + flat::ENTRY_BYTES;
-                        }
-                    }
-                }
-                assert_eq!(fts_entries(&actual), fts_entries(&expected));
-                if field_backend == FieldBackend::Flat {
-                    assert_eq!(field_costs(&actual, field_backend).unwrap(), costs);
+                    .collect::<Vec<_>>()
+            };
+            let postings = entries(reference);
+            assert_eq!(entries(field), postings);
+            for (key, slots) in postings {
+                assert!(
+                    field
+                        .store_ref()
+                        .get(&key)
+                        .unwrap()
+                        .unwrap()
+                        .iter()
+                        .eq(slots.iter().copied())
+                );
+                let mut buf = Vec::new();
+                flat::encode_key(&key, &mut buf);
+                for s in slots {
+                    costs[(s % super::ELEMENT_BASE) as usize] += buf.len() + flat::ENTRY_BYTES;
                 }
             }
         }
+        assert_eq!(fts_entries(&actual), fts_entries(&expected));
+        assert_eq!(field_costs(&actual), costs);
     }
 }
 
@@ -122,40 +103,27 @@ fn sliced_field_flags_reflect_surviving_dictionary_keys() {
             Value::String("element".into()),
         ]),
     ];
-    for dictionary in [DictionaryBackend::Memory, DictionaryBackend::Flat] {
-        let mut builder = SegmentBuilder::new(&settings, dictionary, FtsBackend::BTree);
-        let source = builder.build(Records::from(&records), false).unwrap();
-        for field_backend in [FieldBackend::Flat, FieldBackend::BTree] {
-            for (slot, domain_flags, direct_strings, terminal_array) in [
-                (0, DOMAIN_DATE, false, false),
-                (1, 0, true, false),
-                (2, DOMAIN_IP, false, true),
-            ] {
-                let part = IndexSlice {
-                    index: source.clone(),
-                    range: slot..slot + 1,
-                };
-                let result = repack(
-                    vec![part],
-                    1,
-                    BuildOptions {
-                        field_backend,
-                        ..Default::default()
-                    },
-                    1,
-                )
-                .unwrap();
-                let field = &result.fields_slice()[0];
-                assert_eq!(field.domain_flags, domain_flags);
-                assert_eq!(field.direct_strings, direct_strings);
-                assert_eq!(field.has_terminal_array, terminal_array);
-            }
-        }
+    let mut builder = SegmentBuilder::new(&settings);
+    let source = builder.build(Records::from(&records), false).unwrap();
+    for (slot, domain_flags, direct_strings, terminal_array) in [
+        (0, DOMAIN_DATE, false, false),
+        (1, 0, true, false),
+        (2, DOMAIN_IP, false, true),
+    ] {
+        let part = IndexSlice {
+            index: source.clone(),
+            range: slot..slot + 1,
+        };
+        let result = repack(vec![part], 1, 1).unwrap();
+        let field = &result.fields_slice()[0];
+        assert_eq!(field.domain_flags, domain_flags);
+        assert_eq!(field.direct_strings, direct_strings);
+        assert_eq!(field.has_terminal_array, terminal_array);
     }
 }
 
 #[test]
-fn repacking_remaps_polymorphic_targets_in_both_backends() {
+fn repacking_remaps_polymorphic_targets() {
     let settings = Settings {
         fields: vec!["ref".parse().unwrap()],
         auto_fts: false,
@@ -176,42 +144,32 @@ fn repacking_remaps_polymorphic_targets_in_both_backends() {
     };
     let a = rows(["agents", "places"]);
     let b = rows(["places", "agents"]);
-    for field_backend in [FieldBackend::Flat, FieldBackend::BTree] {
-        let options = BuildOptions {
-            field_backend,
-            ..Default::default()
-        };
-        let mut builder = SegmentBuilder::new(
-            &settings,
-            DictionaryBackend::from_field_backend(field_backend),
-            options.fts_backend,
-        );
-        let parts = [&a, &b].map(|rows| IndexSlice {
-            index: builder
-                .build(Records::from(rows.as_slice()), false)
-                .unwrap(),
-            range: 0..2,
-        });
-        let result = repack(parts.into(), 4, options, 2).unwrap();
-        let indices = SegmentIndexes::assemble(settings.clone(), vec![result], None);
-        let field = indices[0].field_index().unwrap();
-        assert_eq!(
-            field
-                .relation_rows::<&str>("places", None, &crate::CancelToken::none())
-                .unwrap()[0]
-                .iter()
-                .collect::<Vec<_>>(),
-            [1, 2]
-        );
-        assert_eq!(
-            field
-                .relation_rows("agents", Some(&["同"]), &crate::CancelToken::none())
-                .unwrap()[0]
-                .iter()
-                .collect::<Vec<_>>(),
-            [0, 3]
-        );
-    }
+    let mut builder = SegmentBuilder::new(&settings);
+    let parts = [&a, &b].map(|rows| IndexSlice {
+        index: builder
+            .build(Records::from(rows.as_slice()), false)
+            .unwrap(),
+        range: 0..2,
+    });
+    let result = repack(parts.into(), 4, 2).unwrap();
+    let indices = SegmentIndexes::assemble(settings.clone(), vec![result], None);
+    let field = indices[0].field_index().unwrap();
+    assert_eq!(
+        field
+            .relation_rows::<&str>("places", None, &crate::CancelToken::none())
+            .unwrap()[0]
+            .iter()
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+    assert_eq!(
+        field
+            .relation_rows("agents", Some(&["同"]), &crate::CancelToken::none())
+            .unwrap()[0]
+            .iter()
+            .collect::<Vec<_>>(),
+        [0, 3]
+    );
 }
 
 #[test]
@@ -246,30 +204,20 @@ fn repacking_clears_element_strings_and_terminal_array_flags_after_deletion() {
             .into(),
         ),
     ];
-    for (dict, field_backend) in [
-        (DictionaryBackend::Flat, FieldBackend::Flat),
-        (DictionaryBackend::Memory, FieldBackend::BTree),
-    ] {
-        let mut builder = SegmentBuilder::new(&settings, dict, FtsBackend::Packed);
-        let seg = builder.build(Records::from(&rows), false).unwrap();
-        assert!(seg.fields[0].element_strings);
-        assert!(seg.fields[0].has_terminal_array);
-        let options = BuildOptions {
-            field_backend,
-            ..Default::default()
-        };
-        let repacked = repack(
-            vec![IndexSlice {
-                index: seg,
-                range: 1..2,
-            }],
-            1,
-            options,
-            1,
-        )
-        .unwrap();
-        assert!(!repacked.fields[0].element_strings);
-        assert!(!repacked.fields[0].has_terminal_array);
-        assert!(!repacked.fields[0].direct_strings);
-    }
+    let mut builder = SegmentBuilder::new(&settings);
+    let seg = builder.build(Records::from(&rows), false).unwrap();
+    assert!(seg.fields[0].element_strings);
+    assert!(seg.fields[0].has_terminal_array);
+    let repacked = repack(
+        vec![IndexSlice {
+            index: seg,
+            range: 1..2,
+        }],
+        1,
+        1,
+    )
+    .unwrap();
+    assert!(!repacked.fields[0].element_strings);
+    assert!(!repacked.fields[0].has_terminal_array);
+    assert!(!repacked.fields[0].direct_strings);
 }

@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::{Collection, Path, PathStep, Settings, storage::DictionaryBackend};
+use crate::{Collection, Path, PathStep, Settings};
 
 use super::{
     Comparison, Query, Sort, SortDirection, Term,
@@ -8,54 +8,52 @@ use super::{
 };
 
 #[test]
-fn field_indexes_and_ordering_agree_with_scans_on_both_backends() {
+fn field_indexes_and_ordering_agree_with_scans() {
     let records = worked_records();
     let each = Path(vec![PathStep::Key("tag".into()), PathStep::Each]);
     let oracle = scan(&records);
 
-    for backend in [DictionaryBackend::Memory, DictionaryBackend::Sorted] {
-        let settings = Settings {
-            auto_fts: false,
-            fields: vec![path("tag"), each.clone(), path("year")],
+    let settings = Settings {
+        auto_fts: false,
+        fields: vec![path("tag"), each.clone(), path("year")],
+    };
+    let indexed = Collection::build_segmented(&records, settings, 2).unwrap();
+    for term in [
+        compare(path("tag"), Comparison::Eq, json!([])),
+        compare(path("tag"), Comparison::Eq, json!(null)),
+        compare(path("tag"), Comparison::Eq, json!("")),
+        compare(path("tag"), Comparison::Eq, json!(["ger", "ger"])),
+        compare(path("tag"), Comparison::Eq, json!(["ger"])),
+        compare(each.clone(), Comparison::Eq, json!("ger")),
+        compare(each.clone(), Comparison::Ne, json!("eng")),
+        compare(path("absent"), Comparison::Eq, json!(null)),
+    ] {
+        let query = Query {
+            terms: vec![term],
+            ..Query::default()
         };
-        let indexed = Collection::build_segmented(&records, settings, 2, backend).unwrap();
-        for term in [
-            compare(path("tag"), Comparison::Eq, json!([])),
-            compare(path("tag"), Comparison::Eq, json!(null)),
-            compare(path("tag"), Comparison::Eq, json!("")),
-            compare(path("tag"), Comparison::Eq, json!(["ger", "ger"])),
-            compare(path("tag"), Comparison::Eq, json!(["ger"])),
-            compare(each.clone(), Comparison::Eq, json!("ger")),
-            compare(each.clone(), Comparison::Ne, json!("eng")),
-            compare(path("absent"), Comparison::Eq, json!(null)),
-        ] {
-            let query = Query {
-                terms: vec![term],
-                ..Query::default()
-            };
-            assert_eq!(run(&indexed, &query), run(&oracle, &query));
-        }
+        assert_eq!(run(&indexed, &query), run(&oracle, &query));
+    }
 
-        for (direction, expected) in [
-            (SortDirection::Ascending, [0, 1, 2, 3, 4]),
-            (SortDirection::Descending, [2, 0, 1, 3, 4]),
-        ] {
-            let mut query = Query {
-                sort: vec![Sort {
-                    collation: None,
-                    path: path("year").into(),
-                    direction,
-                }],
-                ..Query::default()
-            };
-            assert_eq!(run(&indexed, &query).1, expected);
-            query.offset = 1;
-            query.limit = Some(3);
-            assert_eq!(run(&indexed, &query), run(&oracle, &query));
+    for (direction, expected) in [
+        (SortDirection::Ascending, [0, 1, 2, 3, 4]),
+        (SortDirection::Descending, [2, 0, 1, 3, 4]),
+    ] {
+        let mut query = Query {
+            sort: vec![Sort {
+                collation: None,
+                path: path("year").into(),
+                direction,
+            }],
+            ..Query::default()
+        };
+        assert_eq!(run(&indexed, &query).1, expected);
+        query.offset = 1;
+        query.limit = Some(3);
+        assert_eq!(run(&indexed, &query), run(&oracle, &query));
 
-            query.terms = vec![compare(path("tag"), Comparison::Ne, json!(null))];
-            assert_eq!(run(&indexed, &query), run(&oracle, &query));
-        }
+        query.terms = vec![compare(path("tag"), Comparison::Ne, json!(null))];
+        assert_eq!(run(&indexed, &query), run(&oracle, &query));
     }
 }
 
@@ -83,8 +81,7 @@ fn ranges_are_bounded_to_the_literal_type_and_keep_exact_decimals() {
         auto_fts: false,
         fields: vec![root.clone()],
     };
-    let indexed =
-        Collection::build_segmented(&records, settings, 3, DictionaryBackend::Memory).unwrap();
+    let indexed = Collection::build_segmented(&records, settings, 3).unwrap();
 
     for (comparison, literal, ordinals) in [
         (Comparison::Eq, "1e0", vec![2, 3]),
@@ -149,8 +146,7 @@ fn empty_array_queries_use_exact_field_postings_across_segments() {
         fields: fields.to_vec(),
         auto_fts: false,
     };
-    let indexed =
-        Collection::build_segmented(&records, settings, 1, DictionaryBackend::Memory).unwrap();
+    let indexed = Collection::build_segmented(&records, settings, 1).unwrap();
     for (index, field) in fields.into_iter().enumerate() {
         let query = Query {
             terms: vec![compare(field, Comparison::Eq, json!([]))],
@@ -183,13 +179,7 @@ fn ordered_merge_preserves_ties_and_missing_across_segments() {
     };
     let oracle = scan(&records);
     for size in [1, 2, 4, 9] {
-        let indexed = Collection::build_segmented(
-            &records,
-            settings.clone(),
-            size,
-            DictionaryBackend::Memory,
-        )
-        .unwrap();
+        let indexed = Collection::build_segmented(&records, settings.clone(), size).unwrap();
         for (direction, expected) in [
             (SortDirection::Ascending, [3, 8, 4, 0, 2, 6, 5, 1, 7]),
             (SortDirection::Descending, [5, 0, 2, 6, 4, 8, 3, 1, 7]),

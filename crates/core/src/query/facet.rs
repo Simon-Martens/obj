@@ -5,8 +5,8 @@ use crate::{
     index::Index,
     model::ScalarKey,
     storage::{
-        Slots, Store,
-        field::{FieldIndex, FieldSegment, selected_slots},
+        Slots,
+        field::{FieldIndex, FieldSegment},
         flat,
     },
 };
@@ -226,10 +226,6 @@ impl<'a> Prefix<'a> {
 }
 
 impl PrefixFilter<'_> {
-    fn has_prefix(&self) -> bool {
-        self.sensitive.is_some() || self.folded.is_some()
-    }
-
     fn matches_text(&mut self, text: &str) -> bool {
         if let Some(p) = self.sensitive {
             text.starts_with(p)
@@ -331,7 +327,8 @@ fn segment_counts(
     if seg.count == 0 || mask.is_some_and(Slots::is_empty) {
         return Ok(());
     }
-    if let (Store::Flat(store), Some(mask)) = (seg.store.as_ref(), mask)
+    let store = seg.store.as_flat();
+    if let Some(mask) = mask
         && mask.len() <= u64::from(store.len()) / 4
     {
         return count_flat_forward_masked(
@@ -358,30 +355,17 @@ fn segment_counts(
         (Excluded(&ScalarKey::NonEmptyObject), Unbounded),
     ];
     for bounds in ranges {
-        if let Store::Flat(store) = seg.store.as_ref() {
-            count_flat_range(
-                store,
-                seg,
-                remap,
-                mask,
-                false,
-                &mut prefix.filter,
-                bounds,
-                totals,
-                cancel,
-            )?;
-        } else {
-            count_store_range(
-                seg,
-                remap,
-                mask,
-                false,
-                &mut prefix.filter,
-                bounds,
-                totals,
-                cancel,
-            )?;
-        }
+        count_flat_range(
+            store,
+            seg,
+            remap,
+            mask,
+            false,
+            &mut prefix.filter,
+            bounds,
+            totals,
+            cancel,
+        )?;
     }
     Ok(())
 }
@@ -397,35 +381,19 @@ fn count_prefixed_segment(
     let string_bounds = (Included(&prefix.lower), Excluded(&ScalarKey::EmptyArray));
     let lower_id = &prefix.lower_id;
     let filter = &mut prefix.filter;
-    match seg.store.as_ref() {
-        Store::Flat(store) => {
-            count_flat_range(
-                store,
-                seg,
-                remap,
-                mask,
-                true,
-                filter,
-                string_bounds,
-                totals,
-                cancel,
-            )?;
-            count_flat_typed_prefix(store, seg, remap, mask, lower_id, filter, totals, cancel)?;
-        }
-        _ => {
-            count_store_range(
-                seg,
-                remap,
-                mask,
-                true,
-                filter,
-                string_bounds,
-                totals,
-                cancel,
-            )?;
-            count_store_typed_prefix(seg, remap, mask, lower_id, filter, totals, cancel)?;
-        }
-    }
+    let store = seg.store.as_flat();
+    count_flat_range(
+        store,
+        seg,
+        remap,
+        mask,
+        true,
+        filter,
+        string_bounds,
+        totals,
+        cancel,
+    )?;
+    count_flat_typed_prefix(store, seg, remap, mask, lower_id, filter, totals, cancel)?;
     Ok(())
 }
 
@@ -544,118 +512,6 @@ fn count_flat_typed_prefix(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn count_store_typed_prefix(
-    seg: &FieldSegment,
-    remap: &[Option<u32>],
-    mask: Option<&Slots>,
-    lower_id: &ScalarKey,
-    filter: &mut PrefixFilter,
-    totals: &mut BTreeMap<ScalarKey, u64>,
-    cancel: &CancelToken,
-) -> Result<(), Error> {
-    use crate::storage::field::{DOMAIN_ID, DOMAIN_RELATION, relation_bounds};
-    if seg.domain_flags & DOMAIN_ID != 0 {
-        let hi = ScalarKey::Relation {
-            target: 0,
-            id: String::new(),
-        };
-        let bounds = (Included(lower_id), Excluded(&hi));
-        count_store_range(seg, remap, mask, true, filter, bounds, totals, cancel)?;
-    }
-    if seg.domain_flags & DOMAIN_RELATION == 0 {
-        return Ok(());
-    }
-    if let Some(p) = filter.sensitive
-        && !p.contains(':')
-    {
-        for target_idx in 0..seg.relation_targets.len() {
-            let target = u32::try_from(target_idx).expect("interned target");
-            let lo = ScalarKey::Relation {
-                target,
-                id: p.into(),
-            };
-            let (_, hi) = relation_bounds(target);
-            count_store_range(
-                seg,
-                remap,
-                mask,
-                true,
-                filter,
-                (Included(&lo), hi.as_ref()),
-                totals,
-                cancel,
-            )?;
-        }
-    } else {
-        let start = ScalarKey::Relation {
-            target: 0,
-            id: String::new(),
-        };
-        count_store_range(
-            seg,
-            remap,
-            mask,
-            false,
-            filter,
-            (Included(&start), Unbounded),
-            totals,
-            cancel,
-        )?;
-    }
-    Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-fn count_store_range(
-    seg: &FieldSegment,
-    remap: &[Option<u32>],
-    mask: Option<&Slots>,
-    stop_on_mismatch: bool,
-    filter: &mut PrefixFilter,
-    bounds: (std::ops::Bound<&ScalarKey>, std::ops::Bound<&ScalarKey>),
-    totals: &mut BTreeMap<ScalarKey, u64>,
-    cancel: &CancelToken,
-) -> Result<(), Error> {
-    for (i, posting) in seg.store.range(bounds)?.enumerate() {
-        cancel.check_stride(i)?;
-        let posting = posting?;
-        if filter.has_prefix() {
-            let matched = match posting.key.as_ref() {
-                ScalarKey::String(s) | ScalarKey::Id(s) => {
-                    if stop_on_mismatch && filter.sensitive.is_some_and(|p| !s.starts_with(p)) {
-                        break;
-                    }
-                    filter.matches_text(s)
-                }
-                ScalarKey::Relation { target, id } => {
-                    if stop_on_mismatch && filter.sensitive.is_some_and(|p| !id.starts_with(p)) {
-                        break;
-                    }
-                    filter.matches_relation(seg.relation_targets.name(*target), id)
-                }
-                _ => true,
-            };
-            if !matched {
-                continue;
-            }
-        }
-        let collapsed;
-        let rows = if seg.has_terminal_array {
-            collapsed = selected_slots(seg, &posting.slots, true);
-            &collapsed
-        } else {
-            posting.slots.as_ref()
-        };
-        let count = mask.map_or_else(|| rows.len(), |m| rows.intersect_len(m));
-        if count > 0 {
-            *totals
-                .entry(remap_key(posting.key.into_owned(), remap))
-                .or_default() += count;
-        }
-    }
-    Ok(())
-}
 pub(super) fn enumerate_facets<'a>(
     field: &FieldIndex,
     masks: impl IntoIterator<Item = SegmentScope<'a>>,

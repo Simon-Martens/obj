@@ -1,8 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::{
-    CaseSensitivity, Collection, IndexTarget, Path, PathStep, Settings, storage::DictionaryBackend,
-};
+use crate::{CaseSensitivity, Collection, IndexTarget, Path, PathStep, Settings};
 
 use super::{
     Comparison, Query, Sort, SortDirection,
@@ -21,25 +19,22 @@ fn skip_one_postings_restrict_candidates_before_literal_verification() {
         terms: vec![fts("abc", CaseSensitivity::Sensitive)],
         ..Query::default()
     };
-    for backend in [DictionaryBackend::Memory, DictionaryBackend::Sorted] {
-        let collection =
-            Collection::build_segmented(&records, Settings::default(), 1, backend).unwrap();
-        let mut ordinals = Vec::new();
-        let report = collection
-            .query(&query)
-            .diagnostics(|hit| {
-                ordinals.push(hit.ordinal);
-            })
-            .unwrap();
-        let candidates: Vec<_> = report
-            .observations
-            .iter()
-            .map(|segment| segment.work.candidates_checked)
-            .collect();
-        assert_eq!(candidates, [0, 1, 1]);
-        assert_eq!(report.work_by_term[0].candidates_rejected, 1);
-        assert_eq!(ordinals, [2]);
-    }
+    let collection = Collection::build_segmented(&records, Settings::default(), 1).unwrap();
+    let mut ordinals = Vec::new();
+    let report = collection
+        .query(&query)
+        .diagnostics(|hit| {
+            ordinals.push(hit.ordinal);
+        })
+        .unwrap();
+    let candidates: Vec<_> = report
+        .observations
+        .iter()
+        .map(|segment| segment.work.candidates_checked)
+        .collect();
+    assert_eq!(candidates, [0, 1, 1]);
+    assert_eq!(report.work_by_term[0].candidates_rejected, 1);
+    assert_eq!(ordinals, [2]);
 }
 
 #[test]
@@ -83,9 +78,7 @@ fn text_candidates_preserve_literal_span_and_case_rules() {
         json!("a"),
     ];
     let corpus = Collection::build(&records, Settings::default()).unwrap();
-    let sorted =
-        Collection::build_segmented(&records, Settings::default(), 2, DictionaryBackend::Sorted)
-            .unwrap();
+    let sorted = Collection::build_segmented(&records, Settings::default(), 2).unwrap();
     let oracle = scan(&records);
     let index = corpus.indexes().next().unwrap();
     assert_eq!(index.target, IndexTarget::WholeRecord);
@@ -124,8 +117,7 @@ fn worked_conjunction_verifies_candidates_in_either_term_order() {
             fields: vec![path("year")],
             auto_fts,
         };
-        let collection =
-            Collection::build_segmented(&records, settings, 2, DictionaryBackend::Memory).unwrap();
+        let collection = Collection::build_segmented(&records, settings, 2).unwrap();
         assert_eq!(matching(&collection, terms.clone()), [1]);
         terms.reverse();
         assert_eq!(matching(&collection, terms.clone()), [1]);
@@ -149,20 +141,12 @@ fn generated_records_agree_with_scans_across_coverage_and_page_shapes() {
             fts("ab", CaseSensitivity::Sensitive),
         ],
     ];
-    for (size, backend) in [
-        (1, DictionaryBackend::Memory),
-        (3, DictionaryBackend::Sorted),
-        (8, DictionaryBackend::Memory),
-    ] {
+    for size in [1, 3, 8] {
         for auto_fts in [false, true] {
             for fields in [vec![], vec![path("score"), path("tags"), tags.clone()]] {
-                let corpus = Collection::build_segmented(
-                    &records,
-                    Settings { fields, auto_fts },
-                    size,
-                    backend,
-                )
-                .unwrap();
+                let corpus =
+                    Collection::build_segmented(&records, Settings { fields, auto_fts }, size)
+                        .unwrap();
                 assert_parity(&corpus, &oracle, &term_sets);
             }
         }

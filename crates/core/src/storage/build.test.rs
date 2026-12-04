@@ -17,29 +17,21 @@ fn serial_and_parallel_workers_seal_identical_postings_in_segment_order() {
         ],
         auto_fts: true,
     };
-    for backend in [
-        DictionaryBackend::Memory,
-        DictionaryBackend::Flat,
-        DictionaryBackend::Sorted,
-    ] {
-        for fts_backend in [FtsBackend::Packed, FtsBackend::BTree] {
-            let build = |workers| {
-                ingestion::dispatch(
-                    &ranges,
-                    workers,
-                    || SegmentBuilder::new(&settings, backend, fts_backend),
-                    |builder, segment| builder.build(records.range(segment.ordinals()), false),
-                )
-                .unwrap()
-                .0
-            };
-            let serial = build(1);
-            let parallel = build(2);
-            assert_eq!(serial.len(), parallel.len());
-            for (a, b) in serial.iter().zip(&parallel) {
-                assert_segments_equal(a, b);
-            }
-        }
+    let build = |workers| {
+        ingestion::dispatch(
+            &ranges,
+            workers,
+            || SegmentBuilder::new(&settings),
+            |builder, segment| builder.build(records.range(segment.ordinals()), false),
+        )
+        .unwrap()
+        .0
+    };
+    let serial = build(1);
+    let parallel = build(2);
+    assert_eq!(serial.len(), parallel.len());
+    for (a, b) in serial.iter().zip(&parallel) {
+        assert_segments_equal(a, b);
     }
 }
 
@@ -119,7 +111,7 @@ fn overlapping_fields_and_text_read_each_value_once() {
             .collect(),
         auto_fts: true,
     };
-    let mut builder = SegmentBuilder::new(&settings, DictionaryBackend::Memory, FtsBackend::Packed);
+    let mut builder = SegmentBuilder::new(&settings);
     let mut batch = builder.start();
     builder.add(&mut batch, &root, false).unwrap();
     assert!(
@@ -127,6 +119,7 @@ fn overlapping_fields_and_text_read_each_value_once() {
             .into_iter()
             .all(|visited| visited)
     );
+    let batch = builder.finish(batch, false);
     assert!(
         batch.fields[1]
             .store
@@ -145,7 +138,7 @@ fn restarting_a_failed_segment_discards_all_partial_text_postings() {
         fields: vec![Path::default()],
         auto_fts: true,
     };
-    let mut builder = SegmentBuilder::new(&settings, DictionaryBackend::Memory, FtsBackend::Packed);
+    let mut builder = SegmentBuilder::new(&settings);
     // Fill a whole 64-row block and leave another word partially populated.
     let mut failed = vec![Literal::from("stale"); 65];
     failed.push(Literal::Number("1e999999999999999999999".into()));
@@ -177,10 +170,11 @@ fn indexing_terminal_arrays_visits_every_element() {
         fields: vec!["places".parse().unwrap()],
         auto_fts: false,
     };
-    let mut builder = SegmentBuilder::new(&settings, DictionaryBackend::Memory, FtsBackend::Packed);
+    let mut builder = SegmentBuilder::new(&settings);
     let mut batch = builder.start();
     builder.add(&mut batch, &row, false).unwrap();
     assert_eq!(counted.events(), values.len() + 1);
+    let batch = builder.finish(batch, false);
     let posting = batch.fields[0]
         .store
         .get(&ScalarKey::NonEmptyArray)
@@ -197,7 +191,7 @@ fn restarting_a_failed_flat_segment_discards_partial_field_postings() {
         fields: vec![Path::default()],
         auto_fts: false,
     };
-    let mut builder = SegmentBuilder::new(&settings, DictionaryBackend::Flat, FtsBackend::Packed);
+    let mut builder = SegmentBuilder::new(&settings);
     let failed = vec![
         Literal::from("stale"),
         Literal::Number("1e999999999999999999999".into()),
@@ -224,10 +218,8 @@ fn restarting_a_failed_flat_segment_discards_partial_field_postings() {
 }
 
 #[test]
-fn collection_backend_matrix_produces_identical_query_results() {
-    use crate::{
-        BuildOptions, CaseSensitivity, Collection, FieldBackend, Query, Sort, SortDirection, Term,
-    };
+fn collection_segment_sizes_produce_identical_query_results() {
+    use crate::{BuildOptions, CaseSensitivity, Collection, Query, Sort, SortDirection, Term};
 
     let rows: Vec<_> = (0..150)
         .map(|i| {
@@ -258,10 +250,8 @@ fn collection_backend_matrix_produces_identical_query_results() {
         case: CaseSensitivity::Insensitive,
     });
     let queries = [Query::parse("bucket = 3").unwrap(), sorted, fts];
-    let run = |field_backend, fts_backend, segment_records| {
+    let run = |segment_records| {
         let options = BuildOptions {
-            field_backend,
-            fts_backend,
             segment_records: Some(segment_records),
             ..BuildOptions::default()
         };
@@ -282,13 +272,9 @@ fn collection_backend_matrix_produces_identical_query_results() {
             })
             .collect::<Vec<_>>()
     };
-    let baseline = run(FieldBackend::BTree, FtsBackend::Packed, 64);
-    for field_backend in [FieldBackend::Flat, FieldBackend::BTree] {
-        for fts_backend in [FtsBackend::Packed, FtsBackend::BTree] {
-            for segment_records in [64, 128] {
-                assert_eq!(run(field_backend, fts_backend, segment_records), baseline);
-            }
-        }
+    let baseline = run(64);
+    for segment_records in [64, 128] {
+        assert_eq!(run(segment_records), baseline);
     }
 }
 

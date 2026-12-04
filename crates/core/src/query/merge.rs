@@ -27,7 +27,7 @@ struct Merge<'index> {
 /// An ordered dictionary cursor and the matching slots still to deliver.
 struct SegmentCursor<'index> {
     hits: SegmentHits,
-    entries: Option<Cursor<'index, ScalarKey>>,
+    entries: Option<Cursor<'index>>,
 }
 
 /// A matching key and its slots in one segment.

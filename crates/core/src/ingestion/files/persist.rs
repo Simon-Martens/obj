@@ -175,25 +175,25 @@ fn encode_presence(field: &FieldSegment) -> Vec<u8> {
 }
 
 fn write_fts_directory(
-    channels: &crate::storage::bigram::PackedFtsChannels<'_>,
+    channels: &crate::storage::bigram::BigramIndex,
     blob_offset: &mut u64,
     body: &mut Vec<u8>,
 ) {
     for (keys, width, bytes) in [
         (
-            channels.adjacent.len(),
-            channels.adjacent.dense_bytes(),
-            channels.adjacent.as_raw_bytes(),
+            channels.adjacent().len(),
+            channels.adjacent().dense_bytes(),
+            channels.adjacent().as_raw_bytes(),
         ),
         (
-            channels.skip_one.len(),
-            channels.skip_one.dense_bytes(),
-            channels.skip_one.as_raw_bytes(),
+            channels.skip_one().len(),
+            channels.skip_one().dense_bytes(),
+            channels.skip_one().as_raw_bytes(),
         ),
         (
-            channels.codepoints.len(),
-            channels.codepoints.dense_bytes(),
-            channels.codepoints.as_raw_bytes(),
+            channels.codepoints().len(),
+            channels.codepoints().dense_bytes(),
+            channels.codepoints().as_raw_bytes(),
         ),
     ] {
         let blob_len = bytes.len() as u64;
@@ -248,21 +248,15 @@ fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
     encode_segment_rows(&segment.rows, &mut body)?;
     let flags = encode_segment_flags(segment, has_fts, &mut body)?;
 
-    let flat_fields: Vec<_> = fields
-        .iter()
-        .map(|f| f.store_ref().as_flat_store(record_count))
-        .collect();
-    let fts_channels = segment
-        .indexes
-        .text_ref()
-        .map(|text| text.as_packed_channels(record_count));
+    let text = segment.indexes.text_ref();
     let presence: Vec<_> = fields.iter().map(encode_presence).collect();
     let field_dir_bytes =
         fields.len() * (2 + 5 * 4 + 8 * 2) + presence.iter().map(Vec::len).sum::<usize>();
     let fts_dir_bytes = if has_fts { 3 * (4 * 2 + 8 * 2) } else { 0 };
     let mut blob_offset = (body.len() + field_dir_bytes + fts_dir_bytes) as u64;
 
-    for ((field, store), present) in fields.iter().zip(&flat_fields).zip(presence) {
+    for (field, present) in fields.iter().zip(presence) {
+        let store = field.store_ref().as_flat();
         let (key_count, key_data_rel, posting_ends_rel, posting_data_rel, forward_rel) =
             store.layout();
         let blob_len = store.as_raw_bytes().len() as u64;
@@ -281,19 +275,20 @@ fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
         push_u64(&mut body, blob_len);
         blob_offset += blob_len;
     }
-    if let Some(channels) = &fts_channels {
+    if let Some(channels) = text {
         write_fts_directory(channels, &mut blob_offset, &mut body);
     }
     let end =
         usize::try_from(blob_offset).map_err(|_| Error::Storage("segment too large".into()))?;
     body.reserve_exact(end - body.len());
-    for store in &flat_fields {
+    for field in fields {
+        let store = field.store_ref().as_flat();
         body.extend_from_slice(store.as_raw_bytes());
     }
-    if let Some(channels) = &fts_channels {
-        body.extend_from_slice(channels.adjacent.as_raw_bytes());
-        body.extend_from_slice(channels.skip_one.as_raw_bytes());
-        body.extend_from_slice(channels.codepoints.as_raw_bytes());
+    if let Some(channels) = text {
+        body.extend_from_slice(channels.adjacent().as_raw_bytes());
+        body.extend_from_slice(channels.skip_one().as_raw_bytes());
+        body.extend_from_slice(channels.codepoints().as_raw_bytes());
     }
     assert_eq!(body.len(), end);
     let checksum = fnv1a_64(&body[SEG_HEADER_BYTES..]);

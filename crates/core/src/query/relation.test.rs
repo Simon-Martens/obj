@@ -2,7 +2,7 @@
 //! and enumerates live target rows without consulting any posting, planner or relation table.
 use super::*;
 use crate::{
-    BuildOptions, FieldBackend, FileLoader, Settings, Value,
+    BuildOptions, FileLoader, Settings, Value,
     ingestion::{Discovery, FileHit, FileInput},
 };
 use serde_json::{Value as Json, json};
@@ -71,21 +71,12 @@ impl IndexLoader for Loader {
     }
 }
 
-async fn collection(
-    index: &mut FileIndex<Loader>,
-    name: &str,
-    fields: &[&str],
-    rows: &[Json],
-    backend: FieldBackend,
-) {
+async fn collection(index: &mut FileIndex<Loader>, name: &str, fields: &[&str], rows: &[Json]) {
     let settings = Settings {
         auto_fts: true,
         fields: fields.iter().map(|p| p.parse().unwrap()).collect(),
     };
-    let build = BuildOptions {
-        field_backend: backend,
-        ..Default::default()
-    };
+    let build = BuildOptions::default();
     let col = index
         .build_collection(name, Loader(std::env::temp_dir()), settings, build)
         .await
@@ -100,7 +91,7 @@ async fn collection(
     }
 }
 
-async fn fixture(indexed: bool, backend: FieldBackend) -> FileIndex<Loader> {
+async fn fixture(indexed: bool) -> FileIndex<Loader> {
     let mut index = FileIndex::new();
     collection(
         &mut index,
@@ -113,13 +104,12 @@ async fn fixture(indexed: bool, backend: FieldBackend) -> FileIndex<Loader> {
             json!({"id":"dup","name":"Berlin"}),
             json!({"id":"dup","name":"Weimar"}),
         ],
-        backend,
     )
     .await;
     collection(&mut index,"entries",&["year","title","places","tags","next"],&[
         json!({"id":"e","year":1805,"title":"Faust","tags":[1,2],"places":["@places/b","@places/w"],"next":"@entries/e"}),
         json!({"id":"x","year":"unknown","title":null,"places":["@places/b","@places/none"]}),
-    ],backend).await;
+    ]).await;
     collection(&mut index,"docs",if indexed{&["entry","places","agents.agent","kind","poly"]}else{&["kind"]},&[
         json!({"id":"d","year":1805,"entry":"@entries/e","other":"@entries/e","kind":"x","places":["@places/b","@places/w"],"poly":"@places/b","agents":[{"agent":"@places/b"}]}),
         json!({"id":"a","year":1800,"entry":"@entries/x","places":["@places/b","@places/none"],"poly":"@entries/e"}),
@@ -128,7 +118,7 @@ async fn fixture(indexed: bool, backend: FieldBackend) -> FileIndex<Loader> {
         json!({"id":"dangling","entry":"@absent/z","places":["@places/dup"]}),
         json!({"id":"both","entry":["@entries/e","@entries/x"]}),
         json!({"id":"empty","entry":null}),
-    ],backend).await;
+    ]).await;
     index
 }
 
@@ -361,25 +351,23 @@ fn compare(a: &Value, b: &Literal<'_>, op: Comparison, m: Option<Modifier>) -> b
 
 #[tokio::test]
 async fn relation_execution_agrees_with_decoded_oracle() {
-    for backend in [FieldBackend::Flat, FieldBackend::BTree] {
-        for indexed in [true, false] {
-            let index = fixture(indexed, backend).await;
-            let model = Oracle::read(&index).await;
-            for expr in CASES {
-                let query = Query::parse(expr).unwrap();
-                let expected = model.page("docs", &query);
-                let mut ids = Vec::new();
-                let summary = index
-                    .query("docs", query)
-                    .delivery(FileDelivery::Locator)
-                    .for_each(|r| {
-                        ids.push(r.hit.id.to_owned());
-                    })
-                    .await
-                    .unwrap();
-                assert_eq!(ids, expected, "{expr}, indexed={indexed}");
-                assert_eq!(summary.total, expected.len() as u64);
-            }
+    for indexed in [true, false] {
+        let index = fixture(indexed).await;
+        let model = Oracle::read(&index).await;
+        for expr in CASES {
+            let query = Query::parse(expr).unwrap();
+            let expected = model.page("docs", &query);
+            let mut ids = Vec::new();
+            let summary = index
+                .query("docs", query)
+                .delivery(FileDelivery::Locator)
+                .for_each(|r| {
+                    ids.push(r.hit.id.to_owned());
+                })
+                .await
+                .unwrap();
+            assert_eq!(ids, expected, "{expr}, indexed={indexed}");
+            assert_eq!(summary.total, expected.len() as u64);
         }
     }
 }
@@ -442,7 +430,7 @@ async fn ids(
 
 #[tokio::test]
 async fn relation_guards_evidence_and_scoped_facets() {
-    let index = fixture(true, FieldBackend::Flat).await;
+    let index = fixture(true).await;
     let q = Query::parse(r#""x" && places.name ?= "Berlin""#).unwrap();
     let mut matches = Vec::new();
     index
@@ -513,7 +501,7 @@ async fn universal_relation_prunes_then_verifies_when_exclusions_exceed_cap() {
     let mut index = FileIndex::new();
     let mut targets = vec![json!({"id":"yes","v":1})];
     targets.extend((0..=REVERSE_DISQUALIFY_CAP).map(|i| json!({"id":i.to_string(),"v":"unknown"})));
-    collection(&mut index, "targets", &["v"], &targets, FieldBackend::Flat).await;
+    collection(&mut index, "targets", &["v"], &targets).await;
     collection(
         &mut index,
         "docs",
@@ -523,7 +511,6 @@ async fn universal_relation_prunes_then_verifies_when_exclusions_exceed_cap() {
             json!({"id":"both","r":["@targets/yes","@targets/0"]}),
             json!({"id":"no","r":["@targets/1"]}),
         ],
-        FieldBackend::Flat,
     )
     .await;
     let q = Query::parse("r.v >= 1").unwrap();
@@ -553,7 +540,7 @@ async fn duplicate_and_polymorphic_identities_are_qualified_and_live() {
             ],
         ),
     ] {
-        collection(&mut index, name, &["v", "ref"], &rows, FieldBackend::BTree).await;
+        collection(&mut index, name, &["v", "ref"], &rows).await;
     }
     for (q, want) in [
         ("ref.v ?= 1", vec!["a"]),
@@ -593,7 +580,6 @@ async fn indexed_presence_and_duplicate_sort_resolve_without_source_verification
             json!({"id":"mid","title":"M"}),
             json!({"id":"nil","title":null}),
         ],
-        FieldBackend::Flat,
     )
     .await;
     collection(
@@ -606,7 +592,6 @@ async fn indexed_presence_and_duplicate_sort_resolve_without_source_verification
             json!({"id":"n","r":"@target/nil"}),
             json!({"id":"z","r":"@absent/z"}),
         ],
-        FieldBackend::Flat,
     )
     .await;
     for (filter, want) in [
@@ -629,7 +614,7 @@ async fn indexed_presence_and_duplicate_sort_resolve_without_source_verification
 
 #[tokio::test]
 async fn certain_or_winners_verify_field_comparisons_only_for_delivered_evidence() {
-    let index = fixture(true, FieldBackend::Flat).await;
+    let index = fixture(true).await;
     let mut q = Query::parse(r#"@record.collection = "docs" || year = entry.year"#).unwrap();
     q.limit = Some(1);
     let mut matches = Vec::new();
@@ -675,7 +660,6 @@ async fn relation_order_uses_compiled_collation_before_pagination() {
             json!({"id":"a","name":"Äpfel"}),
             json!({"id":"z","name":"Zug"}),
         ],
-        FieldBackend::Flat,
     )
     .await;
     collection(
@@ -686,7 +670,6 @@ async fn relation_order_uses_compiled_collation_before_pagination() {
             json!({"id":"z","r":"@targets/z"}),
             json!({"id":"a","r":"@targets/a"}),
         ],
-        FieldBackend::Flat,
     )
     .await;
     let mut q = Query::parse(r#"SORT BY r.name COLLATE "de""#).unwrap();
@@ -708,7 +691,6 @@ async fn target_scan_and_relation_sort_report_honest_io() {
             json!({"id":"e2","year":1790,"score":42}),
             json!({"id":"e3","year":1800,"score":10}),
         ],
-        FieldBackend::Flat,
     )
     .await;
     let docs: Vec<_> = (0..10)
@@ -721,14 +703,7 @@ async fn target_scan_and_relation_sort_report_honest_io() {
             json!({"id": format!("d{i}"), "entry": target, "kind": "poem"})
         })
         .collect();
-    collection(
-        &mut index,
-        "docs",
-        &["entry", "kind"],
-        &docs,
-        FieldBackend::Flat,
-    )
-    .await;
+    collection(&mut index, "docs", &["entry", "kind"], &docs).await;
 
     let q = Query::parse("entry.score = 42").unwrap();
     let (hits, summary) = ids(&index, "docs", q.clone()).await.unwrap();
@@ -765,7 +740,6 @@ async fn cross_relation_field_cmp_handles_nested_arrays_and_shared_wildcard_scop
         "targets",
         &[],
         &[json!({"id":"t1","years":[[1800, 1805]]})],
-        FieldBackend::Flat,
     )
     .await;
     collection(
@@ -776,7 +750,6 @@ async fn cross_relation_field_cmp_handles_nested_arrays_and_shared_wildcard_scop
             json!({"id":"a1","default_role":"editor"}),
             json!({"id":"a2","default_role":"author"}),
         ],
-        FieldBackend::Flat,
     )
     .await;
     collection(
@@ -799,7 +772,6 @@ async fn cross_relation_field_cmp_handles_nested_arrays_and_shared_wildcard_scop
                 {"agent":"@agents/a2","role":"editor"}
             ]}),
         ],
-        FieldBackend::Flat,
     )
     .await;
 
@@ -833,7 +805,7 @@ async fn compare_columns_skips_targets_when_local_predicate_rejects_source() {
     let targets: Vec<_> = (0..5)
         .map(|i| json!({"id": format!("t{i}"), "v": i}))
         .collect();
-    collection(&mut index, "targets", &[], &targets, FieldBackend::Flat).await;
+    collection(&mut index, "targets", &[], &targets).await;
     let docs: Vec<_> = (0..5)
         .map(|i| {
             json!({
@@ -844,7 +816,7 @@ async fn compare_columns_skips_targets_when_local_predicate_rejects_source() {
             })
         })
         .collect();
-    collection(&mut index, "docs", &["r"], &docs, FieldBackend::Flat).await;
+    collection(&mut index, "docs", &["r"], &docs).await;
 
     let (hits, summary) = ids(&index, "docs", Query::parse("flag = 1 && y = r.v").unwrap())
         .await
@@ -867,7 +839,6 @@ async fn indexed_universal_relation_with_terminal_arrays_skips_empty_arrays_with
             json!({"id":"nested_empty","tags":[[]],"v":4}),
             json!({"id":"bad","tags":[1, 9],"v":9}),
         ],
-        FieldBackend::Flat,
     )
     .await;
     collection(
@@ -878,7 +849,6 @@ async fn indexed_universal_relation_with_terminal_arrays_skips_empty_arrays_with
             json!({"id":"d1","r":["@targets/ok","@targets/empty","@targets/nested_empty"]}),
             json!({"id":"d2","r":["@targets/ok","@targets/bad"]}),
         ],
-        FieldBackend::Flat,
     )
     .await;
 
@@ -901,13 +871,11 @@ async fn indexed_universal_relation_with_terminal_arrays_skips_empty_arrays_with
 #[tokio::test]
 async fn forward_relation_sort_matches_decoded_one_and_two_hop_pages() {
     let mut index = FileIndex::new();
-    let backend = FieldBackend::Flat;
     collection(
         &mut index,
         "series",
         &["title"],
         &[json!({"id":"s","title":"B"}), json!({"id":"t","title":"A"})],
-        backend,
     )
     .await;
     collection(
@@ -919,7 +887,6 @@ async fn forward_relation_sort_matches_decoded_one_and_two_hop_pages() {
             json!({"id":"b","year":1800,"series":"@series/s"}),
             json!({"id":"m"}),
         ],
-        backend,
     )
     .await;
     let docs: Vec<_> = (0..64)
@@ -928,7 +895,7 @@ async fn forward_relation_sort_matches_decoded_one_and_two_hop_pages() {
         (["@entries/a","@entries/b","@entries/m","@entries/absent"][i%4])})
         })
         .collect();
-    collection(&mut index, "docs", &["entry", "entry.year"], &docs, backend).await;
+    collection(&mut index, "docs", &["entry", "entry.year"], &docs).await;
     let oracle = Oracle::read(&index).await;
     for field in ["entry.year", "entry.series.title"] {
         for dir in ["ASC", "DESC"] {
@@ -962,7 +929,6 @@ async fn forward_relation_mixed_inline_objects_use_decoded_fallback() {
         "target",
         &["year"],
         &[json!({"id":"a","year":3})],
-        FieldBackend::Flat,
     )
     .await;
     collection(
@@ -973,7 +939,6 @@ async fn forward_relation_mixed_inline_objects_use_decoded_fallback() {
             json!({"id":"b","r":"@target/a"}),
             json!({"id":"a","r":{"year":4}}),
         ],
-        FieldBackend::Flat,
     )
     .await;
     let q = Query::parse("SORT BY r.year").unwrap();
@@ -985,13 +950,12 @@ async fn forward_relation_mixed_inline_objects_use_decoded_fallback() {
 
 #[tokio::test]
 async fn index_query_builder_collect_count_and_relations() {
-    let mut index = fixture(true, FieldBackend::Flat).await;
+    let mut index = fixture(true).await;
     collection(
         &mut index,
         "contents",
         &["entry"],
         &[json!({"id":"source","entry":"@entries/e"})],
-        FieldBackend::Flat,
     )
     .await;
     let query = || index.parse_query("contents", "entry.year >= 1800").unwrap();
@@ -1033,20 +997,12 @@ async fn reopened_target_with_delta_duplicate_preserves_universal_relation_seman
     }
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let mut original = FileIndex::new();
-    collection(
-        &mut original,
-        "target",
-        &["v"],
-        &[json!({"id":"t","v":1})],
-        FieldBackend::Flat,
-    )
-    .await;
+    collection(&mut original, "target", &["v"], &[json!({"id":"t","v":1})]).await;
     collection(
         &mut original,
         "docs",
         &["r"],
         &[json!({"id":"d","r":"@target/t"})],
-        FieldBackend::Flat,
     )
     .await;
     let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

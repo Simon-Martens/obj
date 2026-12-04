@@ -552,7 +552,6 @@ fn compound_order_matches_across_indexed_and_computed_routes() {
             auto_fts: false,
         },
         2,
-        crate::storage::DictionaryBackend::Memory,
     )
     .unwrap();
     let computed = scan(&rows);
@@ -654,39 +653,36 @@ fn indexed_sort_bounds_soundness_matrix() {
         .collect();
     rows.extend([json!({"n":"missing?"}), json!({"n":null}), json!({})]);
     let oracle = scan(&rows);
-    for field_backend in [crate::FieldBackend::BTree, crate::FieldBackend::Flat] {
-        let col = Collection::build_with_options(
-            &rows,
-            Settings {
-                fields: vec![path("n")],
-                auto_fts: false,
-            },
-            crate::BuildOptions {
-                field_backend,
-                segment_records: Some(64),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        for filter in [
-            "n = 42",
-            "n > 10 && n <= 20",
-            "n > 20 && n < 10",
-            "n < 5 || n > 990",
-            "!(n >= 10 && n <= 20)",
-            "n:null = true",
-            "n = null",
-            "n >= 10",
-            "n >= 10 && n <= 20",
-        ] {
-            for order in ["n ASC", "n DESC", "n ASC, label DESC"] {
-                let query = Query::parse(&format!("{filter} SORT BY {order}")).unwrap();
-                assert_eq!(
-                    run(&col, &query),
-                    run(&oracle, &query),
-                    "{filter} / {order}"
-                );
-            }
+    let col = Collection::build_with_options(
+        &rows,
+        Settings {
+            fields: vec![path("n")],
+            auto_fts: false,
+        },
+        crate::BuildOptions {
+            segment_records: Some(64),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for filter in [
+        "n = 42",
+        "n > 10 && n <= 20",
+        "n > 20 && n < 10",
+        "n < 5 || n > 990",
+        "!(n >= 10 && n <= 20)",
+        "n:null = true",
+        "n = null",
+        "n >= 10",
+        "n >= 10 && n <= 20",
+    ] {
+        for order in ["n ASC", "n DESC", "n ASC, label DESC"] {
+            let query = Query::parse(&format!("{filter} SORT BY {order}")).unwrap();
+            assert_eq!(
+                run(&col, &query),
+                run(&oracle, &query),
+                "{filter} / {order}"
+            );
         }
     }
 }
@@ -795,7 +791,7 @@ fn indexed_sort_bounds_on_typed_fields() {
 }
 
 #[test]
-fn collection_indexed_field_value_parity_flat_and_btree() {
+fn collection_indexed_field_values() {
     use crate::{IndexedFieldValue::*, Value as V};
     let variants = [
         json!({}),
@@ -821,32 +817,29 @@ fn collection_indexed_field_value_parity_flat_and_btree() {
     ];
     let rows: Vec<_> = variants.iter().cycle().take(200).cloned().collect();
     let field = path("v");
-    for backend in [crate::FieldBackend::Flat, crate::FieldBackend::BTree] {
-        let col = Collection::build_with_options(
-            rows.as_slice(),
-            Settings {
-                fields: vec![field.clone()],
-                auto_fts: false,
-            },
-            crate::BuildOptions {
-                field_backend: backend,
-                segment_records: Some(64),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        for i in 0..rows.len() {
-            assert_eq!(
-                col.indexed_field_value(i as u64, &field).unwrap().as_ref(),
-                Some(&expected[i % variants.len()])
-            );
-        }
-        assert_eq!(col.indexed_field_value(0, &path("other")).unwrap(), None);
-        assert!(matches!(
-            col.indexed_field_value(200, &field),
-            Err(Error::InvalidRecordRange)
-        ));
+    let col = Collection::build_with_options(
+        rows.as_slice(),
+        Settings {
+            fields: vec![field.clone()],
+            auto_fts: false,
+        },
+        crate::BuildOptions {
+            segment_records: Some(64),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for i in 0..rows.len() {
+        assert_eq!(
+            col.indexed_field_value(i as u64, &field).unwrap().as_ref(),
+            Some(&expected[i % variants.len()])
+        );
     }
+    assert_eq!(col.indexed_field_value(0, &path("other")).unwrap(), None);
+    assert!(matches!(
+        col.indexed_field_value(200, &field),
+        Err(Error::InvalidRecordRange)
+    ));
 }
 
 #[test]
@@ -882,30 +875,27 @@ fn forward_values_preserve_typed_domains_and_implicit_arrays() {
         })
         .collect();
     let nested: Path = "contributors.type".parse().unwrap();
-    for field_backend in [crate::FieldBackend::Flat, crate::FieldBackend::BTree] {
-        let col = Collection::build_with_options(
-            &rows,
-            Settings {
-                fields: vec![path("v"), nested.clone()],
-                auto_fts: false,
-            },
-            crate::BuildOptions {
-                field_backend,
-                segment_records: Some(64),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        for i in 0..rows.len() {
-            assert_eq!(
-                col.indexed_field_value(i as u64, &path("v")).unwrap(),
-                Some(Scalar(values[i % values.len()].clone()))
-            );
-            assert_eq!(
-                col.indexed_field_value(i as u64, &nested).unwrap(),
-                Some(Multiple(vec![V::String("a".into()), V::String("b".into())]))
-            );
-        }
+    let col = Collection::build_with_options(
+        &rows,
+        Settings {
+            fields: vec![path("v"), nested.clone()],
+            auto_fts: false,
+        },
+        crate::BuildOptions {
+            segment_records: Some(64),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for i in 0..rows.len() {
+        assert_eq!(
+            col.indexed_field_value(i as u64, &path("v")).unwrap(),
+            Some(Scalar(values[i % values.len()].clone()))
+        );
+        assert_eq!(
+            col.indexed_field_value(i as u64, &nested).unwrap(),
+            Some(Multiple(vec![V::String("a".into()), V::String("b".into())]))
+        );
     }
 }
 

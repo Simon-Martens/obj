@@ -512,13 +512,9 @@ impl<'a> WorkerSegment<'a> {
         &mut SegmentIndexes,
         &mut SeenPathTrie,
     ) {
-        let builder = self.builder.get_or_insert_with(|| {
-            SegmentBuilder::new(
-                &self.publisher.settings,
-                DictionaryBackend::from_field_backend(self.publisher.options.field_backend),
-                self.publisher.options.fts_backend,
-            )
-        });
+        let builder = self
+            .builder
+            .get_or_insert_with(|| SegmentBuilder::new(&self.publisher.settings));
         let index = self.batch.get_or_insert_with(|| builder.start());
         (builder, index, &mut self.seen)
     }
@@ -815,12 +811,7 @@ fn rollback_and_fail(
         range: 0..mixed.committed_end_slot,
         index: piece.index,
     };
-    let indexes = repack(
-        vec![slice],
-        mixed.committed_end_slot,
-        ws.publisher.options,
-        1,
-    )?;
+    let indexes = repack(vec![slice], mixed.committed_end_slot, 1)?;
     piece.index = indexes;
     ws.pending_segments.push(piece, ws.publisher, shared)?;
     ws.publish_pending()

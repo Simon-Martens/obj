@@ -1,88 +1,24 @@
-use std::{borrow::Cow, io, ops::Bound};
+use std::ops::Bound;
 
-use super::{DictionaryBackend, KeyBounds, Slots, Store, flat::FlatFieldBuilder};
+use super::{Slots, Store, flat::FlatFieldBuilder};
 use crate::model::{NumberKey, ScalarKey};
-
-/// A sorted vector backend that returns owned read results.
-pub(crate) struct Sorted<Key>(pub(super) Vec<(Key, Slots)>);
-
-impl<Key: Clone + Ord> Sorted<Key> {
-    pub(super) fn insert(&mut self, key: Key, slot: u32) -> io::Result<bool> {
-        let search = self
-            .0
-            .binary_search_by(|(candidate, _)| candidate.cmp(&key));
-        let index = match search {
-            Ok(index) => index,
-            Err(index) => {
-                self.0.insert(index, (key, Slots::default()));
-                index
-            }
-        };
-        self.0[index].1.insert(slot);
-        Ok(search.is_ok())
-    }
-
-    pub(super) fn insert_existing(&mut self, key: &Key, slot: u32) -> io::Result<bool> {
-        if let Ok(i) = self.0.binary_search_by(|(candidate, _)| candidate.cmp(key)) {
-            self.0[i].1.insert(slot);
-            return Ok(true);
-        }
-        Ok(false)
-    }
-
-    pub(super) fn get(&self, key: &Key) -> io::Result<Option<Cow<'_, Slots>>> {
-        Ok(self
-            .0
-            .binary_search_by(|(candidate, _)| candidate.cmp(key))
-            .ok()
-            .map(|index| Cow::Owned(self.0[index].1.clone())))
-    }
-
-    pub(super) fn range(
-        &self,
-        (low, high): KeyBounds<'_, Key>,
-    ) -> std::slice::Iter<'_, (Key, Slots)> {
-        let start = self.0.partition_point(|(key, _)| match low {
-            Bound::Included(low) => key < low,
-            Bound::Excluded(low) => key <= low,
-            Bound::Unbounded => false,
-        });
-        let end = self.0.partition_point(|(key, _)| match high {
-            Bound::Included(high) => key <= high,
-            Bound::Excluded(high) => key < high,
-            Bound::Unbounded => true,
-        });
-        self.0[start..end].iter()
-    }
-}
 
 fn num_key(token: &str) -> ScalarKey {
     ScalarKey::Number(NumberKey::parse(token).unwrap())
 }
 
-fn build_test_store(
-    backend: DictionaryBackend,
-    pairs: &[(ScalarKey, u32)],
-) -> std::sync::Arc<Store> {
-    if backend == DictionaryBackend::Flat {
-        let mut builder = FlatFieldBuilder::default();
-        for (key, slot) in pairs {
-            builder.push_key(*slot, key);
-        }
-        return std::sync::Arc::new(Store::Flat(
-            builder.finish(pairs.iter().map(|(_, slot)| slot + 1).max().unwrap_or(0)),
-        ));
-    }
-    let mut store = backend.create();
-    let writable = std::sync::Arc::get_mut(&mut store).unwrap();
+fn build_test_store(pairs: &[(ScalarKey, u32)]) -> std::sync::Arc<Store> {
+    let mut builder = FlatFieldBuilder::default();
     for (key, slot) in pairs {
-        writable.insert(key.clone(), *slot).unwrap();
+        builder.push_key(*slot, key);
     }
-    store
+    std::sync::Arc::new(Store::Flat(
+        builder.finish(pairs.iter().map(|(_, slot)| slot + 1).max().unwrap_or(0)),
+    ))
 }
 
 #[test]
-fn all_backends_support_point_reads_and_bidirectional_ranges() {
+fn flat_dictionary_supports_point_reads_and_bidirectional_ranges() {
     use Bound::{Excluded, Included, Unbounded};
     let pairs = [
         (num_key("30"), 4),
@@ -92,31 +28,25 @@ fn all_backends_support_point_reads_and_bidirectional_ranges() {
         (num_key("10"), 2),
         (num_key("40"), 3),
     ];
-    for backend in [
-        DictionaryBackend::Memory,
-        DictionaryBackend::Flat,
-        DictionaryBackend::Sorted,
-    ] {
-        let store = build_test_store(backend, &pairs);
-        let k9 = num_key("9");
-        let k10 = num_key("10");
-        let k20 = num_key("20");
-        let k30 = num_key("30");
+    let store = build_test_store(&pairs);
+    let k9 = num_key("9");
+    let k10 = num_key("10");
+    let k20 = num_key("20");
+    let k30 = num_key("30");
 
-        assert!(store.get(&k9).unwrap().is_none());
-        let posting = store.get(&k10).unwrap().unwrap();
-        assert!(posting.iter().eq([0, 2]));
+    assert!(store.get(&k9).unwrap().is_none());
+    let posting = store.get(&k10).unwrap().unwrap();
+    assert!(posting.iter().eq([0, 2]));
 
-        let mut range = store.range((Excluded(&k10), Included(&k30))).unwrap();
-        assert_eq!(*range.next_back().unwrap().unwrap().key, k30);
-        let entry = range.next().unwrap().unwrap();
-        assert_eq!(*entry.key, k20);
-        assert!(entry.slots.iter().eq([1]));
-        assert!(range.next().is_none());
+    let mut range = store.range((Excluded(&k10), Included(&k30))).unwrap();
+    assert_eq!(*range.next_back().unwrap().unwrap().key, k30);
+    let entry = range.next().unwrap().unwrap();
+    assert_eq!(*entry.key, k20);
+    assert!(entry.slots.iter().eq([1]));
+    assert!(range.next().is_none());
 
-        let range = store.range((Unbounded, Excluded(&k10))).unwrap();
-        assert_eq!(range.count(), 0);
-    }
+    let range = store.range((Unbounded, Excluded(&k10))).unwrap();
+    assert_eq!(range.count(), 0);
 }
 
 #[test]
@@ -135,11 +65,7 @@ fn parallel_finish_without_text_preserves_every_field_dictionary() {
         })
         .collect();
     let seal = |workers| {
-        let mut builder = super::SegmentBuilder::new(
-            &settings,
-            DictionaryBackend::Flat,
-            crate::FtsBackend::Packed,
-        );
+        let mut builder = super::SegmentBuilder::new(&settings);
         let mut batch = builder.start();
         let records = crate::Records::from(&rows);
         for slot in 0..rows.len() {
@@ -219,7 +145,7 @@ fn sort_bounds_convex_hull() {
 #[test]
 fn segment_builder_checkpoint_and_rollback_match_clean_build() {
     use super::{SegmentBuilder, SegmentIndexes, paths::SeenPathTrie};
-    use crate::{FtsBackend, Settings, Value};
+    use crate::{Settings, Value};
     let settings = Settings {
         fields: ["key", "ref", "n"].map(|p| p.parse().unwrap()).into(),
         auto_fts: true,
@@ -257,63 +183,61 @@ fn segment_builder_checkpoint_and_rollback_match_clean_build() {
         );
         b.add_file_record(idx, &row, seen).unwrap();
     };
-    for backend in [DictionaryBackend::Flat, DictionaryBackend::Memory] {
-        let build = |rollback| {
-            let mut builder = SegmentBuilder::new(&settings, backend, FtsBackend::Packed);
-            let mut batch = builder.start();
-            let mut seen = SeenPathTrie::default();
-            for i in 0..5 {
-                add(&mut builder, &mut batch, &mut seen, i);
-            }
-            if rollback {
-                let cp = builder.checkpoint(&batch);
-                let paths = seen.checkpoint();
-                for i in 5..15 {
-                    add(&mut builder, &mut batch, &mut seen, i);
-                }
-                builder.rollback(&mut batch, cp);
-                seen.rollback(paths);
-            }
-            for i in 15..18 {
-                add(&mut builder, &mut batch, &mut seen, i);
-            }
-            (builder.finish(batch, false), seen)
-        };
-        let (actual, paths) = build(true);
-        let (clean, expected_paths) = build(false);
-        assert_eq!(paths.to_paths(), expected_paths.to_paths());
-        assert_eq!(paths.to_relations(), expected_paths.to_relations());
-        assert_eq!(actual.count, clean.count);
-        assert_eq!(actual.relation_targets, clean.relation_targets);
-        let slots =
-            |v: &Option<std::sync::Arc<Slots>>| v.as_ref().map(|s| s.iter().collect::<Vec<_>>());
-        assert_eq!(slots(&actual.raw_fallback), slots(&clean.raw_fallback));
-        for (a, b) in actual.fields.iter().zip(&clean.fields) {
-            assert_eq!(a.flags_byte(), b.flags_byte());
-            assert_eq!(a.domain_flags, b.domain_flags);
-            assert_eq!(slots(&a.present), slots(&b.present));
-            let entries = |s: &Store| {
-                s.range((Bound::Unbounded, Bound::Unbounded))
-                    .unwrap()
-                    .map(|r| {
-                        let e = r.unwrap();
-                        (e.key.into_owned(), e.slots.iter().collect::<Vec<_>>())
-                    })
-                    .collect::<Vec<_>>()
-            };
-            assert_eq!(entries(&a.store), entries(&b.store));
-            if let (Store::Flat(a), Store::Flat(b)) = (&*a.store, &*b.store) {
-                assert_eq!(a.as_raw_bytes(), b.as_raw_bytes());
-            }
+    let build = |rollback| {
+        let mut builder = SegmentBuilder::new(&settings);
+        let mut batch = builder.start();
+        let mut seen = SeenPathTrie::default();
+        for i in 0..5 {
+            add(&mut builder, &mut batch, &mut seen, i);
         }
-        let text = |s: &SegmentIndexes| {
-            let mut grams = Vec::new();
-            let mut scalars = Vec::new();
-            let index = s.text_ref().unwrap();
-            index.visit(|k, c| grams.push((k, c.slots().iter().collect::<Vec<_>>())));
-            index.visit_codepoints(|k, c| scalars.push((k, c.slots().iter().collect::<Vec<_>>())));
-            (grams, scalars)
+        if rollback {
+            let cp = builder.checkpoint(&batch);
+            let paths = seen.checkpoint();
+            for i in 5..15 {
+                add(&mut builder, &mut batch, &mut seen, i);
+            }
+            builder.rollback(&mut batch, cp);
+            seen.rollback(paths);
+        }
+        for i in 15..18 {
+            add(&mut builder, &mut batch, &mut seen, i);
+        }
+        (builder.finish(batch, false), seen)
+    };
+    let (actual, paths) = build(true);
+    let (clean, expected_paths) = build(false);
+    assert_eq!(paths.to_paths(), expected_paths.to_paths());
+    assert_eq!(paths.to_relations(), expected_paths.to_relations());
+    assert_eq!(actual.count, clean.count);
+    assert_eq!(actual.relation_targets, clean.relation_targets);
+    let slots =
+        |v: &Option<std::sync::Arc<Slots>>| v.as_ref().map(|s| s.iter().collect::<Vec<_>>());
+    assert_eq!(slots(&actual.raw_fallback), slots(&clean.raw_fallback));
+    for (a, b) in actual.fields.iter().zip(&clean.fields) {
+        assert_eq!(a.flags_byte(), b.flags_byte());
+        assert_eq!(a.domain_flags, b.domain_flags);
+        assert_eq!(slots(&a.present), slots(&b.present));
+        let entries = |s: &Store| {
+            s.range((Bound::Unbounded, Bound::Unbounded))
+                .unwrap()
+                .map(|r| {
+                    let e = r.unwrap();
+                    (e.key.into_owned(), e.slots.iter().collect::<Vec<_>>())
+                })
+                .collect::<Vec<_>>()
         };
-        assert_eq!(text(&actual), text(&clean));
+        assert_eq!(entries(&a.store), entries(&b.store));
+        if let (Store::Flat(a), Store::Flat(b)) = (&*a.store, &*b.store) {
+            assert_eq!(a.as_raw_bytes(), b.as_raw_bytes());
+        }
     }
+    let text = |s: &SegmentIndexes| {
+        let mut grams = Vec::new();
+        let mut scalars = Vec::new();
+        let index = s.text_ref().unwrap();
+        index.visit(|k, c| grams.push((k, c.slots().iter().collect::<Vec<_>>())));
+        index.visit_codepoints(|k, c| scalars.push((k, c.slots().iter().collect::<Vec<_>>())));
+        (grams, scalars)
+    };
+    assert_eq!(text(&actual), text(&clean));
 }

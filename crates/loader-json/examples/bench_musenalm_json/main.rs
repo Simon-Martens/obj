@@ -18,8 +18,8 @@ mod fixture;
 mod relations;
 use obj_core::{
     BuildOptions, CacheOptions, CaseSensitivity, CompactPolicy, CompactSummary, DiscoveredFile,
-    Error, FieldBackend, FileCollection, FileDelivery, FileLoader, FileMutation, FileQuerySummary,
-    FtsBackend, Query, Record, RefreshSummary, Settings, Sort, SortDirection, Term,
+    Error, FileCollection, FileDelivery, FileLoader, FileMutation, FileQuerySummary, Query, Record,
+    RefreshSummary, Settings, Sort, SortDirection, Term,
     ingestion::{FileHit, FileInput, FileStatus, ScanQuery, ScanResult},
 };
 use obj_loader_json::{JsonIndex, JsonLoader};
@@ -2424,8 +2424,6 @@ fn benchmark_options() -> Result<BenchOptions, Box<dyn std::error::Error>> {
             "--relocate-check" => {
                 set_persist_mode(&mut opts.persist, PersistMode::RelocateCheck)?;
             }
-            "--field-backend" => opts.build.field_backend = parse_field_backend(args.next())?,
-            "--fts-backend" => opts.build.fts_backend = parse_fts_backend(args.next())?,
             "--segment-records" => {
                 opts.build.segment_records = Some(parse_int_arg("--segment-records", args.next())?);
             }
@@ -2448,7 +2446,6 @@ fn usage_error() -> Box<dyn std::error::Error> {
         "--build-to-cache DIR|--save-cache DIR|",
         "--open-cache DIR [--open-only]|--persist-incremental-bench DIR|",
         "--m5-bench DIR|--relocate-check] ",
-        "[--field-backend flat|btree] [--fts-backend packed|btree] ",
         "[--segment-records N] [--segment-bytes N]",
     )
     .into()
@@ -2523,22 +2520,6 @@ fn validate_options(opts: &BenchOptions) -> Result<(), Box<dyn std::error::Error
     assert!(!(opts.persist.is_some() && opts.refresh_bench));
     assert!(!(opts.delete_bench && opts.build_only));
     Ok(())
-}
-
-fn parse_field_backend(value: Option<String>) -> Result<FieldBackend, Box<dyn std::error::Error>> {
-    match value.as_deref() {
-        Some("flat") => Ok(FieldBackend::Flat),
-        Some("btree") => Ok(FieldBackend::BTree),
-        _ => Err("expected --field-backend flat|btree".into()),
-    }
-}
-
-fn parse_fts_backend(value: Option<String>) -> Result<FtsBackend, Box<dyn std::error::Error>> {
-    match value.as_deref() {
-        Some("packed") => Ok(FtsBackend::Packed),
-        Some("btree") => Ok(FtsBackend::BTree),
-        _ => Err("expected --fts-backend packed|btree".into()),
-    }
 }
 
 fn parse_int_arg<T: std::str::FromStr>(

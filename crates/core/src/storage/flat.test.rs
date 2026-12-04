@@ -4,8 +4,8 @@ use serde_json::json;
 
 use super::*;
 use crate::{
-    BuildOptions, Collection, Comparison, FieldBackend, Path, PathStep, Query, Settings, Sort,
-    SortDirection, Term,
+    BuildOptions, Collection, Comparison, Path, PathStep, Query, Settings, Sort, SortDirection,
+    Term,
 };
 
 fn num(token: &str) -> ScalarKey {
@@ -297,7 +297,7 @@ fn execute_ordinals(collection: &Collection<'_, serde_json::Value>, query: &Quer
 }
 
 #[test]
-fn flat_and_btree_backends_agree_on_queries_sorts_and_inventory() {
+fn flat_segment_layouts_agree_on_queries_sorts_and_inventory() {
     let rows = parity_records();
     let settings = Settings {
         fields: ["group", "rank", "score", "language[*]"]
@@ -305,24 +305,19 @@ fn flat_and_btree_backends_agree_on_queries_sorts_and_inventory() {
             .to_vec(),
         auto_fts: false,
     };
-    let build = |field_backend| {
-        Collection::build_with_diagnostics_and_options(
-            &rows,
-            settings.clone(),
-            BuildOptions {
-                segment_records: Some(64),
-                field_backend,
-                ..BuildOptions::default()
-            },
-        )
-        .unwrap()
-    };
-    let (flat, flat_diag) = build(FieldBackend::Flat);
-    let (btree, btree_diag) = build(FieldBackend::BTree);
-
-    assert_eq!(flat_diag.indexes.len(), btree_diag.indexes.len());
-    for (a, b) in flat_diag.indexes.iter().zip(&btree_diag.indexes) {
-        assert_eq!(a.info, b.info);
+    let (flat, flat_diag) = Collection::build_with_diagnostics_and_options(
+        &rows,
+        settings.clone(),
+        BuildOptions {
+            segment_records: Some(64),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let (reference, inventory) = Collection::build_with_diagnostics(&rows, settings).unwrap();
+    assert_eq!(flat_diag.indexes.len(), inventory.indexes.len());
+    for (a, b) in flat_diag.indexes.iter().zip(&inventory.indexes) {
+        assert_eq!(a.info.target, b.info.target);
         assert_eq!(a.distinct_keys, b.distinct_keys);
         assert_eq!(a.posting_memberships, b.posting_memberships);
     }
@@ -347,7 +342,7 @@ fn flat_and_btree_backends_agree_on_queries_sorts_and_inventory() {
         let mut query = Query::parse(filter).unwrap();
         assert_eq!(
             execute_ordinals(&flat, &query),
-            execute_ordinals(&btree, &query)
+            execute_ordinals(&reference, &query)
         );
         for direction in [SortDirection::Ascending, SortDirection::Descending] {
             query.sort = vec![Sort {
@@ -357,7 +352,7 @@ fn flat_and_btree_backends_agree_on_queries_sorts_and_inventory() {
             }];
             assert_eq!(
                 execute_ordinals(&flat, &query),
-                execute_ordinals(&btree, &query)
+                execute_ordinals(&reference, &query)
             );
         }
     }
