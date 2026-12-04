@@ -1096,3 +1096,12 @@ The five-run Musenalm medians improved by 2.7% for building, 7.1% for the legacy
 ### Integration and cleanup
 
 The integration worktree is retained for the merge decision. All work was committed directly to its integration branch. The prior merged multi-collection fanout worktree was removed and its branch ref preserved. Local benchmark captures are under `target/record-tags-verified/` in the integration worktree.
+
+### Review follow-up (`9fd5d2869b`, `51deb2f9cb`)
+
+- Enabled `Modifier::Lower` on both the `TagIndex` fast path (`crates/core/src/query/file_filter.rs`) and per-tag `MatchEvidence` (`crates/core/src/query/evidence.rs`) so `@record.tags ?=i` and `@record.tags:lower` use the segment tag dictionary and emit per-tag text spans.
+- Reverted the out-of-scope `crates/core/src/storage/bigram.rs` edits back to `be4563de76`.
+- Returned `Error::Storage` instead of `Error::InvalidRecordRange` on `usize` overflow in `slice_segment_rows` (`crates/core/src/ingestion/files/persist.rs`).
+- Unified `#tag` / `#"..."` formatting across TUI autocomplete, scope labels, preview/detail headers, and the Collections & Tags picker, and formatted/clipped picker tag rows with `fmt_count_u64` and `clip_width`.
+- Added tests for `?=i` / `:lower` per-tag `MatchEvidence`, mixed-segment file failure rollback with tags (both strict and raw-fallback modes), and CLI `--tag` validation.
+- Re-verified with `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (63 CLI, 395 core, 56 loader, 4 doctests), `cargo test -p obj-core --no-default-features` (192 tests, 2 doctests), and `cargo run --release -p obj-loader-json --example musenalm` (158,935 records; `entries`: 15,377).
