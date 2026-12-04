@@ -406,3 +406,44 @@ fn planning_checks_literal_and_regex_index_names_even_on_empty_collections() {
         }
     }
 }
+
+#[test]
+fn records_with_reader_supports_custom_fts_reader_and_parallel_finish() {
+    let rows: Vec<(u32, String)> = (0..600).map(|i| (i, format!("Item-{i}"))).collect();
+    let read_row = |row: &(u32, String), emit: &mut crate::Visitor<'_>| {
+        if emit(crate::Event::Object)?.is_continue() {
+            let _ = emit(crate::Event::Field("id", &row.0))?;
+        }
+        Ok(())
+    };
+    let read_fts = |row: &(u32, String), index: &str, sink: &mut crate::FtsSink<'_>| {
+        match index {
+            "norm_a" => {
+                let buf = sink.buffer();
+                buf.push_str("alpha_");
+                buf.push_str(&row.1.to_ascii_lowercase());
+                let _ = sink.emit_buffer()?;
+            }
+            "norm_b" => {
+                let buf = sink.buffer();
+                buf.push_str("beta_");
+                buf.push_str(&row.0.to_string());
+                let _ = sink.emit_buffer()?;
+            }
+            _ => {}
+        }
+        Ok(())
+    };
+    let records = crate::Records::with_reader(&rows, &read_row).with_fts_reader(&read_fts);
+    for auto_fts in [false, true] {
+        let settings = Settings::new()
+            .auto_fts(auto_fts)
+            .fts_index("norm_a")
+            .fts_index("norm_b");
+        let collection = Collection::build(records, settings).unwrap();
+        let q_a = Query::parse(r#"norm_a:"alpha_item-512""#).unwrap();
+        let q_b = Query::parse(r#"norm_b:"beta_599""#).unwrap();
+        assert_eq!(collection.query(&q_a).count().unwrap(), 1);
+        assert_eq!(collection.query(&q_b).count().unwrap(), 1);
+    }
+}

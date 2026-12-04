@@ -87,14 +87,15 @@ impl FileLoader for PlainText {
     }
     async fn scan(
         &self,
-        query: ScanQuery<'_>,
+        mut query: ScanQuery<'_>,
         bytes: &[u8],
-        scratch: &mut String,
+        _: &mut String,
     ) -> Result<ScanResult, Error> {
         self.bytes.fetch_add(bytes.len(), Relaxed);
         let text = std::str::from_utf8(bytes).map_err(|e| Error::Reader(e.to_string()))?;
+        let scratch = query.take_scratch().expect("file scan worker");
         query.evaluate_with_text(&text, scratch, |index, finder, buf| match index {
-            None => scan_bytes(finder, bytes, buf),
+            None => scan_bytes(finder, bytes, buf.fold_mut()),
             Some(_) => Ok(false),
         })
     }

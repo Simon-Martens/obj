@@ -76,6 +76,7 @@ pub enum OpenError {
     MissingCache,
     IncompatibleVersion,
     SchemaChanged,
+    InvalidSettings(String),
     CorruptCache(String),
     Io(String),
 }
@@ -89,6 +90,7 @@ impl fmt::Display for OpenError {
                 f,
                 "persisted index schema does not match the loader or settings"
             ),
+            Self::InvalidSettings(msg) => write!(f, "invalid index settings: {msg}"),
             Self::CorruptCache(msg) => write!(f, "corrupt persisted cache: {msg}"),
             Self::Io(msg) => write!(f, "persisted cache I/O error: {msg}"),
         }
@@ -236,6 +238,35 @@ fn encode_segment_flags(
     Ok(flags)
 }
 
+fn write_field_directories(
+    fields: &[FieldSegment],
+    presence: Vec<Vec<u8>>,
+    blob_offset: &mut u64,
+    body: &mut Vec<u8>,
+) {
+    assert_eq!(fields.len(), presence.len());
+    for (field, present) in fields.iter().zip(presence) {
+        let store = field.store_ref().as_flat();
+        let (key_count, key_data_rel, posting_ends_rel, posting_data_rel, forward_rel) =
+            store.layout();
+        let blob_len = store.as_raw_bytes().len() as u64;
+        body.push(field.flags_byte());
+        body.push(field.domain_flags);
+        body.extend(present);
+        push_u32(body, key_count);
+        push_u32(body, key_data_rel as u32);
+        push_u32(body, posting_ends_rel as u32);
+        push_u32(body, posting_data_rel as u32);
+        push_u32(
+            body,
+            u32::try_from(forward_rel).expect("field offset exceeds u32"),
+        );
+        push_u64(body, *blob_offset);
+        push_u64(body, blob_len);
+        *blob_offset += blob_len;
+    }
+}
+
 fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
     let record_count = segment.indexes.count;
     assert_eq!(segment.rows.len(), record_count as usize);
@@ -249,6 +280,7 @@ fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
     let flags = encode_segment_flags(segment, has_fts, &mut body)?;
 
     let custom_text = segment.indexes.custom_text_slice();
+    assert!(custom_text.len() <= crate::FTS_INDEXES_MAX);
     push_u32(&mut body, narrow(custom_text.len())?);
     let text = segment
         .indexes
@@ -261,26 +293,7 @@ fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
     let fts_dir_bytes = (usize::from(has_fts) + custom_text.len()) * 3 * (4 * 2 + 8 * 2);
     let mut blob_offset = (body.len() + field_dir_bytes + fts_dir_bytes) as u64;
 
-    for (field, present) in fields.iter().zip(presence) {
-        let store = field.store_ref().as_flat();
-        let (key_count, key_data_rel, posting_ends_rel, posting_data_rel, forward_rel) =
-            store.layout();
-        let blob_len = store.as_raw_bytes().len() as u64;
-        body.push(field.flags_byte());
-        body.push(field.domain_flags);
-        body.extend(present);
-        push_u32(&mut body, key_count);
-        push_u32(&mut body, key_data_rel as u32);
-        push_u32(&mut body, posting_ends_rel as u32);
-        push_u32(&mut body, posting_data_rel as u32);
-        push_u32(
-            &mut body,
-            u32::try_from(forward_rel).expect("field offset exceeds u32"),
-        );
-        push_u64(&mut body, blob_offset);
-        push_u64(&mut body, blob_len);
-        blob_offset += blob_len;
-    }
+    write_field_directories(fields, presence, &mut blob_offset, &mut body);
     for channels in text.clone() {
         write_fts_directory(channels, &mut blob_offset, &mut body);
     }
@@ -288,8 +301,7 @@ fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
         usize::try_from(blob_offset).map_err(|_| Error::Storage("segment too large".into()))?;
     body.reserve_exact(end - body.len());
     for field in fields {
-        let store = field.store_ref().as_flat();
-        body.extend_from_slice(store.as_raw_bytes());
+        body.extend_from_slice(field.store_ref().as_flat().as_raw_bytes());
     }
     for channels in text {
         body.extend_from_slice(channels.adjacent().as_raw_bytes());
@@ -437,11 +449,13 @@ fn read_segment_directories(
             blob_len: cursor.read_u64()?,
         });
     }
+    assert!(custom_count <= crate::FTS_INDEXES_MAX);
     let text = has_fts.then(|| read_fts_directory(cursor)).transpose()?;
     let custom = (0..custom_count)
         .map(|_| read_fts_directory(cursor))
-        .collect::<Result<_, _>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(field_dirs.len(), field_count);
+    assert_eq!(custom.len(), custom_count);
     Ok(SegmentDirectories {
         fields: field_dirs,
         text,
@@ -505,7 +519,9 @@ fn load_bigram_index(
     [adjacent, skip, codepoints]: [FtsDirEntry; 3],
     record_count: u32,
 ) -> Result<Arc<BigramIndex>, Error> {
+    assert!(record_count > 0);
     let expected_dense = record_count.div_ceil(64) as usize * 8;
+    assert!(expected_dense > 0);
     let load = |entry: FtsDirEntry| {
         if entry.dense_bytes as usize != expected_dense {
             return Err(Error::Storage("persisted FTS dense_bytes mismatch".into()));
@@ -2180,7 +2196,8 @@ pub(super) fn open_collection_with_base<L: FileLoader>(
     relative_to_source_dir: bool,
     cache_options: CacheOptions,
 ) -> Result<FileCollection<L>, OpenError> {
-    crate::collection::validate_settings(settings).map_err(|_| OpenError::SchemaChanged)?;
+    crate::collection::validate_settings(settings)
+        .map_err(|e| OpenError::InvalidSettings(e.to_string()))?;
     loader
         .validate_custom_fts(&settings.fts_indexes)
         .map_err(|_| OpenError::SchemaChanged)?;

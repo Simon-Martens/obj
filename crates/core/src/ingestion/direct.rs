@@ -5,14 +5,18 @@ use std::ops::Range;
 
 type ReadRow<'a, R> = dyn Fn(&R, &mut Visitor<'_>) -> Result<(), Error> + Sync + 'a;
 
-type ReadFts<R> = fn(&R, &str, &mut crate::FtsSink<'_>) -> Result<(), Error>;
+type ReadFts<'a, R> = dyn Fn(&R, &str, &mut crate::FtsSink<'_>) -> Result<(), Error> + Sync + 'a;
+
+fn empty_read_fts<R>(_: &R, _: &str, _: &mut crate::FtsSink<'_>) -> Result<(), Error> {
+    Ok(())
+}
 
 /// An immutable row slice with one shared reader. Hits borrow the original R,
 /// including when a loader uses offsets or other external metadata to read it.
 pub struct Records<'a, R> {
     pub(crate) rows: &'a [R],
     read: &'a ReadRow<'a, R>,
-    read_fts: ReadFts<R>,
+    read_fts: &'a ReadFts<'a, R>,
 }
 
 impl<R> Copy for Records<'_, R> {}
@@ -33,8 +37,18 @@ impl<'a, R> Records<'a, R> {
         Self {
             rows,
             read,
-            read_fts: |_, _, _| Ok(()),
+            read_fts: &empty_read_fts::<R>,
         }
+    }
+
+    /// Attach a custom FTS span extractor callback to a row slice constructed via
+    /// [`Self::with_reader`].
+    pub fn with_fts_reader(
+        mut self,
+        read_fts: &'a (impl Fn(&R, &str, &mut crate::FtsSink<'_>) -> Result<(), Error> + Sync),
+    ) -> Self {
+        self.read_fts = read_fts;
+        self
     }
     pub(crate) fn range(self, range: Range<usize>) -> Self {
         Self {
@@ -56,7 +70,7 @@ impl<'a, R> Records<'a, R> {
 struct Row<'a, R> {
     row: &'a R,
     read: &'a ReadRow<'a, R>,
-    read_fts: ReadFts<R>,
+    read_fts: &'a ReadFts<'a, R>,
 }
 impl<R> Record for Row<'_, R> {
     fn read_fts(&self, index: &str, sink: &mut crate::FtsSink<'_>) -> Result<(), Error> {
@@ -71,7 +85,7 @@ impl<'a, R: Record> From<&'a [R]> for Records<'a, R> {
         Self {
             rows,
             read: &R::read,
-            read_fts: R::read_fts,
+            read_fts: &R::read_fts,
         }
     }
 }

@@ -124,24 +124,25 @@ impl FileLoader for CustomScanner {
 
     async fn scan(
         &self,
-        query: ScanQuery<'_>,
+        mut query: ScanQuery<'_>,
         bytes: &[u8],
-        scratch: &mut Self::Scratch,
+        _: &mut Self::Scratch,
     ) -> Result<ScanResult, Error> {
         self.range_deliveries.fetch_add(1, Ordering::Relaxed);
         let row = self.loader.parse(bytes)?;
-        query.evaluate_with_text(&row, &mut scratch.0, |name, finder, fold| match name {
+        let text = query.take_scratch().expect("file scan worker");
+        query.evaluate_with_text(&row, text, |name, finder, buf| match name {
             None => {
                 self.default_terms.fetch_add(1, Ordering::Relaxed);
                 Ok(helpers::scan_str(
                     finder,
                     row.0["body"].as_str().unwrap(),
-                    fold,
+                    buf.fold_mut(),
                 ))
             }
             Some(name) => {
                 self.custom_terms.fetch_add(1, Ordering::Relaxed);
-                helpers::scan_fts(&row, name, finder, fold, &mut scratch.1)
+                helpers::scan_fts(&row, name, finder, buf)
             }
         })
     }

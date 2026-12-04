@@ -708,7 +708,8 @@ impl<L: IndexLoader> FileIndex<L> {
                 .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
             let mut settings = entry.settings;
             let loader = configure(&entry.name, loader, &mut settings)
-                .map_err(|_| OpenError::SchemaChanged)?;
+                .map_err(|e| OpenError::InvalidSettings(e.to_string()))?;
+            loader.reconcile_reopen_settings(&mut settings);
             if loader.path_order() != entry.path_order {
                 return Err(OpenError::SchemaChanged);
             }

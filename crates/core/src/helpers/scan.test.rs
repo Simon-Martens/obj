@@ -75,9 +75,9 @@ fn custom_text_finders_short_circuit_formatted_and_borrowed_spans() {
             crate::query::regex::CompiledRegex::new("^der.ved$", Default::default()).unwrap(),
         )),
     ];
-    let (mut fold, mut format) = (String::new(), String::new());
+    let mut scratch = crate::TextScratch::default();
     for finder in &finders {
-        assert!(scan_fts(&Spans, "spans", finder, &mut fold, &mut format).unwrap());
-        assert!(!scan_fts(&Spans, "empty", finder, &mut fold, &mut format).unwrap());
+        assert!(scan_fts(&Spans, "spans", finder, &mut scratch).unwrap());
+        assert!(!scan_fts(&Spans, "empty", finder, &mut scratch).unwrap());
     }
 }

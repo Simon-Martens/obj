@@ -12,6 +12,23 @@ pub struct TextScratch {
     pub(crate) format: String,
 }
 
+impl TextScratch {
+    /// Reusable buffer for Unicode case folding.
+    pub fn fold_mut(&mut self) -> &mut String {
+        &mut self.fold
+    }
+
+    /// Reusable buffer for formatting derived custom FTS spans.
+    pub fn format_mut(&mut self) -> &mut String {
+        &mut self.format
+    }
+
+    /// Borrow the folding and formatting buffers simultaneously.
+    pub fn split_mut(&mut self) -> (&mut String, &mut String) {
+        (&mut self.fold, &mut self.format)
+    }
+}
+
 /// Match a record's selected spans, honoring the extractor's early-exit contract.
 pub(crate) fn custom_span(
     record: &dyn Record,
@@ -19,6 +36,8 @@ pub(crate) fn custom_span(
     format: &mut String,
     mut check: impl FnMut(&str) -> bool,
 ) -> Result<bool, Error> {
+    assert!(!index.is_empty());
+    assert!(crate::is_valid_fts_index_name(index));
     let mut found = false;
     let mut emit = |span: &str| {
         found |= check(span);

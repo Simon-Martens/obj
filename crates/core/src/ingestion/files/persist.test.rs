@@ -3318,6 +3318,6 @@ async fn file_build_stream_and_open_validate_custom_index_declarations() {
         .unwrap();
         assert_eq!(staged, build);
         let reopened = FileCollection::open(loader(), settings, options, &cache.0, open).err();
-        assert_eq!(reopened, Some(OpenError::SchemaChanged));
+        assert!(matches!(reopened, Some(OpenError::InvalidSettings(_))));
     }
 }

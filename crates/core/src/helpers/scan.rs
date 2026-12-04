@@ -70,15 +70,16 @@ pub fn scan_bytes(term: &TextFinder, bytes: &[u8], scratch: &mut String) -> Resu
     }
 }
 
-/// Verify a named extractor against a prepared finder using the worker's reusable buffers.
+/// Verify a named extractor against a prepared finder using reusable folding and formatting buffers.
 pub fn scan_fts(
     record: &dyn crate::Record,
     index: &str,
     finder: &TextFinder,
-    fold: &mut String,
-    format: &mut String,
+    scratch: &mut crate::TextScratch,
 ) -> Result<bool, Error> {
     assert!(!index.is_empty());
+    assert!(crate::is_valid_fts_index_name(index));
+    let (fold, format) = scratch.split_mut();
     crate::query::text::custom_span(record, index, format, |span| scan_str(finder, span, fold))
 }
 

@@ -708,7 +708,7 @@ impl App {
                 ) => {
                     let _ = tx.send(AppEvent::CacheMissStartLive);
                 }
-                Err(OpenError::Io(_)) => {
+                Err(OpenError::Io(_) | OpenError::InvalidSettings(_)) => {
                     let _ = tx.send(AppEvent::CacheMissStartLive);
                 }
             }

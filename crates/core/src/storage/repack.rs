@@ -149,23 +149,19 @@ pub(crate) fn repack(
         return Ok(parts.into_iter().next().unwrap().index);
     }
     let targets = merge_relation_targets(&parts)?;
-    let (fields, text) = if parts[0].index.text_ref().is_some() {
-        let (fields, text) = join(
+    let has_text = parts[0].index.text_ref().is_some();
+    let (fields, (text, custom_text)) = if has_text || custom_count > 0 {
+        join(
             workers,
             |workers| repack_fields(&parts, count, workers, &targets),
-            |workers| repack_bigram(&parts, count, workers, |idx| idx.text_ref().unwrap()),
-        );
-        (fields, Some(Arc::new(text)))
+            |workers| repack_all_bigrams(&parts, count, has_text, custom_count, workers),
+        )
     } else {
-        (repack_fields(&parts, count, workers, &targets), None)
+        (
+            repack_fields(&parts, count, workers, &targets),
+            (None, Vec::new()),
+        )
     };
-    let custom_text = (0..custom_count)
-        .map(|i| {
-            Arc::new(repack_bigram(&parts, count, workers, |idx| {
-                &idx.custom_text_slice()[i]
-            }))
-        })
-        .collect();
     let mut indexes = SegmentIndexes::from_persisted(count, fields, text, custom_text);
     for field in &mut indexes.fields {
         field.relation_targets = targets.clone();
@@ -458,6 +454,88 @@ fn repack_fields(
         assert_eq!(result.len(), fields);
         result
     })
+}
+
+fn repack_all_bigrams(
+    parts: &[IndexSlice],
+    count: u32,
+    has_text: bool,
+    custom_count: usize,
+    workers: usize,
+) -> (Option<Arc<BigramIndex>>, Vec<Arc<BigramIndex>>) {
+    assert!(!parts.is_empty());
+    assert!(count > 0);
+    if !has_text {
+        return (
+            None,
+            repack_custom_bigrams(parts, count, custom_count, workers),
+        );
+    }
+    if custom_count == 0 {
+        let text = Arc::new(repack_bigram(parts, count, workers, |idx| {
+            idx.text_ref().unwrap()
+        }));
+        return (Some(text), Vec::new());
+    }
+    let (text, custom) = join(
+        workers,
+        |workers| {
+            Arc::new(repack_bigram(parts, count, workers, |idx| {
+                idx.text_ref().unwrap()
+            }))
+        },
+        |workers| repack_custom_bigrams(parts, count, custom_count, workers),
+    );
+    (Some(text), custom)
+}
+
+fn repack_custom_bigrams(
+    parts: &[IndexSlice],
+    count: u32,
+    custom_count: usize,
+    workers: usize,
+) -> Vec<Arc<BigramIndex>> {
+    assert!(!parts.is_empty());
+    assert!(count > 0);
+    if custom_count == 0 {
+        return Vec::new();
+    }
+    if custom_count == 1 || workers < 2 {
+        return (0..custom_count)
+            .map(|i| {
+                Arc::new(repack_bigram(parts, count, workers, |idx| {
+                    &idx.custom_text_slice()[i]
+                }))
+            })
+            .collect();
+    }
+    let active = workers.min(custom_count);
+    let per_group = (workers / active).max(1);
+    let chunk = custom_count.div_ceil(active);
+    let result = std::thread::scope(|scope| {
+        let tasks = (0..custom_count)
+            .step_by(chunk)
+            .map(|start| {
+                let end = (start + chunk).min(custom_count);
+                scope.spawn(move || {
+                    (start..end)
+                        .map(|i| {
+                            Arc::new(repack_bigram(parts, count, per_group, |idx| {
+                                &idx.custom_text_slice()[i]
+                            }))
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect::<Vec<_>>();
+        let mut out = Vec::with_capacity(custom_count);
+        for task in tasks {
+            out.extend(task.join().expect("custom FTS repack worker panicked"));
+        }
+        out
+    });
+    assert_eq!(result.len(), custom_count);
+    result
 }
 
 fn repack_bigram(

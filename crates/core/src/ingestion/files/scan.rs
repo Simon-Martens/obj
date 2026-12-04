@@ -469,6 +469,70 @@ impl<L: FileLoader> FileCollection<L> {
         Ok(scan)
     }
 
+    /// Evaluate non-column leaves in parallel, binding filter terms once per worker task.
+    pub(crate) async fn eval_column_ordinals_parallel<T, F>(
+        &self,
+        mut ordinals: Vec<usize>,
+        filter: Arc<FileFilter>,
+        columns: Arc<Vec<bool>>,
+        cancel: &crate::CancelToken,
+        classify: F,
+    ) -> Result<(Vec<T>, u64, u64), Error>
+    where
+        T: Send + 'static,
+        F: Fn(usize, Option<bool>, &dyn crate::Record, &[Option<bool>]) -> Result<Option<T>, Error>
+            + Send
+            + Sync
+            + 'static,
+    {
+        cancel.check()?;
+        if ordinals.is_empty() {
+            return Ok((Vec::new(), 0, 0));
+        }
+        let location = |i: &usize| {
+            let r = self.catalog.sources.row_loc(*i);
+            (r.file, r.start, r.end)
+        };
+        if !ordinals.is_sorted_by_key(location) {
+            ordinals.sort_by_cached_key(location);
+        }
+        let size = ordinals
+            .len()
+            .div_ceil(self.workers)
+            .clamp(1, read::BATCH * 8);
+        let count = ordinals.len().div_ceil(size);
+        let active_workers = count.min(self.workers).max(1);
+        let loader = self.loader.clone();
+        let catalog = self.catalog.clone();
+        let ordinals = Arc::new(ordinals);
+        let classify = Arc::new(classify);
+        let results = workers::run(cancel, count, active_workers, |jobs| {
+            let loader = loader.clone();
+            let catalog = catalog.clone();
+            let ordinals = ordinals.clone();
+            let filter = filter.clone();
+            let columns = columns.clone();
+            let classify = classify.clone();
+            let cancel = cancel.clone();
+            async move {
+                eval_column_ordinals_worker(
+                    loader, catalog, ordinals, size, jobs, filter, columns, cancel, classify,
+                )
+                .await
+            }
+        })
+        .await?;
+        let mut out = Vec::new();
+        let mut scanned = 0u64;
+        let mut opened = 0u64;
+        for (chunk, chunk_scanned, chunk_opened) in results {
+            out.extend(chunk);
+            scanned += chunk_scanned;
+            opened += chunk_opened;
+        }
+        Ok((out, scanned, opened))
+    }
+
     /// Decode and project live ordinals in parallel with file-grouped windows and worker buffers.
     /// Returns `(projected, candidates_scanned, files_opened)`.
     pub(crate) async fn map_ordinals_parallel<T, F>(
@@ -533,6 +597,80 @@ impl<L: FileLoader> FileCollection<L> {
         }
         Ok((out, scanned, opened))
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn eval_column_ordinals_worker<L: FileLoader, T, F>(
+    loader: Arc<L>,
+    catalog: Arc<FileCatalog>,
+    ordinals: Arc<Vec<usize>>,
+    size: usize,
+    jobs: Arc<workers::Jobs>,
+    filter: Arc<FileFilter>,
+    columns: Arc<Vec<bool>>,
+    cancel: crate::CancelToken,
+    classify: Arc<F>,
+) -> Result<(Vec<T>, u64, u64), Error>
+where
+    F: Fn(usize, Option<bool>, &dyn crate::Record, &[Option<bool>]) -> Result<Option<T>, Error>,
+{
+    let bindings = filter.bindings()?;
+    let local_bindings = filter.local_bindings()?;
+    let mut truth = vec![None; columns.len()];
+    let mut reader = read::Reader::default();
+    let mut scratch = L::Scratch::default();
+    let mut text = crate::TextScratch::default();
+    let mut out = Vec::new();
+    let mut scanned = 0u64;
+    loop {
+        cancel.check()?;
+        let Some(i) = jobs.next() else { break };
+        let mut rest = &ordinals[i * size..((i + 1) * size).min(ordinals.len())];
+        while !rest.is_empty() {
+            let window = reader.window(&cancel, &catalog, rest, &jobs).await?;
+            let (group, tail) = rest.split_at(window.count);
+            for (j, &ordinal) in group.iter().enumerate() {
+                cancel.check()?;
+                scanned += 1;
+                let hit = catalog.hit(ordinal);
+                let bytes = window.reader.bytes(j);
+                let mut eval_row = |record: &dyn crate::Record| -> Result<(), Error> {
+                    let partial = filter.eval_column_inputs(
+                        &bindings,
+                        &local_bindings,
+                        &hit,
+                        record,
+                        &columns,
+                        &mut truth,
+                        &mut text,
+                    )?;
+                    if let Some(item) = classify(ordinal, partial, record, &truth)? {
+                        out.push(item);
+                    }
+                    Ok(())
+                };
+                if hit.is_raw_fallback {
+                    eval_row(&crate::helpers::RawTextRecord::fallback(bytes))?;
+                } else {
+                    let mut emitted = false;
+                    loader.decode(hit.clone(), bytes, &mut scratch, &mut |record| {
+                        if emitted {
+                            return Err(Error::Reader(
+                                "loader decode emitted multiple records".into(),
+                            ));
+                        }
+                        emitted = true;
+                        eval_row(record)
+                    })?;
+                    if !emitted {
+                        return Err(Error::Reader("loader decode emitted no record".into()));
+                    }
+                }
+            }
+            rest = tail;
+        }
+    }
+    Ok((out, scanned, reader.take_files_opened()))
 }
 
 async fn map_ordinals_worker<L: FileLoader, T, F>(

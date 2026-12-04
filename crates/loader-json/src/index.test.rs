@@ -1808,6 +1808,39 @@ async fn staged_and_reopened_named_indexes_use_attached_extractors() {
         author_extractor(loader)
     });
     assert!(matches!(changed, Err(obj_core::OpenError::SchemaChanged)));
+    // Setting loader_version via the loader builder inside open_with must also be respected.
+    let changed_via_loader =
+        JsonIndex::open_with(ws.path("saved"), build, cache, |_, loader, _| {
+            author_extractor(loader.loader_version("2"))
+        });
+    assert!(matches!(
+        changed_via_loader,
+        Err(obj_core::OpenError::SchemaChanged)
+    ));
+    // Registering an extra custom FTS extractor not present in the persisted cache must fail fast.
+    let extra_extractor = JsonIndex::open_with(ws.path("saved"), build, cache, |_, loader, _| {
+        author_extractor(loader)?.custom_fts("extra", |_, _| Ok(()))
+    });
+    assert!(matches!(
+        extra_extractor,
+        Err(obj_core::OpenError::SchemaChanged)
+    ));
+    // Errors returned by the configure callback itself must not be swallowed into SchemaChanged.
+    let bad_config = JsonIndex::open_with(ws.path("saved"), build, cache, |_, loader, _| {
+        loader.custom_fts("bad.name", |_, _| Ok(()))
+    });
+    assert!(matches!(
+        bad_config,
+        Err(obj_core::OpenError::InvalidSettings(_))
+    ));
+    // Calling `.settings(...)` after `.custom_fts(...)` preserves registered custom FTS names.
+    let preserved = author_extractor(load())
+        .unwrap()
+        .settings(Settings::new().field(field("first")));
+    assert_eq!(
+        preserved.configured_settings().fts_indexes,
+        vec!["author".to_string()]
+    );
     let reopened =
         JsonIndex::open_with(ws.path("saved"), build, cache, |name, loader, settings| {
             assert_eq!(name, "people");

@@ -184,7 +184,7 @@ impl FileLoader for RawTextLoader {
         self.emit_records(
             input.bytes,
             &id.to_string_lossy(),
-            &mut scratch.format,
+            scratch.format_mut(),
             emit,
         )
     }
@@ -196,7 +196,7 @@ impl FileLoader for RawTextLoader {
         scratch: &mut Self::Scratch,
         emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
-        self.emit_records(input.bytes, id, &mut scratch.format, emit)
+        self.emit_records(input.bytes, id, scratch.format_mut(), emit)
     }
 
     fn decode(

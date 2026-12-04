@@ -1355,19 +1355,21 @@ async fn filter_pending_non_columns<L: IndexLoader>(
     cancel: &CancelToken,
 ) -> Result<(Vec<PendingOutcome>, u64, u64), Error> {
     let is_column = Arc::new(is_column);
-    let filter_ref = filter.clone();
-    col.map_ordinals_parallel(pending, cancel, move |n, hit, row, scratch| {
-        let mut truth = vec![None; is_column.len()];
-        match filter_ref.column_inputs(hit, row, &is_column, &mut truth, scratch)? {
+    col.eval_column_ordinals_parallel(
+        pending,
+        filter.clone(),
+        is_column,
+        cancel,
+        |n, partial, row, truth| match partial {
             Some(false) => Ok(None),
             Some(true) => Ok(Some(PendingOutcome::Certain(n))),
             None => Ok(Some(PendingOutcome::NeedsCompare(
                 n,
                 Value::from_record(row)?,
-                truth,
+                truth.to_vec(),
             ))),
-        }
-    })
+        },
+    )
     .await
 }
 

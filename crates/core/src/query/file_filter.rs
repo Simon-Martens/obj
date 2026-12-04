@@ -189,20 +189,22 @@ impl FileFilter {
             .collect()
     }
 
-    /// Remember verified leaves while the loader's borrowed record and extractors are available.
-    /// Partial evaluation short-circuits only on decisive truth, so resolving unknown columns
-    /// later cannot make an unvisited leaf necessary.
-    pub(super) fn column_inputs(
+    /// Evaluate non-column leaves using worker-reused bindings and scratch buffers while the
+    /// loader's borrowed record and custom FTS extractors are available.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn eval_column_inputs(
         &self,
+        bindings: &[BoundTerm<'_>],
+        local_bindings: &[Option<super::relation::BoundLocal<'_>>],
         hit: &FileHit<'_>,
         row: &dyn Record,
         columns: &[bool],
         truth: &mut [Option<bool>],
         scratch: &mut super::TextScratch,
     ) -> Result<Option<bool>, Error> {
-        let bindings = self.bindings()?;
         assert_eq!(bindings.len(), columns.len());
         assert_eq!(bindings.len(), truth.len());
+        truth.fill(None);
         self.expr.eval_partial(&mut |i| {
             if columns[i] {
                 return Ok(None);
@@ -211,7 +213,8 @@ impl FileFilter {
             let matched = if let Some(b) = self.evidence[handle.segment][i].truth(handle.slot) {
                 b
             } else if let Some(Some(table)) = self.tables.get(i) {
-                table.matches(row, &mut scratch.fold)?
+                let local = local_bindings.get(i).and_then(Option::as_ref);
+                table.matches_bound(row, local, &mut scratch.fold)?
             } else {
                 match &bindings[i] {
                     BoundTerm::Predicate(p) if p.has_metadata() => {
@@ -588,12 +591,19 @@ pub struct ScanQuery<'a> {
 /// The result of checking a candidate with its optional computed ordering key.
 pub struct ScanResult(pub(crate) Option<Result<Box<[Option<ScalarKey>]>, Error>>);
 
-impl ScanQuery<'_> {
+impl<'a> ScanQuery<'a> {
     pub fn query(&self) -> &Query<'_> {
         &self.filter.query
     }
-    pub fn hit(&self) -> &FileHit<'_> {
+    pub fn hit(&self) -> &FileHit<'a> {
         &self.hit
+    }
+
+    /// Take the scan worker's reusable text scratch buffers if not already taken.
+    /// Loaders overriding [`crate::FileLoader::scan`] can reuse this instead of storing
+    /// a separate [`super::TextScratch`] in `Self::Scratch`.
+    pub fn take_scratch(&mut self) -> Option<&'a mut super::TextScratch> {
+        self.worker_text.take()
     }
 
     /// Evaluate all remaining conditions on this decoded record and extract a key if it matches.
@@ -610,12 +620,12 @@ impl ScanQuery<'_> {
     pub fn evaluate_with_text(
         &self,
         row: &dyn Record,
-        scratch: &mut String,
-        mut text: impl FnMut(Option<&str>, &TextFinder, &mut String) -> Result<bool, Error>,
+        scratch: &mut super::TextScratch,
+        mut text: impl FnMut(Option<&str>, &TextFinder, &mut super::TextScratch) -> Result<bool, Error>,
     ) -> Result<ScanResult, Error> {
         self.evaluate_terms(row, |i| match &self.filter.finders[i] {
             Some(f) => text(self.bindings[i].fts_index(), f, scratch),
-            None => self.matches_non_text(i, row, scratch),
+            None => self.matches_non_text(i, row, &mut scratch.fold),
         })
     }
     fn matches(

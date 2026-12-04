@@ -318,46 +318,97 @@ impl<'a> SegmentBuilder<'a> {
         fields: &mut [FieldSegment],
         count: u32,
         workers: usize,
-    ) -> Option<std::sync::Arc<BigramIndex>> {
+    ) -> (
+        Option<std::sync::Arc<BigramIndex>>,
+        Vec<std::sync::Arc<BigramIndex>>,
+    ) {
         assert!(workers > 0);
         assert_eq!(self.field_builders.len(), fields.len());
-        let seal_chunk = |fields: &mut [FieldSegment], builders: &mut [FlatFieldBuilder]| {
-            assert_eq!(fields.len(), builders.len());
-            for (field, builder) in fields.iter_mut().zip(builders) {
-                field.seal_flat(builder.finish(count));
-            }
-        };
         let has_text = self.text.is_some();
-        let mut finalize_text = || {
+        let custom_len = self.custom_text.len();
+        let total_tasks = self.field_builders.len() + usize::from(has_text) + custom_len;
+        // Small final tails do less sorting work than starting scoped threads would cost.
+        const PARALLEL_FINISH_MIN_ROWS: u32 = 512;
+        if workers <= 1 || count < PARALLEL_FINISH_MIN_ROWS || total_tasks <= 1 {
+            seal_field_chunk(fields, &mut self.field_builders, count);
+            let text = self
+                .text
+                .as_mut()
+                .map(|builder| std::sync::Arc::new(builder.finish(count)));
+            let custom = self
+                .custom_text
+                .iter_mut()
+                .map(|builder| std::sync::Arc::new(builder.finish(count)))
+                .collect();
+            return (text, custom);
+        }
+        self.seal_fields_and_text_parallel(fields, count, workers)
+    }
+
+    fn seal_fields_and_text_parallel(
+        &mut self,
+        fields: &mut [FieldSegment],
+        count: u32,
+        workers: usize,
+    ) -> (
+        Option<std::sync::Arc<BigramIndex>>,
+        Vec<std::sync::Arc<BigramIndex>>,
+    ) {
+        assert!(workers > 1);
+        assert_eq!(self.field_builders.len(), fields.len());
+        let has_text = self.text.is_some();
+        let custom_len = self.custom_text.len();
+        let extra = workers.saturating_sub(usize::from(has_text)).max(1);
+        let custom_workers = if custom_len == 0 {
+            0
+        } else if self.field_builders.is_empty() {
+            extra.min(custom_len)
+        } else {
+            ((extra * custom_len) / (custom_len + self.field_builders.len()))
+                .max(1)
+                .min(custom_len)
+        };
+        let field_workers = extra
+            .saturating_sub(custom_workers)
+            .max(usize::from(!self.field_builders.is_empty()))
+            .min(self.field_builders.len());
+        let mut custom_out: Vec<Option<std::sync::Arc<BigramIndex>>> = vec![None; custom_len];
+        let text = std::thread::scope(|scope| {
+            let mut rem_custom = self.custom_text.as_mut_slice();
+            let mut rem_out = custom_out.as_mut_slice();
+            for remaining in (1..=custom_workers).rev() {
+                let end = rem_custom.len() - rem_custom.len().div_ceil(remaining);
+                let (prefix_b, chunk_b) = rem_custom.split_at_mut(end);
+                let (prefix_o, chunk_o) = rem_out.split_at_mut(end);
+                rem_custom = prefix_b;
+                rem_out = prefix_o;
+                if remaining == 1 && !has_text && field_workers == 0 {
+                    seal_custom_chunk(chunk_b, chunk_o, count);
+                } else {
+                    scope.spawn(move || seal_custom_chunk(chunk_b, chunk_o, count));
+                }
+            }
+            let mut rem_fields = fields;
+            let mut rem_builders = self.field_builders.as_mut_slice();
+            for remaining in (1..=field_workers).rev() {
+                let end = rem_fields.len() - rem_fields.len().div_ceil(remaining);
+                let (prefix_f, chunk_f) = rem_fields.split_at_mut(end);
+                let (prefix_b, chunk_b) = rem_builders.split_at_mut(end);
+                rem_fields = prefix_f;
+                rem_builders = prefix_b;
+                if remaining == 1 && !has_text {
+                    seal_field_chunk(chunk_f, chunk_b, count);
+                } else {
+                    scope.spawn(move || seal_field_chunk(chunk_f, chunk_b, count));
+                }
+            }
             self.text
                 .as_mut()
                 .map(|builder| std::sync::Arc::new(builder.finish(count)))
-        };
-        // Small final tails do less sorting work than starting scoped threads would cost.
-        const PARALLEL_FINISH_MIN_ROWS: u32 = 512;
-        if workers <= 1 || count < PARALLEL_FINISH_MIN_ROWS || self.field_builders.is_empty() {
-            seal_chunk(fields, &mut self.field_builders);
-            return finalize_text();
-        }
-        let field_workers = (workers - usize::from(has_text)).min(self.field_builders.len());
-        std::thread::scope(|scope| {
-            let mut rem_fields = fields;
-            let mut rem_builders = self.field_builders.as_mut_slice();
-            // Give each remaining worker a share. Without text the caller owns the first chunk.
-            for remaining in (1..=field_workers).rev() {
-                let end = rem_fields.len() - rem_fields.len().div_ceil(remaining);
-                let (prefix_fields, chunk_fields) = rem_fields.split_at_mut(end);
-                let (prefix_builders, chunk_builders) = rem_builders.split_at_mut(end);
-                rem_fields = prefix_fields;
-                rem_builders = prefix_builders;
-                if remaining == 1 && !has_text {
-                    seal_chunk(chunk_fields, chunk_builders);
-                } else {
-                    scope.spawn(move || seal_chunk(chunk_fields, chunk_builders));
-                }
-            }
-            finalize_text()
-        })
+        });
+        let custom: Vec<_> = custom_out.into_iter().map(Option::unwrap).collect();
+        assert_eq!(custom.len(), custom_len);
+        (text, custom)
     }
 
     /// The last partial segment may borrow idle workers to finish its independent dictionaries.
@@ -377,20 +428,36 @@ impl<'a> SegmentBuilder<'a> {
             field.relation_targets = batch.relation_targets.clone();
         }
         let has_text = self.text.is_some();
-        batch.text = self.seal_fields_and_text(&mut batch.fields, batch.count, workers);
+        let (text, custom_text) =
+            self.seal_fields_and_text(&mut batch.fields, batch.count, workers);
+        batch.text = text;
+        batch.custom_text = custom_text;
         for field in &mut batch.fields {
             field.finish_order();
         }
-        batch.custom_text = self
-            .custom_text
-            .iter_mut()
-            .map(|builder| std::sync::Arc::new(builder.finish(batch.count)))
-            .collect();
         assert_eq!(batch.custom_text.len(), self.custom_text.len());
         batch.finalization_ns = started.map_or(0, |start| start.elapsed().as_nanos());
         assert_eq!(batch.text.is_some(), has_text);
         assert_eq!(self.staging_bytes(), 0);
         batch
+    }
+}
+
+fn seal_field_chunk(fields: &mut [FieldSegment], builders: &mut [FlatFieldBuilder], count: u32) {
+    assert_eq!(fields.len(), builders.len());
+    for (field, builder) in fields.iter_mut().zip(builders) {
+        field.seal_flat(builder.finish(count));
+    }
+}
+
+fn seal_custom_chunk(
+    builders: &mut [BigramBuilder],
+    out: &mut [Option<std::sync::Arc<BigramIndex>>],
+    count: u32,
+) {
+    assert_eq!(builders.len(), out.len());
+    for (builder, slot) in builders.iter_mut().zip(out) {
+        *slot = Some(std::sync::Arc::new(builder.finish(count)));
     }
 }
 

@@ -128,12 +128,17 @@ pub(super) fn schema_hash<L: super::FileLoader>(
             }
         }
     }
-    push_u32(&mut buf, settings.fts_indexes.len() as u32);
+    let fts_len = u32::try_from(settings.fts_indexes.len()).expect("validated fts index count");
+    push_u32(&mut buf, fts_len);
     for name in &settings.fts_indexes {
-        push_u32(&mut buf, name.len() as u32);
+        assert!(crate::is_valid_fts_index_name(name));
+        let name_len = u32::try_from(name.len()).expect("validated fts index name length");
+        push_u32(&mut buf, name_len);
         buf.extend_from_slice(name.as_bytes());
     }
-    push_u32(&mut buf, settings.loader_version.len() as u32);
+    let version_len =
+        u32::try_from(settings.loader_version.len()).expect("validated loader_version length");
+    push_u32(&mut buf, version_len);
     buf.extend_from_slice(settings.loader_version.as_bytes());
     loader.schema_fingerprint(&mut buf);
     assert!(!buf.is_empty());
@@ -174,10 +179,11 @@ pub(super) fn decode_fts_indexes(cursor: &mut Cursor<'_>) -> Result<Vec<String>,
     let mut names = Vec::with_capacity(count);
     for _ in 0..count {
         let name = cursor.read_str()?;
-        if !crate::is_valid_fts_index_name(&name) || names.contains(&name) {
-            return Err(Error::Storage(
-                "invalid or duplicate persisted FTS index name".into(),
-            ));
+        if !crate::is_valid_fts_index_name(&name) {
+            return Err(Error::Storage("invalid persisted FTS index name".into()));
+        }
+        if names.contains(&name) {
+            return Err(Error::Storage("duplicate persisted FTS index name".into()));
         }
         names.push(name);
     }

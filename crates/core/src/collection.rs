@@ -52,7 +52,7 @@ const _: () = {
     assert!(FTS_NAME_BYTES_MAX > 0);
 };
 
-/// The fields to index and whether to build a whole-record text index.
+/// Indexed field paths, whole-record FTS toggle, named custom FTS indexes, and loader version.
 #[derive(serde::Deserialize, Clone, Debug, Eq, PartialEq)]
 #[serde(default)]
 pub struct Settings {
@@ -344,6 +344,8 @@ pub(crate) fn validate_settings(settings: &Settings) -> Result<(), Error> {
     if u32::try_from(settings.loader_version.len()).is_err() {
         return Err(Error::Storage("loader_version exceeds u32 bytes".into()));
     }
+    assert!(settings.fts_indexes.len() <= FTS_INDEXES_MAX);
+    assert!(u32::try_from(settings.loader_version.len()).is_ok());
     Ok(())
 }
 

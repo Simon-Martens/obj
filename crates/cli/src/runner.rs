@@ -534,7 +534,7 @@ fn try_open_matching_cache(
             | OpenError::SchemaChanged
             | OpenError::CorruptCache(_),
         ) => return Ok(None),
-        Err(OpenError::Io(msg)) => {
+        Err(OpenError::Io(msg) | OpenError::InvalidSettings(msg)) => {
             return Err(format!("open cache {}: {msg}", cache_dir.display()));
         }
     };

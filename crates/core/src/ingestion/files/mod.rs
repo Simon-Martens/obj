@@ -64,6 +64,10 @@ pub trait FileLoader: Send + Sync + 'static {
         Ok(())
     }
 
+    /// Apply any loader-carried settings overrides (such as `loader_version`) onto `settings`
+    /// when reopening a collection inside [`FileIndex::open_with`].
+    fn reconcile_reopen_settings(&self, _settings: &mut Settings) {}
+
     /// Append stable loader schema bytes that affect indexed event types.
     fn schema_fingerprint(&self, _out: &mut Vec<u8>) {}
 
@@ -129,7 +133,7 @@ pub trait FileLoader: Send + Sync + 'static {
         bytes: &[u8],
         scratch: &mut Self::Scratch,
     ) -> impl Future<Output = Result<ScanResult, Error>> + Send {
-        let text = query.worker_text.take().expect("file scan worker");
+        let text = query.take_scratch().expect("file scan worker");
         let mut outcome = None;
         let result = self.decode(query.hit().clone(), bytes, scratch, &mut |record| {
             outcome = Some(query.evaluate(record, text)?);
