@@ -13,10 +13,11 @@ use super::{
     Discovery, FailedFile, FileCatalog, FileCollection, FileInput, FileLoader, FileVersion,
     RecordHandle,
     build::run_paths,
-    catalog::{FileTable, Location, Placement, Routes, Row, Segment, Source},
+    catalog::{FileTable, Location, Placement, Routes, Segment, Source},
     live::Publisher,
     persist_codec::{bytes_to_path, content_hash_64},
     relpath::{canonical_key, relative_path_cow},
+    row_section::RowSectionBuilder,
 };
 use crate::{
     BuildOptions, Error, Record, Settings, segmentation,
@@ -204,20 +205,15 @@ pub(super) fn clone_segment_with_file_map(
     segment: &Segment,
     disk_id: u64,
     map_file: impl Fn(usize) -> usize,
-) -> Arc<Segment> {
+) -> Result<Arc<Segment>, Error> {
     assert_eq!(segment.rows.len(), segment.indexes.count as usize);
-    let rows = match &segment.rows {
-        super::mapped_catalog::SegmentRows::Mapped(rows) if disk_id == segment.disk_id => {
-            super::mapped_catalog::SegmentRows::Mapped(rows.clone())
-        }
-        rows => super::mapped_catalog::SegmentRows::Owned(rows.to_owned_remapped(map_file)),
-    };
+    let rows = segment.rows.remap_files(map_file)?;
     assert_eq!(rows.len(), segment.rows.len());
-    Arc::new(Segment {
+    Ok(Arc::new(Segment {
         disk_id,
         rows,
         indexes: segment.indexes.clone(),
-    })
+    }))
 }
 
 pub(super) fn clone_source_for_revision(
@@ -585,15 +581,15 @@ fn append_ingested_delta(
         let disk_id = catalog.next_segment_id;
         catalog.next_segment_id += 1;
         assert!(disk_id > 0);
-        let remapped = clone_segment_with_file_map(chunk, disk_id, |id| id + base_file_id);
+        let remapped = clone_segment_with_file_map(chunk, disk_id, |id| id + base_file_id)?;
         for (physical, slot) in (catalog.physical_len()..).zip(0..remapped.indexes.count) {
-            let id = remapped.rows.shared_id(slot);
-            if routes.index_id(&id, physical)
+            let id = remapped.rows.id(slot);
+            if routes.index_id(id, physical)
                 || catalog
                     .sources
                     .files
                     .base()
-                    .is_some_and(|base| base.contains_id(&id, &catalog.sources))
+                    .is_some_and(|base| base.contains_id(id, &catalog.sources))
             {
                 catalog.has_duplicate_ids = true
             }
@@ -616,7 +612,7 @@ fn append_ingested_delta(
 pub(super) struct InlineBuilder<'a> {
     builder: SegmentBuilder<'a>,
     index: SegmentIndexes,
-    rows: Vec<Row>,
+    rows: RowSectionBuilder,
     limits: (u32, usize),
     pub(super) seen: crate::storage::paths::SeenPathTrie,
     pub(super) segments: Vec<Arc<Segment>>,
@@ -629,7 +625,7 @@ impl<'a> InlineBuilder<'a> {
         Ok(Self {
             builder,
             index,
-            rows: Vec::new(),
+            rows: RowSectionBuilder::default(),
             seen: Default::default(),
             segments: Vec::new(),
             limits: (
@@ -639,16 +635,19 @@ impl<'a> InlineBuilder<'a> {
         })
     }
 
-    pub(super) fn seal(&mut self) {
+    pub(super) fn seal(&mut self) -> Result<(), Error> {
         if self.rows.is_empty() {
-            return;
+            return Ok(());
         }
         let index = std::mem::replace(&mut self.index, self.builder.empty_indexes());
+        let indexes = self.builder.finish(index, false);
+        let rows = self.rows.seal(indexes.tags.is_some())?;
         self.segments.push(Arc::new(Segment {
             disk_id: 0,
-            rows: super::mapped_catalog::SegmentRows::Owned(std::mem::take(&mut self.rows)),
-            indexes: self.builder.finish(index, false),
+            rows,
+            indexes,
         }));
+        Ok(())
     }
 
     pub(super) async fn parse<L: FileLoader>(
@@ -677,19 +676,19 @@ impl<'a> InlineBuilder<'a> {
                         &mut tag_ids,
                     )?;
                     ranges.push((range.start, range.end));
-                    self.rows.push(Row {
-                        tags: tag_ids.into_boxed_slice(),
-                        id: name.into(),
-                        loc: Location {
+                    self.rows.push(
+                        name,
+                        Location {
                             file,
                             start: range.start,
                             end: range.end,
                         },
-                    });
+                        &tag_ids,
+                    )?;
                     if self.index.count == self.limits.0
                         || self.builder.staging_bytes() >= self.limits.1
                     {
-                        self.seal();
+                        self.seal()?;
                     }
                     Ok(())
                 })();
@@ -742,7 +741,7 @@ pub(super) async fn build_inline_delta<L: FileLoader>(
     let (count, range_order) = builder
         .parse(loader, &mut L::Scratch::default(), input, file_id, id)
         .await?;
-    builder.seal();
+    builder.seal()?;
     let source = Source::new_inline(path, bytes);
     assert!(source.version.set(version).is_ok());
     Ok(InlineDelta {
@@ -972,18 +971,22 @@ impl<L: FileLoader> FileCollection<L> {
         let mut seen = std::mem::take(&mut index.seen);
         builder.add_file_record(&mut index, record, &mut seen, tags, &mut ids)?;
         index.seen = seen;
+        let mut row_builder = RowSectionBuilder::default();
+        row_builder.push(
+            &id,
+            Location {
+                file: next_file_id,
+                start: 0,
+                end: version.len,
+            },
+            &ids,
+        )?;
+        let indexes = builder.finish(index, false);
+        let rows = row_builder.seal(indexes.tags.is_some())?;
         let segment = Arc::new(Segment {
             disk_id: 0,
-            rows: super::mapped_catalog::SegmentRows::Owned(vec![Row {
-                tags: ids.into_boxed_slice(),
-                id,
-                loc: Location {
-                    file: next_file_id,
-                    start: 0,
-                    end: version.len,
-                },
-            }]),
-            indexes: builder.finish(index, false),
+            rows,
+            indexes,
         });
         let source = Source::new_inline(path, bytes);
         assert!(source.version.set(version).is_ok());
@@ -1035,13 +1038,13 @@ impl<L: FileLoader> FileCollection<L> {
             assert!(segment.disk_id > 0);
             let seg_idx = catalog.sources.chunks.len();
             for (physical, slot) in (catalog.physical_len()..).zip(0..segment.indexes.count) {
-                let id = segment.rows.shared_id(slot);
-                if routes.index_id(&id, physical)
+                let id = segment.rows.id(slot);
+                if routes.index_id(id, physical)
                     || catalog
                         .sources
                         .files
                         .base()
-                        .is_some_and(|base| base.contains_id(&id, &catalog.sources))
+                        .is_some_and(|base| base.contains_id(id, &catalog.sources))
                 {
                     catalog.has_duplicate_ids = true
                 }

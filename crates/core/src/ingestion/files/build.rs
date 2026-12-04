@@ -1,9 +1,10 @@
 //! Index borrowed file records directly into worker-local segments.
 use super::{
-    catalog::{FileExtent, Location, Row, Segment},
+    catalog::{FileExtent, Location, Segment},
     input::Input,
     live::{PublishedSegment, Publisher},
     pack::Piece,
+    row_section::{RowSectionBuilder, RowSectionCheckpoint},
     *,
 };
 use crate::storage::{
@@ -482,7 +483,7 @@ struct WorkerSegment<'a> {
     seen_revision: usize,
     builder: Option<SegmentBuilder<'a>>,
     batch: Option<SegmentIndexes>,
-    rows: Vec<Row>,
+    rows: RowSectionBuilder,
     tag_ids: Vec<u32>,
     row_field_bytes: Vec<usize>,
     pending_segments: PendingSegments,
@@ -499,7 +500,7 @@ impl<'a> WorkerSegment<'a> {
             seen_revision: 0,
             builder: None,
             batch: None,
-            rows: Vec::new(),
+            rows: RowSectionBuilder::default(),
             tag_ids: Vec::new(),
             row_field_bytes: Vec::new(),
             pending_segments: PendingSegments::new(publisher),
@@ -511,7 +512,7 @@ impl<'a> WorkerSegment<'a> {
 
     fn add(
         &mut self,
-        id: Arc<str>,
+        id: &str,
         loc: Location,
         tags: &[&str],
         record: &dyn Record,
@@ -522,14 +523,9 @@ impl<'a> WorkerSegment<'a> {
         let index = self.batch.get_or_insert_with(|| builder.start());
         let before = builder.staging_bytes();
         builder.add_file_record(index, record, &mut self.seen, tags, &mut self.tag_ids)?;
-        let tags = if self.tag_ids.is_empty() {
-            Box::default()
-        } else {
-            self.tag_ids.as_slice().into()
-        };
+        self.rows.push(id, loc, &self.tag_ids)?;
         let bytes = builder.staging_bytes() - before;
         self.row_field_bytes.push(bytes);
-        self.rows.push(Row { id, loc, tags });
         Ok(())
     }
 
@@ -555,9 +551,14 @@ impl<'a> WorkerSegment<'a> {
             .map(|(b, idx)| b.checkpoint(idx))
     }
 
-    fn rollback(&mut self, cp: Option<SegmentCheckpoint>, row_len: usize) {
-        self.rows.truncate(row_len);
-        self.row_field_bytes.truncate(row_len);
+    fn rollback(&mut self, cp: Option<SegmentCheckpoint>, rows_cp: Option<RowSectionCheckpoint>) {
+        if let Some(rows_cp) = rows_cp {
+            self.rows.rollback(rows_cp);
+            self.row_field_bytes.truncate(rows_cp.count());
+        } else {
+            self.rows.clear();
+            self.row_field_bytes.clear();
+        }
         if let (Some(b), Some(idx)) = (&mut self.builder, &mut self.batch) {
             if let Some(cp) = cp {
                 b.rollback(idx, cp);
@@ -574,7 +575,7 @@ impl<'a> WorkerSegment<'a> {
         )
     }
 
-    fn seal_open(&mut self) -> Piece {
+    fn seal_open(&mut self) -> Result<Piece, Error> {
         assert!(!self.rows.is_empty());
         let builder = self.builder.as_mut().expect("open builder");
         let index = self
@@ -584,18 +585,19 @@ impl<'a> WorkerSegment<'a> {
         let index = builder.finish_with_workers(index, false, 1);
         assert_eq!(self.rows.len(), index.count as usize);
         assert_eq!(self.rows.len(), self.row_field_bytes.len());
-        Piece {
-            rows: mem::take(&mut self.rows),
+        let rows = self.rows.seal(index.tags.is_some())?;
+        Ok(Piece {
+            rows,
             index,
             field_bytes: mem::take(&mut self.row_field_bytes),
-        }
+        })
     }
 }
 
 fn segment(piece: Piece) -> Segment {
     Segment {
         disk_id: 0,
-        rows: super::mapped_catalog::SegmentRows::Owned(piece.rows),
+        rows: piece.rows,
         indexes: piece.index,
     }
 }
@@ -640,7 +642,7 @@ impl FileBuild {
         &mut self,
         ws: &mut WorkerSegment<'_>,
         shared: &Shared,
-        (id, loc): (Arc<str>, Location),
+        (id, loc): (&str, Location),
         tags: &[&str],
         value: &dyn Record,
         len: u64,
@@ -660,7 +662,7 @@ impl FileBuild {
         }
         self.count += 1;
         if ws.is_full() {
-            let piece = ws.seal_open();
+            let piece = ws.seal_open()?;
             if !ws.committed_files.is_empty() {
                 assert!(self.mixed.is_none());
                 self.mixed = Some(MixedSegment {
@@ -699,6 +701,7 @@ async fn parse_file<L: FileLoader>(
     let mut file = FileBuild::new(ws.rows.len(), ws.publisher);
     let seen = ws.seen.checkpoint();
     let checkpoint = ws.checkpoint();
+    let rows_cp = ws.rows.checkpoint();
     let mut callback_error = None;
     let parsed = loader
         .records(source, scratch, |range, name, tags, value| {
@@ -710,14 +713,7 @@ async fn parse_file<L: FileLoader>(
                 start: range.start,
                 end: range.end,
             };
-            let result = file.emit(
-                ws,
-                shared,
-                (name.into(), loc),
-                tags,
-                value,
-                source.version.len,
-            );
+            let result = file.emit(ws, shared, (name, loc), tags, value, source.version.len);
             if let Err(error) = &result {
                 callback_error = Some(error.clone());
             }
@@ -744,7 +740,7 @@ async fn parse_file<L: FileLoader>(
         }
         Err(error) => {
             ws.seen.rollback(seen);
-            rollback_and_fail(ws, shared, file, checkpoint)?;
+            rollback_and_fail(ws, shared, file, checkpoint, rows_cp)?;
             emit_raw_fallback(
                 ws,
                 shared,
@@ -784,7 +780,7 @@ fn commit_file(
 fn flush_full_if_ready(ws: &mut WorkerSegment<'_>, shared: &Shared) -> Result<(), Error> {
     if ws.is_full() {
         ws.sync_seen();
-        let piece = ws.seal_open();
+        let piece = ws.seal_open()?;
         ws.pending_segments.push(piece, ws.publisher, shared)?;
         ws.publish_pending()?;
     }
@@ -797,22 +793,27 @@ fn rollback_and_fail(
     shared: &Shared,
     mut file: FileBuild,
     checkpoint: Option<SegmentCheckpoint>,
+    rows_cp: RowSectionCheckpoint,
 ) -> Result<(), Error> {
     let crossed = !file.segments.is_empty();
     file.discard(ws.publisher);
     let Some(mixed) = file.mixed else {
         // A checkpoint for the old segment cannot be applied to a different open segment.
-        ws.rollback(if crossed { None } else { checkpoint }, file.file_start_row);
+        ws.rollback(
+            if crossed { None } else { checkpoint },
+            (!crossed).then_some(rows_cp),
+        );
         return Ok(());
     };
-    ws.rollback(None, 0);
+    ws.rollback(None, None);
     ws.sync_seen();
     ws.committed_files = mixed.committed_files;
     if mixed.committed_end_slot == 0 {
         return ws.publish_pending();
     }
     let mut piece = mixed.piece;
-    piece.rows.truncate(mixed.committed_end_slot as usize);
+    let mut rows = RowSectionBuilder::default();
+    rows.append_from_mapped(&piece.rows, 0..mixed.committed_end_slot, |id| id)?;
     piece
         .field_bytes
         .truncate(mixed.committed_end_slot as usize);
@@ -821,12 +822,12 @@ fn rollback_and_fail(
         index: piece.index,
     };
     let (indexes, remaps) = repack(vec![slice], mixed.committed_end_slot, 1)?;
-    super::pack::remap_row_tags(
-        &mut piece.rows,
+    rows.remap_tags(
         &[mixed.committed_end_slot as usize],
         &remaps,
         indexes.tags.as_deref(),
     );
+    piece.rows = rows.seal(indexes.tags.is_some())?;
     piece.index = indexes;
     ws.pending_segments.push(piece, ws.publisher, shared)?;
     ws.publish_pending()
@@ -862,7 +863,7 @@ fn emit_raw_fallback(
         end: version.len,
     };
     ws.add(
-        name.to_string_lossy().as_ref().into(),
+        name.to_string_lossy().as_ref(),
         loc,
         &[],
         &crate::helpers::RawTextRecord::fallback(bytes),
@@ -892,7 +893,7 @@ fn finish_worker(
     publisher.cancel.check()?;
     ws.sync_seen();
     if !ws.rows.is_empty() {
-        let piece = ws.seal_open();
+        let piece = ws.seal_open()?;
         match &mut ws.pending_segments {
             PendingSegments::Streaming(v) if !v.is_empty() => {
                 ws.pending_segments.push(piece, publisher, shared)?;

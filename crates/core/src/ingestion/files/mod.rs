@@ -13,6 +13,7 @@ mod pack;
 mod persist;
 mod persist_codec;
 mod relpath;
+mod row_section;
 pub use compact::{CompactPolicy, CompactSummary};
 pub use delivery::{
     FileDelivery, FilePage, FileQuerySummary, FileResult, OwnedFileHit, OwnedFileResult,

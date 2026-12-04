@@ -154,10 +154,7 @@ fn extract_pieces(state: &mut CompactedState, start: usize) -> (Vec<super::pack:
             // Sealed postings retain distinct memberships after duplicate staging entries collapse.
             field_bytes: crate::storage::repack::field_costs(&segment.indexes),
             index: segment.indexes,
-            rows: match segment.rows {
-                super::mapped_catalog::SegmentRows::Owned(rows) => rows,
-                rows => rows.to_owned_remapped(|id| id),
-            },
+            rows: segment.rows,
         });
     }
     assert_eq!(pieces.len(), original_ids.len());
@@ -342,11 +339,9 @@ fn append_clean_segments(
             state.next_segment_id += 1;
             id
         };
-        let remapped = clone_segment_with_file_map(old_segment, disk_id, |id| file_map[&id]);
+        let remapped = clone_segment_with_file_map(old_segment, disk_id, |id| file_map[&id])?;
         for (physical, slot) in (segment_base..).zip(0..remapped.indexes.count) {
-            state
-                .routes
-                .index_id(&remapped.rows.shared_id(slot), physical);
+            state.routes.index_id(remapped.rows.id(slot), physical);
         }
         segmentation::append(&mut state.ranges, remapped.indexes.count)?;
         state.chunks.push(remapped);
@@ -380,13 +375,11 @@ fn append_rebuilt_disk_delta(
     for chunk in &delta.chunks {
         let disk_id = state.next_segment_id;
         state.next_segment_id += 1;
-        let remapped = clone_segment_with_file_map(chunk, disk_id, |id| id + base_file);
+        let remapped = clone_segment_with_file_map(chunk, disk_id, |id| id + base_file)?;
         let segment_index = state.chunks.len();
         let segment_base = state.ranges.last().map_or(0, |range| range.ordinals().end);
         for (physical, slot) in (segment_base..).zip(0..remapped.indexes.count) {
-            state
-                .routes
-                .index_id(&remapped.rows.shared_id(slot), physical);
+            state.routes.index_id(remapped.rows.id(slot), physical);
         }
         let count = remapped.indexes.count;
         segmentation::append(&mut state.ranges, count)?;
@@ -461,7 +454,11 @@ fn rebuild_inline_sources(
     sources: Vec<DirtyInlineSource>,
 ) -> Result<PackedInlineDelta, Error> {
     let mut rebuilt = Vec::with_capacity(sources.len());
-    let mut runs: Vec<(usize, std::ops::Range<u32>, Vec<super::catalog::Row>)> = Vec::new();
+    let mut runs: Vec<(
+        usize,
+        std::ops::Range<u32>,
+        super::row_section::RowSectionBuilder,
+    )> = Vec::new();
     let mut physical = 0;
     for (local_file, item) in sources.into_iter().enumerate() {
         let placement = catalog.placement(item.file).expect("live inline source");
@@ -477,11 +474,15 @@ fn rebuild_inline_sources(
                 .last()
                 .is_none_or(|(seg, range, _)| *seg != handle.segment || range.end != slots.start)
             {
-                runs.push((handle.segment, slots.start..slots.start, Vec::new()));
+                runs.push((
+                    handle.segment,
+                    slots.start..slots.start,
+                    super::row_section::RowSectionBuilder::default(),
+                ));
             }
             let (_, range, rows) = runs.last_mut().unwrap();
             range.end = slots.end;
-            rows.extend(slots.map(|slot| segment.rows.owned_row(slot, |_| local_file)));
+            rows.append_from_mapped(&segment.rows, slots, |_| local_file)?;
             next += take;
         }
         let source = Source::new_inline(item.path, item.bytes);
@@ -509,7 +510,8 @@ fn rebuild_inline_sources(
             range,
         };
         let (index, remaps) = repack(vec![slice], count, 1)?;
-        super::pack::remap_row_tags(&mut rows, &[count as usize], &remaps, index.tags.as_deref());
+        rows.remap_tags(&[count as usize], &remaps, index.tags.as_deref());
+        let rows = rows.seal(index.tags.is_some())?;
         pieces.push(super::pack::Piece {
             rows,
             field_bytes: field_costs(&index),
@@ -553,13 +555,11 @@ fn append_rebuilt_inline_batch(
     for segment in delta.segments {
         let disk_id = state.next_segment_id;
         state.next_segment_id += 1;
-        let remapped = clone_segment_with_file_map(&segment, disk_id, |id| id + base_file);
+        let remapped = clone_segment_with_file_map(&segment, disk_id, |id| id + base_file)?;
         let segment_index = state.chunks.len();
         let segment_base = state.ranges.last().map_or(0, |range| range.ordinals().end);
         for (physical, slot) in (segment_base..).zip(0..remapped.indexes.count) {
-            state
-                .routes
-                .index_id(&remapped.rows.shared_id(slot), physical);
+            state.routes.index_id(remapped.rows.id(slot), physical);
         }
         let count = remapped.indexes.count;
         segmentation::append(&mut state.ranges, count)?;

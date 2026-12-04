@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::catalog::{Location, Row};
+use super::catalog::Location;
 use crate::{Error, storage::flat::FlatBytes};
 use std::sync::Arc;
 
@@ -124,9 +124,55 @@ impl MappedRows {
         Ok(())
     }
 
+    pub(super) fn from_owned_sealed(
+        bytes: FlatBytes,
+        count: u32,
+        id_bytes_rel: u32,
+        locs_rel: u32,
+        tag_offsets_rel: Option<u32>,
+        tag_ids_rel: u32,
+    ) -> Self {
+        let rows = Self {
+            bytes,
+            count,
+            id_bytes_rel,
+            locs_rel,
+            tag_offsets_rel,
+            tag_ids_rel,
+        };
+        debug_assert!(rows.id_bytes_rel <= rows.locs_rel);
+        debug_assert!(
+            rows.locs_rel as usize + rows.count as usize * ROW_LOC_BYTES
+                <= rows.bytes.as_slice().len()
+        );
+        rows
+    }
+
     pub(super) fn has_tags(&self) -> bool {
         self.tag_offsets_rel.is_some()
     }
+
+    pub(super) fn id_end(&self, slot: u32) -> u32 {
+        assert!(slot < self.count);
+        word(self.bytes.as_slice(), slot as usize * 4 + 4)
+    }
+
+    pub(super) fn id_arena(&self) -> &[u8] {
+        &self.bytes.as_slice()[self.id_bytes_rel as usize..self.locs_rel as usize]
+    }
+
+    pub(super) fn tag_offset(&self, slot: u32) -> u32 {
+        assert!(slot <= self.count);
+        let offset = self.tag_offsets_rel.expect("segment has tags") as usize;
+        word(self.bytes.as_slice(), offset + slot as usize * 4)
+    }
+
+    pub(super) fn tag_ids_slice(&self, range: Range<u32>) -> &[u8] {
+        assert!(self.tag_offsets_rel.is_some());
+        let ids = self.tag_ids_rel as usize;
+        &self.bytes.as_slice()[ids + range.start as usize * 4..ids + range.end as usize * 4]
+    }
+
     pub(super) fn tag_bytes(&self, slot: u32) -> &[u8] {
         let Some(offset) = self.tag_offsets_rel else {
             return &[];
@@ -136,6 +182,8 @@ impl MappedRows {
         let ids = self.tag_ids_rel as usize;
         &raw[ids + word(raw, pos) as usize * 4..ids + word(raw, pos + 4) as usize * 4]
     }
+
+    #[cfg(test)]
     pub(super) fn owned_tags(&self, slot: u32) -> Box<[u32]> {
         self.tag_bytes(slot)
             .as_chunks::<4>()
@@ -144,6 +192,18 @@ impl MappedRows {
             .map(|b| word(b, 0))
             .collect()
     }
+
+    pub(super) fn tags<'a>(
+        &'a self,
+        slot: u32,
+        index: Option<&'a crate::storage::tags::TagIndex>,
+    ) -> super::RecordTags<'a> {
+        let Some(index) = index else {
+            return super::RecordTags::empty();
+        };
+        super::RecordTags::from_mapped(index.directory(), self.tag_bytes(slot))
+    }
+
     fn checked_id(&self, slot: u32) -> Option<&str> {
         assert!(slot < self.count);
         let raw = self.bytes.as_slice();
@@ -160,6 +220,7 @@ impl MappedRows {
     pub(super) fn id(&self, slot: u32) -> &str {
         self.checked_id(slot).expect("valid row ID")
     }
+
     pub(super) fn loc(&self, slot: u32) -> Location {
         assert!(slot < self.count);
         let offset = self.locs_rel as usize + slot as usize * ROW_LOC_BYTES;
@@ -170,106 +231,59 @@ impl MappedRows {
             end: wide(row, 12),
         }
     }
-    pub(super) fn len(&self) -> usize {
-        self.count as usize
-    }
-    pub(super) fn raw_section_bytes(&self) -> &[u8] {
-        self.bytes.as_slice()
-    }
-}
 
-/// Sealed segment rows share one slot space with the segment indexes.
-#[derive(Clone)]
-pub(super) enum SegmentRows {
-    Owned(Vec<Row>),
-    Mapped(MappedRows),
-}
-
-impl SegmentRows {
-    pub(super) fn tags<'a>(
-        &'a self,
-        slot: u32,
-        index: Option<&'a crate::storage::tags::TagIndex>,
-    ) -> super::RecordTags<'a> {
-        let Some(index) = index else {
-            return super::RecordTags::empty();
-        };
-        match self {
-            Self::Owned(rows) => {
-                super::RecordTags::from_owned(index.directory(), &rows[slot as usize].tags)
-            }
-            Self::Mapped(rows) => {
-                super::RecordTags::from_mapped(index.directory(), rows.tag_bytes(slot))
-            }
-        }
-    }
-    pub(super) fn len(&self) -> usize {
-        match self {
-            Self::Owned(rows) => rows.len(),
-            Self::Mapped(rows) => rows.len(),
-        }
-    }
-    pub(super) fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-    pub(super) fn id(&self, slot: u32) -> &str {
-        match self {
-            Self::Owned(rows) => &rows[slot as usize].id,
-            Self::Mapped(rows) => rows.id(slot),
-        }
-    }
-    pub(super) fn loc(&self, slot: u32) -> Location {
-        match self {
-            Self::Owned(rows) => rows[slot as usize].loc,
-            Self::Mapped(rows) => rows.loc(slot),
-        }
-    }
     pub(super) fn get(&self, slot: u32) -> (&str, Location) {
         (self.id(slot), self.loc(slot))
     }
 
-    pub(super) fn shared_id(&self, slot: u32) -> Arc<str> {
-        match self {
-            Self::Owned(rows) => rows[slot as usize].id.clone(),
-            Self::Mapped(rows) => rows.id(slot).into(),
-        }
+    pub(super) fn len(&self) -> usize {
+        self.count as usize
     }
 
-    /// Insert every row's ID into `routes` starting at `first_row`, avoiding extra `Arc` clones
-    /// for freshly built owned segments.
+    pub(super) fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    pub(super) fn raw_section_bytes(&self) -> &[u8] {
+        self.bytes.as_slice()
+    }
+
+    /// Insert every row's ID into `routes` starting at `first_row`.
     pub(super) fn index_into(&self, routes: &mut super::catalog::Routes, first_row: usize) {
         routes.reserve_ids(self.len());
-        match self {
-            Self::Owned(rows) => {
-                for (offset, row) in rows.iter().enumerate() {
-                    routes.index_id(&row.id, first_row + offset);
-                }
-            }
-            Self::Mapped(rows) => {
-                for slot in 0..rows.count {
-                    routes.index_id(&Arc::from(rows.id(slot)), first_row + slot as usize);
-                }
-            }
+        for slot in 0..self.count {
+            routes.index_id(self.id(slot), first_row + slot as usize);
         }
     }
 
-    pub(super) fn to_owned_remapped(&self, map_file: impl Fn(usize) -> usize) -> Vec<Row> {
-        (0..self.len() as u32)
-            .map(|slot| self.owned_row(slot, &map_file))
-            .collect()
-    }
-
-    pub(super) fn owned_row(&self, slot: u32, map_file: impl FnOnce(usize) -> usize) -> Row {
-        let mut loc = self.loc(slot);
-        loc.file = map_file(loc.file);
-        Row {
-            id: self.shared_id(slot),
-            loc,
-            tags: match self {
-                Self::Owned(rows) => rows[slot as usize].tags.clone(),
-                Self::Mapped(rows) => rows.owned_tags(slot),
+    /// Return a `MappedRows` with every row's file ID remapped through `map_file`,
+    /// preserving the existing backing zero-copy when every file ID is unchanged.
+    pub(super) fn remap_files(&self, map_file: impl Fn(usize) -> usize) -> Result<Self, Error> {
+        let raw = self.bytes.as_slice();
+        let locs = self.locs_rel as usize;
+        let unchanged = (0..self.count as usize).all(|slot| {
+            let old_file = word(raw, locs + slot * ROW_LOC_BYTES) as usize;
+            map_file(old_file) == old_file
+        });
+        if unchanged {
+            return Ok(self.clone());
+        }
+        let mut out = raw.to_vec();
+        for slot in 0..self.count as usize {
+            let offset = locs + slot * ROW_LOC_BYTES;
+            let old_file = word(&out, offset) as usize;
+            let new_file = u32::try_from(map_file(old_file))
+                .map_err(|_| Error::Storage("file ID exceeds u32".into()))?;
+            out[offset..offset + 4].copy_from_slice(&new_file.to_le_bytes());
+        }
+        let len = out.len();
+        Ok(Self {
+            bytes: FlatBytes::Shared {
+                bytes: Arc::new(out),
+                range: 0..len,
             },
-        }
+            ..*self
+        })
     }
 }
 

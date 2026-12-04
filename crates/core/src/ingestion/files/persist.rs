@@ -11,7 +11,7 @@ use std::{
 
 use super::{
     BuildState, FailedFile, FileCatalog, FileCollection, FileLoader,
-    catalog::{FileTable, Routes, Row, Segment, Sources},
+    catalog::{FileTable, Routes, Segment, Sources},
     mapped_catalog::*,
     persist_codec::{
         Cursor, bytes_to_path, decode_failure_kind, decode_system_time, decode_version,
@@ -330,57 +330,9 @@ fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
     Ok(body)
 }
 
-fn encode_segment_rows(rows: &SegmentRows, has_tags: bool, out: &mut Vec<u8>) -> Result<(), Error> {
-    match rows {
-        SegmentRows::Owned(rows) => encode_row_catalog(rows, has_tags, out),
-        SegmentRows::Mapped(rows) => {
-            assert_eq!(rows.has_tags(), has_tags);
-            out.extend_from_slice(rows.raw_section_bytes());
-            Ok(())
-        }
-    }
-}
-
-fn encode_row_catalog(rows: &[Row], has_tags: bool, out: &mut Vec<u8>) -> Result<(), Error> {
-    let length_offset = out.len();
-    let mut id_bytes = 0u32;
-    push_u32(out, 0);
-    for row in rows {
-        id_bytes = id_bytes
-            .checked_add(narrow(row.id.len())?)
-            .ok_or_else(|| Error::Storage("segment row IDs exceed u32".into()))?;
-        push_u32(out, id_bytes);
-    }
-    out[length_offset..length_offset + 4].copy_from_slice(&id_bytes.to_le_bytes());
-    out.reserve(id_bytes as usize + rows.len() * ROW_LOC_BYTES);
-    for row in rows {
-        out.extend_from_slice(row.id.as_bytes());
-    }
-    for row in rows {
-        let file_id = u32::try_from(row.loc.file)
-            .map_err(|_| Error::Storage("file ID exceeds u32".into()))?;
-        push_u32(out, file_id);
-        push_u64(out, row.loc.start);
-        push_u64(out, row.loc.end);
-    }
-    if has_tags {
-        let start = out.len();
-        push_u32(out, 0);
-        let mut total = 0u32;
-        push_u32(out, 0);
-        for row in rows {
-            total = total
-                .checked_add(narrow(row.tags.len())?)
-                .ok_or_else(|| Error::Storage("too many segment tag references".into()))?;
-            push_u32(out, total);
-        }
-        out[start..start + 4].copy_from_slice(&total.to_le_bytes());
-        for row in rows {
-            for &id in &row.tags {
-                push_u32(out, id);
-            }
-        }
-    }
+fn encode_segment_rows(rows: &MappedRows, has_tags: bool, out: &mut Vec<u8>) -> Result<(), Error> {
+    assert_eq!(rows.has_tags(), has_tags);
+    out.extend_from_slice(rows.raw_section_bytes());
     Ok(())
 }
 
@@ -714,13 +666,13 @@ fn open_mapped_segment(
     };
     let targets = read_segment_targets(&mut cursor, flags)?;
     let tags = read_segment_tags(&mut cursor, flags, record_count)?;
-    let rows = SegmentRows::Mapped(MappedRows::from_bytes(
+    let rows = MappedRows::from_bytes(
         section,
         record_count,
         cache_options.verify_segment_checksums,
         file_count,
         tags.as_ref().map(|t| t.directory().len() as u32),
-    )?);
+    )?;
     let custom_count = cursor.read_u32()? as usize;
     if custom_count != settings.fts_indexes.len() {
         return Err(Error::Storage("segment custom FTS count mismatch".into()));

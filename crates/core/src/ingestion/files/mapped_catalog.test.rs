@@ -196,3 +196,99 @@ fn tagged_row_directory_rejects_bad_extents_offsets_and_ids() {
         assert!(load(bad).is_err());
     }
 }
+
+#[test]
+fn row_section_builder_untagged_lazy_tags_rollback_append_and_remap() {
+    use super::super::row_section::RowSectionBuilder;
+    let loc = |file, start, end| Location { file, start, end };
+
+    // 1. Untagged fast path: seal matches strict from_bytes and emits no tag tail.
+    let mut builder = RowSectionBuilder::default();
+    builder.push("a", loc(0, 0, 10), &[]).unwrap();
+    builder.push("é", loc(1, 10, 25), &[]).unwrap();
+    let untagged = builder.seal(false).unwrap();
+    assert!(!untagged.has_tags());
+    assert_eq!(untagged.len(), 2);
+    assert_eq!(untagged.get(0), ("a", loc(0, 0, 10)));
+    assert_eq!(untagged.get(1), ("é", loc(1, 10, 25)));
+    let verified = MappedRows::from_bytes(
+        FlatBytes::Owned(untagged.raw_section_bytes().into()),
+        2,
+        true,
+        2,
+        None,
+    )
+    .unwrap();
+    assert_eq!(verified.id(1), "é");
+    assert_eq!(verified.loc(1), loc(1, 10, 25));
+
+    // 2. Rollback across untagged -> tagged transition restores clean untagged state.
+    builder.push("r0", loc(0, 0, 5), &[]).unwrap();
+    let cp = builder.checkpoint();
+    builder.push("r1", loc(0, 5, 10), &[0, 2]).unwrap();
+    builder.push("r2", loc(0, 10, 15), &[]).unwrap();
+    builder.rollback(cp);
+    assert_eq!(builder.len(), 1);
+    let after_rollback = builder.seal(false).unwrap();
+    assert!(!after_rollback.has_tags());
+    assert_eq!(after_rollback.get(0), ("r0", loc(0, 0, 5)));
+
+    // 3. Lazy tag init when leading rows are untagged and later rows carry tags.
+    builder.push("u0", loc(0, 0, 3), &[]).unwrap();
+    builder.push("t1", loc(1, 3, 9), &[1, 0]).unwrap();
+    builder.push("u2", loc(1, 9, 12), &[]).unwrap();
+    let tagged = builder.seal(true).unwrap();
+    assert!(tagged.has_tags());
+    assert_eq!(tagged.owned_tags(0).as_ref(), &[] as &[u32]);
+    assert_eq!(tagged.owned_tags(1).as_ref(), &[1, 0]);
+    assert_eq!(tagged.owned_tags(2).as_ref(), &[] as &[u32]);
+    let verified = MappedRows::from_bytes(
+        FlatBytes::Owned(tagged.raw_section_bytes().into()),
+        3,
+        true,
+        2,
+        Some(2),
+    )
+    .unwrap();
+    assert_eq!(verified.owned_tags(1).as_ref(), &[1, 0]);
+
+    // 4. remap_files preserves backing zero-copy on identity, rewrites file IDs otherwise.
+    let same = tagged.remap_files(|f| f).unwrap();
+    assert_eq!(
+        same.raw_section_bytes().as_ptr(),
+        tagged.raw_section_bytes().as_ptr()
+    );
+    let shifted = tagged.remap_files(|f| f + 10).unwrap();
+    assert_ne!(
+        shifted.raw_section_bytes().as_ptr(),
+        tagged.raw_section_bytes().as_ptr()
+    );
+    assert_eq!(shifted.loc(0), loc(10, 0, 3));
+    assert_eq!(shifted.loc(1), loc(11, 3, 9));
+    assert_eq!(shifted.owned_tags(1).as_ref(), &[1, 0]);
+
+    // 5. append_from_mapped combines untagged + tagged slices with file remapping.
+    builder
+        .append_from_mapped(&untagged, 0..2, |f| f + 100)
+        .unwrap();
+    builder
+        .append_from_mapped(&tagged, 1..3, |f| f + 200)
+        .unwrap();
+    let combined = builder.seal(true).unwrap();
+    assert_eq!(combined.len(), 4);
+    assert_eq!(combined.get(0), ("a", loc(100, 0, 10)));
+    assert_eq!(combined.get(1), ("é", loc(101, 10, 25)));
+    assert_eq!(combined.get(2), ("t1", loc(201, 3, 9)));
+    assert_eq!(combined.get(3), ("u2", loc(201, 9, 12)));
+    assert_eq!(combined.owned_tags(0).as_ref(), &[] as &[u32]);
+    assert_eq!(combined.owned_tags(2).as_ref(), &[1, 0]);
+    assert_eq!(combined.owned_tags(3).as_ref(), &[] as &[u32]);
+    MappedRows::from_bytes(
+        FlatBytes::Owned(combined.raw_section_bytes().into()),
+        4,
+        true,
+        300,
+        Some(2),
+    )
+    .unwrap();
+}

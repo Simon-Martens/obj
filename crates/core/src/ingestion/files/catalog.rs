@@ -161,10 +161,6 @@ pub struct RecordTags<'a> {
 enum RecordTagsRepr<'a> {
     #[default]
     Empty,
-    Owned {
-        dir: &'a crate::storage::tags::TagDirectory,
-        ids: &'a [u32],
-    },
     Mapped {
         dir: &'a crate::storage::tags::TagDirectory,
         bytes: &'a [u8],
@@ -173,19 +169,11 @@ enum RecordTagsRepr<'a> {
     Strings(&'a [String]),
 }
 
-/// A row lives exactly once, in the segment containing its postings.
-#[derive(Clone)]
-pub(super) struct Row {
-    pub tags: Box<[u32]>,
-    pub id: Arc<str>,
-    pub loc: Location,
-}
-
 /// Sealed catalog and search dictionaries sharing one slot space.
 pub(super) struct Segment {
     /// Stable monotonic segment file ID (`seg_{disk_id:08}.idx`), `0` only while unpublished.
     pub disk_id: u64,
-    pub rows: super::mapped_catalog::SegmentRows,
+    pub rows: super::mapped_catalog::MappedRows,
     pub indexes: SegmentIndexes,
 }
 
@@ -209,16 +197,13 @@ impl Routes {
         self.first_by_id.reserve(count);
     }
 
-    pub(super) fn index_id(&mut self, id: &Arc<str>, row: usize) -> bool {
-        match self.first_by_id.entry(id.clone()) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(row);
-                false
-            }
-            std::collections::hash_map::Entry::Occupied(entry) => {
-                self.additional.entry(*entry.get()).or_default().push(row);
-                true
-            }
+    pub(super) fn index_id(&mut self, id: &str, row: usize) -> bool {
+        if let Some(&first) = self.first_by_id.get(id) {
+            self.additional.entry(first).or_default().push(row);
+            true
+        } else {
+            self.first_by_id.insert(Arc::from(id), row);
+            false
         }
     }
 }
@@ -1042,11 +1027,6 @@ impl<'a> RecordTags<'a> {
             repr: RecordTagsRepr::Strings(tags),
         }
     }
-    pub(super) fn from_owned(dir: &'a crate::storage::tags::TagDirectory, ids: &'a [u32]) -> Self {
-        Self {
-            repr: RecordTagsRepr::Owned { dir, ids },
-        }
-    }
     pub(super) fn from_mapped(
         dir: &'a crate::storage::tags::TagDirectory,
         bytes: &'a [u8],
@@ -1061,7 +1041,6 @@ impl<'a> RecordTags<'a> {
             RecordTagsRepr::Empty => 0,
             RecordTagsRepr::Slice(s) => s.len(),
             RecordTagsRepr::Strings(s) => s.len(),
-            RecordTagsRepr::Owned { ids, .. } => ids.len(),
             RecordTagsRepr::Mapped { bytes, .. } => bytes.len() / 4,
         }
     }
@@ -1073,7 +1052,6 @@ impl<'a> RecordTags<'a> {
             RecordTagsRepr::Empty => None,
             RecordTagsRepr::Slice(s) => s.get(index).copied(),
             RecordTagsRepr::Strings(s) => s.get(index).map(String::as_str),
-            RecordTagsRepr::Owned { dir, ids } => ids.get(index).map(|&id| dir.name(id)),
             RecordTagsRepr::Mapped { dir, bytes } => (index < bytes.len() / 4)
                 .then(|| dir.name(super::mapped_catalog::word(bytes, index * 4))),
         }
