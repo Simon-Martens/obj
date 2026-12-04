@@ -53,13 +53,20 @@ struct Job {
 }
 
 impl Job {
-    fn seal(self, workers: usize) -> Result<Arc<Segment>, Error> {
+    fn seal(mut self, workers: usize) -> Result<Arc<Segment>, Error> {
         assert!(!self.rows.is_empty());
         assert!(!self.slices.is_empty());
         let count = u32::try_from(self.rows.len()).expect("segment count fits in u32");
+        let lengths = self
+            .slices
+            .iter()
+            .map(|s| s.range.len())
+            .collect::<Vec<_>>();
+        let (indexes, remaps) = repack(self.slices, count, workers)?;
+        remap_row_tags(&mut self.rows, &lengths, &remaps, indexes.tags.as_deref());
         Ok(Arc::new(Segment {
             disk_id: 0,
-            indexes: repack(self.slices, count, workers)?,
+            indexes,
             rows: super::mapped_catalog::SegmentRows::Owned(self.rows),
         }))
     }
@@ -170,4 +177,30 @@ fn seal_jobs(jobs: Vec<Job>, workers: usize) -> Result<Vec<Arc<Segment>>, Error>
         })?
     };
     Ok(segments)
+}
+
+/// Row IDs refer to the source directory until all surviving postings have been rebased.
+pub(super) fn remap_row_tags(
+    rows: &mut [Row],
+    lengths: &[usize],
+    remaps: &[Vec<u32>],
+    tags: Option<&crate::storage::tags::TagIndex>,
+) {
+    assert_eq!(lengths.len(), remaps.len());
+    if tags.is_none() {
+        debug_assert!(rows.iter().all(|r| r.tags.is_empty()));
+        return;
+    }
+    let mut slot = 0;
+    for (&len, remap) in lengths.iter().zip(remaps) {
+        for row in &mut rows[slot..slot + len] {
+            for id in &mut row.tags {
+                *id = remap[*id as usize];
+                assert_ne!(*id, u32::MAX);
+                debug_assert!(tags.unwrap().postings()[*id as usize].contains(slot as u32));
+            }
+            slot += 1;
+        }
+    }
+    assert_eq!(slot, rows.len());
 }

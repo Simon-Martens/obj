@@ -544,6 +544,23 @@ fn catalog_predicate_slots<L: crate::FileLoader>(
             slots
         });
     }
+    if predicate.left_meta == Some(crate::MetadataField::RecordTags)
+        && predicate.right_meta.is_none()
+        && predicate.modifier.is_none()
+        && let Some(value) = predicate.literal()
+        && let Some(mut slots) = eval_record_tag_predicate(
+            predicate,
+            value,
+            collection.catalog.tag_index(range.index() as usize),
+            range.count(),
+            scratch,
+        )?
+    {
+        if let Some(input) = input {
+            slots.intersect(input);
+        }
+        return Ok(slots);
+    }
     let mut slots = Slots::default();
     let mut checked = 0;
     let mut check = |slot: u32| -> Result<(), Error> {
@@ -566,6 +583,67 @@ fn catalog_predicate_slots<L: crate::FileLoader>(
     }
     assert!(slots.len() <= u64::from(range.count()));
     Ok(slots)
+}
+
+/// Resolve scalar predicates against each distinct name once. Array equality preserves order.
+fn eval_record_tag_predicate(
+    predicate: &super::predicate::Predicate<'_>,
+    value: &super::term::BoundValue<'_>,
+    index: Option<&crate::storage::tags::TagIndex>,
+    count: u32,
+    scratch: &mut String,
+) -> Result<Option<Slots>, Error> {
+    use super::term::BoundValue;
+    use crate::{Comparison, Literal, Quantifier};
+    if let BoundValue::Container(lit) = value {
+        let empty_array = matches!(lit,Literal::Array(items) if items.is_empty());
+        if matches!(lit,Literal::Array(items) if !items.is_empty()) {
+            return Ok(None);
+        }
+        let mut slots = Slots::default();
+        if empty_array {
+            let tagged = index.map_or_else(Slots::default, |tags| tags.any_tagged());
+            match predicate.comparison {
+                Comparison::Eq => {
+                    slots = Slots::all(count);
+                    slots.subtract(&tagged);
+                }
+                Comparison::Ne => slots = tagged,
+                _ => {}
+            }
+        } else if predicate.comparison == Comparison::Ne {
+            slots = Slots::all(count);
+        }
+        return Ok(Some(slots));
+    }
+    let Some(index) = index else {
+        return Ok(Some(Slots::default()));
+    };
+    if predicate.comparison == Comparison::Eq
+        && predicate.quantifier == Quantifier::Any
+        && let BoundValue::Text(tag) = value
+    {
+        return Ok(Some(index.slots(tag).cloned().unwrap_or_default()));
+    }
+    let matched = index
+        .directory()
+        .names()
+        .iter()
+        .map(|name| {
+            super::predicate::literal_event_matches(
+                crate::Event::Text(name),
+                predicate.comparison,
+                value,
+                scratch,
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut matches = matched.into_iter();
+    let mut next = |_: &str| matches.next().unwrap();
+    Ok(Some(match predicate.quantifier {
+        Quantifier::Any => index.matching(&mut next),
+        Quantifier::All => index.all_matching(&mut next),
+    }))
 }
 
 /// Keys required in this scan pass. Suffix scans receive already verified ordinals.

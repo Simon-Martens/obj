@@ -61,7 +61,8 @@ impl FileLoader for PlainText {
         &self,
         input: FileInput<'_>,
         _: &mut String,
-        mut emit: impl FnMut(std::ops::Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        mut emit: impl FnMut(std::ops::Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error>
+        + Send,
     ) -> Result<(), Error> {
         self.bytes.fetch_add(input.bytes.len(), Relaxed);
         let (records, tail) = input.bytes.as_chunks::<WIDTH>();
@@ -71,7 +72,7 @@ impl FileLoader for PlainText {
         for (i, bytes) in records.iter().enumerate() {
             let start = (i * WIDTH) as u64;
             let text = std::str::from_utf8(bytes).map_err(|e| Error::Reader(e.to_string()))?;
-            emit(start..start + WIDTH as u64, &text[..8], &text)?;
+            emit(start..start + WIDTH as u64, &text[..8], &[], &text)?;
         }
         Ok(())
     }

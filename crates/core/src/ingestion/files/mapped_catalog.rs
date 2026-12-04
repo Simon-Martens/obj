@@ -27,6 +27,8 @@ pub(super) struct MappedRows {
     count: u32,
     id_bytes_rel: u32,
     locs_rel: u32,
+    tag_offsets_rel: Option<u32>,
+    tag_ids_rel: u32,
 }
 
 pub(super) fn word(bytes: &[u8], offset: usize) -> u32 {
@@ -43,6 +45,7 @@ impl MappedRows {
         count: u32,
         verify: bool,
         file_count: usize,
+        tag_dir_len: Option<u32>,
     ) -> Result<Self, Error> {
         let invalid = || Error::Storage("invalid segment row catalog".into());
         let raw = bytes.as_slice();
@@ -52,12 +55,52 @@ impl MappedRows {
             .and_then(|n| n.checked_add(4))
             .ok_or_else(invalid)?;
         let locs_rel = id_bytes_rel.checked_add(size).ok_or_else(invalid)?;
-        if u64::from(locs_rel) + u64::from(count) * ROW_LOC_BYTES as u64 != raw.len() as u64
-            || (count > 0 && word(raw, id_bytes_rel as usize - 4) != size)
-        {
+        let base = u64::from(locs_rel) + u64::from(count) * ROW_LOC_BYTES as u64;
+        if base > raw.len() as u64 || (count > 0 && word(raw, id_bytes_rel as usize - 4) != size) {
             return Err(invalid());
         }
+        let (tag_offsets_rel, tag_ids_rel) = if let Some(dir_len) = tag_dir_len {
+            if dir_len == 0 || base + 4 > raw.len() as u64 {
+                return Err(invalid());
+            }
+            let refs = word(raw, base as usize);
+            let offsets = base + 4;
+            let ids = offsets + (u64::from(count) + 1) * 4;
+            if ids + u64::from(refs) * 4 != raw.len() as u64
+                || word(raw, offsets as usize) != 0
+                || word(raw, ids as usize - 4) != refs
+            {
+                return Err(invalid());
+            }
+            if verify {
+                let mut prev = 0;
+                for chunk in raw[offsets as usize..ids as usize].chunks_exact(4) {
+                    let end = word(chunk, 0);
+                    if end < prev || end > refs {
+                        return Err(invalid());
+                    }
+                    prev = end;
+                }
+                if raw[ids as usize..]
+                    .chunks_exact(4)
+                    .any(|chunk| word(chunk, 0) >= dir_len)
+                {
+                    return Err(invalid());
+                }
+            }
+            (
+                Some(u32::try_from(offsets).map_err(|_| invalid())?),
+                u32::try_from(ids).map_err(|_| invalid())?,
+            )
+        } else {
+            if base != raw.len() as u64 {
+                return Err(invalid());
+            }
+            (None, 0)
+        };
         let rows = Self {
+            tag_offsets_rel,
+            tag_ids_rel,
             bytes,
             count,
             id_bytes_rel,
@@ -79,6 +122,24 @@ impl MappedRows {
         Ok(())
     }
 
+    pub(super) fn has_tags(&self) -> bool {
+        self.tag_offsets_rel.is_some()
+    }
+    pub(super) fn tag_bytes(&self, slot: u32) -> &[u8] {
+        let Some(offset) = self.tag_offsets_rel else {
+            return &[];
+        };
+        let raw = self.bytes.as_slice();
+        let pos = offset as usize + slot as usize * 4;
+        let ids = self.tag_ids_rel as usize;
+        &raw[ids + word(raw, pos) as usize * 4..ids + word(raw, pos + 4) as usize * 4]
+    }
+    pub(super) fn owned_tags(&self, slot: u32) -> Box<[u32]> {
+        self.tag_bytes(slot)
+            .chunks_exact(4)
+            .map(|b| word(b, 0))
+            .collect()
+    }
     fn checked_id(&self, slot: u32) -> Option<&str> {
         assert!(slot < self.count);
         let raw = self.bytes.as_slice();
@@ -121,6 +182,23 @@ pub(super) enum SegmentRows {
 }
 
 impl SegmentRows {
+    pub(super) fn tags<'a>(
+        &'a self,
+        slot: u32,
+        index: Option<&'a crate::storage::tags::TagIndex>,
+    ) -> super::RecordTags<'a> {
+        let Some(index) = index else {
+            return super::RecordTags::empty();
+        };
+        match self {
+            Self::Owned(rows) => {
+                super::RecordTags::from_owned(index.directory(), &rows[slot as usize].tags)
+            }
+            Self::Mapped(rows) => {
+                super::RecordTags::from_mapped(index.directory(), rows.tag_bytes(slot))
+            }
+        }
+    }
     pub(super) fn len(&self) -> usize {
         match self {
             Self::Owned(rows) => rows.len(),
@@ -176,6 +254,10 @@ impl SegmentRows {
                 let mut loc = self.loc(slot);
                 loc.file = map_file(loc.file);
                 Row {
+                    tags: match self {
+                        Self::Owned(rows) => rows[slot as usize].tags.clone(),
+                        Self::Mapped(rows) => rows.owned_tags(slot),
+                    },
                     id: self.shared_id(slot),
                     loc,
                 }

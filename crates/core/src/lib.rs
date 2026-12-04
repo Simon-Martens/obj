@@ -69,8 +69,9 @@ pub use index::{IndexInfo, IndexTarget};
 
 pub use collection::FieldType;
 pub use collection::{
-    BuildOptions, Collection, FTS_INDEXES_MAX, FTS_NAME_BYTES_MAX, Settings,
-    is_valid_fts_index_name,
+    BuildOptions, Collection, FTS_INDEXES_MAX, FTS_NAME_BYTES_MAX, Settings, TAG_BYTES_MAX,
+    TAGS_PER_RECORD_MAX, TAGS_PER_SEGMENT_MAX, is_valid_fts_index_name, is_valid_tag,
+    validate_tags,
 };
 pub use model::{
     CidrRange, DateKey, DatePeriod, DatetimeKey, IpKey, ResolvedTemporal, TemporalAnchor,
@@ -94,7 +95,8 @@ pub use ingestion::{
     CacheOptions, CompactPolicy, CompactSummary, DiscoveredFile, FileCatalog, FileCollection,
     FileDelivery, FileIndex, FileIndexCacheBuilder, FileLoader, FileMutation, FilePage,
     FileQuerySummary, FileResult, IndexLoader, OpenError, OwnedFileHit, OwnedFileResult,
-    OwnedRawFallbackResult, RawFallbackResult, RawQueryOptions, RefreshSummary, RelationEdge,
+    OwnedRawFallbackResult, RawFallbackResult, RawQueryOptions, RecordTags, RefreshSummary,
+    RelationEdge,
 };
 #[cfg(feature = "file-ingestion")]
 pub use query::{FieldColumn, FieldExtractor, FileQuery, IndexQuery};

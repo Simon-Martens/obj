@@ -49,6 +49,9 @@ impl<W: Write> Object<'_, W> {
             self.field("collection", &col)?;
         }
         self.field("id", &hit.id)?;
+        if !hit.tags.is_empty() {
+            self.field("tags", &crate::query::metadata::TagListRecord(hit.tags))?;
+        }
         self.field("ordinal", &hit.ordinal)?;
         self.field("path", &hit.path.to_string_lossy())?;
         self.field("byte_start", &hit.range.start)?;

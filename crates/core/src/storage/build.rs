@@ -16,6 +16,8 @@ use crate::{Error, Settings, diagnostics::BuildDiagnostics, index::Index};
 #[derive(Clone)]
 pub(crate) struct SegmentIndexes {
     #[cfg(feature = "file-ingestion")]
+    pub(crate) tags: Option<std::sync::Arc<super::tags::TagIndex>>,
+    #[cfg(feature = "file-ingestion")]
     pub(crate) raw_fallback: Option<std::sync::Arc<super::Slots>>,
     pub(crate) seen: super::paths::SeenPathTrie,
     pub(crate) relation_targets: std::sync::Arc<super::relations::RelationTargets>,
@@ -50,6 +52,8 @@ impl SegmentIndexes {
     ) -> Self {
         assert!(count > 0);
         Self {
+            tags: None,
+            #[cfg(feature = "file-ingestion")]
             raw_fallback: None,
             relation_targets: Default::default(),
             fields,
@@ -66,6 +70,8 @@ impl SegmentIndexes {
 
 /// Temporary buffers shared by successive segments on one worker.
 pub(crate) struct SegmentBuilder<'a> {
+    #[cfg(feature = "file-ingestion")]
+    tags: super::tags::TagIndexBuilder,
     routes: super::walk::Routes<'a>,
     field_builders: Vec<FlatFieldBuilder>,
     text: Option<BigramBuilder>,
@@ -79,6 +85,7 @@ pub(crate) struct SegmentBuilder<'a> {
 pub(crate) struct SegmentCheckpoint {
     count: u32,
     relation_targets_len: usize,
+    tags: super::tags::TagIndexCheckpoint,
     had_raw_fallback: bool,
     fields: Vec<super::field::FieldSegmentCheckpoint>,
     flat: Vec<super::flat::FlatFieldCheckpoint>,
@@ -92,6 +99,8 @@ impl<'a> SegmentBuilder<'a> {
             .map(|_| FlatFieldBuilder::default())
             .collect();
         Self {
+            #[cfg(feature = "file-ingestion")]
+            tags: Default::default(),
             routes: super::walk::Routes::new(settings),
             field_builders,
             custom_text: settings
@@ -120,6 +129,8 @@ impl<'a> SegmentBuilder<'a> {
     }
 
     pub(crate) fn start(&mut self) -> SegmentIndexes {
+        #[cfg(feature = "file-ingestion")]
+        self.tags.reset();
         for builder in &mut self.field_builders {
             builder.reset();
         }
@@ -145,6 +156,8 @@ impl<'a> SegmentBuilder<'a> {
 
     pub(crate) fn empty_indexes(&self) -> SegmentIndexes {
         SegmentIndexes {
+            #[cfg(feature = "file-ingestion")]
+            tags: None,
             #[cfg(feature = "file-ingestion")]
             raw_fallback: None,
             relation_targets: Default::default(),
@@ -221,6 +234,7 @@ impl<'a> SegmentBuilder<'a> {
         SegmentCheckpoint {
             count: batch.count,
             relation_targets_len: batch.relation_targets.len(),
+            tags: self.tags.checkpoint(),
             had_raw_fallback: batch.raw_fallback.is_some(),
             fields: batch.fields.iter().map(FieldSegment::checkpoint).collect(),
             flat: self
@@ -239,6 +253,7 @@ impl<'a> SegmentBuilder<'a> {
     #[cfg(feature = "file-ingestion")]
     pub(crate) fn rollback(&mut self, batch: &mut SegmentIndexes, cp: SegmentCheckpoint) {
         assert!(cp.count <= batch.count);
+        self.tags.rollback(cp.tags);
         batch.count = cp.count;
         std::sync::Arc::make_mut(&mut batch.relation_targets).truncate(cp.relation_targets_len);
         if !cp.had_raw_fallback {
@@ -264,6 +279,25 @@ impl<'a> SegmentBuilder<'a> {
     }
     #[cfg(feature = "file-ingestion")]
     pub(crate) fn add_file_record(
+        &mut self,
+        batch: &mut SegmentIndexes,
+        record: &dyn crate::Record,
+        seen: &mut super::paths::SeenPathTrie,
+        tags: &[&str],
+        out_ids: &mut Vec<u32>,
+    ) -> Result<(), Error> {
+        let checkpoint = self.tags.checkpoint();
+        self.tags.add_record(batch.count, tags, out_ids)?;
+        let result = self.index_file_fields(batch, record, seen);
+        if result.is_err() {
+            self.tags.rollback(checkpoint);
+            out_ids.clear();
+        }
+        result
+    }
+
+    #[cfg(feature = "file-ingestion")]
+    fn index_file_fields(
         &mut self,
         batch: &mut SegmentIndexes,
         record: &dyn crate::Record,
@@ -430,6 +464,10 @@ impl<'a> SegmentBuilder<'a> {
         let has_text = self.text.is_some();
         let (text, custom_text) =
             self.seal_fields_and_text(&mut batch.fields, batch.count, workers);
+        #[cfg(feature = "file-ingestion")]
+        {
+            batch.tags = self.tags.finish();
+        }
         batch.text = text;
         batch.custom_text = custom_text;
         for field in &mut batch.fields {

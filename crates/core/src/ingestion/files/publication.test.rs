@@ -58,7 +58,7 @@ impl FileLoader for Loader {
         &self,
         input: FileInput<'_>,
         _: &mut crate::TextScratch,
-        mut emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        mut emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         let name = input.path.file_stem().unwrap().to_str().unwrap();
         if name == "slow"
@@ -71,28 +71,28 @@ impl FileLoader for Loader {
             "broken" | "large" => {
                 for i in 0..8193 {
                     if name == "broken" && i == 1 {
-                        emit(i..i + 1, "fast", &"item")?;
+                        emit(i..i + 1, "fast", &[], &"item")?;
                     } else if name == "large" && matches!(i, 4095 | 4096) {
-                        emit(i..i + 1, "shared", &"item")?;
+                        emit(i..i + 1, "shared", &[], &"item")?;
                     } else {
-                        emit(i..i + 1, &format!("r{i}"), &"item")?;
+                        emit(i..i + 1, &format!("r{i}"), &[], &"item")?;
                     }
                 }
                 if name == "broken" {
                     return Err(Error::FileSchema("invalid last record".into()));
                 }
             }
-            "slow" => emit(0..input.version.len, "fast", &"ok")?,
+            "slow" => emit(0..input.version.len, "fast", &[], &"ok")?,
             "bad-range" => {
-                emit(0..1, "rejected-range-a", &"item")?;
-                emit(0..1, "rejected-range-b", &"item")?;
+                emit(0..1, "rejected-range-a", &[], &"item")?;
+                emit(0..input.version.len + 1, "rejected-range-b", &[], &"item")?;
             }
             "empty" => {}
             "dup-a" | "dup-b" => {
-                emit(0..1, name, &"first")?;
-                emit(1..2, "shared", &"second")?;
+                emit(0..1, name, &[], &"first")?;
+                emit(1..2, "shared", &[], &"second")?;
             }
-            _ => emit(0..input.version.len, name, &"ok")?,
+            _ => emit(0..input.version.len, name, &[], &"ok")?,
         }
         Ok(())
     }
@@ -169,7 +169,10 @@ fn metadata_then_search_while_an_earlier_file_and_discovery_are_blocked() {
         assert_eq!(row.version.unwrap().created, created(&slow));
         let partial = session.snapshot();
         assert_eq!(partial.state(), &BuildState::Building);
-        assert_eq!(partial.catalog().record_id(&fast, 0..2), Some("fast"));
+        assert_eq!(
+            partial.catalog().record_ids(&fast, 0..2).first().copied(),
+            Some("fast")
+        );
         let [hit]: [_; 1] = partial.catalog().metadata("fast").try_into().unwrap();
         assert_eq!(hit.version.created, created(&fast));
         let summary = partial
@@ -274,14 +277,14 @@ fn accepted_multi_segment_file_zero_rows_duplicate_race_and_unreadable_file() {
         assert_ne!(left.handle, right.handle);
         assert_eq!((left.ordinal, right.ordinal), (4095, 4096));
         for hit in [left, right] {
-            assert_eq!(col.catalog().record_id(&paths[0], hit.range), Some("shared"));
+            assert_eq!(col.catalog().record_ids(&paths[0], hit.range).first().copied(), Some("shared"));
         }
         assert_eq!((a.path.as_ref(), b.path.as_ref()), (paths[1].as_path(), paths[2].as_path()));
         assert_ne!(a.handle, b.handle);
         for i in [0, 8191, 8192] {
             let [hit]: [_; 1] = col.catalog().metadata(&format!("r{i}")).try_into().unwrap();
             assert_eq!(hit.ordinal, i);
-            assert_eq!(col.catalog().record_id(&paths[0], i..i + 1), Some(hit.id));
+            assert_eq!(col.catalog().record_ids(&paths[0], i..i + 1).first().copied(), Some(hit.id));
         }
     })
 }
@@ -376,7 +379,10 @@ fn fatal_duplicate_source_preserves_already_published_segment() {
         assert!(
             matches!(error, Error::Reader(message) if message.contains("duplicate source path"))
         );
-        assert_eq!(snapshot.catalog().record_id(&path, 0..2), Some("good"));
+        assert_eq!(
+            snapshot.catalog().record_ids(&path, 0..2).first().copied(),
+            Some("good")
+        );
         assert_eq!(
             snapshot
                 .query(Query::default())
@@ -494,13 +500,13 @@ impl FileLoader for JsonLines {
         &self,
         input: FileInput<'_>,
         _: &mut (),
-        mut emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        mut emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         let mut start = 0u64;
         for line in input.bytes.split_inclusive(|&byte| byte == b'\n') {
             let row: serde_json::Value = serde_json::from_slice(line).unwrap();
             let end = start + line.len() as u64;
-            emit(start..end, row["id"].as_str().unwrap(), &row)?;
+            emit(start..end, row["id"].as_str().unwrap(), &[], &row)?;
             start = end;
         }
         Ok(())
@@ -797,7 +803,14 @@ fn consuming_session_releases_change_history_and_preserves_catalog() {
             assert_eq!(state.changes.capacity(), 0);
         }
         assert_eq!(collection.failed_files().len(), 1);
-        assert_eq!(collection.catalog().record_id(&path, 0..2), Some("fast"));
+        assert_eq!(
+            collection
+                .catalog()
+                .record_ids(&path, 0..2)
+                .first()
+                .copied(),
+            Some("fast")
+        );
         assert_eq!(
             collection
                 .query(Query::default())
@@ -836,7 +849,14 @@ fn unobserved_refresh_and_compaction_preserve_updated_file() {
             })
             .await
             .unwrap();
-        assert_eq!(collection.catalog().record_id(&path, 0..7), Some("good"));
+        assert_eq!(
+            collection
+                .catalog()
+                .record_ids(&path, 0..7)
+                .first()
+                .copied(),
+            Some("good")
+        );
         assert!(collection.failed_files().is_empty());
     });
 }

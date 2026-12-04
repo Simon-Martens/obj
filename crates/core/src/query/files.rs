@@ -447,6 +447,53 @@ impl<L: FileLoader> FileCollection<L> {
         };
         field.forward_value(handle.segment, handle.slot)
     }
+    /// Count live records for every tag in descending frequency and then name order.
+    pub fn tag_counts_sync(&self) -> Vec<(String, u64)> {
+        self.count_tags(|seg, posting| {
+            posting.len() - posting.intersect_len(self.catalog.tombstones.segment(seg))
+        })
+    }
+    fn count_tags(
+        &self,
+        mut live: impl FnMut(usize, &crate::storage::Slots) -> u64,
+    ) -> Vec<(String, u64)> {
+        let mut counts = std::collections::BTreeMap::new();
+        for seg in 0..self.segments.len() {
+            let Some(tags) = self.catalog.tag_index(seg) else {
+                continue;
+            };
+            for (name, posting) in tags.directory().names().iter().zip(tags.postings()) {
+                let count = live(seg, posting);
+                if count > 0 {
+                    *counts.entry(name.as_ref()).or_insert(0u64) += count;
+                }
+            }
+        }
+        let mut counts: Vec<_> = counts
+            .into_iter()
+            .map(|(name, count)| (name.to_owned(), count))
+            .collect();
+        counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        counts
+    }
+    /// Count tags among live records matching the membership filter.
+    pub async fn tag_counts(&self, query: Option<&Query<'_>>) -> Result<Vec<(String, u64)>, Error> {
+        self.tag_counts_cancellable(query, &crate::CancelToken::none())
+            .await
+    }
+    /// Count tags with request-scoped cancellation.
+    pub async fn tag_counts_cancellable(
+        &self,
+        query: Option<&Query<'_>>,
+        cancel: &crate::CancelToken,
+    ) -> Result<Vec<(String, u64)>, Error> {
+        cancel.check()?;
+        let Some(query) = query.filter(|q| !q.terms.is_empty()) else {
+            return Ok(self.tag_counts_sync());
+        };
+        let hits = self.facet_filter_hits(query, cancel).await?.0;
+        Ok(self.count_tags(|seg, posting| posting.intersect_len(&hits[seg].slots)))
+    }
     /// Enumerate observed and configured paths in path order.
     pub fn known_fields(&self) -> Vec<crate::KnownField> {
         super::facet::known(&self.indexes, &self.catalog.seen_paths, self.segments.len())
@@ -478,6 +525,21 @@ impl<L: FileLoader> FileCollection<L> {
         req: &crate::FacetRequest<'_>,
         cancel: &crate::CancelToken,
     ) -> Result<crate::FacetPage, Error> {
+        let (hits, scan) = self.facet_filter_hits(query, cancel).await?;
+        super::facet::enumerate_facets(
+            field,
+            hits.iter().map(|h| SegmentScope::Mask(&h.slots)),
+            req,
+            cancel,
+            scan.candidates_scanned,
+        )
+    }
+
+    async fn facet_filter_hits(
+        &self,
+        query: &Query<'_>,
+        cancel: &crate::CancelToken,
+    ) -> Result<(Vec<SegmentHits>, ScanOutput), Error> {
         let terms = query
             .terms
             .iter()
@@ -491,18 +553,9 @@ impl<L: FileLoader> FileCollection<L> {
             }),
             cancel,
         )?;
-        let (hits, scan) = self
-            .select_live_ordinals_with_relations(filter, false, cancel)
-            .await?;
-        super::facet::enumerate_facets(
-            field,
-            hits.iter().map(|h| SegmentScope::Mask(&h.slots)),
-            req,
-            cancel,
-            scan.candidates_scanned,
-        )
+        self.select_live_ordinals_with_relations(filter, false, cancel)
+            .await
     }
-
     pub(super) async fn select_live_ordinals_with_relations(
         &self,
         filter: Arc<FileFilter>,

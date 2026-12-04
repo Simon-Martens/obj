@@ -67,12 +67,13 @@ impl FileLoader for DefaultLoader {
         &self,
         input: FileInput<'_>,
         _: &mut Self::Scratch,
-        mut emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        mut emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         let row = self.parse(input.bytes)?;
         emit(
             0..input.version.len,
             input.path.file_name().unwrap().to_str().unwrap(),
+            &[],
             &row,
         )
     }
@@ -107,7 +108,7 @@ impl FileLoader for CustomScanner {
         &self,
         input: FileInput<'_>,
         scratch: &mut Self::Scratch,
-        emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         self.loader.records(input, scratch, emit).await
     }

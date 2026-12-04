@@ -483,6 +483,7 @@ struct WorkerSegment<'a> {
     builder: Option<SegmentBuilder<'a>>,
     batch: Option<SegmentIndexes>,
     rows: Vec<Row>,
+    tag_ids: Vec<u32>,
     row_field_bytes: Vec<usize>,
     pending_segments: PendingSegments,
     committed_files: Vec<FileExtent>,
@@ -499,6 +500,7 @@ impl<'a> WorkerSegment<'a> {
             builder: None,
             batch: None,
             rows: Vec::new(),
+            tag_ids: Vec::new(),
             row_field_bytes: Vec::new(),
             pending_segments: PendingSegments::new(publisher),
             committed_files: Vec::new(),
@@ -513,18 +515,20 @@ impl<'a> WorkerSegment<'a> {
         &mut SegmentBuilder<'a>,
         &mut SegmentIndexes,
         &mut SeenPathTrie,
+        &mut Vec<u32>,
     ) {
         let builder = self
             .builder
             .get_or_insert_with(|| SegmentBuilder::new(&self.publisher.settings));
         let index = self.batch.get_or_insert_with(|| builder.start());
-        (builder, index, &mut self.seen)
+        (builder, index, &mut self.seen, &mut self.tag_ids)
     }
 
-    fn add(&mut self, row: Row, record: &dyn Record) -> Result<(), Error> {
-        let (builder, index, seen) = self.ensure_open();
+    fn add(&mut self, mut row: Row, tags: &[&str], record: &dyn Record) -> Result<(), Error> {
+        let (builder, index, seen, ids) = self.ensure_open();
         let before = builder.staging_bytes();
-        builder.add_file_record(index, record, seen)?;
+        builder.add_file_record(index, record, seen, tags, ids)?;
+        row.tags = ids.as_slice().into();
         let bytes = builder.staging_bytes() - before;
         self.row_field_bytes.push(bytes);
         self.rows.push(row);
@@ -639,6 +643,7 @@ impl FileBuild {
         ws: &mut WorkerSegment<'_>,
         shared: &Shared,
         row: Row,
+        tags: &[&str],
         value: &dyn Record,
         len: u64,
     ) -> Result<(), Error> {
@@ -648,7 +653,7 @@ impl FileBuild {
         if range.0 > range.1 || range.1 > len {
             return Err(Error::InvalidRecordRange);
         }
-        ws.add(row, value)?;
+        ws.add(row, tags, value)?;
         if self.count == 0 {
             self.first_range = Some(range);
         } else {
@@ -698,11 +703,12 @@ async fn parse_file<L: FileLoader>(
     let checkpoint = ws.checkpoint();
     let mut callback_error = None;
     let parsed = loader
-        .records(source, scratch, |range, name, value| {
+        .records(source, scratch, |range, name, tags, value| {
             if let Some(error) = &callback_error {
                 return Err(Error::clone(error));
             }
             let row = Row {
+                tags: Box::default(),
                 id: name.into(),
                 loc: Location {
                     file: id,
@@ -710,7 +716,7 @@ async fn parse_file<L: FileLoader>(
                     end: range.end,
                 },
             };
-            let result = file.emit(ws, shared, row, value, source.version.len);
+            let result = file.emit(ws, shared, row, tags, value, source.version.len);
             if let Err(error) = &result {
                 callback_error = Some(error.clone());
             }
@@ -813,7 +819,13 @@ fn rollback_and_fail(
         range: 0..mixed.committed_end_slot,
         index: piece.index,
     };
-    let indexes = repack(vec![slice], mixed.committed_end_slot, 1)?;
+    let (indexes, remaps) = repack(vec![slice], mixed.committed_end_slot, 1)?;
+    super::pack::remap_row_tags(
+        &mut piece.rows,
+        &[mixed.committed_end_slot as usize],
+        &remaps,
+        indexes.tags.as_deref(),
+    );
     piece.index = indexes;
     ws.pending_segments.push(piece, ws.publisher, shared)?;
     ws.publish_pending()
@@ -844,6 +856,7 @@ fn emit_raw_fallback(
         .and_then(|root| path.strip_prefix(root).ok())
         .unwrap_or_else(|| path.file_name().map(Path::new).unwrap_or(path));
     let row = Row {
+        tags: Box::default(),
         id: name.to_string_lossy().as_ref().into(),
         loc: Location {
             file: id,
@@ -851,7 +864,7 @@ fn emit_raw_fallback(
             end: version.len,
         },
     };
-    ws.add(row, &crate::helpers::RawTextRecord::fallback(bytes))?;
+    ws.add(row, &[], &crate::helpers::RawTextRecord::fallback(bytes))?;
     ws.committed_files.push(FileExtent {
         file: id,
         count: 1,

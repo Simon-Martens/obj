@@ -19,7 +19,7 @@ mod size_literal;
 pub use parser::{parse_filter, parse_filter_with};
 pub(crate) mod collation;
 #[cfg(feature = "file-ingestion")]
-mod metadata;
+pub(crate) mod metadata;
 #[cfg(feature = "file-ingestion")]
 mod relation;
 #[cfg(feature = "file-ingestion")]
@@ -84,6 +84,7 @@ pub enum Quantifier {
 #[derive(serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum MetadataField {
     RecordId,
+    RecordTags,
     RecordRaw,
     RecordCollection,
     RecordOrdinal,
@@ -113,6 +114,7 @@ impl From<Path> for Target {
 impl MetadataField {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::RecordTags => "@record.tags",
             Self::RecordRaw => "@record.raw",
             Self::RecordId => "@record.id",
             Self::RecordCollection => "@record.collection",

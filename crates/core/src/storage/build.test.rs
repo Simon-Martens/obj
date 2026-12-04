@@ -396,18 +396,36 @@ fn rollback_discards_partial_custom_indexes_across_a_word_boundary() {
     let mut seen = Default::default();
     for _ in 0..63 {
         builder
-            .add_file_record(&mut segment, &Indexed("base", false), &mut seen)
+            .add_file_record(
+                &mut segment,
+                &Indexed("base", false),
+                &mut seen,
+                &[],
+                &mut Vec::new(),
+            )
             .unwrap();
     }
     let checkpoint = builder.checkpoint(&segment);
     assert!(
         builder
-            .add_file_record(&mut segment, &Indexed("stale", true), &mut seen)
+            .add_file_record(
+                &mut segment,
+                &Indexed("stale", true),
+                &mut seen,
+                &[],
+                &mut Vec::new()
+            )
             .is_err()
     );
     builder.rollback(&mut segment, checkpoint);
     builder
-        .add_file_record(&mut segment, &Indexed("new", false), &mut seen)
+        .add_file_record(
+            &mut segment,
+            &Indexed("new", false),
+            &mut seen,
+            &[],
+            &mut Vec::new(),
+        )
         .unwrap();
     let sealed = builder.finish(segment, false);
     assert_eq!(sealed.count, 64);

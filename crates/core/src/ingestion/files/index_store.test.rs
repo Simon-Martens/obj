@@ -103,7 +103,7 @@ impl FileLoader for TestIndexLoader {
         &self,
         input: FileInput<'_>,
         _: &mut crate::TextScratch,
-        mut emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        mut emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         assert_eq!(input.bytes.len() as u64, input.version.len);
         let value: Value = serde_json::from_slice(input.bytes)
@@ -118,9 +118,9 @@ impl FileLoader for TestIndexLoader {
                 id: target.to_owned().into(),
             };
             let row = crate::Value::Object([("entry_ref".into(), relation)].into());
-            return emit(0..input.version.len, id, &row);
+            return emit(0..input.version.len, id, &[], &row);
         }
-        emit(0..input.version.len, id, &value)
+        emit(0..input.version.len, id, &[], &value)
     }
 
     fn decode(

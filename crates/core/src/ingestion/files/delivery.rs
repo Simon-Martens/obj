@@ -74,6 +74,7 @@ pub struct RawFallbackResult<'a, 'b> {
 /// Owned record metadata independent of snapshot borrows.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OwnedFileHit {
+    pub tags: Vec<String>,
     pub is_raw_fallback: bool,
     pub ordinal: u64,
     pub handle: super::RecordHandle,
@@ -89,6 +90,7 @@ impl From<&FileHit<'_>> for OwnedFileHit {
             is_raw_fallback: hit.is_raw_fallback,
             ordinal: hit.ordinal,
             handle: hit.handle,
+            tags: hit.tags.to_vec(),
             id: hit.id.to_owned(),
             path: hit.path.to_path_buf(),
             range: hit.range.clone(),

@@ -116,7 +116,7 @@ impl Record for PersistRow<'_> {
 fn emit_jsonl(
     input: FileInput<'_>,
     fallback_id: Option<&str>,
-    mut emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error>,
+    mut emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let mut offset = 0usize;
     for chunk in input.bytes.split(|&byte| byte == b'\n') {
@@ -132,7 +132,7 @@ fn emit_jsonl(
             .as_str()
             .or(fallback_id)
             .ok_or_else(|| Error::FileSchema("missing string id".into()))?;
-        emit(start..end, id, &PersistRow(&value))?;
+        emit(start..end, id, &[], &PersistRow(&value))?;
     }
     Ok(())
 }
@@ -164,12 +164,12 @@ impl FileLoader for PersistJsonLoader {
         &self,
         input: FileInput<'_>,
         _: &mut crate::TextScratch,
-        emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         if input.path.ends_with("reverse.jsonl") && input.bytes == b"01" {
             let mut emit = emit;
-            emit(1..2, "second", &json!({}))?;
-            return emit(0..1, "first", &json!({}));
+            emit(1..2, "second", &[], &json!({}))?;
+            return emit(0..1, "first", &[], &json!({}));
         }
         if input.bytes == b"stop after spill"
             && let Some((dir, cancel)) = self.tracker.interrupt.lock().unwrap().take()
@@ -195,7 +195,7 @@ impl FileLoader for PersistJsonLoader {
         id: &str,
         input: FileInput<'_>,
         _: &mut crate::TextScratch,
-        emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         emit_jsonl(input, Some(id), emit)
     }
@@ -726,22 +726,33 @@ fn assert_roundtrip_id_and_handle_parity(
     assert_eq!(
         reopened
             .catalog()
-            .record_id(&fixture.single_path, fixture.single_range.clone()),
+            .record_ids(&fixture.single_path, fixture.single_range.clone())
+            .first()
+            .copied(),
         orig.catalog()
-            .record_id(&fixture.single_path, fixture.single_range.clone())
+            .record_ids(&fixture.single_path, fixture.single_range.clone())
+            .first()
+            .copied()
     );
     assert_eq!(
         reopened
             .catalog()
-            .record_id(&fixture.removed_path, fixture.removed_range.clone()),
+            .record_ids(&fixture.removed_path, fixture.removed_range.clone())
+            .first()
+            .copied(),
         None
     );
     for (_, range) in &fixture.multi_ranges {
         assert_eq!(
             reopened
                 .catalog()
-                .record_id(&fixture.multi_path, range.clone()),
-            orig.catalog().record_id(&fixture.multi_path, range.clone())
+                .record_ids(&fixture.multi_path, range.clone())
+                .first()
+                .copied(),
+            orig.catalog()
+                .record_ids(&fixture.multi_path, range.clone())
+                .first()
+                .copied()
         );
     }
     assert!(reopened.catalog().resolve(fixture.deleted_handle).is_none());
@@ -1057,12 +1068,20 @@ fn compact_shifted_file_ids_rewrites_segments_and_cleans_stale() {
             if i < 64 {
                 assert!(reopened.catalog().metadata(&id).is_empty());
                 assert_eq!(
-                    reopened.catalog().record_id(path, 0..json.len() as u64),
+                    reopened
+                        .catalog()
+                        .record_ids(path, 0..json.len() as u64)
+                        .first()
+                        .copied(),
                     None
                 );
             } else {
                 assert_eq!(
-                    reopened.catalog().record_id(path, 0..json.len() as u64),
+                    reopened
+                        .catalog()
+                        .record_ids(path, 0..json.len() as u64)
+                        .first()
+                        .copied(),
                     Some(id.as_str())
                 );
                 let meta = reopened.catalog().metadata(&id);
@@ -1425,7 +1444,7 @@ fn inline_add_and_add_record_persist_across_reopen_and_refresh() {
         let h_add = col.add(add_doc.as_bytes(), "in-add").await.unwrap()[0];
         let rec_val: Value = serde_json::from_str(&rec_doc).unwrap();
         let h_rec = col
-            .add_record("in-rec", rec_doc.as_bytes(), &rec_val)
+            .add_record("in-rec", rec_doc.as_bytes(), &[], &rec_val)
             .unwrap();
         let h_del = col.add(del_doc.as_bytes(), "in-del").await.unwrap()[0];
         assert!(col.delete_handle(h_del));
@@ -2127,9 +2146,14 @@ impl FileLoader for RelationTestLoader {
         &self,
         input: FileInput<'_>,
         _: &mut (),
-        mut emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        mut emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
-        emit(0..input.bytes.len() as u64, "row", &Self::row(input.bytes)?)
+        emit(
+            0..input.bytes.len() as u64,
+            "row",
+            &[],
+            &Self::row(input.bytes)?,
+        )
     }
     fn decode(
         &self,
@@ -2484,7 +2508,10 @@ async fn check_mapped_mutations(use_mmap: bool) {
     assert_eq!(col.catalog.metadata("dup-id").len(), 3);
     assert_eq!(col.catalog.resolve(inline).unwrap().id, "inline");
     assert_eq!(
-        col.catalog.record_id(&multi, ranges[0].1.clone()),
+        col.catalog
+            .record_ids(&multi, ranges[0].1.clone())
+            .first()
+            .copied(),
         Some("multi-00")
     );
     assert!(matches!(
@@ -2662,11 +2689,17 @@ async fn build_to_cache_matches_build_save_open_across_all_features() {
         assert!(col.catalog.has_duplicate_ids());
         assert_eq!(col.catalog.metadata("dup-id").len(), 3);
         assert_eq!(
-            col.catalog.record_id(&multi, ranges[0].1.clone()),
+            col.catalog
+                .record_ids(&multi, ranges[0].1.clone())
+                .first()
+                .copied(),
             Some("multi-00")
         );
         assert_eq!(
-            col.catalog.record_id(&data.path("reverse.jsonl"), 0..1),
+            col.catalog
+                .record_ids(&data.path("reverse.jsonl"), 0..1)
+                .first()
+                .copied(),
             Some("first")
         );
         assert_stream_parity(&col, &expected).await;

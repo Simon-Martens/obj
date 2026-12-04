@@ -113,13 +113,13 @@ impl RawTextLoader {
         bytes: &[u8],
         id: &str,
         scratch: &mut String,
-        mut emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error>,
+        mut emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error>,
     ) -> Result<(), Error> {
         if self.skip_binary && is_likely_binary(bytes) {
             return Ok(());
         }
         if self.mode == RawTextMode::WholeFile {
-            return emit(0..bytes.len() as u64, id, &self.text(bytes));
+            return emit(0..bytes.len() as u64, id, &[], &self.text(bytes));
         }
 
         // Include CR in the stored range so byte delivery reproduces the source exactly.
@@ -138,6 +138,7 @@ impl RawTextLoader {
             emit(
                 start as u64..end as u64,
                 scratch,
+                &[],
                 &self.text(&bytes[start..end]),
             )?;
             start = end + 1;
@@ -172,7 +173,7 @@ impl FileLoader for RawTextLoader {
         &self,
         input: FileInput<'_>,
         scratch: &mut Self::Scratch,
-        emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         let path = canonical_key(input.path);
         let id = path.strip_prefix(&self.directory).map_err(|_| {
@@ -194,7 +195,7 @@ impl FileLoader for RawTextLoader {
         id: &str,
         input: FileInput<'_>,
         scratch: &mut Self::Scratch,
-        emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         self.emit_records(input.bytes, id, scratch.format_mut(), emit)
     }

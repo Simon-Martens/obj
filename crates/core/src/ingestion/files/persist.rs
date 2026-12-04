@@ -37,8 +37,10 @@ const SEG_MAGIC: &[u8; 8] = b"OBJSEG01";
 const TOMB_MAGIC: &[u8; 8] = b"OBJTMB01";
 const MANIFEST_MAGIC: &[u8; 8] = b"OBJMNF01";
 const TOMB_FORMAT_VERSION: u32 = 1;
-const SEG_FORMAT_VERSION: u32 = 9;
+const SEG_FORMAT_VERSION: u32 = 10;
 const SEG_FLAG_HAS_RAW_FALLBACK: u32 = 1 << 1;
+const SEG_FLAG_HAS_TAGS: u32 = 1 << 3;
+const _: () = assert!(SEG_FLAG_HAS_TAGS == 8);
 const SEG_FLAG_HAS_RELATION_TARGETS: u32 = 1 << 2;
 const MANIFEST_FORMAT_VERSION: u32 = 13;
 const MANIFEST_FLAG_INDEX_FAILED_RAW: u32 = 1 << 3;
@@ -65,7 +67,7 @@ const _: () = {
     assert!(TOMB_HEADER_BYTES == 24);
     assert!(MANIFEST_HEADER_BYTES == 128);
     assert!(TOMB_FORMAT_VERSION == 1);
-    assert!(SEG_FORMAT_VERSION == 9);
+    assert!(SEG_FORMAT_VERSION == 10);
     assert!(MANIFEST_FORMAT_VERSION == 13);
     assert!(MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR == 4);
 };
@@ -235,6 +237,15 @@ fn encode_segment_flags(
             body.extend_from_slice(name.as_bytes());
         }
     }
+    if let Some(tags) = &segment.indexes.tags {
+        flags |= SEG_FLAG_HAS_TAGS;
+        push_u32(body, narrow(tags.directory().len())?);
+        for (name, posting) in tags.directory().names().iter().zip(tags.postings()) {
+            push_u32(body, narrow(name.len())?);
+            body.extend_from_slice(name.as_bytes());
+            write_slot_mask(posting, body);
+        }
+    }
     Ok(flags)
 }
 
@@ -276,7 +287,7 @@ fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
     let has_fts = segment.indexes.text_ref().is_some();
 
     let mut body = vec![0; SEG_HEADER_BYTES];
-    encode_segment_rows(&segment.rows, &mut body)?;
+    encode_segment_rows(&segment.rows, segment.indexes.tags.is_some(), &mut body)?;
     let flags = encode_segment_flags(segment, has_fts, &mut body)?;
 
     let custom_text = segment.indexes.custom_text_slice();
@@ -319,17 +330,18 @@ fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
     Ok(body)
 }
 
-fn encode_segment_rows(rows: &SegmentRows, out: &mut Vec<u8>) -> Result<(), Error> {
+fn encode_segment_rows(rows: &SegmentRows, has_tags: bool, out: &mut Vec<u8>) -> Result<(), Error> {
     match rows {
-        SegmentRows::Owned(rows) => encode_row_catalog(rows, out),
+        SegmentRows::Owned(rows) => encode_row_catalog(rows, has_tags, out),
         SegmentRows::Mapped(rows) => {
+            assert_eq!(rows.has_tags(), has_tags);
             out.extend_from_slice(rows.raw_section_bytes());
             Ok(())
         }
     }
 }
 
-fn encode_row_catalog(rows: &[Row], out: &mut Vec<u8>) -> Result<(), Error> {
+fn encode_row_catalog(rows: &[Row], has_tags: bool, out: &mut Vec<u8>) -> Result<(), Error> {
     let length_offset = out.len();
     let mut id_bytes = 0u32;
     push_u32(out, 0);
@@ -350,6 +362,24 @@ fn encode_row_catalog(rows: &[Row], out: &mut Vec<u8>) -> Result<(), Error> {
         push_u32(out, file_id);
         push_u64(out, row.loc.start);
         push_u64(out, row.loc.end);
+    }
+    if has_tags {
+        let start = out.len();
+        push_u32(out, 0);
+        let mut total = 0u32;
+        push_u32(out, 0);
+        for row in rows {
+            total = total
+                .checked_add(narrow(row.tags.len())?)
+                .ok_or_else(|| Error::Storage("too many segment tag references".into()))?;
+            push_u32(out, total);
+        }
+        out[start..start + 4].copy_from_slice(&total.to_le_bytes());
+        for row in rows {
+            for &id in &row.tags {
+                push_u32(out, id);
+            }
+        }
     }
     Ok(())
 }
@@ -582,25 +612,55 @@ fn read_segment_targets(
     Ok(targets)
 }
 
-fn open_segment_rows(
+fn slice_segment_rows(
     cursor: &mut Cursor<'_>,
     backing: &SegmentBacking,
-    record_count: u32,
-    file_count: usize,
-    verify: bool,
-) -> Result<SegmentRows, Error> {
+    count: u32,
+    has_tags: bool,
+) -> Result<FlatBytes, Error> {
     let id_len = u64::from(cursor.read_u32()?);
-    let len = 4 + id_len + u64::from(record_count) * 24;
-    let section = backing.slice_range(SEG_HEADER_BYTES as u64, len)?;
-    cursor.read_bytes(section.len() - 4)?;
-    Ok(SegmentRows::Mapped(MappedRows::from_bytes(
-        section,
-        record_count,
-        verify,
-        file_count,
-    )?))
+    let mut len = 4 + id_len + u64::from(count) * 24;
+    cursor.read_bytes(usize::try_from(len - 4).map_err(|_| Error::InvalidRecordRange)?)?;
+    if has_tags {
+        let refs = cursor.read_u32()?;
+        let extra = (u64::from(count) + 1 + u64::from(refs)) * 4;
+        cursor.read_bytes(usize::try_from(extra).map_err(|_| Error::InvalidRecordRange)?)?;
+        len += 4 + extra;
+    }
+    backing.slice_range(SEG_HEADER_BYTES as u64, len)
 }
 
+fn read_segment_tags(
+    cursor: &mut Cursor<'_>,
+    flags: u32,
+    count: u32,
+) -> Result<Option<Arc<crate::storage::tags::TagIndex>>, Error> {
+    if flags & SEG_FLAG_HAS_TAGS == 0 {
+        return Ok(None);
+    }
+    let invalid = || Error::Storage("invalid segment tag index".into());
+    let size = cursor.read_u32()?;
+    if size == 0 || size as usize > crate::TAGS_PER_SEGMENT_MAX {
+        return Err(invalid());
+    }
+    let mut directory = crate::storage::tags::TagDirectory::default();
+    let mut postings = Vec::new();
+    for id in 0..size {
+        let name = cursor.read_str()?;
+        if !crate::is_valid_tag(&name) || directory.intern(&name)? != id {
+            return Err(invalid());
+        }
+        let len = cursor.read_u32()? as usize;
+        let posting = try_decode_slots(cursor.read_bytes(len)?, count)?;
+        if posting.is_empty() {
+            return Err(invalid());
+        }
+        postings.push(posting);
+    }
+    Ok(Some(Arc::new(crate::storage::tags::TagIndex::from_parts(
+        directory, postings,
+    ))))
+}
 fn open_mapped_segment(
     path: &Path,
     disk_id: u64,
@@ -622,7 +682,9 @@ fn open_mapped_segment(
     let has_fts = (flags & 1) != 0;
     if record_count != expected_count
         || record_count == 0
-        || flags & !(1 | SEG_FLAG_HAS_RAW_FALLBACK | SEG_FLAG_HAS_RELATION_TARGETS) != 0
+        || flags
+            & !(1 | SEG_FLAG_HAS_RAW_FALLBACK | SEG_FLAG_HAS_RELATION_TARGETS | SEG_FLAG_HAS_TAGS)
+            != 0
         || field_count as usize != settings.fields.len()
         || has_fts != settings.auto_fts
     {
@@ -633,12 +695,11 @@ fn open_mapped_segment(
     {
         return Err(Error::Storage("segment checksum mismatch".into()));
     }
-    let rows = open_segment_rows(
+    let section = slice_segment_rows(
         &mut cursor,
         &backing,
         record_count,
-        file_count,
-        cache_options.verify_segment_checksums,
+        flags & SEG_FLAG_HAS_TAGS != 0,
     )?;
     let raw = if flags & SEG_FLAG_HAS_RAW_FALLBACK != 0 {
         let len = cursor.read_u32()? as usize;
@@ -651,6 +712,14 @@ fn open_mapped_segment(
         None
     };
     let targets = read_segment_targets(&mut cursor, flags)?;
+    let tags = read_segment_tags(&mut cursor, flags, record_count)?;
+    let rows = SegmentRows::Mapped(MappedRows::from_bytes(
+        section,
+        record_count,
+        cache_options.verify_segment_checksums,
+        file_count,
+        tags.as_ref().map(|t| t.directory().len() as u32),
+    )?);
     let custom_count = cursor.read_u32()? as usize;
     if custom_count != settings.fts_indexes.len() {
         return Err(Error::Storage("segment custom FTS count mismatch".into()));
@@ -669,6 +738,7 @@ fn open_mapped_segment(
         Arc::new(targets),
         cache_options.verify_segment_checksums,
     )?;
+    indexes.tags = tags;
     indexes.raw_fallback = raw;
     assert_eq!(rows.len(), indexes.count as usize);
     Ok(Arc::new(Segment {
@@ -1713,6 +1783,7 @@ fn open_segment_rows_only(
         expected_count,
         false,
         usize::MAX,
+        None,
     )
 }
 

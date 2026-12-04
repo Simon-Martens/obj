@@ -24,7 +24,7 @@ fn row_section() -> Vec<u8> {
 #[test]
 fn mapped_rows_zero_copy_roundtrip_and_strict_validation() {
     let bytes: Arc<[u8]> = row_section().into();
-    let rows = MappedRows::from_bytes(FlatBytes::Owned(bytes.clone()), 2, true, 2).unwrap();
+    let rows = MappedRows::from_bytes(FlatBytes::Owned(bytes.clone()), 2, true, 2, None).unwrap();
     assert_eq!(rows.raw_section_bytes().as_ptr(), bytes.as_ptr());
     for (slot, id) in ["é", "猫"].into_iter().enumerate() {
         assert_eq!(rows.id(slot as u32), id);
@@ -41,12 +41,14 @@ fn mapped_rows_zero_copy_roundtrip_and_strict_validation() {
         let mut bad = row_section();
         bad[offset] = byte;
         assert!(matches!(
-            MappedRows::from_bytes(FlatBytes::Owned(bad.into()), 2, true, 2),
+            MappedRows::from_bytes(FlatBytes::Owned(bad.into()), 2, true, 2, None),
             Err(Error::Storage(_))
         ));
     }
     for n in [0, 3, 7, 11, bytes.len() - 1] {
-        assert!(MappedRows::from_bytes(FlatBytes::Owned(bytes[..n].into()), 2, true, 2).is_err());
+        assert!(
+            MappedRows::from_bytes(FlatBytes::Owned(bytes[..n].into()), 2, true, 2, None).is_err()
+        );
     }
 }
 

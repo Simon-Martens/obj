@@ -38,7 +38,7 @@ use crate::{
 
 #[cfg(test)]
 use crate::segmentation::RECORDS_PER_SEGMENT;
-pub use catalog::{FileCatalog, FileHit, FileVersion, RecordHandle};
+pub use catalog::{FileCatalog, FileHit, FileVersion, RecordHandle, RecordTags, RecordTagsIter};
 use std::{
     future::Future,
     ops::Range,
@@ -91,7 +91,7 @@ pub trait FileLoader: Send + Sync + 'static {
         &self,
         input: FileInput<'_>,
         scratch: &mut Self::Scratch,
-        emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error> + Send,
     ) -> impl Future<Output = Result<(), Error>> + Send;
 
     /// Discover source files with their current `(len, modified, created)` metadata
@@ -107,7 +107,7 @@ pub trait FileLoader: Send + Sync + 'static {
         id: &str,
         input: FileInput<'_>,
         scratch: &mut Self::Scratch,
-        emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error> + Send,
     ) -> impl Future<Output = Result<(), Error>> + Send {
         let _ = id;
         self.records(input, scratch, emit)

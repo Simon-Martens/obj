@@ -64,6 +64,7 @@ struct JsonLoader {
     cancel_on_second: Option<crate::CancelSource>,
     reject_scan: bool,
     recover_lines: bool,
+    projections: bool,
     path_order: bool,
     ordered_discovery: bool,
     scanned: Mutex<Vec<u64>>,
@@ -93,7 +94,7 @@ impl FileLoader for JsonLoader {
         &self,
         input: FileInput<'_>,
         _: &mut crate::TextScratch,
-        mut emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        mut emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         self.opened.lock().unwrap().push(input.path.to_owned());
         if let Some(gate) = &self.record_gate {
@@ -117,13 +118,24 @@ impl FileLoader for JsonLoader {
                     emit(
                         r.clone(),
                         "broken-line",
+                        &[],
                         &crate::helpers::RawTextRecord::fallback(bytes),
                     )?;
                     continue;
                 }
                 Err(e) => return Err(Error::Reader(e.to_string())),
             };
-            emit(r.clone(), value["id"].as_str().unwrap(), &value)?;
+            if self.projections {
+                emit(r.clone(), "root", &["entries"], &value)?;
+                emit(
+                    r.clone(),
+                    "item",
+                    &["items", "rare", "items", "quoted tag"],
+                    &value,
+                )?;
+                emit(r.clone(), "other", &["items"], &value)?;
+            }
+            emit(r.clone(), value["id"].as_str().unwrap(), &[], &value)?;
         }
         Ok(())
     }
@@ -223,7 +235,11 @@ fn file_queries_match_direct_order_counts_and_pages() {
                 .unwrap();
             let [hit]: [_; 1] = files.catalog().metadata("a").try_into().unwrap();
             assert_eq!(
-                files.catalog().record_id(&hit.path, hit.range.clone()),
+                files
+                    .catalog()
+                    .record_ids(&hit.path, hit.range.clone())
+                    .first()
+                    .copied(),
                 Some("a")
             );
             assert_eq!(
@@ -330,7 +346,11 @@ fn interleaved_segments_page_in_logical_path_order() {
         let [c]: [_; 1] = files.catalog().metadata("c").try_into().unwrap();
         assert_ne!(b.handle.segment, c.handle.segment);
         assert_eq!(
-            files.catalog().record_id(&b.path, b.range.clone()),
+            files
+                .catalog()
+                .record_ids(&b.path, b.range.clone())
+                .first()
+                .copied(),
             Some("b")
         );
         for key in [None, Some("indexed"), Some("computed")] {
@@ -425,10 +445,9 @@ fn invalid_sources_are_quarantined_without_partial_records() {
             .await
             .unwrap();
         assert!(empty.catalog().is_empty());
-        for failure in 0..4 {
+        for failure in 1..4 {
             let mut loader = fixture(&folder, &ROWS);
             match failure {
-                0 => loader.locations.push(loader.locations[0].clone()),
                 1 => loader.locations[0].1.end = u64::MAX,
                 2 => loader.locations[0].1.start = u64::MAX,
                 _ => loader.locations[0].1.end = 1,
@@ -484,7 +503,14 @@ fn repeated_id_within_one_file_keeps_each_range() {
         assert_ne!(first.handle, second.handle);
         assert!(first.range.end < second.range.start);
         for hit in [first, second] {
-            assert_eq!(files.catalog().record_id(&hit.path, hit.range), Some("a"));
+            assert_eq!(
+                files
+                    .catalog()
+                    .record_ids(&hit.path, hit.range)
+                    .first()
+                    .copied(),
+                Some("a")
+            );
         }
     });
 }
@@ -521,7 +547,12 @@ fn unequal_file_groups_open_once_and_keep_absolute_ordinals() {
         opened.sort();
         assert_eq!(opened, paths);
         for (ordinal, (path, range)) in files.loader.locations.iter().enumerate() {
-            let id = files.catalog().record_id(path, range.clone()).unwrap();
+            let id = files
+                .catalog()
+                .record_ids(path, range.clone())
+                .first()
+                .copied()
+                .unwrap();
             assert_eq!(files.catalog().metadata(id)[0].ordinal, ordinal as u64);
         }
         let mut hits = Vec::new();
@@ -1048,7 +1079,12 @@ fn byte_budget_sealing_and_custom_segment_records_preserve_catalog_and_queries()
         assert!(files.segments.len() > 10);
         assert_eq!(files.catalog().len(), 91);
         for (ordinal, (path, range)) in files.loader.locations.iter().enumerate() {
-            let id = files.catalog().record_id(path, range.clone()).unwrap();
+            let id = files
+                .catalog()
+                .record_ids(path, range.clone())
+                .first()
+                .copied()
+                .unwrap();
             assert_eq!(files.catalog().metadata(id)[0].ordinal, ordinal as u64);
         }
         let query = Query::parse(&format!(r#"tag = "{pad}-00" && group = 0"#)).unwrap();
@@ -2077,7 +2113,7 @@ fn duplicate_object_key_falls_back_from_forward_sort() {
             first_rank: 1,
             second_rank: 9,
         };
-        col.add_record("dup", br#"{"id":"dup","group":1,"rank":9}"#, &dup)
+        col.add_record("dup", br#"{"id":"dup","group":1,"rank":9}"#, &[], &dup)
             .unwrap();
         assert!(
             !col.indexes[1]
@@ -2167,3 +2203,6 @@ fn file_query_builder_collect_count_raw_and_cancel() {
 
 #[path = "custom_fts_scan.test.rs"]
 mod custom_fts_scan;
+
+#[path = "tags.test.rs"]
+mod tags;

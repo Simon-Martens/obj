@@ -154,8 +154,14 @@ fn segment_builder_checkpoint_and_rollback_match_clean_build() {
     };
     let add = |b: &mut SegmentBuilder<'_>, idx: &mut SegmentIndexes, seen: &mut SeenPathTrie, i| {
         if i == 2 || i == 12 {
-            b.add_file_record(idx, &crate::helpers::RawTextRecord::fallback(b"raw"), seen)
-                .unwrap();
+            b.add_file_record(
+                idx,
+                &crate::helpers::RawTextRecord::fallback(b"raw"),
+                seen,
+                &[],
+                &mut Vec::new(),
+            )
+            .unwrap();
             return;
         }
         let value = match i % 8 {
@@ -183,7 +189,8 @@ fn segment_builder_checkpoint_and_rollback_match_clean_build() {
             ]
             .into(),
         );
-        b.add_file_record(idx, &row, seen).unwrap();
+        b.add_file_record(idx, &row, seen, &[], &mut Vec::new())
+            .unwrap();
     };
     let build = |rollback| {
         let mut builder = SegmentBuilder::new(&settings);

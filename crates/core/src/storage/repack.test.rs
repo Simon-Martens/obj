@@ -50,7 +50,7 @@ fn sliced_postings_and_decoded_costs_match_direct_build() {
                 range,
             })
             .collect();
-        let actual = repack(parts, expected.count, workers).unwrap();
+        let (actual, _) = repack(parts, expected.count, workers).unwrap();
         let mut costs = vec![0; selected.len()];
         for (field, reference) in actual.fields_slice().iter().zip(expected.fields_slice()) {
             let entries = |field: &FieldSegment| {
@@ -116,7 +116,7 @@ fn sliced_field_flags_reflect_surviving_dictionary_keys() {
             index: source.clone(),
             range: slot..slot + 1,
         };
-        let result = repack(vec![part], 1, 1).unwrap();
+        let (result, _) = repack(vec![part], 1, 1).unwrap();
         let field = &result.fields_slice()[0];
         assert_eq!(field.domain_flags, domain_flags);
         assert_eq!(field.direct_strings, direct_strings);
@@ -154,7 +154,7 @@ fn repacking_remaps_polymorphic_targets() {
             .unwrap(),
         range: 0..2,
     });
-    let result = repack(parts.into(), 4, 2).unwrap();
+    let (result, _) = repack(parts.into(), 4, 2).unwrap();
     let indices = SegmentIndexes::assemble(settings.clone(), vec![result], None);
     let field = indices[0].field_index().unwrap();
     assert_eq!(
@@ -212,7 +212,7 @@ fn repacking_clears_element_strings_and_terminal_array_flags_after_deletion() {
     let seg = builder.build(Records::from(&rows), false).unwrap();
     assert!(seg.fields[0].element_strings);
     assert!(seg.fields[0].has_terminal_array);
-    let repacked = repack(
+    let (repacked, _) = repack(
         vec![IndexSlice {
             index: seg,
             range: 1..2,

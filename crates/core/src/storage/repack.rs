@@ -120,7 +120,7 @@ pub(crate) fn repack(
     parts: Vec<IndexSlice>,
     count: u32,
     workers: usize,
-) -> Result<SegmentIndexes, Error> {
+) -> Result<(SegmentIndexes, Vec<Vec<u32>>), Error> {
     assert!(!parts.is_empty());
     assert!(count > 0);
     let custom_count = parts[0].index.custom_text_slice().len();
@@ -146,7 +146,11 @@ pub(crate) fn repack(
     );
     if parts.len() == 1 && parts[0].range == (0..parts[0].index.count) {
         assert_eq!(parts[0].index.count, count);
-        return Ok(parts.into_iter().next().unwrap().index);
+        let index = parts.into_iter().next().unwrap().index;
+        let remap = index.tags.as_ref().map_or_else(Vec::new, |tags| {
+            (0..tags.directory().len() as u32).collect()
+        });
+        return Ok((index, vec![remap]));
     }
     let targets = merge_relation_targets(&parts)?;
     let has_text = parts[0].index.text_ref().is_some();
@@ -177,7 +181,9 @@ pub(crate) fn repack(
             }
         }
     }
-    Ok(indexes)
+    let (tags, remaps) = super::tags::TagIndex::repack_slices(&slices(&parts).collect::<Vec<_>>())?;
+    indexes.tags = tags;
+    Ok((indexes, remaps))
 }
 
 /// Merge per-segment relation target tables into one destination table shared by repack workers.

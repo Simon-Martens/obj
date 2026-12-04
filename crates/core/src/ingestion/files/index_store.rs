@@ -851,6 +851,22 @@ impl<L: IndexLoader> FileIndex<L> {
         })
     }
 
+    /// Aggregate each selected collection's live tag counts, ordered by frequency and name.
+    pub fn tag_counts_sync(&self, collections: Option<&[&str]>) -> Vec<(String, u64)> {
+        let mut counts = std::collections::BTreeMap::new();
+        for (name, collection) in self.collections() {
+            if collections.is_some_and(|selected| !selected.contains(&name)) {
+                continue;
+            }
+            for (tag, count) in collection.tag_counts_sync() {
+                *counts.entry(tag).or_insert(0u64) += count;
+            }
+        }
+        let mut counts: Vec<_> = counts.into_iter().collect();
+        counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        counts
+    }
+
     pub fn collections(&self) -> impl Iterator<Item = (&str, &FileCollection<L>)> {
         self.by_name.iter().map(|(name, &id)| {
             (

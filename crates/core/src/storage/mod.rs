@@ -13,6 +13,8 @@ pub(crate) mod relations;
 #[cfg(feature = "file-ingestion")]
 pub(crate) mod repack;
 mod slots;
+#[cfg(feature = "file-ingestion")]
+pub(crate) mod tags;
 mod text;
 mod walk;
 #[cfg(feature = "file-ingestion")]

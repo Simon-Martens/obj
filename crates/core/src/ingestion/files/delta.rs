@@ -663,15 +663,22 @@ impl<'a> InlineBuilder<'a> {
         let len = input.version.len;
         let mut callback_error = None;
         let parsed = loader
-            .inline_records(id, input, scratch, |range, name, record| {
+            .inline_records(id, input, scratch, |range, name, tags, record| {
                 let result = (|| {
                     if range.start > range.end || range.end > len {
                         return Err(Error::InvalidRecordRange);
                     }
-                    self.builder
-                        .add_file_record(&mut self.index, record, &mut self.seen)?;
+                    let mut tag_ids = Vec::new();
+                    self.builder.add_file_record(
+                        &mut self.index,
+                        record,
+                        &mut self.seen,
+                        tags,
+                        &mut tag_ids,
+                    )?;
                     ranges.push((range.start, range.end));
                     self.rows.push(Row {
+                        tags: tag_ids.into_boxed_slice(),
                         id: name.into(),
                         loc: Location {
                             file,
@@ -710,12 +717,7 @@ pub(super) fn validate_record_ranges(rows: &[(u64, u64)]) -> Result<Option<Box<[
     if !sorted {
         ranges.sort_unstable();
     }
-    if ranges
-        .windows(2)
-        .any(|w| w[0].0 == w[1].0 && w[0].1 == w[1].1)
-    {
-        return Err(Error::InvalidRecordRange);
-    }
+
     assert_eq!(ranges.len(), rows.len());
     Ok((!sorted).then(|| ranges.into_iter().map(|r| r.2).collect()))
 }
@@ -954,6 +956,7 @@ impl<L: FileLoader> FileCollection<L> {
         &mut self,
         id: impl Into<Arc<str>>,
         payload: impl Into<Vec<u8>>,
+        tags: &[&str],
         record: &dyn Record,
     ) -> Result<RecordHandle, Error> {
         self.require_unmapped()?;
@@ -968,10 +971,14 @@ impl<L: FileLoader> FileCollection<L> {
         let next_file_id = self.catalog.sources.files.len();
         let mut builder = SegmentBuilder::new(&self.settings);
         let mut index = builder.start();
-        builder.add(&mut index, record, false)?;
+        let mut ids = Vec::new();
+        let mut seen = std::mem::take(&mut index.seen);
+        builder.add_file_record(&mut index, record, &mut seen, tags, &mut ids)?;
+        index.seen = seen;
         let segment = Arc::new(Segment {
             disk_id: 0,
             rows: super::mapped_catalog::SegmentRows::Owned(vec![Row {
+                tags: ids.into_boxed_slice(),
                 id,
                 loc: Location {
                     file: next_file_id,

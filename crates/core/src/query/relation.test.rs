@@ -40,12 +40,13 @@ impl FileLoader for Loader {
         &self,
         input: FileInput<'_>,
         _: &mut (),
-        mut emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        mut emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         let row: Json = serde_json::from_slice(input.bytes).unwrap();
         emit(
             0..input.bytes.len() as u64,
             row["id"].as_str().unwrap(),
+            &[],
             &decode(row.clone()),
         )
     }
@@ -86,6 +87,7 @@ async fn collection(index: &mut FileIndex<Loader>, name: &str, fields: &[&str], 
         col.add_record(
             row["id"].as_str().unwrap(),
             serde_json::to_vec(row).unwrap(),
+            &[],
             &decode(row.clone()),
         )
         .unwrap();

@@ -606,7 +606,7 @@ fn bind_field_operand<'a>(left_path: &Path, right_path: &'a Path) -> Result<Righ
 }
 
 /// Evaluate a scalar predicate directly while its reader-provided span is borrowed.
-fn literal_event_matches(
+pub(super) fn literal_event_matches(
     header: Event<'_>,
     comparison: Comparison,
     value: &BoundValue,

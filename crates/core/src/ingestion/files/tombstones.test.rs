@@ -87,7 +87,7 @@ impl MultiJsonLoader {
 /// Emit each newline-delimited JSON object from `input` with exact byte ranges.
 fn emit_jsonl_lines(
     input: FileInput<'_>,
-    mut emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error>,
+    mut emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let mut offset = 0usize;
     for chunk in input.bytes.split(|&byte| byte == b'\n') {
@@ -102,7 +102,7 @@ fn emit_jsonl_lines(
         let id = value["id"]
             .as_str()
             .ok_or_else(|| Error::FileSchema("missing string id".into()))?;
-        emit(start..end, id, &value)?;
+        emit(start..end, id, &[], &value)?;
     }
     Ok(())
 }
@@ -125,7 +125,7 @@ impl FileLoader for MultiJsonLoader {
         &self,
         input: FileInput<'_>,
         _: &mut crate::TextScratch,
-        emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         emit_jsonl_lines(input, emit)
     }
@@ -191,7 +191,7 @@ impl FileLoader for GatedJsonLoader {
         &self,
         input: FileInput<'_>,
         _: &mut crate::TextScratch,
-        emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         let name = input.path.file_name().and_then(|n| n.to_str());
         if name == Some("slow.jsonl") {
@@ -567,7 +567,13 @@ fn delete_handle_updates_counts_revision_lookups_and_is_idempotent() {
         assert_eq!(col.catalog().len(), 4);
         assert_eq!(col.revision(), rev0 + 1);
         assert!(col.catalog().resolve(handle).is_none());
-        assert_eq!(col.catalog().record_id(&file_a, ranges_a[1].clone()), None);
+        assert_eq!(
+            col.catalog()
+                .record_ids(&file_a, ranges_a[1].clone())
+                .first()
+                .copied(),
+            None
+        );
         assert!(col.catalog().metadata("a1").is_empty());
         assert!(matches!(
             file_entry(&col, &file_a).unwrap().status,
@@ -581,11 +587,17 @@ fn delete_handle_updates_counts_revision_lookups_and_is_idempotent() {
         assert!(!col.delete_handle(handle));
         assert_invalid_handles_rejected(&mut col);
         assert_eq!(
-            col.catalog().record_id(&file_a, ranges_a[0].clone()),
+            col.catalog()
+                .record_ids(&file_a, ranges_a[0].clone())
+                .first()
+                .copied(),
             Some("a0")
         );
         assert_eq!(
-            col.catalog().record_id(&file_b, ranges_b[1].clone()),
+            col.catalog()
+                .record_ids(&file_b, ranges_b[1].clone())
+                .first()
+                .copied(),
             Some("b1")
         );
         // Deleting the last two records of file_a leaves Indexed(0) until remove_file.
@@ -648,7 +660,10 @@ fn delete_by_id_handles_unique_duplicate_multi_segment_partial_and_missing_ids()
         assert!(col.catalog().metadata("dup").is_empty());
         for (handle, path, range) in dup_hits {
             assert!(col.catalog().resolve(handle).is_none());
-            assert_eq!(col.catalog().record_id(&path, range), None);
+            assert_eq!(
+                col.catalog().record_ids(&path, range).first().copied(),
+                None
+            );
         }
         assert_eq!(col.delete_by_id("dup"), 0);
         assert_eq!(col.delete_by_id("missing-id"), 0);
@@ -694,7 +709,13 @@ fn remove_file_handles_single_multi_record_and_multi_segment_files() {
         // Single-record file.
         assert_eq!(col.remove_file(&single), Some(1));
         assert!(file_entry(&col, &single).is_none());
-        assert_eq!(col.catalog().record_id(&single, single_r[0].clone()), None);
+        assert_eq!(
+            col.catalog()
+                .record_ids(&single, single_r[0].clone())
+                .first()
+                .copied(),
+            None
+        );
         let rev_after_single = col.revision();
         assert_eq!(col.remove_file(&single), None);
         assert_eq!(col.revision(), rev_after_single);
@@ -712,7 +733,10 @@ fn remove_file_handles_single_multi_record_and_multi_segment_files() {
         assert_eq!(col.remove_file(&large), None);
         for (handle, range) in large_handles.into_iter().zip(large_r) {
             assert!(col.catalog().resolve(handle).is_none());
-            assert_eq!(col.catalog().record_id(&large, range), None);
+            assert_eq!(
+                col.catalog().record_ids(&large, range).first().copied(),
+                None
+            );
         }
         // Unknown path returns None and leaves revision unchanged.
         let rev_now = col.revision();
@@ -1091,7 +1115,10 @@ fn cloned_snapshot_is_isolated_from_deletions_and_file_removals() {
         assert_eq!(snap.catalog().metadata("dup").len(), 2);
         assert!(snap.catalog().resolve(handle_a0).is_some());
         assert_eq!(
-            snap.catalog().record_id(&file_a, ranges_a[0].clone()),
+            snap.catalog()
+                .record_ids(&file_a, ranges_a[0].clone())
+                .first()
+                .copied(),
             Some("a0")
         );
         let snap_summary = snap
@@ -1170,7 +1197,11 @@ fn mutating_mid_build_snapshot_does_not_leak_later_published_files() {
         ));
         assert!(partial.failed_files().is_empty());
         assert_eq!(
-            partial.catalog().record_id(&slow, slow_ranges[0].clone()),
+            partial
+                .catalog()
+                .record_ids(&slow, slow_ranges[0].clone())
+                .first()
+                .copied(),
             None
         );
         assert!(partial.catalog().metadata("s0").is_empty());
@@ -1267,7 +1298,9 @@ fn deleting_all_records_empties_collection_and_zeroes_all_query_routes() {
         );
         assert_eq!(
             col.catalog()
-                .record_id(&rows[89].file, rows[89].range.clone()),
+                .record_ids(&rows[89].file, rows[89].range.clone())
+                .first()
+                .copied(),
             None
         );
         for base in empty_queries() {

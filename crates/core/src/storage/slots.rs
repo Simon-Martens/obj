@@ -1,7 +1,7 @@
 //! Sorted segment-local memberships shared by field postings and query execution.
 
 /// A singleton needs no allocation. Larger sets use the smaller of sorted IDs and occupied words.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) enum Slots {
     One(u32),
     Sparse(Vec<u32>),

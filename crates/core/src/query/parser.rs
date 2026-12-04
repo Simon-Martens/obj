@@ -254,9 +254,12 @@ impl<'a> Parser<'_, 'a> {
         if let Some(term) = self.try_named_fts()? {
             return Ok(term);
         }
+        if self.eat("#") {
+            return self.tag_leaf();
+        }
         let path = self.target()?;
         self.space();
-        let modifier = self.parse_modifier()?;
+        let mut modifier = self.parse_modifier()?;
         self.space();
         // A bare metadata :null is the original shorthand for equality to null.
         if path.metadata().is_some()
@@ -275,7 +278,15 @@ impl<'a> Parser<'_, 'a> {
         } else {
             Quantifier::All
         };
-        let comparison = self.comparison_operator()?;
+        let comparison = if path.metadata() == Some(crate::MetadataField::RecordTags)
+            && modifier.is_none()
+            && self.eat_word_op("=i")
+        {
+            modifier = Some(super::Modifier::Lower);
+            Comparison::Eq
+        } else {
+            self.comparison_operator()?
+        };
         self.space();
         let operand = self.operand(comparison.is_contains())?;
         Ok(match modifier {
@@ -295,6 +306,34 @@ impl<'a> Parser<'_, 'a> {
         })
     }
 
+    fn tag_leaf(&mut self) -> Result<Term<'a>, Error> {
+        let tag = if self.rest().starts_with(['"', '\'']) {
+            let value = self.string(false)?;
+            if !crate::is_valid_tag(&value) {
+                return Err(self.error("invalid tag name"));
+            }
+            value
+        } else {
+            let start = self.pos;
+            while let Some(ch) = self.rest().chars().next() {
+                if ch.is_whitespace() || "()&|=<>~!?,'\"#".contains(ch) {
+                    break;
+                }
+                self.pos += ch.len_utf8();
+            }
+            let raw = &self.input[start..self.pos];
+            if !crate::is_valid_tag(raw) {
+                return Err(self.error("expected valid tag name after #"));
+            }
+            raw.to_owned()
+        };
+        Ok(Term::Predicate {
+            path: crate::Target::Metadata(crate::MetadataField::RecordTags),
+            comparison: Comparison::Eq,
+            quantifier: Quantifier::Any,
+            operand: Operand::Literal(Literal::String(tag.into())),
+        })
+    }
     fn try_named_fts(&mut self) -> Result<Option<Term<'a>>, Error> {
         let name = self.word();
         let Some(after) = self
@@ -667,6 +706,7 @@ impl<'a> Parser<'_, 'a> {
             return self.path().map(Target::Data);
         }
         let field = match word {
+            "@record.tags" => RecordTags,
             "@record.raw" => RecordRaw,
             "@record.id" => RecordId,
             "@record.collection" => RecordCollection,

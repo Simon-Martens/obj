@@ -365,6 +365,28 @@ impl Collector {
         if let Some((m, h)) = meta
             && let Some(field) = p.left_meta
         {
+            if field == crate::MetadataField::RecordTags
+                && p.modifier.is_none()
+                && let Some(value) = p.literal()
+                && !matches!(value, super::term::BoundValue::Container(_))
+            {
+                for tag in h.tags {
+                    let event = crate::Event::Text(tag);
+                    if super::predicate::literal_event_matches(
+                        event,
+                        p.comparison,
+                        value,
+                        &mut self.scratch.fold,
+                    )? {
+                        if self.out.matches.len() == self.options.max_matches {
+                            self.out.truncated = true;
+                            break;
+                        }
+                        self.predicate_match(p, index, Target::Metadata(field), event);
+                    }
+                }
+                return Ok(true);
+            }
             let value = m.value(field, h);
             value.read(&mut |event| {
                 self.predicate_match(p, index, Target::Metadata(field), event);

@@ -255,6 +255,7 @@ fn collection_export_json_works_with_custom_with_reader_non_record_type() {
 #[test]
 fn single_hit_envelope_writers_reject_non_whitespace_indent() {
     let hit = crate::ingestion::FileHit {
+        tags: Default::default(),
         is_raw_fallback: false,
         id: "a",
         handle: crate::ingestion::RecordHandle {

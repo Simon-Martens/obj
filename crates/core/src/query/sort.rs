@@ -50,6 +50,12 @@ struct Rank {
 const WINDOW_MAX: usize = 4096;
 
 pub(super) fn validate(sorts: &[Sort]) -> Result<Vec<CompiledSort>, Error> {
+    if sorts
+        .iter()
+        .any(|s| s.path.metadata() == Some(crate::MetadataField::RecordTags))
+    {
+        return Err(Error::InvalidPredicate("cannot sort by @record.tags"));
+    }
     if sorts.iter().any(|sort| {
         sort.path
             .data()

@@ -52,13 +52,13 @@ struct DirtyInlineSource {
     id: Arc<str>,
     path: Arc<Path>,
     bytes: Arc<[u8]>,
-    deleted_ranges: Vec<(u64, u64)>,
+    deleted_ordinals: Vec<usize>,
 }
 
 /// Live file-backed and inline sources belonging to dirty segments that must be rebuilt.
 struct DirtyInputs {
     disk_paths: Vec<PathBuf>,
-    disk_deleted_ranges: HashMap<PathBuf, Vec<(u64, u64)>>,
+    disk_deleted_ordinals: HashMap<PathBuf, Vec<usize>>,
     inline_sources: Vec<DirtyInlineSource>,
 }
 
@@ -237,7 +237,7 @@ fn propagate_spanning_files(catalog: &FileCatalog, dirty: &mut [bool]) {
 fn collect_dirty_inputs(catalog: &FileCatalog, dirty: &[bool]) -> DirtyInputs {
     let ranges = &catalog.sources.ranges;
     let mut disk_paths = Vec::new();
-    let mut disk_deleted_ranges = HashMap::new();
+    let mut disk_deleted_ordinals = HashMap::new();
     let mut inline_sources = Vec::new();
     for file in 0..catalog.sources.files.len() {
         let Some(placement) = catalog.placement(file) else {
@@ -250,11 +250,11 @@ fn collect_dirty_inputs(catalog: &FileCatalog, dirty: &[bool]) -> DirtyInputs {
         if !dirty[segment_index] {
             continue;
         }
-        let deleted_ranges = collect_file_deleted_ranges(
+        let deleted_ordinals = collect_file_deleted_ordinals(
             catalog,
             placement.first..placement.first + placement.count,
         );
-        if deleted_ranges.len() == placement.count {
+        if deleted_ordinals.len() == placement.count {
             continue;
         }
         let table = &catalog.sources.files;
@@ -265,34 +265,33 @@ fn collect_dirty_inputs(catalog: &FileCatalog, dirty: &[bool]) -> DirtyInputs {
                 id: live_id,
                 path: table.file_path(file).into_owned().into(),
                 bytes: Arc::from(bytes.as_ref()),
-                deleted_ranges,
+                deleted_ordinals,
             });
         } else {
             let path = table.file_path(file).into_owned();
-            if !deleted_ranges.is_empty() {
-                disk_deleted_ranges.insert(path.clone(), deleted_ranges);
+            if !deleted_ordinals.is_empty() {
+                disk_deleted_ordinals.insert(path.clone(), deleted_ordinals);
             }
             disk_paths.push(path);
         }
     }
-    assert!(disk_deleted_ranges.len() <= disk_paths.len());
+    assert!(disk_deleted_ordinals.len() <= disk_paths.len());
     DirtyInputs {
         disk_paths,
-        disk_deleted_ranges,
+        disk_deleted_ordinals,
         inline_sources,
     }
 }
 
-fn collect_file_deleted_ranges(
+fn collect_file_deleted_ordinals(
     catalog: &FileCatalog,
     range: std::ops::Range<usize>,
-) -> Vec<(u64, u64)> {
+) -> Vec<usize> {
     let mut deleted = Vec::new();
     for physical in range.clone() {
         let handle = catalog.sources.handle(physical);
         if catalog.tombstones.is_deleted(handle) {
-            let loc = catalog.sources.row_loc(physical);
-            deleted.push((loc.start, loc.end));
+            deleted.push(physical - range.start);
         }
     }
     assert!(deleted.len() <= range.len());
@@ -374,7 +373,7 @@ fn append_clean_segments(
 
 fn append_rebuilt_disk_delta(
     delta: super::delta::IngestedDelta,
-    deleted_ranges: &HashMap<PathBuf, Vec<(u64, u64)>>,
+    deleted_ordinals: &HashMap<PathBuf, Vec<usize>>,
     state: &mut CompactedState,
 ) -> Result<u32, Error> {
     let base_file = state.files.len();
@@ -404,11 +403,12 @@ fn append_rebuilt_disk_delta(
         let count = remapped.indexes.count;
         segmentation::append(&mut state.ranges, count)?;
         state.tombstones.push_segment();
-        apply_partial_range_tombstones(
+        apply_partial_ordinal_tombstones(
             &remapped,
             segment_index,
+            segment_base,
             &state.files,
-            deleted_ranges,
+            deleted_ordinals,
             &mut state.tombstones,
         );
         state.chunks.push(remapped);
@@ -417,22 +417,26 @@ fn append_rebuilt_disk_delta(
     Ok(rebuilt)
 }
 
-fn apply_partial_range_tombstones(
+fn apply_partial_ordinal_tombstones(
     segment: &Segment,
     segment_index: usize,
+    segment_base: usize,
     files: &FileTable,
-    deleted_ranges: &HashMap<PathBuf, Vec<(u64, u64)>>,
+    deleted_ordinals: &HashMap<PathBuf, Vec<usize>>,
     tombstones: &mut Tombstones,
 ) {
-    if deleted_ranges.is_empty() {
+    if deleted_ordinals.is_empty() {
         return;
     }
     let count = segment.indexes.count;
     for slot in 0..segment.indexes.count {
         let loc = segment.rows.loc(slot);
-        let path: &Path = &files.delta_source(loc.file).path;
-        if let Some(ranges) = deleted_ranges.get(path)
-            && ranges.contains(&(loc.start, loc.end))
+        let source = files.delta_source(loc.file);
+        let path: &Path = &source.path;
+        if let Some(ranges) = deleted_ordinals.get(path)
+            && ranges
+                .binary_search(&(segment_base + slot as usize - source.placed.get().unwrap().first))
+                .is_ok()
         {
             tombstones.mark_deleted(
                 super::RecordHandle {
@@ -452,7 +456,7 @@ struct RebuiltInlineSource {
     first: usize,
     count: usize,
     range_order: Option<Box<[usize]>>,
-    deleted_ranges: Vec<(u64, u64)>,
+    deleted_ordinals: Vec<usize>,
 }
 
 /// Re-indexed inline sources packed together into shared sealed segments.
@@ -494,7 +498,7 @@ async fn rebuild_inline_sources<L: FileLoader>(
             first,
             count,
             range_order,
-            deleted_ranges: item.deleted_ranges,
+            deleted_ordinals: item.deleted_ordinals,
         });
     }
     builder.seal();
@@ -510,7 +514,7 @@ fn append_rebuilt_inline_batch(
 ) -> Result<u32, Error> {
     let base_file = state.files.len();
     let base_physical = state.ranges.last().map_or(0, |range| range.ordinals().end);
-    let mut deleted_by_file: HashMap<usize, Vec<(u64, u64)>> = HashMap::new();
+    let mut deleted_by_file: HashMap<usize, Vec<usize>> = HashMap::new();
     for item in delta.sources {
         let new_file = state.files.len();
         assert!(item.source.opened.set(state.revision).is_ok());
@@ -525,8 +529,8 @@ fn append_rebuilt_inline_batch(
                 })
                 .is_ok()
         );
-        if !item.deleted_ranges.is_empty() {
-            deleted_by_file.insert(new_file, item.deleted_ranges);
+        if !item.deleted_ordinals.is_empty() {
+            deleted_by_file.insert(new_file, item.deleted_ordinals);
         }
         state.files.push(item.source);
     }
@@ -547,10 +551,20 @@ fn append_rebuilt_inline_batch(
         state.tombstones.push_segment();
         for slot in 0..remapped.indexes.count {
             let loc = remapped.rows.loc(slot);
-            if deleted_by_file
-                .get(&loc.file)
-                .is_some_and(|ranges| ranges.contains(&(loc.start, loc.end)))
-            {
+            if deleted_by_file.get(&loc.file).is_some_and(|ranges| {
+                ranges
+                    .binary_search(
+                        &(segment_base + slot as usize
+                            - state
+                                .files
+                                .delta_source(loc.file)
+                                .placed
+                                .get()
+                                .unwrap()
+                                .first),
+                    )
+                    .is_ok()
+            }) {
                 state.tombstones.mark_deleted(
                     super::RecordHandle {
                         segment: segment_index,
@@ -661,7 +675,7 @@ impl<L: FileLoader> FileCollection<L> {
             segments_before,
             &dirty,
             disk_delta,
-            &dirty_inputs.disk_deleted_ranges,
+            &dirty_inputs.disk_deleted_ordinals,
             inline_delta,
         )?;
         summary.elapsed_ns = started.elapsed().as_nanos();
@@ -673,7 +687,7 @@ impl<L: FileLoader> FileCollection<L> {
         segments_before: u32,
         dirty: &[bool],
         disk_delta: Option<IngestedDelta>,
-        disk_deleted_ranges: &HashMap<PathBuf, Vec<(u64, u64)>>,
+        disk_deleted_ordinals: &HashMap<PathBuf, Vec<usize>>,
         inline_delta: Option<PackedInlineDelta>,
     ) -> Result<CompactSummary, Error> {
         let old_deleted = self.catalog.tombstones.deleted_count();
@@ -691,7 +705,7 @@ impl<L: FileLoader> FileCollection<L> {
         let (segments_reused, copied_clean) =
             append_clean_segments(&self.catalog, dirty, &mut state)?;
         let mut segments_rebuilt = match disk_delta {
-            Some(delta) => append_rebuilt_disk_delta(delta, disk_deleted_ranges, &mut state)?,
+            Some(delta) => append_rebuilt_disk_delta(delta, disk_deleted_ordinals, &mut state)?,
             None => 0,
         };
         if let Some(delta) = inline_delta {

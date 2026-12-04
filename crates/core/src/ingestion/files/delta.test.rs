@@ -93,7 +93,7 @@ impl CountingJsonLoader {
 fn emit_jsonl(
     input: FileInput<'_>,
     fallback_id: Option<&str>,
-    mut emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error>,
+    mut emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let mut offset = 0usize;
     for chunk in input.bytes.split(|&byte| byte == b'\n') {
@@ -109,7 +109,7 @@ fn emit_jsonl(
             .as_str()
             .or(fallback_id)
             .ok_or_else(|| Error::FileSchema("missing string id".into()))?;
-        emit(start..end, id, &value)?;
+        emit(start..end, id, &[], &value)?;
     }
     Ok(())
 }
@@ -138,7 +138,7 @@ impl FileLoader for CountingJsonLoader {
         &self,
         input: FileInput<'_>,
         _: &mut crate::TextScratch,
-        emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         self.tracker.disk_opens.fetch_add(1, Ordering::SeqCst);
         self.tracker
@@ -154,7 +154,7 @@ impl FileLoader for CountingJsonLoader {
         id: &str,
         input: FileInput<'_>,
         _: &mut crate::TextScratch,
-        emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         self.tracker.inline_calls.fetch_add(1, Ordering::SeqCst);
         emit_jsonl(input, Some(id), emit)
@@ -344,18 +344,31 @@ async fn assert_after_add_update_remove(
     assert_eq!(col.catalog().metadata("doc-002").len(), 1);
     assert!(col.catalog().metadata("doc-006").is_empty());
     assert_eq!(
-        col.catalog().record_id(&added.0, 0..added.1.len() as u64),
+        col.catalog()
+            .record_ids(&added.0, 0..added.1.len() as u64)
+            .first()
+            .copied(),
         Some("doc-010")
     );
-    assert_eq!(col.catalog().record_id(&updated.0, 0..old_len), None);
     assert_eq!(
         col.catalog()
-            .record_id(&updated.0, 0..updated.1.len() as u64),
+            .record_ids(&updated.0, 0..old_len)
+            .first()
+            .copied(),
+        None
+    );
+    assert_eq!(
+        col.catalog()
+            .record_ids(&updated.0, 0..updated.1.len() as u64)
+            .first()
+            .copied(),
         Some("doc-002")
     );
     assert_eq!(
         col.catalog()
-            .record_id(&removed.0, 0..removed.1.len() as u64),
+            .record_ids(&removed.0, 0..removed.1.len() as u64)
+            .first()
+            .copied(),
         None
     );
     let active_paths: HashSet<_> = col.files().map(|f| f.path.to_path_buf()).collect();
@@ -435,7 +448,10 @@ async fn assert_reborn_path_visible(
     assert!(col.catalog().metadata("a-v3").is_empty());
     assert_eq!(col.catalog().metadata("a-reborn").len(), 1);
     assert_eq!(
-        col.catalog().record_id(a_path, 0..v4.len() as u64),
+        col.catalog()
+            .record_ids(a_path, 0..v4.len() as u64)
+            .first()
+            .copied(),
         Some("a-reborn")
     );
     let (old_hits, _) = collect_query(
@@ -972,7 +988,7 @@ fn build_mapped_rejects_incremental_mutations_and_compact() {
             Err(Error::Reader(_))
         ));
         assert!(matches!(
-            col.add_record("inline", payload.as_bytes(), &val),
+            col.add_record("inline", payload.as_bytes(), &[], &val),
             Err(Error::Reader(_))
         ));
         assert!(matches!(col.refresh().await, Err(Error::Reader(_))));
@@ -1000,7 +1016,13 @@ fn compact_preserves_partial_delete_handle_on_multi_record_file() {
         assert_eq!(col.catalog().len(), 3);
         assert_eq!(col.deleted_records(), 1);
         assert!(col.catalog().metadata("m-001").is_empty());
-        assert_eq!(col.catalog().record_id(&multi, records[1].1.clone()), None);
+        assert_eq!(
+            col.catalog()
+                .record_ids(&multi, records[1].1.clone())
+                .first()
+                .copied(),
+            None
+        );
         assert!(matches!(
             file_entry(&col, &multi).unwrap().status,
             FileStatus::Indexed(3)
@@ -1012,7 +1034,10 @@ fn compact_preserves_partial_delete_handle_on_multi_record_file() {
         assert_full_parity(&col, &expected).await;
         for i in [0, 2, 3] {
             assert_eq!(
-                col.catalog().record_id(&multi, records[i].1.clone()),
+                col.catalog()
+                    .record_ids(&multi, records[i].1.clone())
+                    .first()
+                    .copied(),
                 Some(records[i].0.as_str())
             );
         }
@@ -1175,10 +1200,10 @@ fn inline_add_and_add_record_queries_delivery_refresh_and_deletes() {
         let v2: Value = serde_json::from_str(&inline_docs[2].1).unwrap();
         let v3: Value = serde_json::from_str(&inline_docs[3].1).unwrap();
         let h2 = col
-            .add_record("in-rec-0", inline_docs[2].1.as_bytes(), &v2)
+            .add_record("in-rec-0", inline_docs[2].1.as_bytes(), &[], &v2)
             .unwrap();
         let h3 = col
-            .add_record("in-rec-1", inline_docs[3].1.as_bytes(), &v3)
+            .add_record("in-rec-1", inline_docs[3].1.as_bytes(), &[], &v3)
             .unwrap();
         assert_eq!(col.catalog().resolve(h0[0]).unwrap().id, "in-add-0");
         assert_eq!(col.catalog().resolve(h2).unwrap().id, "in-rec-0");
@@ -1216,7 +1241,8 @@ fn inline_compact_packs_small_segments_with_zero_disk_opens() {
                 col.add(json.as_bytes(), id.as_str()).await.unwrap()[0]
             } else {
                 let val: Value = serde_json::from_str(&json).unwrap();
-                col.add_record(id.as_str(), json.as_bytes(), &val).unwrap()
+                col.add_record(id.as_str(), json.as_bytes(), &[], &val)
+                    .unwrap()
             };
             inline_docs.push((id, json));
             handles.push(handle);
@@ -1494,7 +1520,10 @@ fn mixed_file_sizes_share_segments_through_refresh_compact_and_reopen() {
                     path
                 );
                 assert_eq!(
-                    col.catalog().record_id(path, range.clone()),
+                    col.catalog()
+                        .record_ids(path, range.clone())
+                        .first()
+                        .copied(),
                     Some(id.as_str())
                 );
             }

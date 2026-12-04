@@ -26,6 +26,9 @@ impl Metadata {
         use MetadataField::*;
         match field {
             RecordCollection => self.collection(),
+            RecordTags => {
+                Literal::Array(hit.tags.iter().map(|t| Literal::String(t.into())).collect())
+            }
             RecordRaw => Literal::Bool(hit.is_raw_fallback),
             RecordId => Literal::String(hit.id.into()),
             RecordOrdinal => hit.ordinal.into(),
@@ -71,11 +74,27 @@ impl Metadata {
         if let Some(matched) = self.match_fast_literal(p, hit) {
             return Ok(matched);
         }
-        let left = p.left_meta.map(|f| self.value(f, hit));
-        let right = p.right_meta.map(|f| self.value(f, hit));
+        let tags = TagListRecord(hit.tags);
+        let value = |field: Option<MetadataField>| {
+            field
+                .filter(|&f| f != MetadataField::RecordTags)
+                .map(|f| self.value(f, hit))
+        };
+        let left = value(p.left_meta);
+        let right = value(p.right_meta);
+        let side = |field| {
+            if field == Some(MetadataField::RecordTags) {
+                &tags as &dyn Record
+            } else {
+                row
+            }
+        };
         p.matches_rows(
-            left.as_ref().map_or(row, |v| v as &dyn Record),
-            right.as_ref().map_or(row, |v| v as &dyn Record),
+            left.as_ref()
+                .map_or(side(p.left_meta), |v| v as &dyn Record),
+            right
+                .as_ref()
+                .map_or(side(p.right_meta), |v| v as &dyn Record),
             scratch,
         )
     }
@@ -175,4 +194,19 @@ fn time(t: SystemTime) -> Literal<'static> {
 
 fn nanos(t: SystemTime) -> i128 {
     crate::DatetimeKey::from_system_time(t).0
+}
+
+/// Streams row tag names through the same array visitor used for structured fields.
+pub(crate) struct TagListRecord<'a>(pub(crate) crate::RecordTags<'a>);
+impl Record for TagListRecord<'_> {
+    fn read(&self, emit: &mut crate::Visitor<'_>) -> Result<(), Error> {
+        if emit(crate::Event::Array)?.is_continue() {
+            for name in self.0 {
+                if emit(crate::Event::Element(&name))?.is_break() {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
 }

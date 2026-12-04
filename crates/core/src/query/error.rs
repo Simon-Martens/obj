@@ -8,6 +8,8 @@ pub enum Error {
     Reader(String),
     /// A loader-reported validation failure scoped to the current source.
     FileSchema(String),
+    InvalidTag(String),
+    TooManyTags,
     InvalidRecordRange,
     Cancelled,
     StaleSource(std::path::PathBuf),
@@ -55,6 +57,8 @@ impl fmt::Display for Error {
             Self::StaleSource(path) => {
                 write!(formatter, "indexed file changed: {}", path.display())
             }
+            Self::InvalidTag(tag) => write!(formatter, "invalid record tag {tag:?}"),
+            Self::TooManyTags => formatter.write_str("record or segment tag limit exceeded"),
             Self::InvalidRecordRange => formatter.write_str("invalid record range"),
             Self::Cancelled => formatter.write_str("operation cancelled"),
             Self::FileSchema(message) => formatter.write_str(message),

@@ -151,9 +151,32 @@ pub(super) struct Location {
     pub end: u64,
 }
 
+/// Zero-allocation borrowed view of one record's deduplicated UTF-8 tags.
+#[derive(Clone, Copy, Default)]
+pub struct RecordTags<'a> {
+    repr: RecordTagsRepr<'a>,
+}
+
+#[derive(Clone, Copy, Default)]
+enum RecordTagsRepr<'a> {
+    #[default]
+    Empty,
+    Owned {
+        dir: &'a crate::storage::tags::TagDirectory,
+        ids: &'a [u32],
+    },
+    Mapped {
+        dir: &'a crate::storage::tags::TagDirectory,
+        bytes: &'a [u8],
+    },
+    Slice(&'a [&'a str]),
+    Strings(&'a [String]),
+}
+
 /// A row lives exactly once, in the segment containing its postings.
 #[derive(Clone)]
 pub(super) struct Row {
+    pub tags: Box<[u32]>,
     pub id: Arc<str>,
     pub loc: Location,
 }
@@ -694,6 +717,7 @@ pub struct FileCatalog {
 /// (dense when no records are deleted), and handle survives later snapshots.
 #[derive(Debug, Clone)]
 pub struct FileHit<'a> {
+    pub tags: RecordTags<'a>,
     pub is_raw_fallback: bool,
     pub ordinal: u64,
     pub handle: RecordHandle,
@@ -825,29 +849,41 @@ impl FileCatalog {
             .as_deref()
             .filter(|_| self.sources.files.delta_len == 0)
     }
-    pub fn record_id(&self, path: &Path, range: Range<u64>) -> Option<&str> {
-        let file = self.lookup_path(path)?;
-        let p = self.placement(file)?;
+    /// Return all live record IDs at `(path, range)` in logical in-file ordinal order.
+    pub fn record_ids(&self, path: &Path, range: Range<u64>) -> Vec<&str> {
+        let Some(file) = self.lookup_path(path) else {
+            return Vec::new();
+        };
+        let Some(p) = self.placement(file) else {
+            return Vec::new();
+        };
         let key = (range.start, range.end);
         let offset = |i: usize| p.range_order.get(i);
         let mut left = 0;
         let mut right = p.count;
         while left < right {
             let mid = left + (right - left) / 2;
-            let physical = p.first + offset(mid);
-            let loc = self.sources.row_loc(physical);
-            match (loc.start, loc.end).cmp(&key) {
-                std::cmp::Ordering::Less => left = mid + 1,
-                std::cmp::Ordering::Greater => right = mid,
-                std::cmp::Ordering::Equal => {
-                    if self.tombstones.is_deleted(self.sources.handle(physical)) {
-                        return None;
-                    }
-                    return Some(self.sources.row_id(physical));
-                }
+            let loc = self.sources.row_loc(p.first + offset(mid));
+            if (loc.start, loc.end) < key {
+                left = mid + 1;
+            } else {
+                right = mid;
             }
         }
-        None
+        let mut out = Vec::new();
+        while left < p.count {
+            let physical = p.first + offset(left);
+            let loc = self.sources.row_loc(physical);
+            if (loc.start, loc.end) != key {
+                break;
+            }
+            if !self.tombstones.is_deleted(self.sources.handle(physical)) {
+                out.push(self.sources.row_id(physical));
+            }
+            left += 1;
+        }
+        assert!(out.len() <= p.count);
+        out
     }
     /// All live published records with this loader ID, in this snapshot's logical input order.
     pub fn metadata(&self, id: &str) -> Vec<FileHit<'_>> {
@@ -959,11 +995,18 @@ impl FileCatalog {
         )
     }
 
+    pub(crate) fn tag_index(&self, segment: usize) -> Option<&crate::storage::tags::TagIndex> {
+        self.sources.chunks[segment].indexes.tags.as_deref()
+    }
+
     pub(crate) fn hit(&self, i: usize) -> FileHit<'_> {
         let handle = self.sources.handle(i);
         let (id, loc) = self.sources.chunks[handle.segment].rows.get(handle.slot);
         let table = &self.sources.files;
         FileHit {
+            tags: self.sources.chunks[handle.segment]
+                .rows
+                .tags(handle.slot, self.tag_index(handle.segment)),
             is_raw_fallback: self.is_raw_fallback(handle),
             ordinal: self.ordinal_in_file(i, loc.file) as u64,
             handle,
@@ -976,4 +1019,115 @@ impl FileCatalog {
 }
 pub(super) fn stale(path: &Path) -> Error {
     Error::StaleSource(path.into())
+}
+
+impl<'a> RecordTags<'a> {
+    pub const fn empty() -> Self {
+        Self {
+            repr: RecordTagsRepr::Empty,
+        }
+    }
+    pub const fn from_slice(tags: &'a [&'a str]) -> Self {
+        Self {
+            repr: RecordTagsRepr::Slice(tags),
+        }
+    }
+    pub const fn from_strings(tags: &'a [String]) -> Self {
+        Self {
+            repr: RecordTagsRepr::Strings(tags),
+        }
+    }
+    pub(super) fn from_owned(dir: &'a crate::storage::tags::TagDirectory, ids: &'a [u32]) -> Self {
+        Self {
+            repr: RecordTagsRepr::Owned { dir, ids },
+        }
+    }
+    pub(super) fn from_mapped(
+        dir: &'a crate::storage::tags::TagDirectory,
+        bytes: &'a [u8],
+    ) -> Self {
+        assert!(bytes.len().is_multiple_of(4));
+        Self {
+            repr: RecordTagsRepr::Mapped { dir, bytes },
+        }
+    }
+    pub fn len(&self) -> usize {
+        match self.repr {
+            RecordTagsRepr::Empty => 0,
+            RecordTagsRepr::Slice(s) => s.len(),
+            RecordTagsRepr::Strings(s) => s.len(),
+            RecordTagsRepr::Owned { ids, .. } => ids.len(),
+            RecordTagsRepr::Mapped { bytes, .. } => bytes.len() / 4,
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    pub fn get(&self, index: usize) -> Option<&'a str> {
+        match self.repr {
+            RecordTagsRepr::Empty => None,
+            RecordTagsRepr::Slice(s) => s.get(index).copied(),
+            RecordTagsRepr::Strings(s) => s.get(index).map(String::as_str),
+            RecordTagsRepr::Owned { dir, ids } => ids.get(index).map(|&id| dir.name(id)),
+            RecordTagsRepr::Mapped { dir, bytes } => (index < bytes.len() / 4)
+                .then(|| dir.name(super::mapped_catalog::word(bytes, index * 4))),
+        }
+    }
+    pub fn iter(&self) -> RecordTagsIter<'a> {
+        RecordTagsIter {
+            tags: *self,
+            range: 0..self.len(),
+        }
+    }
+    pub fn contains(&self, tag: &str) -> bool {
+        self.iter().any(|name| name == tag)
+    }
+    pub fn to_vec(&self) -> Vec<String> {
+        self.iter().map(str::to_owned).collect()
+    }
+}
+impl std::fmt::Debug for RecordTags<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+impl PartialEq for RecordTags<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.iter().eq(other.iter())
+    }
+}
+impl Eq for RecordTags<'_> {}
+/// Iterates over a row's tags in first-emitted order.
+pub struct RecordTagsIter<'a> {
+    tags: RecordTags<'a>,
+    range: Range<usize>,
+}
+impl<'a> Iterator for RecordTagsIter<'a> {
+    type Item = &'a str;
+    fn next(&mut self) -> Option<Self::Item> {
+        self.tags.get(self.range.next()?)
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.range.size_hint()
+    }
+}
+impl DoubleEndedIterator for RecordTagsIter<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.tags.get(self.range.next_back()?)
+    }
+}
+impl ExactSizeIterator for RecordTagsIter<'_> {}
+impl<'a> IntoIterator for RecordTags<'a> {
+    type Item = &'a str;
+    type IntoIter = RecordTagsIter<'a>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+impl<'a> IntoIterator for &RecordTags<'a> {
+    type Item = &'a str;
+    type IntoIter = RecordTagsIter<'a>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
 }

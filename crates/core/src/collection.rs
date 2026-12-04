@@ -360,3 +360,36 @@ pub(crate) fn validate_fields(fields: &[Path]) -> Result<(), Error> {
     }
     Ok(())
 }
+
+/// Maximum UTF-8 byte length of one record tag.
+pub const TAG_BYTES_MAX: usize = 128;
+/// Maximum number of tags attached to a single emitted record.
+pub const TAGS_PER_RECORD_MAX: usize = 64;
+/// Maximum number of distinct tags interned inside one segment.
+pub const TAGS_PER_SEGMENT_MAX: usize = 65_536;
+
+const _: () = {
+    assert!(TAG_BYTES_MAX > 0);
+    assert!(TAGS_PER_RECORD_MAX > 0);
+    assert!(TAGS_PER_SEGMENT_MAX > 0);
+    assert!(TAGS_PER_SEGMENT_MAX <= u32::MAX as usize);
+};
+
+/// Return `true` when `tag` is non-empty, within `TAG_BYTES_MAX`, and has no ASCII control bytes.
+pub fn is_valid_tag(tag: &str) -> bool {
+    !tag.is_empty() && tag.len() <= TAG_BYTES_MAX && !tag.bytes().any(|b| b < 0x20)
+}
+
+/// Validate a slice of record tags before ingestion or loader configuration.
+pub fn validate_tags(tags: &[&str]) -> Result<(), Error> {
+    if tags.len() > TAGS_PER_RECORD_MAX {
+        return Err(Error::TooManyTags);
+    }
+    for &tag in tags {
+        if !is_valid_tag(tag) {
+            return Err(Error::InvalidTag(tag.to_owned()));
+        }
+    }
+    assert!(tags.len() <= TAGS_PER_RECORD_MAX);
+    Ok(())
+}

@@ -414,7 +414,7 @@ fn record_and_bytes_and_record_delivery_and_load_value_work_across_disk_and_inli
         let inline_raw = br#"{"id":"mem0","tag":"alpha","score":99,"note":"hello inline"}"#;
         let inline_doc: serde_json::Value = serde_json::from_slice(inline_raw).unwrap();
         let inline_handle = files
-            .add_record("mem0", inline_raw.to_vec(), &inline_doc)
+            .add_record("mem0", inline_raw.to_vec(), &[], &inline_doc)
             .unwrap();
         assert_eq!(inline_handle.slot, 0);
 
@@ -502,7 +502,7 @@ impl FileLoader for DoubleEmitLoader {
         &self,
         input: FileInput<'_>,
         scratch: &mut crate::TextScratch,
-        emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         self.0.records(input, scratch, emit).await
     }
