@@ -9,7 +9,7 @@ use crate::{
 
 use super::{
     Error, Hit, Query, QuerySummary, merge,
-    plan::{Instruction, Plan, PlannedTerm, bind},
+    plan::{FilterExpr, Plan, PlannedTerm, bind},
     sort,
 };
 
@@ -287,14 +287,20 @@ impl<'a, R> Collection<'a, R> {
                 self.emit_page(cancel, page, total, ordinals, emit)
             }
             SortRoute::IndexedPrefix { index } => {
-                let ordinals = self.prefix_ordinals(
+                let buckets = merge::prefix_buckets(
                     cancel,
-                    index,
+                    &self.indexes[index],
                     &plan.sort_bounds,
                     matches,
+                    query.sort[0].direction,
+                    start as usize,
+                    count as usize,
+                )?;
+                let ordinals = self.prefix_ordinals(
+                    cancel,
+                    buckets,
                     &query.sort,
                     &plan.compiled,
-                    start as usize,
                     count as usize,
                 )?;
                 self.emit_page(cancel, 0..count, total, ordinals.into_iter().map(Ok), emit)
@@ -316,28 +322,16 @@ impl<'a, R> Collection<'a, R> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn prefix_ordinals(
         &self,
         cancel: &crate::CancelToken,
-        index: usize,
-        sort_bounds: &crate::storage::SortBounds,
-        matches: Vec<SegmentHits>,
+        buckets: Vec<merge::PrefixBucket>,
         sorts: &[crate::Sort],
         compiled: &[super::collation::CompiledSort],
-        start: usize,
         count: usize,
     ) -> Result<Vec<usize>, Error> {
         let mut ordinals = Vec::with_capacity(count);
-        for bucket in merge::prefix_buckets(
-            cancel,
-            &self.indexes[index],
-            sort_bounds,
-            matches,
-            sorts[0].direction,
-            start,
-            count,
-        )? {
+        for bucket in buckets {
             cancel.check()?;
             // A singleton has no tie to resolve, so its suffix is never read.
             if bucket.ordinals.len() == 1 {
@@ -367,53 +361,17 @@ impl<'a, R> Collection<'a, R> {
     ) -> Result<Vec<SegmentHits>, Error> {
         let mut folded = String::new();
         let mut matches = Vec::with_capacity(self.segments.len());
-        let mut saved = Vec::new();
         for &segment in &self.segments {
-            cancel.check()?;
-            let mut hits = SegmentHits {
+            let mut eval = SegmentEval {
+                collection: self,
+                cancel,
+                plan,
                 segment,
-                slots: Slots::all(segment.count()),
+                folded: &mut folded,
+                trace: trace.as_deref_mut(),
             };
-            for instruction in plan.program {
-                cancel.check()?;
-                let term_index = match *instruction {
-                    Instruction::Save => {
-                        saved.push(hits.slots.clone());
-                        continue;
-                    }
-                    Instruction::Complement => {
-                        let mut input = saved.pop().expect("balanced compiled filter");
-                        input.subtract(&hits.slots);
-                        hits.slots = input;
-                        continue;
-                    }
-                    Instruction::Leaf(i) => i,
-                };
-                let plan = &plan.terms[term_index];
-                let route = self.segment_route(plan.route(), segment.index());
-                let skipped = hits.slots.is_empty();
-                if let Some(trace) = trace.as_deref_mut() {
-                    let mut work = TermWork::default();
-                    if !skipped {
-                        work.input_slots = hits.slots.len();
-                        self.apply(cancel, plan, route, &mut hits, &mut folded, Some(&mut work))?;
-                        work.output_slots = hits.slots.len();
-                    }
-                    trace.observe(SegmentObservation {
-                        term_index,
-                        segment_index: segment.index(),
-                        route,
-                        skipped,
-                        work,
-                    });
-                } else {
-                    if skipped {
-                        continue;
-                    }
-                    self.apply(cancel, plan, route, &mut hits, &mut folded, None)?;
-                }
-            }
-            debug_assert!(saved.is_empty());
+            let slots = eval.eval_expr(plan.expr, Slots::all(segment.count()))?;
+            let hits = SegmentHits { segment, slots };
             matches.push(hits);
         }
         Ok(matches)
@@ -530,4 +488,78 @@ pub(super) fn input_order(matches: &[SegmentHits]) -> impl Iterator<Item = usize
     matches
         .iter()
         .flat_map(|hits| hits.slots.iter().map(|slot| hits.segment.ordinal(slot)))
+}
+
+/// State shared by all filter nodes evaluated against one resident segment.
+struct SegmentEval<'a, 'rec, 'q, R> {
+    collection: &'a Collection<'rec, R>,
+    cancel: &'a crate::CancelToken,
+    plan: &'a Plan<'q>,
+    segment: SegmentRange,
+    folded: &'a mut String,
+    trace: Option<&'a mut Trace>,
+}
+
+impl<R> SegmentEval<'_, '_, '_, R> {
+    fn eval_expr(&mut self, expr: &FilterExpr, mut input: Slots) -> Result<Slots, Error> {
+        self.cancel.check()?;
+        match expr {
+            FilterExpr::Leaf(i) => return self.eval_leaf(*i, input),
+            FilterExpr::All(nodes) => {
+                for node in nodes {
+                    input = self.eval_expr(node, input)?;
+                }
+            }
+            FilterExpr::Not(child) => {
+                let hits = self.eval_expr(child, input.clone())?;
+                input.subtract(&hits);
+            }
+            FilterExpr::Any(nodes) => {
+                // A later branch observes only the slots earlier branches left unmatched.
+                let mut remaining = input.clone();
+                for node in nodes {
+                    let matched = self.eval_expr(node, remaining.clone())?;
+                    remaining.subtract(&matched);
+                }
+                input.subtract(&remaining);
+            }
+        }
+        Ok(input)
+    }
+
+    fn eval_leaf(&mut self, term_index: usize, input: Slots) -> Result<Slots, Error> {
+        let term = &self.plan.terms[term_index];
+        let segment = self.segment;
+        let route = self.collection.segment_route(term.route(), segment.index());
+        let skipped = input.is_empty();
+        let mut hits = SegmentHits {
+            segment,
+            slots: input,
+        };
+        let mut work = TermWork::default();
+        if !skipped {
+            if self.trace.is_some() {
+                work.input_slots = hits.slots.len();
+            }
+            self.collection.apply(
+                self.cancel,
+                term,
+                route,
+                &mut hits,
+                self.folded,
+                self.trace.as_ref().map(|_| &mut work),
+            )?;
+        }
+        if let Some(trace) = self.trace.as_deref_mut() {
+            work.output_slots = hits.slots.len();
+            trace.observe(SegmentObservation {
+                term_index,
+                segment_index: segment.index(),
+                route,
+                skipped,
+                work,
+            });
+        }
+        Ok(hits.slots)
+    }
 }

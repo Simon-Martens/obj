@@ -25,6 +25,122 @@ const SMALL_INDEXED_SORT_MAX: usize = 256;
 const SMALL_INDEXED_MIN_SEGMENTS: usize = 5;
 const _: () = assert!(SMALL_INDEXED_SORT_MAX > 0 && SMALL_INDEXED_MIN_SEGMENTS > 1);
 
+/// Bundled request parameters for a file-collection query execution.
+pub(super) struct SectionRequest<'a> {
+    pub(super) query: Arc<Query<'static>>,
+    pub(super) delivery: FileDelivery,
+    pub(super) evidence: Option<crate::EvidenceOptions>,
+    pub(super) raw: Option<crate::RawQueryOptions>,
+    pub(super) cancel: &'a crate::CancelToken,
+}
+
+/// Single source of truth for file-query scan sorting, payload retention, and page selection.
+enum FileSortPlan<'a> {
+    InputOrder,
+    Indexed {
+        index: usize,
+        forward: Option<Vec<ForwardSortSource<'a>>>,
+    },
+    IndexedPrefix {
+        index: usize,
+    },
+    /// Every sort key is readable in memory (metadata and/or covering forward columns).
+    InMemoryKeys(Vec<ForwardSortSource<'a>>),
+    MetadataPrefix {
+        prefix: usize,
+    },
+    ComputedScan,
+    RelationOrder(&'a dyn super::relation_cache::RelationPage),
+}
+
+/// Validated pagination slice `[start .. start + count)` within `total` surviving hits.
+#[derive(Clone, Copy)]
+struct PageWindow {
+    total: u64,
+    start: usize,
+    count: usize,
+}
+
+/// Prepared delivery configuration shared across structured and raw result sections.
+struct DeliveryStage<'a> {
+    started: Instant,
+    delivery: FileDelivery,
+    internal: FileDelivery,
+    prepared: Option<&'a super::evidence::PreparedEvidence<'a>>,
+    raw_evidence: Option<&'a super::evidence::PreparedEvidence<'a>>,
+    relations: Option<&'a ResolvedRelations>,
+    cancel: &'a crate::CancelToken,
+}
+
+impl<'a> FileSortPlan<'a> {
+    fn resolve<L: FileLoader>(
+        collection: &'a FileCollection<L>,
+        route: SortRoute,
+        sorts: &[crate::Sort],
+        order: Option<&'a dyn super::relation_cache::RelationPage>,
+    ) -> Self {
+        if let Some(order) = order {
+            return Self::RelationOrder(order);
+        }
+        match route {
+            SortRoute::InputOrder => Self::InputOrder,
+            SortRoute::Indexed { index } => Self::Indexed {
+                index,
+                forward: collection.resolve_forward_sorts(sorts),
+            },
+            SortRoute::IndexedPrefix { index } => Self::IndexedPrefix { index },
+            SortRoute::Metadata => Self::InMemoryKeys(
+                collection
+                    .resolve_forward_sorts(sorts)
+                    .expect("metadata sorts resolve in memory"),
+            ),
+            SortRoute::MetadataPrefix => {
+                let prefix = sorts
+                    .iter()
+                    .take_while(|s| s.path.metadata().is_some())
+                    .count();
+                assert!(prefix > 0);
+                Self::MetadataPrefix { prefix }
+            }
+            SortRoute::Computed => match collection.resolve_forward_sorts(sorts) {
+                Some(sources) => Self::InMemoryKeys(sources),
+                None => Self::ComputedScan,
+            },
+        }
+    }
+
+    fn needs_scan_sort(&self) -> bool {
+        matches!(self, Self::ComputedScan)
+    }
+
+    fn retain_strategy(
+        &self,
+        query: &Query<'_>,
+        delivery: FileDelivery,
+        compiled: &Arc<[super::collation::CompiledSort]>,
+    ) -> RetainStrategy {
+        if matches!(self, Self::RelationOrder(_))
+            || !delivery.needs_bytes()
+            || query.limit == Some(0)
+        {
+            return RetainStrategy::None;
+        }
+        let top_k = query
+            .limit
+            .and_then(|limit| query.offset.checked_add(limit))
+            .and_then(|size| usize::try_from(size).ok())
+            .filter(|&size| size <= scan::RETAIN_TOPK_MAX);
+        match (self, top_k) {
+            (Self::InputOrder, Some(top_k)) => RetainStrategy::InputOrder { top_k },
+            (Self::ComputedScan, Some(top_k)) => RetainStrategy::Computed {
+                top_k,
+                sorts: compiled.clone(),
+            },
+            _ => RetainStrategy::Bounded,
+        }
+    }
+}
+
 type SelectedPages = (Vec<usize>, Vec<usize>, ScanOutput, FileQuerySummary);
 
 /// Pre-resolved handle to one indexed field column for repeated `O(1)` forward lookups.
@@ -137,13 +253,15 @@ impl<'col, L: FileLoader> FileQuery<'col, L> {
     ) -> Result<FileQuerySummary, ExecuteError<E>> {
         self.collection
             .execute_sections_with_relations(
-                self.query,
+                SectionRequest {
+                    query: self.query,
+                    delivery: self.delivery,
+                    evidence: self.evidence,
+                    raw: self.raw,
+                    cancel: &self.cancel,
+                },
                 None,
                 None,
-                self.delivery,
-                self.evidence,
-                self.raw,
-                &self.cancel,
                 emit,
                 emit_raw,
             )
@@ -678,16 +796,17 @@ impl<L: FileLoader> FileCollection<L> {
         );
         Ok(explanation)
     }
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn execute_sections_with_relations<'a, E>(
         &'a self,
-        mut query: Arc<Query<'static>>,
+        SectionRequest {
+            mut query,
+            delivery,
+            evidence,
+            raw,
+            cancel,
+        }: SectionRequest<'_>,
         mut relations: Option<&mut ResolvedRelations>,
         order: Option<&dyn super::relation_cache::RelationPage>,
-        delivery: FileDelivery,
-        evidence: Option<crate::EvidenceOptions>,
-        raw: Option<crate::RawQueryOptions>,
-        cancel: &crate::CancelToken,
         emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
         emit_raw: impl for<'b> FnMut(crate::RawFallbackResult<'a, 'b>) -> Result<(), E>,
     ) -> Result<FileQuerySummary, ExecuteError<E>> {
@@ -735,35 +854,35 @@ impl<L: FileLoader> FileCollection<L> {
             summary.scan_files_opened += rel.opened;
             summary.candidates_scanned += rel.scanned;
         }
-        self.deliver_sections(
-            cancel,
-            (page, raw_page, scan, summary),
+        let stage = DeliveryStage {
             started,
             delivery,
             internal,
-            prepared.as_ref(),
-            raw_evidence.as_ref(),
+            prepared: prepared.as_ref(),
+            raw_evidence: raw_evidence.as_ref(),
             relations,
-            emit,
-            emit_raw,
-        )
-        .await
+            cancel,
+        };
+        self.deliver_sections(&stage, (page, raw_page, scan, summary), emit, emit_raw)
+            .await
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn deliver_sections<'a, E>(
         &'a self,
-        cancel: &crate::CancelToken,
+        stage: &DeliveryStage<'_>,
         selection: SelectedPages,
-        started: Instant,
-        delivery: FileDelivery,
-        internal: FileDelivery,
-        prepared: Option<&super::evidence::PreparedEvidence<'_>>,
-        raw_evidence: Option<&super::evidence::PreparedEvidence<'_>>,
-        relations: Option<&ResolvedRelations>,
         mut emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
         mut emit_raw: impl for<'b> FnMut(crate::RawFallbackResult<'a, 'b>) -> Result<(), E>,
     ) -> Result<FileQuerySummary, ExecuteError<E>> {
+        let DeliveryStage {
+            cancel,
+            started,
+            internal,
+            delivery,
+            prepared,
+            relations,
+            ..
+        } = *stage;
         let (page, raw_page, mut scan, mut summary) = selection;
         let meta = self.metadata_context();
         let mut first = None;
@@ -780,19 +899,10 @@ impl<L: FileLoader> FileCollection<L> {
         .await
         .map_err(flatten_callback)?;
         if !raw_page.is_empty() {
-            self.deliver_raw_page(
-                cancel,
-                &raw_page,
-                raw_scan,
-                delivery,
-                raw_evidence,
-                relations,
-                &mut summary,
-                |hit| {
-                    first.get_or_insert_with(|| started.elapsed().as_nanos());
-                    emit_raw(hit)
-                },
-            )
+            self.deliver_raw_page(stage, &raw_page, raw_scan, &mut summary, |hit| {
+                first.get_or_insert_with(|| started.elapsed().as_nanos());
+                emit_raw(hit)
+            })
             .await?;
         }
         cancel.check()?;
@@ -801,19 +911,22 @@ impl<L: FileLoader> FileCollection<L> {
         Ok(summary)
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn deliver_raw_page<'a, E>(
         &'a self,
-        cancel: &crate::CancelToken,
+        stage: &DeliveryStage<'_>,
         page: &[usize],
         scan: ScanOutput,
-        delivery: FileDelivery,
-        raw_evidence: Option<&super::evidence::PreparedEvidence<'_>>,
-        relations: Option<&ResolvedRelations>,
         summary: &mut FileQuerySummary,
         mut emit_raw: impl for<'b> FnMut(crate::RawFallbackResult<'a, 'b>) -> Result<(), E>,
     ) -> Result<(), ExecuteError<E>> {
         let meta = self.metadata_context();
+        let DeliveryStage {
+            delivery,
+            raw_evidence,
+            relations,
+            cancel,
+            ..
+        } = *stage;
         let bytes = delivery.needs_bytes()
             || raw_evidence.is_some_and(|p| {
                 !relations.map_or_else(|| p.catalog_only(), |r| p.catalog_with_relations(r))
@@ -862,22 +975,9 @@ impl<L: FileLoader> FileCollection<L> {
         }
         let certain: u64 = hits.iter().map(|hit| hit.slots.len()).sum();
         let query = &filter.query;
-        let forward_computed = order.is_none()
-            && route == SortRoute::Computed
-            && self.resolve_forward_sorts(&query.sort).is_some();
-        let (sort, deferred) = scan_order(
-            query,
-            route,
-            order.is_some() || forward_computed,
-            certain,
-            &hits,
-            &mut pending,
-        );
-        let strategy = if order.is_some() {
-            RetainStrategy::None
-        } else {
-            retain_strategy(query, route, forward_computed, delivery, &filter.compiled)
-        };
+        let sort_plan = FileSortPlan::resolve(self, route, &query.sort, order);
+        let (sort, deferred) = scan_order(query, &sort_plan, certain, &hits, &mut pending);
+        let strategy = sort_plan.retain_strategy(query, delivery, &filter.compiled);
         let mut scan = self
             .scan_files(
                 filter.clone(),
@@ -898,13 +998,9 @@ impl<L: FileLoader> FileCollection<L> {
             Some(options) if !raw_hits.is_empty() => self.raw_page(raw_hits, &filter, options)?,
             _ => Vec::new(),
         };
-        let (total, page) = if let Some(order) = order {
-            self.include_verified_hits(&mut hits, &scan, &filter.cancel)?;
-            order.page(&filter, &hits, &mut scan).await?
-        } else {
-            self.select_page(filter, route, hits, deferred, strategy, &mut scan)
-                .await?
-        };
+        let (total, page) = self
+            .select_page(filter, &sort_plan, hits, deferred, strategy, &mut scan)
+            .await?;
         let mut summary = self.file_summary(total, page.len(), &scan);
         summary.raw_total = raw_total;
         summary.raw_emitted = raw_page.len() as u64;
@@ -1215,7 +1311,7 @@ impl<L: FileLoader> FileCollection<L> {
     async fn select_page(
         &self,
         filter: Arc<FileFilter>,
-        route: SortRoute,
+        sort_plan: &FileSortPlan<'_>,
         mut hits: Vec<SegmentHits>,
         deferred: Vec<usize>,
         strategy: RetainStrategy,
@@ -1223,6 +1319,9 @@ impl<L: FileLoader> FileCollection<L> {
     ) -> Result<(u64, Vec<usize>), Error> {
         filter.cancel.check()?;
         self.include_verified_hits(&mut hits, scan, &filter.cancel)?;
+        if let FileSortPlan::RelationOrder(order) = sort_plan {
+            return order.page(&filter, &hits, scan).await;
+        }
         let total = hits.iter().map(|hit| hit.slots.len()).sum();
         let query = &filter.query;
         let start = query.offset.min(total) as usize;
@@ -1231,23 +1330,27 @@ impl<L: FileLoader> FileCollection<L> {
             return Ok((total, Vec::new()));
         }
         assert!(start < total as usize);
-        if (route == SortRoute::Computed
-            || (matches!(route, SortRoute::Indexed { .. })
-                && total as usize <= SMALL_INDEXED_SORT_MAX
-                && self.segments.len() >= SMALL_INDEXED_MIN_SEGMENTS))
-            && let Some(sources) = self.resolve_forward_sorts(&query.sort)
-        {
-            assert!(deferred.is_empty());
-            return Ok((
-                total,
-                self.forward_computed_page(&filter, &hits, &sources, total as usize, start, count)?,
-            ));
-        }
-        let page = match route {
-            SortRoute::InputOrder => self.input_order_page(&hits, total as usize, start, count),
-            SortRoute::Indexed { index } => merge::file_page(
+        let window = PageWindow {
+            total,
+            start,
+            count,
+        };
+        let page = match sort_plan {
+            FileSortPlan::InputOrder => self.input_order_page(&hits, window),
+            FileSortPlan::Indexed {
+                forward: Some(sources),
+                ..
+            } if total as usize <= SMALL_INDEXED_SORT_MAX
+                && self.segments.len() >= SMALL_INDEXED_MIN_SEGMENTS =>
+            {
+                self.in_memory_sort_page(&filter, &hits, sources, window)?
+            }
+            FileSortPlan::InMemoryKeys(sources) => {
+                self.in_memory_sort_page(&filter, &hits, sources, window)?
+            }
+            FileSortPlan::Indexed { index, .. } => merge::file_page(
                 &filter.cancel,
-                &self.indexes[index],
+                &self.indexes[*index],
                 &filter.sort_bounds,
                 hits,
                 query.sort[0].direction,
@@ -1256,25 +1359,17 @@ impl<L: FileLoader> FileCollection<L> {
                 start,
                 count,
             )?,
-            SortRoute::IndexedPrefix { index } => {
-                self.indexed_prefix_page(filter, index, hits, start, count, strategy, scan)
+            FileSortPlan::IndexedPrefix { index } => {
+                self.indexed_prefix_page(filter, *index, hits, window, strategy, scan)
                     .await?
             }
-            SortRoute::Metadata | SortRoute::MetadataPrefix => {
-                self.metadata_page(
-                    filter,
-                    route,
-                    &hits,
-                    total as usize,
-                    start,
-                    count,
-                    strategy,
-                    scan,
-                )
-                .await?
+            FileSortPlan::MetadataPrefix { prefix } => {
+                self.metadata_prefix_page(filter, *prefix, &hits, window, strategy, scan)
+                    .await?
             }
-            SortRoute::Computed => {
-                self.computed_sort_page(filter, deferred, strategy, scan, start, count)
+            FileSortPlan::RelationOrder(_) => unreachable!(),
+            FileSortPlan::ComputedScan => {
+                self.computed_sort_page(filter, deferred, strategy, scan, window)
                     .await?
             }
         };
@@ -1296,17 +1391,16 @@ impl<L: FileLoader> FileCollection<L> {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn indexed_prefix_page(
         &self,
         filter: Arc<FileFilter>,
         index: usize,
         hits: Vec<SegmentHits>,
-        start: usize,
-        count: usize,
+        window: PageWindow,
         strategy: RetainStrategy,
         scan: &mut ScanOutput,
     ) -> Result<Vec<usize>, Error> {
+        let PageWindow { start, count, .. } = window;
         let buckets = merge::prefix_buckets(
             &filter.cancel,
             &self.indexes[index],
@@ -1325,9 +1419,9 @@ impl<L: FileLoader> FileCollection<L> {
         deferred: Vec<usize>,
         strategy: RetainStrategy,
         scan: &mut ScanOutput,
-        start: usize,
-        count: usize,
+        window: PageWindow,
     ) -> Result<Vec<usize>, Error> {
+        let PageWindow { start, count, .. } = window;
         let cancel = filter.cancel.clone();
         let compiled = filter.compiled.clone();
         if !deferred.is_empty() {
@@ -1354,13 +1448,9 @@ impl<L: FileLoader> FileCollection<L> {
         )
     }
 
-    fn input_order_page(
-        &self,
-        hits: &[SegmentHits],
-        total: usize,
-        start: usize,
-        count: usize,
-    ) -> Vec<usize> {
+    fn input_order_page(&self, hits: &[SegmentHits], window: PageWindow) -> Vec<usize> {
+        let total = window.total as usize;
+        let PageWindow { start, count, .. } = window;
         assert!(count > 0);
         let end = start + count;
         assert!(end <= total);
@@ -1418,29 +1508,18 @@ impl<L: FileLoader> FileCollection<L> {
         Some(page)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    async fn metadata_page(
+    async fn metadata_prefix_page(
         &self,
         filter: Arc<FileFilter>,
-        route: SortRoute,
+        prefix: usize,
         hits: &[SegmentHits],
-        total: usize,
-        start: usize,
-        count: usize,
+        window: PageWindow,
         strategy: RetainStrategy,
         scan: &mut ScanOutput,
     ) -> Result<Vec<usize>, Error> {
-        assert!(matches!(
-            route,
-            SortRoute::Metadata | SortRoute::MetadataPrefix
-        ));
+        let total = window.total as usize;
+        let PageWindow { start, count, .. } = window;
         let query = &filter.query;
-        let prefix = query
-            .sort
-            .iter()
-            .take_while(|s| s.path.metadata().is_some())
-            .count();
-        assert!(prefix > 0);
         let compiled = &filter.compiled[..prefix];
         let mut rows = Vec::with_capacity(total);
         for (i, physical) in super::execute::input_order(hits).enumerate() {
@@ -1453,9 +1532,6 @@ impl<L: FileLoader> FileCollection<L> {
         rows.sort_unstable_by(|a, b| {
             scan::compare_key_slices(&a.0, &b.0, compiled).then(a.1.cmp(&b.1))
         });
-        if route == SortRoute::Metadata {
-            return Ok(rows[start..start + count].iter().map(|r| r.2).collect());
-        }
         let mut buckets = Vec::new();
         let mut base = 0;
         for group in rows.chunk_by(|a, b| scan::compare_key_slices(&a.0, &b.0, compiled).is_eq()) {
@@ -1540,15 +1616,15 @@ impl<L: FileLoader> FileCollection<L> {
         Ok(page)
     }
 
-    fn forward_computed_page(
+    fn in_memory_sort_page(
         &self,
         filter: &FileFilter,
         hits: &[SegmentHits],
         sources: &[ForwardSortSource<'_>],
-        total: usize,
-        start: usize,
-        count: usize,
+        window: PageWindow,
     ) -> Result<Vec<usize>, Error> {
+        let total = window.total as usize;
+        let PageWindow { start, count, .. } = window;
         assert!(count > 0 && start + count <= total);
         let mut ranks = Vec::with_capacity(total);
         let mut scratch = Vec::new();
@@ -1610,31 +1686,6 @@ impl<L: FileLoader> FileCollection<L> {
     }
 }
 
-fn retain_strategy(
-    query: &Query<'_>,
-    route: SortRoute,
-    forward_computed: bool,
-    delivery: FileDelivery,
-    compiled: &Arc<[super::collation::CompiledSort]>,
-) -> RetainStrategy {
-    if !delivery.needs_bytes() || query.limit == Some(0) {
-        return RetainStrategy::None;
-    }
-    let top_k = query
-        .limit
-        .and_then(|limit| query.offset.checked_add(limit))
-        .and_then(|size| usize::try_from(size).ok())
-        .filter(|&size| size <= scan::RETAIN_TOPK_MAX);
-    match (route, top_k) {
-        (SortRoute::InputOrder, Some(top_k)) => RetainStrategy::InputOrder { top_k },
-        (SortRoute::Computed, Some(top_k)) if !forward_computed => RetainStrategy::Computed {
-            top_k,
-            sorts: compiled.clone(),
-        },
-        _ => RetainStrategy::Bounded,
-    }
-}
-
 /// Evidence and planning must see one instant even when both result sections request evidence.
 fn freeze_evidence_clock(query: &mut Arc<Query<'static>>, options: Option<crate::EvidenceOptions>) {
     if query.now_utc_ns.is_none() && options.is_some() {
@@ -1645,14 +1696,13 @@ fn freeze_evidence_clock(query: &mut Arc<Query<'static>>, options: Option<crate:
 
 fn scan_order(
     query: &Query,
-    route: SortRoute,
-    skip_sort_scan: bool,
+    sort_plan: &FileSortPlan<'_>,
     certain: u64,
     hits: &[SegmentHits],
     pending: &mut Vec<usize>,
 ) -> (ScanSort, Vec<usize>) {
     let page_possible = query.limit != Some(0) && certain + pending.len() as u64 > query.offset;
-    let sort = if !skip_sort_scan && route == SortRoute::Computed && page_possible {
+    let sort = if sort_plan.needs_scan_sort() && page_possible {
         ScanSort::All
     } else {
         ScanSort::None

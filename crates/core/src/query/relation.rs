@@ -1142,13 +1142,15 @@ impl<L: IndexLoader> FileIndex<L> {
         if !has_relations || !self.relation_query(col, &query)? {
             return col
                 .execute_sections_with_relations(
-                    query,
+                    super::files::SectionRequest {
+                        query,
+                        delivery,
+                        evidence,
+                        raw: raw_options,
+                        cancel,
+                    },
                     None,
                     None,
-                    delivery,
-                    evidence,
-                    raw_options,
-                    cancel,
                     emit_structured,
                     emit_raw,
                 )
@@ -1172,13 +1174,15 @@ impl<L: IndexLoader> FileIndex<L> {
         let resolved = started.elapsed().as_nanos();
         let mut summary = col
             .execute_sections_with_relations(
-                query,
+                super::files::SectionRequest {
+                    query,
+                    delivery,
+                    evidence,
+                    raw: raw_options,
+                    cancel,
+                },
                 Some(&mut relations),
                 Some(&context),
-                delivery,
-                evidence,
-                raw_options,
-                cancel,
                 emit_structured,
                 emit_raw,
             )

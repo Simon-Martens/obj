@@ -3,6 +3,8 @@ use crate::{
     diagnostics::{AccessRoute, ExplainedTerm, Explanation, ScanReason, SortRoute},
     storage::{Prepared, SortBounds},
 };
+#[cfg(feature = "file-ingestion")]
+use {super::file_filter::Evidence, crate::storage::Slots};
 
 use super::{Error, Query, sort, term::BoundTerm};
 
@@ -21,7 +23,7 @@ pub(crate) struct Plan<'query> {
     pub(super) sort_bounds: SortBounds,
     pub(super) sort: SortRoute,
     pub(super) compiled: std::sync::Arc<[super::collation::CompiledSort]>,
-    pub(super) program: &'query [Instruction],
+    pub(super) expr: &'query FilterExpr,
 }
 
 /// A term paired with its index or resident-scan route.
@@ -54,24 +56,132 @@ impl PlannedTerm<'_> {
     }
 }
 
-/// Segment-local bitmap instructions. Complement is relative to the saved
-/// input mask, so rows excluded by an enclosing conjunction cannot reappear.
-#[derive(Clone, Copy)]
-pub(super) enum Instruction {
+/// Compiled Boolean filter tree shared by planning, resident execution, and file bounds.
+/// Nested `Term::And` nodes are flattened into their enclosing `All`.
+#[derive(Clone, Debug)]
+pub(super) enum FilterExpr {
+    All(Vec<Self>),
+    Any(Vec<Self>),
+    Not(Box<Self>),
     Leaf(usize),
-    Save,
-    Complement,
+}
+
+#[cfg(feature = "file-ingestion")]
+impl FilterExpr {
+    /// True when the root expression is a flat conjunction of positive leaves (no `Not`/`Any`).
+    pub(super) fn is_positive_conjunction(&self) -> bool {
+        matches!(self, Self::All(nodes) if nodes.iter().all(|n| matches!(n, Self::Leaf(_))))
+    }
+    pub(super) fn bounds(&self, evidence: &[Evidence], count: u32) -> (Slots, Slots) {
+        match self {
+            Self::Leaf(i) => match &evidence[*i] {
+                Evidence::Scan => (Slots::default(), Slots::all(count)),
+                Evidence::Exact(set) => (set.clone(), set.clone()),
+                Evidence::Candidates(set) => (Slots::default(), set.clone()),
+            },
+            Self::Not(child) => {
+                let (low, high) = child.bounds(evidence, count);
+                let mut certain = Slots::all(count);
+                certain.subtract(&high);
+                let mut possible = Slots::all(count);
+                possible.subtract(&low);
+                (certain, possible)
+            }
+            Self::All(terms) => {
+                let Some((first, rest)) = terms.split_first() else {
+                    return (Slots::all(count), Slots::all(count));
+                };
+                let (mut low, mut high) = first.bounds(evidence, count);
+                for term in rest {
+                    if high.is_empty() {
+                        break;
+                    }
+                    let (l, h) = term.bounds(evidence, count);
+                    low.intersect(&l);
+                    high.intersect(&h);
+                }
+                (low, high)
+            }
+            Self::Any(terms) => {
+                let mut low = Slots::default();
+                let mut high = Slots::default();
+                for term in terms {
+                    let (l, h) = term.bounds(evidence, count);
+                    low.union(&l);
+                    high.union(&h);
+                }
+                (low, high)
+            }
+        }
+    }
+
+    pub(super) fn eval_partial(
+        &self,
+        check: &mut impl FnMut(usize) -> Result<Option<bool>, Error>,
+    ) -> Result<Option<bool>, Error> {
+        match self {
+            Self::Leaf(i) => check(*i),
+            Self::Not(t) => Ok(t.eval_partial(check)?.map(|b| !b)),
+            Self::All(ts) => {
+                let mut unknown = false;
+                for t in ts {
+                    match t.eval_partial(check)? {
+                        Some(false) => return Ok(Some(false)),
+                        Some(true) => {}
+                        None => unknown = true,
+                    }
+                }
+                Ok((!unknown).then_some(true))
+            }
+            Self::Any(ts) => {
+                let mut unknown = false;
+                for t in ts {
+                    match t.eval_partial(check)? {
+                        Some(true) => return Ok(Some(true)),
+                        Some(false) => {}
+                        None => unknown = true,
+                    }
+                }
+                Ok((!unknown).then_some(false))
+            }
+        }
+    }
+
+    pub(super) fn matches(
+        &self,
+        check: &mut impl FnMut(usize) -> Result<bool, Error>,
+    ) -> Result<bool, Error> {
+        match self {
+            Self::Leaf(i) => check(*i),
+            Self::Not(t) => Ok(!t.matches(check)?),
+            Self::All(ts) => {
+                for t in ts {
+                    if !t.matches(check)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            Self::Any(ts) => {
+                for t in ts {
+                    if t.matches(check)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+        }
+    }
 }
 
 /// Leaves in source order and the Boolean operations connecting them.
-#[derive(Default)]
 pub(super) struct Bindings<'a> {
     #[cfg(feature = "file-ingestion")]
     has_macros: bool,
     #[cfg(feature = "file-ingestion")]
     now: i128,
     pub(super) terms: Vec<BoundTerm<'a>>,
-    program: Vec<Instruction>,
+    pub(super) expr: FilterExpr,
 }
 
 pub(super) fn bind<'a>(query: &'a Query) -> Result<Bindings<'a>, Error> {
@@ -101,47 +211,67 @@ pub(super) fn bind_terms<'a>(
 ) -> Result<Bindings<'a>, Error> {
     let mut bindings = Bindings {
         #[cfg(feature = "file-ingestion")]
+        has_macros: false,
+        #[cfg(feature = "file-ingestion")]
         now,
-        ..Default::default()
+        terms: Vec::new(),
+        expr: FilterExpr::All(Vec::new()),
     };
-    for term in terms {
-        bindings.compile(term, 0, file, now)?;
-    }
+    let mut root = Vec::with_capacity(terms.len());
+    bindings.compile_conjunction(terms, 0, file, now, &mut root)?;
+    bindings.expr = FilterExpr::All(root);
     Ok(bindings)
 }
 impl<'a> Bindings<'a> {
-    fn compile<'q>(
+    fn compile_conjunction<'q>(
+        &mut self,
+        terms: &'a [super::Term<'q>],
+        depth: usize,
+        file: bool,
+        now: i128,
+        out: &mut Vec<FilterExpr>,
+    ) -> Result<(), Error> {
+        for term in terms {
+            if let super::Term::And(nodes) = term {
+                if depth > super::FILTER_DEPTH_MAX {
+                    return Err(Error::InvalidPredicate("filter nested too deeply"));
+                }
+                self.compile_conjunction(nodes, depth + 1, file, now, out)?;
+            } else {
+                out.push(self.compile_node(term, depth, file, now)?);
+            }
+        }
+        Ok(())
+    }
+    fn compile_node<'q>(
         &mut self,
         term: &'a super::Term<'q>,
         depth: usize,
         file: bool,
         now: i128,
-    ) -> Result<(), Error> {
+    ) -> Result<FilterExpr, Error> {
         if depth > super::FILTER_DEPTH_MAX {
             return Err(Error::InvalidPredicate("filter nested too deeply"));
         }
         use super::Term;
-        use Instruction::{Complement, Save};
         match term {
             Term::And(nodes) => {
-                for node in nodes {
-                    self.compile(node, depth + 1, file, now)?;
-                }
+                let mut flat = Vec::with_capacity(nodes.len());
+                self.compile_conjunction(nodes, depth + 1, file, now, &mut flat)?;
+                Ok(FilterExpr::All(flat))
             }
-            Term::Not(node) => {
-                self.program.push(Save);
-                self.compile(node, depth + 1, file, now)?;
-                self.program.push(Complement);
-            }
+            Term::Not(node) => Ok(FilterExpr::Not(Box::new(self.compile_node(
+                node,
+                depth + 1,
+                file,
+                now,
+            )?))),
             Term::Or(nodes) => {
-                // De Morgan leaves only as-yet-unmatched slots for each next branch.
-                self.program.push(Save);
+                let mut branches = Vec::with_capacity(nodes.len());
                 for node in nodes {
-                    self.program.push(Save);
-                    self.compile(node, depth + 1, file, now)?;
-                    self.program.push(Complement);
+                    branches.push(self.compile_node(node, depth + 1, file, now)?);
                 }
-                self.program.push(Complement);
+                Ok(FilterExpr::Any(branches))
             }
             _ => {
                 if !file
@@ -162,11 +292,11 @@ impl<'a> Bindings<'a> {
                         }
                     );
                 }
-                self.program.push(Instruction::Leaf(self.terms.len()));
+                let idx = self.terms.len();
                 self.terms.push(BoundTerm::bind_with(term, now)?);
+                Ok(FilterExpr::Leaf(idx))
             }
         }
-        Ok(())
     }
 }
 
@@ -259,7 +389,7 @@ pub(super) fn plan_indexes<'a>(
             }
         }
     };
-    let sort_bounds = derive_sort_bounds(sort, &terms, &bindings.program);
+    let sort_bounds = derive_sort_bounds(sort, &terms, &bindings.expr);
     Ok(Plan {
         sort_bounds,
         #[cfg(feature = "file-ingestion")]
@@ -269,38 +399,26 @@ pub(super) fn plan_indexes<'a>(
         compiled,
         terms,
         sort,
-        program: &bindings.program,
+        expr: &bindings.expr,
     })
 }
 
-/// NOT and OR enclose their leaves in Save..Complement, so only depth zero implies a bound.
-fn derive_sort_bounds(
-    sort: SortRoute,
-    terms: &[PlannedTerm<'_>],
-    program: &[Instruction],
-) -> SortBounds {
+/// Only top-level conjunctive leaves imply a valid bound on the sorted index.
+fn derive_sort_bounds(sort: SortRoute, terms: &[PlannedTerm<'_>], expr: &FilterExpr) -> SortBounds {
     let (SortRoute::Indexed { index } | SortRoute::IndexedPrefix { index }) = sort else {
         return SortBounds::Unbounded;
     };
+    let FilterExpr::All(nodes) = expr else {
+        return SortBounds::Unbounded;
+    };
     let mut bounds = SortBounds::Unbounded;
-    let mut depth: usize = 0;
-    for instruction in program {
-        match *instruction {
-            Instruction::Save => depth += 1,
-            Instruction::Complement => {
-                assert!(depth > 0);
-                depth -= 1;
-            }
-            Instruction::Leaf(leaf)
-                if depth == 0
-                    && let Some(term_bounds) = terms[leaf].sort_bounds(index) =>
-            {
-                bounds = bounds.intersect(term_bounds);
-            }
-            Instruction::Leaf(_) => {}
+    for node in nodes {
+        if let FilterExpr::Leaf(leaf) = *node
+            && let Some(term_bounds) = terms[leaf].sort_bounds(index)
+        {
+            bounds = bounds.intersect(term_bounds);
         }
     }
-    assert_eq!(depth, 0);
     bounds
 }
 

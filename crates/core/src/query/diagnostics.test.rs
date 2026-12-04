@@ -374,3 +374,59 @@ fn field_index_has_priority_and_unsupported_predicates_keep_scan_semantics() {
         assert_eq!(run(&collection, &query).1, expected, "{filter}");
     }
 }
+
+#[test]
+fn nested_and_or_not_preserves_sort_bounds_and_trace_observations() {
+    use crate::{Term, storage::SortBounds};
+    let rows = [json!({"n": 0}), json!({"n": 1}), json!({"n": 2})];
+    let collection = Collection::build(
+        &rows,
+        Settings {
+            fields: vec![path("n")],
+            auto_fts: false,
+        },
+    )
+    .unwrap();
+    let pred = |op, n: i32| compare(path("n"), op, json!(n));
+    let mut query = Query::parse("SORT BY n ASC").unwrap();
+    // Both endpoints are inside a nested conjunction. Together they exclude every row.
+    query.terms = vec![Term::And(vec![
+        Term::And(vec![pred(Comparison::Ge, 2), pred(Comparison::Lt, 2)]),
+        pred(Comparison::Ge, 0),
+    ])];
+    let bindings = super::plan::bind(&query).unwrap();
+    let plan = collection.plan(&query, &bindings).unwrap();
+    assert_eq!(plan.sort_bounds, SortBounds::Empty);
+    #[cfg(feature = "file-ingestion")]
+    assert!(plan.expr.is_positive_conjunction());
+
+    query.terms = vec![Term::Or(vec![
+        pred(Comparison::Eq, 1),
+        Term::Not(Box::new(pred(Comparison::Eq, 1))),
+        pred(Comparison::Eq, 2),
+    ])];
+    let bindings = super::plan::bind(&query).unwrap();
+    let plan = collection.plan(&query, &bindings).unwrap();
+    assert_eq!(plan.sort_bounds, SortBounds::Unbounded);
+    #[cfg(feature = "file-ingestion")]
+    assert!(!plan.expr.is_positive_conjunction());
+    let trace = collection.query(&query).diagnostics(|_| {}).unwrap();
+    assert_eq!(trace.summary.total, 3);
+    let work: Vec<_> = trace
+        .observations
+        .iter()
+        .map(|o| {
+            (
+                o.term_index,
+                o.segment_index,
+                o.work.input_slots,
+                o.work.output_slots,
+                o.skipped,
+            )
+        })
+        .collect();
+    assert_eq!(
+        work,
+        [(0, 0, 3, 1, false), (1, 0, 2, 0, false), (2, 0, 0, 0, true)]
+    );
+}

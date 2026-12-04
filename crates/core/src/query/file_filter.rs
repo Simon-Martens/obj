@@ -47,136 +47,6 @@ fn conjunction_input(terms: &[Evidence]) -> Option<Cow<'_, Slots>> {
     Some(input)
 }
 
-/// Structure shared by bitmap selection and short-circuit verification of one candidate.
-enum Expr {
-    All(Vec<Self>),
-    Any(Vec<Self>),
-    Not(Box<Self>),
-    Leaf(usize),
-}
-impl Expr {
-    fn conjunction(terms: &[Term]) -> Self {
-        let mut next = 0;
-        Self::All(
-            terms
-                .iter()
-                .map(|term| Self::compile(term, &mut next))
-                .collect(),
-        )
-    }
-
-    fn compile(term: &Term, next: &mut usize) -> Self {
-        match term {
-            Term::And(terms) => Self::All(terms.iter().map(|t| Self::compile(t, next)).collect()),
-            Term::Or(terms) => Self::Any(terms.iter().map(|t| Self::compile(t, next)).collect()),
-            Term::Not(t) => Self::Not(Box::new(Self::compile(t, next))),
-            _ => {
-                let i = *next;
-                *next += 1;
-                Self::Leaf(i)
-            }
-        }
-    }
-
-    fn bounds(&self, evidence: &[Evidence], count: u32) -> (Slots, Slots) {
-        match self {
-            Self::Leaf(i) => match &evidence[*i] {
-                Evidence::Scan => (Slots::default(), Slots::all(count)),
-                Evidence::Exact(set) => (set.clone(), set.clone()),
-                Evidence::Candidates(set) => (Slots::default(), set.clone()),
-            },
-            Self::Not(child) => {
-                let (low, high) = child.bounds(evidence, count);
-                let mut certain = Slots::all(count);
-                certain.subtract(&high);
-                let mut possible = Slots::all(count);
-                possible.subtract(&low);
-                (certain, possible)
-            }
-            Self::All(terms) => {
-                let Some((first, rest)) = terms.split_first() else {
-                    return (Slots::all(count), Slots::all(count));
-                };
-                let (mut low, mut high) = first.bounds(evidence, count);
-                for term in rest {
-                    if high.is_empty() {
-                        break;
-                    }
-                    let (l, h) = term.bounds(evidence, count);
-                    low.intersect(&l);
-                    high.intersect(&h);
-                }
-                (low, high)
-            }
-            Self::Any(terms) => {
-                let mut low = Slots::default();
-                let mut high = Slots::default();
-                for term in terms {
-                    let (l, h) = term.bounds(evidence, count);
-                    low.union(&l);
-                    high.union(&h);
-                }
-                (low, high)
-            }
-        }
-    }
-
-    fn eval_partial(
-        &self,
-        check: &mut impl FnMut(usize) -> Result<Option<bool>, Error>,
-    ) -> Result<Option<bool>, Error> {
-        match self {
-            Self::Leaf(i) => check(*i),
-            Self::Not(t) => Ok(t.eval_partial(check)?.map(|b| !b)),
-            Self::All(ts) => {
-                let mut unknown = false;
-                for t in ts {
-                    match t.eval_partial(check)? {
-                        Some(false) => return Ok(Some(false)),
-                        Some(true) => {}
-                        None => unknown = true,
-                    }
-                }
-                Ok((!unknown).then_some(true))
-            }
-            Self::Any(ts) => {
-                let mut unknown = false;
-                for t in ts {
-                    match t.eval_partial(check)? {
-                        Some(true) => return Ok(Some(true)),
-                        Some(false) => {}
-                        None => unknown = true,
-                    }
-                }
-                Ok((!unknown).then_some(false))
-            }
-        }
-    }
-
-    fn matches(&self, check: &mut impl FnMut(usize) -> Result<bool, Error>) -> Result<bool, Error> {
-        match self {
-            Self::Leaf(i) => check(*i),
-            Self::Not(t) => Ok(!t.matches(check)?),
-            Self::All(ts) => {
-                for t in ts {
-                    if !t.matches(check)? {
-                        return Ok(false);
-                    }
-                }
-                Ok(true)
-            }
-            Self::Any(ts) => {
-                for t in ts {
-                    if t.matches(check)? {
-                        return Ok(true);
-                    }
-                }
-                Ok(false)
-            }
-        }
-    }
-}
-
 /// Per-leaf segment facts obtained by querying the related collections.
 #[derive(Default)]
 pub(super) struct ResolvedRelations {
@@ -197,7 +67,7 @@ pub(crate) struct FileFilter {
     pub(super) compiled: Arc<[super::collation::CompiledSort]>,
     pub(crate) cancel: crate::CancelToken,
     pub query: Arc<Query<'static>>,
-    expr: Expr,
+    expr: super::plan::FilterExpr,
     evidence: Vec<Vec<Evidence>>,
     pub(super) collection_excluded: bool,
     pub(super) metadata: super::metadata::Metadata,
@@ -219,11 +89,8 @@ impl FileFilter {
             freeze_operands(&mut Arc::make_mut(&mut query).terms, &mut leaves);
             debug_assert!(leaves.next().is_none());
         }
-        let expr = Expr::conjunction(&query.terms);
-        let positive_conjunction = plan
-            .program
-            .iter()
-            .all(|i| matches!(i, super::plan::Instruction::Leaf(_)));
+        let expr = plan.expr.clone();
+        let positive_conjunction = expr.is_positive_conjunction();
         let metadata = collection.metadata_context();
         let constants = eval_collection_constants(plan, &metadata)?;
         let collection_excluded = positive_conjunction && constants.contains(&Some(false));

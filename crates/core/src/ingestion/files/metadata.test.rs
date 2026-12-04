@@ -137,3 +137,42 @@ fn metadata_prefix_opens_only_intersecting_ties() {
         assert_eq!(s.scan_files_opened, 0);
     });
 }
+
+#[test]
+fn metadata_sort_uses_bounded_in_memory_page_selection() {
+    runtime().block_on(async {
+        let folder = Folder::new();
+        let mut loader = JsonLoader {
+            path_order: true,
+            ..Default::default()
+        };
+        for i in 0..64 {
+            let path = folder.0.join(format!("{i:02}.json"));
+            let row = format!(r#"{{"id":"{i:02}","v":"{}"}}"#, "x".repeat(i % 5));
+            fs::write(&path, &row).unwrap();
+            loader.locations.push((path, 0..row.len() as u64));
+        }
+        let files = FileCollection::build(loader, Settings::default(), workers(1))
+            .await
+            .unwrap();
+        for (sort, order) in [
+            ("SORT BY @file.path DESC", (0..64).rev().collect::<Vec<_>>()),
+            ("SORT BY @file.size ASC, @file.path ASC", {
+                let mut expected = (0..64).collect::<Vec<_>>();
+                expected.sort_by_key(|i| (i % 5, *i));
+                expected
+            }),
+        ] {
+            for (offset, limit) in [(0, 64), (7, 3), (2, 59), (61, 10), (64, 1)] {
+                let (hits, summary) = page(&files, sort, offset, limit).await;
+                assert_eq!(summary.total, 64);
+                assert_eq!(
+                    hits,
+                    order[offset as usize..(offset + limit).min(64) as usize]
+                );
+                assert_eq!(summary.scan_files_opened, 0);
+                assert_eq!(summary.delivery_files_opened, 0);
+            }
+        }
+    });
+}
