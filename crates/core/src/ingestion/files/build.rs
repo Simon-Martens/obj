@@ -906,6 +906,7 @@ fn finish_worker(
             }
         }
     } else {
+        debug_assert!(ws.pending_segments.is_empty());
         shared
             .empty_files
             .lock()

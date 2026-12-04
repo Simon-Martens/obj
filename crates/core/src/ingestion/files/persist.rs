@@ -1972,6 +1972,35 @@ fn assemble_opened_collection<L: FileLoader>(
     }
 }
 
+fn open_staged_cache(
+    cache_dir: &Path,
+    collection_uid: u64,
+) -> Result<StagedCollectionCache, Error> {
+    let created_cache_dir = !cache_dir.exists();
+    fs::create_dir_all(cache_dir)?;
+    let cleanup_dir = || {
+        if created_cache_dir {
+            let _ = fs::remove_dir(cache_dir);
+        }
+    };
+    let writer = super::persist_codec::cache_writer(cache_dir).inspect_err(|_| cleanup_dir())?;
+    let sink = match SegmentSpillSink::new(cache_dir, collection_uid) {
+        Ok(sink) => Arc::new(sink),
+        Err(error) => {
+            drop(writer);
+            cleanup_dir();
+            return Err(error);
+        }
+    };
+    Ok(StagedCollectionCache {
+        cache_dir: cache_dir.to_owned(),
+        created_cache_dir,
+        writer: Some(writer),
+        sink,
+        segment_ids: Vec::new(),
+    })
+}
+
 pub(super) async fn stage_collection_to_cache<L: FileLoader>(
     loader: Arc<L>,
     settings: Settings,
@@ -1992,29 +2021,7 @@ pub(super) async fn stage_collection_to_cache<L: FileLoader>(
     );
     let base_norm = normalize_absolute(base_dir)?;
     let collection_uid = super::live::next_collection_uid();
-    let created_cache_dir = !cache_dir.exists();
-    fs::create_dir_all(cache_dir)?;
-    let cleanup_dir = || {
-        if created_cache_dir {
-            let _ = fs::remove_dir(cache_dir);
-        }
-    };
-    let writer = super::persist_codec::cache_writer(cache_dir).inspect_err(|_| cleanup_dir())?;
-    let sink = match SegmentSpillSink::new(cache_dir, collection_uid) {
-        Ok(sink) => Arc::new(sink),
-        Err(error) => {
-            drop(writer);
-            cleanup_dir();
-            return Err(error);
-        }
-    };
-    let mut staged = StagedCollectionCache {
-        cache_dir: cache_dir.to_owned(),
-        created_cache_dir,
-        writer: Some(writer),
-        sink: sink.clone(),
-        segment_ids: Vec::new(),
-    };
+    let mut staged = open_staged_cache(cache_dir, collection_uid)?;
     let schema = ManifestSchema::new(
         &*loader,
         &settings,
@@ -2026,7 +2033,7 @@ pub(super) async fn stage_collection_to_cache<L: FileLoader>(
         options,
         loader.path_order(),
         collection_uid,
-        sink.clone(),
+        staged.sink.clone(),
         cancel.clone(),
     ));
     if let Err(error) = super::build::run(loader, publisher.clone(), limits).await {
