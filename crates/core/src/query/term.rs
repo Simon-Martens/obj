@@ -28,7 +28,10 @@ pub(crate) enum BoundValue<'a> {
 
 /// A predicate validated once, with its literal prepared for repeated comparison.
 pub(crate) enum BoundTerm<'query> {
-    Regex(std::sync::Arc<super::regex::CompiledRegex>),
+    Regex {
+        regex: std::sync::Arc<super::regex::CompiledRegex>,
+        index: Option<&'query str>,
+    },
     Predicate(super::predicate::Predicate<'query>),
     Fts(Needle<'query>),
 }
@@ -66,20 +69,47 @@ impl<'query> BoundTerm<'query> {
                 *quantifier,
                 operand,
             )?),
-            Term::FtsRegex { pattern, flags } => Self::Regex(std::sync::Arc::new(
-                super::regex::CompiledRegex::new(pattern, *flags)?,
-            )),
-            Term::Fts { needle, case } => Self::Fts(Needle::new(needle, *case)?),
+            Term::FtsRegex {
+                pattern,
+                flags,
+                index,
+            } => Self::Regex {
+                index: index.as_deref(),
+                regex: std::sync::Arc::new(super::regex::CompiledRegex::new(pattern, *flags)?),
+            },
+            Term::Fts {
+                needle,
+                case,
+                index,
+            } => Self::Fts(Needle::new(needle, *case, index.as_deref())?),
         })
     }
 
-    pub(crate) fn matches(&self, record: &dyn Record, folded: &mut String) -> Result<bool, Error> {
+    pub(crate) fn fts_index(&self) -> Option<&'query str> {
         match self {
-            Self::Predicate(p) => p.matches(record, folded),
-            Self::Regex(regex) => {
+            Self::Regex { index, .. } => *index,
+            Self::Fts(needle) => needle.index,
+            Self::Predicate(_) => None,
+        }
+    }
+
+    pub(crate) fn matches(
+        &self,
+        record: &dyn Record,
+        scratch: &mut super::TextScratch,
+    ) -> Result<bool, Error> {
+        match self {
+            Self::Predicate(p) => p.matches(record, &mut scratch.fold),
+            Self::Regex {
+                regex,
+                index: Some(index),
+            } => super::text::custom_span(record, index, &mut scratch.format, |span| {
+                regex.matcher.is_match(span)
+            }),
+            Self::Regex { regex, index: None } => {
                 crate::model::record::any_span(record, 0, &mut |s| regex.matcher.is_match(s))
             }
-            Self::Fts(needle) => needle.matches(record, folded),
+            Self::Fts(needle) => needle.matches(record, scratch),
         }
     }
 }

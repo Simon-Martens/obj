@@ -198,9 +198,9 @@ fn tail_same_quant(term: &Term, tail: &[PathStep]) -> Result<Term<'static>, Erro
 
 /// Pre-bound local fallback terms for one worker to evaluate mixed inline objects once.
 pub(crate) struct BoundLocal<'a> {
-    any: BoundTerm<'a>,
-    all: BoundTerm<'a>,
-    nonempty: Vec<BoundTerm<'a>>,
+    any: predicate::Predicate<'a>,
+    all: predicate::Predicate<'a>,
+    nonempty: Vec<predicate::Predicate<'a>>,
 }
 
 impl RelationTruthTable {
@@ -221,16 +221,17 @@ impl RelationTruthTable {
         let Some((any, all, nonempty)) = &self.local else {
             return Ok(None);
         };
+        let bind = |t| match BoundTerm::bind_with(t, self.now)? {
+            BoundTerm::Predicate(p) => Ok(p),
+            _ => unreachable!("inline relation fallback uses only field predicates"),
+        };
         let bound_nonempty = match nonempty {
-            Term::Or(terms) => terms
-                .iter()
-                .map(|t| BoundTerm::bind_with(t, self.now))
-                .collect::<Result<Vec<_>, _>>()?,
-            t => vec![BoundTerm::bind_with(t, self.now)?],
+            Term::Or(terms) => terms.iter().map(bind).collect::<Result<Vec<_>, _>>()?,
+            t => vec![bind(t)?],
         };
         Ok(Some(BoundLocal {
-            any: BoundTerm::bind_with(any, self.now)?,
-            all: BoundTerm::bind_with(all, self.now)?,
+            any: bind(any)?,
+            all: bind(all)?,
             nonempty: bound_nonempty,
         }))
     }

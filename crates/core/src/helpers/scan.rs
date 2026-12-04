@@ -70,6 +70,18 @@ pub fn scan_bytes(term: &TextFinder, bytes: &[u8], scratch: &mut String) -> Resu
     }
 }
 
+/// Verify a named extractor against a prepared finder using the worker's reusable buffers.
+pub fn scan_fts(
+    record: &dyn crate::Record,
+    index: &str,
+    finder: &TextFinder,
+    fold: &mut String,
+    format: &mut String,
+) -> Result<bool, Error> {
+    assert!(!index.is_empty());
+    crate::query::text::custom_span(record, index, format, |span| scan_str(finder, span, fold))
+}
+
 /// Search validated UTF-8 without revalidating each JSON token.
 pub fn scan_str(term: &TextFinder, text: &str, scratch: &mut String) -> bool {
     match &term.matcher {

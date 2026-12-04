@@ -155,12 +155,15 @@ impl FileFilter {
                     }
                 }
                 Term::Not(inner) => visit(inner, finders, out, now)?,
-                Term::FtsRegex { .. } => {
+                Term::FtsRegex { index, .. } => {
                     let regex = finders[out.len()]
                         .as_ref()
                         .and_then(TextFinder::compiled)
                         .expect("planned regex");
-                    out.push(BoundTerm::Regex(regex.clone()));
+                    out.push(BoundTerm::Regex {
+                        regex: regex.clone(),
+                        index: index.as_deref(),
+                    });
                 }
                 _ => out.push(BoundTerm::bind_with(term, now)?),
             }
@@ -198,7 +201,7 @@ fn build_finders(plan: &Plan<'_>) -> Result<Vec<Option<TextFinder>>, Error> {
     plan.terms
         .iter()
         .map(|t| match t.predicate {
-            BoundTerm::Regex(r) => Ok(Some(TextFinder::regex(r.clone()))),
+            BoundTerm::Regex { regex: r, .. } => Ok(Some(TextFinder::regex(r.clone()))),
             BoundTerm::Fts(n) => TextFinder::new(n.literal, n.case).map(Some),
             _ => Ok(None),
         })
@@ -556,27 +559,32 @@ impl ScanQuery<'_> {
     }
 
     /// Evaluate all remaining conditions on this decoded record and extract a key if it matches.
-    pub fn evaluate(&self, row: &dyn Record, scratch: &mut String) -> Result<ScanResult, Error> {
+    pub fn evaluate(
+        &self,
+        row: &dyn Record,
+        scratch: &mut super::TextScratch,
+    ) -> Result<ScanResult, Error> {
         self.evaluate_terms(row, |i| self.matches(i, row, scratch))
     }
 
-    /// Use a format-specific SIMD text scanner over the same decoded record.
+    /// Verify text against the same decoded record used for field predicates and sorting.
+    /// The callback receives the borrowed index name, or `None` for whole-record FTS.
     pub fn evaluate_with_text(
         &self,
         row: &dyn Record,
         scratch: &mut String,
-        mut text: impl FnMut(&TextFinder, &mut String) -> Result<bool, Error>,
+        mut text: impl FnMut(Option<&str>, &TextFinder, &mut String) -> Result<bool, Error>,
     ) -> Result<ScanResult, Error> {
         self.evaluate_terms(row, |i| match &self.filter.finders[i] {
-            Some(f) => text(f, scratch),
-            None => self.matches(i, row, scratch),
+            Some(f) => text(self.bindings[i].fts_index(), f, scratch),
+            None => self.matches_non_text(i, row, scratch),
         })
     }
     pub(super) fn matches_non_columns(
         &self,
         row: &dyn Record,
         is_column: &[bool],
-        scratch: &mut String,
+        scratch: &mut super::TextScratch,
     ) -> Result<Option<bool>, Error> {
         self.filter.expr.eval_partial(&mut |i| {
             if is_column[i] {
@@ -593,7 +601,7 @@ impl ScanQuery<'_> {
         &self,
         row: &dyn Record,
         columns: &[Option<bool>],
-        scratch: &mut String,
+        scratch: &mut super::TextScratch,
     ) -> Result<bool, Error> {
         self.filter.expr.matches(&mut |i| {
             if let Some(b) =
@@ -606,7 +614,25 @@ impl ScanQuery<'_> {
         })
     }
 
-    fn matches(&self, i: usize, row: &dyn Record, scratch: &mut String) -> Result<bool, Error> {
+    fn matches(
+        &self,
+        i: usize,
+        row: &dyn Record,
+        scratch: &mut super::TextScratch,
+    ) -> Result<bool, Error> {
+        if self.filter.finders[i].is_some() {
+            return self.bindings[i].matches(row, scratch);
+        }
+        self.matches_non_text(i, row, &mut scratch.fold)
+    }
+
+    fn matches_non_text(
+        &self,
+        i: usize,
+        row: &dyn Record,
+        scratch: &mut String,
+    ) -> Result<bool, Error> {
+        assert!(self.filter.finders[i].is_none());
         if let Some(Some(table)) = self.filter.tables.get(i) {
             let local = self.local_bindings.get(i).and_then(Option::as_ref);
             return table.matches_bound(row, local, scratch);
@@ -615,7 +641,8 @@ impl ScanQuery<'_> {
             BoundTerm::Predicate(p) if p.has_metadata() => {
                 self.filter.metadata.matches(p, &self.hit, row, scratch)
             }
-            term => term.matches(row, scratch),
+            BoundTerm::Predicate(p) => p.matches(row, scratch),
+            _ => unreachable!("text terms have a finder"),
         }
     }
     fn evaluate_terms(

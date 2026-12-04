@@ -1317,7 +1317,7 @@ impl<L: IndexLoader> FileIndex<L> {
         let bindings = filter.bindings()?;
         let local_bindings = filter.local_bindings()?;
         let mut truth = vec![None; bindings.len()];
-        let mut scratch = String::new();
+        let mut scratch = super::TextScratch::default();
         for outcome in outcomes {
             match outcome {
                 PendingOutcome::Certain(n) => {
@@ -1370,7 +1370,7 @@ async fn filter_pending_non_columns<L: IndexLoader>(
     col.map_ordinals_parallel(pending, cancel, move |n, hit, row| {
         let bindings = filter_ref.bindings()?;
         let local_bindings = filter_ref.local_bindings()?;
-        let mut scratch = String::new();
+        let mut scratch = super::TextScratch::default();
         let scan = super::file_filter::ScanQuery {
             filter: &filter_ref,
             bindings: &bindings,

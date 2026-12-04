@@ -246,10 +246,13 @@ impl<'a> Parser<'_, 'a> {
             return Err(self.error("expected ( after !"));
         }
         if self.eat("/") {
-            return self.regex();
+            return self.regex(None);
         }
         if self.rest().starts_with(['"', '\'']) {
-            return self.fts_leaf();
+            return self.fts_leaf(None);
+        }
+        if let Some(term) = self.try_named_fts()? {
+            return Ok(term);
         }
         let path = self.target()?;
         self.space();
@@ -292,7 +295,33 @@ impl<'a> Parser<'_, 'a> {
         })
     }
 
-    fn fts_leaf(&mut self) -> Result<Term<'a>, Error> {
+    fn try_named_fts(&mut self) -> Result<Option<Term<'a>>, Error> {
+        let name = self.word();
+        let Some(after) = self
+            .rest()
+            .get(name.len()..)
+            .and_then(|s| s.strip_prefix(':'))
+        else {
+            return Ok(None);
+        };
+        let is_quote = after.starts_with(['"', '\'']);
+        let is_regex = after.starts_with('/');
+        if !is_quote && !is_regex {
+            return Ok(None);
+        }
+        if !crate::is_valid_fts_index_name(name) {
+            return Err(self.error("invalid FTS index name"));
+        }
+        let index = Some(name.to_owned());
+        self.pos += name.len() + 1; // Consume `<name>:`.
+        if is_quote {
+            return self.fts_leaf(index).map(Some);
+        }
+        assert!(self.eat("/"));
+        self.regex(index).map(Some)
+    }
+
+    fn fts_leaf(&mut self, index: Option<String>) -> Result<Term<'a>, Error> {
         let needle = self.string(false)?;
         if needle.is_empty() {
             return Err(Error::EmptyNeedle);
@@ -305,7 +334,11 @@ impl<'a> Parser<'_, 'a> {
         } else {
             CaseSensitivity::Sensitive
         };
-        Ok(Term::Fts { needle, case })
+        Ok(Term::Fts {
+            needle,
+            case,
+            index,
+        })
     }
 
     fn parse_modifier(&mut self) -> Result<Option<super::Modifier>, Error> {
@@ -349,7 +382,7 @@ impl<'a> Parser<'_, 'a> {
     }
 
     /// Consume escaped delimiters in pairs so a doubled backslash stays a regex escape.
-    fn regex(&mut self) -> Result<Term<'a>, Error> {
+    fn regex(&mut self, index: Option<String>) -> Result<Term<'a>, Error> {
         let mut pattern = String::new();
         loop {
             let ch = self
@@ -393,7 +426,11 @@ impl<'a> Parser<'_, 'a> {
             }
             self.pos += 1;
         }
-        Ok(Term::FtsRegex { pattern, flags })
+        Ok(Term::FtsRegex {
+            pattern,
+            flags,
+            index,
+        })
     }
 
     fn eat_word_op(&mut self, token: &str) -> bool {

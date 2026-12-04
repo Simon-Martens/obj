@@ -125,7 +125,7 @@ pub trait FileLoader: Send + Sync + 'static {
     ) -> impl Future<Output = Result<ScanResult, Error>> + Send {
         let mut outcome = None;
         let result = self.decode(query.hit().clone(), bytes, scratch, &mut |record| {
-            let mut text = String::new();
+            let mut text = crate::TextScratch::default();
             outcome = Some(query.evaluate(record, &mut text)?);
             Ok(())
         });
