@@ -8,17 +8,14 @@ use std::{
 
 use super::{
     FailedFile, FileCatalog, FileCollection, FileInput, FileLoader, FileVersion,
-    catalog::{FileTable, Location, Placement, Routes, Row, Segment, Source},
+    catalog::{FileTable, Placement, Routes, Segment, Source},
     delta::{
-        IngestedDelta, clone_segment_with_file_map, clone_source_for_revision,
-        ingest_paths_into_delta, validate_inline_ranges,
+        IngestedDelta, InlineBuilder, clone_segment_with_file_map, clone_source_for_revision,
+        ingest_paths_into_delta,
     },
     tombstones::Tombstones,
 };
-use crate::{
-    BuildOptions, Error, Settings, segmentation,
-    storage::{DictionaryBackend, SegmentBuilder},
-};
+use crate::{BuildOptions, Error, Settings, segmentation};
 
 /// Thresholds controlling when [`FileCollection::compact`] rewrites segments.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -471,84 +468,32 @@ struct PackedInlineDelta {
     segments: Vec<Arc<Segment>>,
 }
 
-async fn stage_inline_source<L: FileLoader>(
-    loader: &L,
-    scratch: &mut L::Scratch,
-    projector: &mut crate::storage::Projector<'_>,
-    local_file: usize,
-    item: &DirtyInlineSource,
-) -> Result<(FileVersion, Vec<(Row, crate::storage::Projection)>), Error> {
-    let version = FileVersion {
-        len: item.bytes.len() as u64,
-        modified: std::time::SystemTime::UNIX_EPOCH,
-        created: None,
-    };
-    let mut staged = Vec::new();
-    let input = FileInput {
-        path: &item.path,
-        version,
-        bytes: &item.bytes,
-    };
-    loader
-        .inline_records(&item.id, input, scratch, |range, emitted_id, record| {
-            let projected = projector.project(record)?;
-            staged.push((
-                Row {
-                    id: emitted_id.into(),
-                    loc: Location {
-                        file: local_file,
-                        start: range.start,
-                        end: range.end,
-                    },
-                },
-                projected,
-            ));
-            Ok(())
-        })
-        .await?;
-    assert_eq!(version.len, item.bytes.len() as u64);
-    Ok((version, staged))
-}
-
 async fn rebuild_inline_sources<L: FileLoader>(
     loader: &L,
     settings: &Settings,
     options: BuildOptions,
     sources: Vec<DirtyInlineSource>,
 ) -> Result<PackedInlineDelta, Error> {
-    let segment_records = options.resolve_segment_records()?;
-    let segment_bytes = options.resolve_segment_bytes()?;
-    let backend = DictionaryBackend::from_field_backend(options.field_backend);
-    let mut builder = SegmentBuilder::new(settings, backend, options.fts_backend);
-    let mut index = builder.start();
-    let shared_targets = crate::storage::relations::SharedRelationTargets::default();
-    let mut projector = crate::storage::Projector::new(settings, shared_targets.clone());
+    let mut builder = InlineBuilder::new(settings, options)?;
     let mut scratch = L::Scratch::default();
-    let mut batch_rows = Vec::new();
-    let mut segments = Vec::new();
     let mut out_sources = Vec::with_capacity(sources.len());
     let mut physical = 0usize;
     for (local_file, item) in sources.into_iter().enumerate() {
-        let (version, staged) =
-            stage_inline_source(loader, &mut scratch, &mut projector, local_file, &item).await?;
-        let range_order = validate_inline_ranges(&staged)?;
+        let version = FileVersion {
+            len: item.bytes.len() as u64,
+            modified: std::time::SystemTime::UNIX_EPOCH,
+            created: None,
+        };
+        let input = FileInput {
+            path: &item.path,
+            version,
+            bytes: &item.bytes,
+        };
+        let (count, range_order) = builder
+            .parse(loader, &mut scratch, input, local_file, &item.id)
+            .await?;
         let first = physical;
-        let count = staged.len();
-        for (row, projected) in staged {
-            builder.apply(&mut index, projected, &shared_targets)?;
-            batch_rows.push(row);
-            physical += 1;
-            if index.count == segment_records || builder.staging_bytes() >= segment_bytes {
-                let finished = std::mem::replace(&mut index, builder.empty_indexes());
-                segments.push(Arc::new(Segment {
-                    disk_id: 0,
-                    rows: super::mapped_catalog::SegmentRows::Owned(std::mem::take(
-                        &mut batch_rows,
-                    )),
-                    indexes: builder.finish(finished, false),
-                }));
-            }
-        }
+        physical += count;
         let source = Source::new_inline(item.path, item.bytes);
         assert!(source.version.set(version).is_ok());
         out_sources.push(RebuiltInlineSource {
@@ -559,17 +504,10 @@ async fn rebuild_inline_sources<L: FileLoader>(
             deleted_ranges: item.deleted_ranges,
         });
     }
-    if !batch_rows.is_empty() {
-        segments.push(Arc::new(Segment {
-            disk_id: 0,
-            rows: super::mapped_catalog::SegmentRows::Owned(batch_rows),
-            indexes: builder.finish(index, false),
-        }));
-    }
-    assert!(segments.iter().all(|segment| !segment.rows.is_empty()));
+    builder.seal();
     Ok(PackedInlineDelta {
         sources: out_sources,
-        segments,
+        segments: builder.segments,
     })
 }
 

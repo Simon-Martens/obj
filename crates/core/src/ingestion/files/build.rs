@@ -1,14 +1,14 @@
-//! Project validated files in parallel and assign their records to uniform segment jobs.
+//! Index borrowed file records directly into worker-local segments.
 use super::{
     catalog::{FileExtent, Location, Row, Segment},
     input::Input,
     live::{PublishedSegment, Publisher},
-    pack::{Fill, Piece},
+    pack::Piece,
     *,
 };
-use crate::FieldBackend;
 use crate::storage::{
-    Projection, Projector,
+    SegmentCheckpoint,
+    paths::SeenPathTrie,
     repack::{IndexSlice, repack},
 };
 use std::{mem, sync::Mutex};
@@ -171,10 +171,16 @@ pub(super) async fn run_paths<L: FileLoader>(
     run_workers(loader, publisher, workers, Some(paths), (records, bytes)).await
 }
 
-/// Only assignment of projected records and collection of completed segments hold these locks.
+/// A worker's final partial segment and its ordered file extents.
+struct TailPiece {
+    piece: Piece,
+    files: Vec<FileExtent>,
+}
+
+/// Workers share only cancellation and EOF coordination.
 struct Shared {
-    accumulator: Mutex<Accumulator>,
-    queue: Mutex<PublishQueue>,
+    tails: Mutex<Vec<TailPiece>>,
+    empty_files: Mutex<Vec<FileExtent>>,
     workers_remaining: std::sync::atomic::AtomicUsize,
     shutdown: crate::CancelToken,
 }
@@ -277,8 +283,8 @@ async fn run_workers<L: FileLoader>(
         .as_ref()
         .map_or_else(crate::CancelToken::none, |w| w.shutdown.token());
     let shared = Arc::new(Shared {
-        accumulator: Mutex::new(Accumulator::new(records, bytes)),
-        queue: Default::default(),
+        tails: Default::default(),
+        empty_files: Default::default(),
         workers_remaining: workers.into(),
         shutdown,
     });
@@ -309,27 +315,13 @@ async fn run_workers<L: FileLoader>(
     drop(rx);
     join_workers(&mut tasks, &publisher.cancel).await?;
     if publisher.spill.is_some() {
-        assert!(shared.queue.lock().unwrap().groups.is_empty());
+        assert!(shared.tails.lock().unwrap().is_empty());
+        assert!(shared.empty_files.lock().unwrap().is_empty());
         return Ok(());
     }
-    let eof = shared.accumulator.lock().unwrap().finish();
-    if let Some((job, close)) = eof {
-        let shared = shared.clone();
-        tokio::task::spawn_blocking(move || {
-            complete_jobs(
-                vec![job],
-                vec![close],
-                &mut None,
-                &publisher,
-                &shared,
-                workers,
-            )
-        })
+    tokio::task::spawn_blocking(move || publish_eof_tails(&shared, &publisher, workers))
         .await
-        .map_err(|error| Error::Storage(error.to_string()))??;
-    }
-    assert!(shared.queue.lock().unwrap().groups.is_empty());
-    Ok(())
+        .map_err(|error| Error::Storage(error.to_string()))?
 }
 
 async fn join_workers(
@@ -353,224 +345,6 @@ async fn join_workers(
     }
 }
 
-/// A single file's validated projections and bounded spills, discarded together on parser error.
-struct Staging {
-    /// Projected records for the current file. Drained (not taken) on commit to retain capacity!
-    tail: Vec<(Row, Projection, usize)>,
-    /// Spilled full pieces only when a single file reaches `segment_records` or `segment_bytes`.
-    parts: Vec<Piece>,
-    /// Cumulative `flat_bytes` of records currently in `tail`.
-    tail_bytes: usize,
-    field_backend: FieldBackend,
-    segment_records: u32,
-    segment_bytes: usize,
-}
-
-impl Staging {
-    fn new(field_backend: FieldBackend, (segment_records, segment_bytes): (u32, usize)) -> Self {
-        assert!(segment_records > 0);
-        assert!(segment_bytes > 0);
-        Self {
-            tail: vec![],
-            parts: vec![],
-            tail_bytes: 0,
-            field_backend,
-            segment_records,
-            segment_bytes,
-        }
-    }
-
-    fn rows(&self) -> impl Iterator<Item = &Row> {
-        self.parts
-            .iter()
-            .flat_map(|piece| &piece.rows)
-            .chain(self.tail.iter().map(|entry| &entry.0))
-    }
-
-    fn clear(&mut self) {
-        self.tail.clear();
-        self.parts.clear();
-        self.tail_bytes = 0;
-    }
-
-    fn emit<'a>(
-        &mut self,
-        row: Row,
-        projection: Projection,
-        sealer: &mut Option<SegmentBuilder<'a>>,
-        publisher: &'a Publisher,
-    ) -> Result<(), Error> {
-        assert!(row.loc.start <= row.loc.end);
-        let cost = projection.flat_bytes(self.field_backend);
-        self.tail_bytes = self
-            .tail_bytes
-            .checked_add(cost)
-            .expect("file staging bytes overflow");
-        self.tail.push((row, projection, cost));
-        assert!(self.tail.len() <= self.segment_records as usize);
-        if self.tail.len() == self.segment_records as usize || self.tail_bytes >= self.segment_bytes
-        {
-            let mut field_bytes = Vec::with_capacity(self.tail.len());
-            let rows = self.tail.drain(..).map(|(row, projection, cost)| {
-                field_bytes.push(cost);
-                (row, projection)
-            });
-            let (rows, index) = seal_projected(rows, sealer, publisher, 1)?;
-            assert_eq!(field_bytes.len(), rows.len());
-            self.parts.push(Piece {
-                rows,
-                index,
-                field_bytes,
-            });
-            self.tail_bytes = 0;
-        }
-        Ok(())
-    }
-
-    fn validate(&self) -> Result<Option<Box<[usize]>>, (FailureKind, String)> {
-        if self.parts.is_empty() && self.tail.len() <= 1 {
-            return Ok(None);
-        }
-        let mut ranges: Vec<_> = self
-            .rows()
-            .enumerate()
-            .map(|(i, row)| (row.loc.start, row.loc.end, i))
-            .collect();
-        let sorted = ranges.is_sorted();
-        if !sorted {
-            ranges.sort_unstable()
-        }
-        if ranges
-            .windows(2)
-            .any(|range| range[0].0 == range[1].0 && range[0].1 == range[1].1)
-        {
-            return Err((FailureKind::InvalidRange, "duplicate record range".into()));
-        }
-        Ok((!sorted).then(|| ranges.into_iter().map(|range| range.2).collect()))
-    }
-
-    fn commit(
-        &mut self,
-        id: usize,
-        content_hash: u64,
-        range_order: Option<Box<[usize]>>,
-        local: &mut LocalBatch,
-    ) {
-        assert!(self.tail.len() < self.segment_records as usize);
-        assert!(self.tail_bytes < self.segment_bytes);
-        let tail_len = self.tail.len();
-        let count = tail_len
-            + self
-                .parts
-                .iter()
-                .map(|piece| piece.rows.len())
-                .sum::<usize>();
-        assert!(
-            range_order
-                .as_ref()
-                .is_none_or(|order| order.len() == count)
-        );
-        local.flat_bytes = local
-            .flat_bytes
-            .checked_add(self.tail_bytes)
-            .expect("local staging bytes overflow");
-        local.has_parts |= !self.parts.is_empty();
-        local.rows.append(&mut self.tail);
-        local.files.push(LocalFile {
-            extent: FileExtent {
-                failure: None,
-                file: id,
-                count,
-                range_order,
-                content_hash,
-            },
-            parts: mem::take(&mut self.parts),
-            tail_len,
-        });
-        self.tail_bytes = 0;
-    }
-}
-
-/// A complete file's placement and slice into the worker-local projected row buffer.
-struct LocalFile {
-    extent: FileExtent,
-    /// Spilled giant-file pieces (empty for 99.99% of files).
-    parts: Vec<Piece>,
-    /// Number of rows in `LocalBatch::rows` belonging to this file (after `parts`).
-    tail_len: usize,
-}
-
-/// A read batch shares one projection buffer across its files.
-#[derive(Default)]
-struct LocalBatch {
-    prepared_text: Option<Arc<crate::storage::ProjectedTextWord>>,
-    files: Vec<LocalFile>,
-    rows: Vec<(Row, Projection, usize)>,
-    flat_bytes: usize,
-    has_parts: bool,
-}
-
-/// Parsing, giant-file transactions and lazy sealing scratch belonging to one worker.
-struct Worker<'a> {
-    seen_revision: usize,
-    text_scratch: Option<crate::storage::TextWordScratch>,
-    publisher: &'a Publisher,
-    projector: Projector<'a>,
-    sealer: Option<SegmentBuilder<'a>>,
-    staging: Staging,
-    local: LocalBatch,
-}
-
-impl<'a> Worker<'a> {
-    fn new(publisher: &'a Publisher, limits: (u32, usize)) -> Self {
-        Self {
-            publisher,
-            text_scratch: None,
-            seen_revision: 0,
-            projector: Projector::new(&publisher.settings, publisher.relation_targets.clone()),
-            sealer: None,
-            staging: Staging::new(publisher.options.field_backend, limits),
-            local: LocalBatch::default(),
-        }
-    }
-
-    fn flush(&mut self, shared: &Shared) -> Result<(), Error> {
-        assert!(self.local.prepared_text.is_none());
-        if self.local.files.is_empty() {
-            assert!(self.local.rows.is_empty());
-            assert_eq!(self.local.flat_bytes, 0);
-            return Ok(());
-        }
-
-        if self.publisher.settings.auto_fts
-            && !self.local.has_parts
-            && Projection::TEXT_WORD_ROWS.contains(&self.local.rows.len())
-        {
-            self.local.prepared_text = Some(Projection::prepare_text_word(
-                self.text_scratch
-                    .get_or_insert_with(crate::storage::TextWordScratch::new),
-                &mut self.local.rows,
-            ));
-        }
-        if self.seen_revision != self.projector.seen.revision() {
-            self.publisher
-                .seen
-                .lock()
-                .unwrap()
-                .merge(&self.projector.seen);
-            self.seen_revision = self.projector.seen.revision();
-        }
-        let mut jobs = Vec::new();
-        let mut closes = Vec::new();
-        shared
-            .accumulator
-            .lock()
-            .unwrap()
-            .push_local(&mut self.local, &mut jobs, &mut closes);
-        complete_jobs(jobs, closes, &mut self.sealer, self.publisher, shared, 1)
-    }
-}
-
 fn classify_parse_error(error: Error) -> (FailureKind, String) {
     let kind = match error {
         Error::FileSchema(_) => FailureKind::Schema,
@@ -578,124 +352,6 @@ fn classify_parse_error(error: Error) -> (FailureKind, String) {
         _ => FailureKind::Parse,
     };
     (kind, error.to_string())
-}
-
-async fn parse<L: FileLoader>(
-    loader: &L,
-    source: FileInput<'_>,
-    file: (usize, u64),
-    scratch: &mut L::Scratch,
-    worker: &mut Worker<'_>,
-) -> Result<(), Error> {
-    let (id, content_hash) = file;
-    let publisher = worker.publisher;
-    let staged = &mut worker.staging;
-    debug_assert!(staged.tail.is_empty());
-    debug_assert!(staged.parts.is_empty());
-    let seen = worker.projector.seen.checkpoint();
-    let mut callback_error = None;
-    let parsed = loader
-        .records(source, scratch, |range, name, value| {
-            #[cfg(test)]
-            let capacity = staged.tail.capacity();
-            let result = (|| {
-                if range.start > range.end || range.end > source.version.len {
-                    Err(Error::InvalidRecordRange)
-                } else {
-                    staged.emit(
-                        Row {
-                            id: name.into(),
-                            loc: Location {
-                                file: id,
-                                start: range.start,
-                                end: range.end,
-                            },
-                        },
-                        worker.projector.project(value)?,
-                        &mut worker.sealer,
-                        publisher,
-                    )
-                }
-            })();
-            #[cfg(test)]
-            if staged.tail.capacity() > capacity {
-                publisher.tail_growth_files.lock().unwrap().push(id);
-            }
-            if let Err(error) = &result {
-                callback_error = Some(error.clone())
-            }
-            result
-        })
-        .await;
-    let validated = match callback_error.map_or(parsed, Err) {
-        Ok(()) => staged.validate(),
-        Err(error @ (Error::Storage(_) | Error::Cancelled)) => return Err(error),
-        Err(error) => Err(classify_parse_error(error)),
-    };
-    match validated {
-        Ok(order) => {
-            staged.commit(id, content_hash, order, &mut worker.local);
-            Ok(())
-        }
-        Err((kind, message)) => {
-            worker.projector.seen.rollback(seen);
-            staged.clear();
-            stage_failure(worker, file, source, loader.metadata_root(), kind, message)?;
-            Ok(())
-        }
-    }
-}
-
-#[cold]
-fn stage_failure(
-    worker: &mut Worker<'_>,
-    (id, content_hash): (usize, u64),
-    source: FileInput<'_>,
-    root: Option<&Path>,
-    kind: FailureKind,
-    message: String,
-) -> Result<(), Error> {
-    let FileInput {
-        path,
-        version,
-        bytes,
-    } = source;
-    let publisher = worker.publisher;
-    if !publisher.options.index_failed_as_raw_text {
-        publisher.failed(
-            id,
-            FailedFile::new(path.into(), Some(version), kind, message, Some(bytes)),
-        );
-    } else {
-        let name = root
-            .and_then(|root| path.strip_prefix(root).ok())
-            .unwrap_or_else(|| path.file_name().map(Path::new).unwrap_or(path));
-        let row = Row {
-            id: name.to_string_lossy().as_ref().into(),
-            loc: Location {
-                file: id,
-                start: 0,
-                end: version.len,
-            },
-        };
-        let projection = worker
-            .projector
-            .project(&crate::helpers::RawTextRecord::fallback(bytes))?;
-        worker
-            .staging
-            .emit(row, projection, &mut worker.sealer, publisher)?;
-        worker
-            .staging
-            .commit(id, content_hash, None, &mut worker.local);
-        worker.local.files.last_mut().unwrap().extent.failure = Some(Box::new(FailedFile::new(
-            path.into(),
-            Some(version),
-            kind,
-            message,
-            None,
-        )));
-    }
-    Ok(())
 }
 
 async fn worker<L: FileLoader>(
@@ -708,7 +364,7 @@ async fn worker<L: FileLoader>(
 ) -> Result<(), Error> {
     let mut input = Input::default();
     let mut scratch = L::Scratch::default();
-    let mut worker = Worker::new(&publisher, limits);
+    let mut worker = WorkerSegment::new(&publisher, limits);
     loop {
         let Some(mut paths) = rx.lock().await.receive(&publisher).await? else {
             break;
@@ -739,483 +395,557 @@ async fn worker<L: FileLoader>(
             for file in &input.files {
                 shared.shutdown.check()?;
                 worker.publisher.cancel.check()?;
-                parse(
+                parse_file(
                     &*loader,
                     input.record(file),
                     (file.id, file.content_hash),
                     &mut scratch,
                     &mut worker,
+                    &shared,
                 )
                 .await?;
-                if worker.local.has_parts
-                    || worker.local.rows.len() >= worker.staging.segment_records as usize
-                    || worker.local.flat_bytes >= worker.staging.segment_bytes
-                {
-                    worker.flush(&shared)?;
-                }
             }
-            worker.flush(&shared)?;
             input.clear(large);
         }
     }
-    if publisher.spill.is_some() {
-        finish_spill_worker(&shared, &mut worker.sealer, &publisher)?;
-    }
-    Ok(())
+    finish_worker(&shared, &mut worker, &publisher)
 }
 
-fn finish_spill_worker<'a>(
-    shared: &Shared,
-    sealer: &mut Option<SegmentBuilder<'a>>,
-    publisher: &'a Publisher,
-) -> Result<(), Error> {
-    shared.shutdown.check()?;
-    if shared
-        .workers_remaining
-        .fetch_sub(1, std::sync::atomic::Ordering::AcqRel)
-        == 1
-    {
-        // The last worker owns the remaining jobs and can reuse its sealer's scratch space.
-        let eof = shared.accumulator.lock().unwrap().finish();
-        if let Some((job, close)) = eof {
-            complete_jobs(vec![job], vec![close], sealer, publisher, shared, 1)?;
+/// A sealed prefix shared by completed files and the current unvalidated file.
+struct MixedSegment {
+    piece: Piece,
+    committed_end_slot: u32,
+    committed_files: Vec<FileExtent>,
+}
+
+/// Full segments held until all rows of their files can be published together.
+enum PendingSegments {
+    Memory(Vec<Piece>),
+    Streaming(Vec<PublishedSegment>),
+}
+
+impl PendingSegments {
+    fn new(publisher: &Publisher) -> Self {
+        if publisher.spill.is_some() {
+            Self::Streaming(Vec::new())
+        } else {
+            Self::Memory(Vec::new())
         }
     }
-    Ok(())
+
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::Memory(v) => v.is_empty(),
+            Self::Streaming(v) => v.is_empty(),
+        }
+    }
+
+    fn push(&mut self, piece: Piece, publisher: &Publisher, shared: &Shared) -> Result<(), Error> {
+        match self {
+            Self::Memory(v) => v.push(piece),
+            Self::Streaming(v) => v.push(publish_segment(
+                Arc::new(segment(piece)),
+                publisher,
+                shared,
+            )?),
+        }
+        Ok(())
+    }
+
+    fn append(&mut self, other: Self) {
+        match (self, other) {
+            (Self::Memory(a), Self::Memory(mut b)) => a.append(&mut b),
+            (Self::Streaming(a), Self::Streaming(mut b)) => a.append(&mut b),
+            _ => unreachable!("worker publication mode is fixed"),
+        }
+    }
+
+    fn take_published(&mut self) -> Vec<PublishedSegment> {
+        match self {
+            Self::Memory(pieces) => pieces
+                .drain(..)
+                .map(|p| PublishedSegment::InMemory(Arc::new(segment(p))))
+                .collect(),
+            Self::Streaming(v) => mem::take(v),
+        }
+    }
 }
 
-/// An ordered run of projected or already sealed records.
-enum Chunk {
-    Projected(Vec<(Row, Projection)>),
-    SealedSlice { rows: Vec<Row>, slice: IndexSlice },
-}
-
-/// Material to seal outside the accumulator lock.
-enum SealWork {
-    Build(Vec<(Row, Projection)>),
-    Ready(Arc<Segment>),
-    Repack(Vec<Chunk>),
-}
-
-/// One destination segment within a file-atomic publication.
-struct SealJob {
-    group_id: u64,
-    slot_in_group: u32,
-    work: SealWork,
-}
-
-/// All file extents assigned to a completed group.
-struct GroupClose {
-    group_id: u64,
-    total_segments: u32,
-    files: Vec<FileExtent>,
-}
-
-/// Assigns records to global segment boundaries while preserving complete file extents.
-struct Accumulator {
+/// Open segment and reusable index builders owned by one parsing worker.
+struct WorkerSegment<'a> {
+    publisher: &'a Publisher,
+    seen: SeenPathTrie,
+    seen_revision: usize,
+    builder: Option<SegmentBuilder<'a>>,
+    batch: Option<SegmentIndexes>,
+    rows: Vec<Row>,
+    row_field_bytes: Vec<usize>,
+    pending_segments: PendingSegments,
+    committed_files: Vec<FileExtent>,
     segment_records: u32,
     segment_bytes: usize,
-    group_id: u64,
-    group_segments: u32,
-    group_files: Vec<FileExtent>,
-    fill: Fill,
-    pending: Vec<Chunk>,
-    pending_rows: u32,
 }
 
-impl Accumulator {
-    fn new(segment_records: u32, segment_bytes: usize) -> Self {
+impl<'a> WorkerSegment<'a> {
+    fn new(publisher: &'a Publisher, (segment_records, segment_bytes): (u32, usize)) -> Self {
         Self {
+            publisher,
+            seen: Default::default(),
+            seen_revision: 0,
+            builder: None,
+            batch: None,
+            rows: Vec::new(),
+            row_field_bytes: Vec::new(),
+            pending_segments: PendingSegments::new(publisher),
+            committed_files: Vec::new(),
             segment_records,
             segment_bytes,
-            group_id: 0,
-            group_segments: 0,
-            group_files: vec![],
-            fill: Fill::default(),
-            pending: vec![],
-            pending_rows: 0,
         }
     }
 
-    fn job(&mut self, work: SealWork) -> SealJob {
-        assert!(self.group_segments < u32::MAX);
-        let slot = self.group_segments;
-        self.group_segments += 1;
-        SealJob {
-            group_id: self.group_id,
-            slot_in_group: slot,
-            work,
-        }
-    }
-
-    fn close(&mut self) -> GroupClose {
-        assert!(self.fill.empty());
-        assert!(self.pending_rows == 0);
-        assert!(self.pending.is_empty());
-        assert!(!self.group_files.is_empty());
-        let close = GroupClose {
-            group_id: self.group_id,
-            total_segments: mem::take(&mut self.group_segments),
-            files: mem::take(&mut self.group_files),
-        };
-        self.group_id += 1;
-        close
-    }
-
-    fn finish(&mut self) -> Option<(SealJob, GroupClose)> {
-        if self.pending.is_empty() {
-            self.check_file_boundary();
-            return None;
-        }
-        let job = self.peel();
-        self.fill = Fill::default();
-        Some((job, self.close()))
-    }
-
-    fn check_file_boundary(&self) {
-        assert_eq!(self.pending_rows, self.fill.records());
-        assert!(self.fill.bytes() < self.segment_bytes);
-        if self.fill.empty() {
-            assert!(self.pending.is_empty());
-            assert!(self.group_segments == 0);
-            assert!(self.group_files.is_empty());
-        }
-    }
-
-    fn peel(&mut self) -> SealJob {
-        let expected = mem::take(&mut self.pending_rows);
-        assert!(expected > 0);
-        assert!(!self.pending.is_empty());
-        if self.pending.len() == 1 && matches!(self.pending[0], Chunk::Projected(_)) {
-            let Some(Chunk::Projected(rows)) = self.pending.pop() else {
-                unreachable!()
-            };
-            assert_eq!(rows.len(), expected as usize);
-            return self.job(SealWork::Build(rows));
-        }
-        let slices = mem::take(&mut self.pending);
-        let count: usize = slices
-            .iter()
-            .map(|chunk| match chunk {
-                Chunk::Projected(rows) => rows.len(),
-                Chunk::SealedSlice { rows, .. } => rows.len(),
-            })
-            .sum();
-        assert_eq!(count, expected as usize);
-        self.job(SealWork::Repack(slices))
-    }
-
-    fn push_piece(&mut self, piece: Piece, jobs: &mut Vec<SealJob>) {
-        assert_eq!(piece.rows.len(), piece.field_bytes.len());
-        assert_eq!(piece.rows.len(), piece.index.count as usize);
-        assert!(piece.index.count > 0);
-        assert!(piece.index.count <= self.segment_records);
-        if self.fill.empty() {
-            assert!(
-                piece.index.count == self.segment_records
-                    || piece.field_bytes.iter().sum::<usize>() >= self.segment_bytes
-            );
-            debug_assert!(
-                piece.field_bytes[..piece.field_bytes.len() - 1]
-                    .iter()
-                    .sum::<usize>()
-                    < self.segment_bytes
-            );
-            jobs.push(self.job(SealWork::Ready(Arc::new(Segment {
-                disk_id: 0,
-                rows: super::mapped_catalog::SegmentRows::Owned(piece.rows),
-                indexes: piece.index,
-            }))));
-            return;
-        }
-        let mut rows = piece.rows.into_iter();
-        let mut first = 0;
-        for (i, cost) in piece.field_bytes.into_iter().enumerate() {
-            let full = self
-                .fill
-                .push(cost, self.segment_records, self.segment_bytes);
-            let end = i as u32 + 1;
-            if full || end == piece.index.count {
-                let len = (end - first) as usize;
-                let rows = rows.by_ref().take(len).collect::<Vec<_>>();
-                assert_eq!(rows.len(), len);
-                self.pending.push(Chunk::SealedSlice {
-                    rows,
-                    slice: IndexSlice {
-                        index: piece.index.clone(),
-                        range: first..end,
-                    },
-                });
-                self.pending_rows += end - first;
-                first = end;
-            }
-            if full {
-                jobs.push(self.peel());
-            }
-        }
-    }
-
-    fn push_local(
+    fn ensure_open(
         &mut self,
-        local: &mut LocalBatch,
-        jobs: &mut Vec<SealJob>,
-        closes: &mut Vec<GroupClose>,
+    ) -> (
+        &mut SegmentBuilder<'a>,
+        &mut SegmentIndexes,
+        &mut SeenPathTrie,
     ) {
-        let mut word_start: u8 = 0;
-        let mut word_end: u8 = 0;
-        assert!(!local.files.is_empty());
-        let batch_len = local.rows.len();
-        let prepared = local.prepared_text.take();
-        if prepared.is_some() {
-            assert!(!local.has_parts);
+        let builder = self.builder.get_or_insert_with(|| {
+            SegmentBuilder::new(
+                &self.publisher.settings,
+                DictionaryBackend::from_field_backend(self.publisher.options.field_backend),
+                self.publisher.options.fts_backend,
+            )
+        });
+        let index = self.batch.get_or_insert_with(|| builder.start());
+        (builder, index, &mut self.seen)
+    }
+
+    fn add(&mut self, row: Row, record: &dyn Record) -> Result<(), Error> {
+        let (builder, index, seen) = self.ensure_open();
+        let before = builder.staging_bytes();
+        builder.add_file_record(index, record, seen)?;
+        let bytes = builder.staging_bytes() - before;
+        self.row_field_bytes.push(bytes);
+        self.rows.push(row);
+        Ok(())
+    }
+
+    fn is_full(&self) -> bool {
+        self.rows.len() == self.segment_records as usize
+            || self
+                .builder
+                .as_ref()
+                .is_some_and(|b| b.staging_bytes() >= self.segment_bytes)
+    }
+
+    fn sync_seen(&mut self) {
+        if self.seen_revision != self.seen.revision() {
+            self.publisher.seen.lock().unwrap().merge(&self.seen);
+            self.seen_revision = self.seen.revision();
         }
-        let mut rows = local.rows.drain(..);
-        for file in local.files.drain(..) {
-            self.check_file_boundary();
-            assert_eq!(
-                file.extent.count,
-                file.tail_len
-                    + file
-                        .parts
-                        .iter()
-                        .map(|piece| piece.rows.len())
-                        .sum::<usize>()
-            );
-            for part in file.parts {
-                self.push_piece(part, jobs);
+    }
+
+    fn checkpoint(&self) -> Option<SegmentCheckpoint> {
+        self.builder
+            .as_ref()
+            .zip(self.batch.as_ref())
+            .map(|(b, idx)| b.checkpoint(idx))
+    }
+
+    fn rollback(&mut self, cp: Option<SegmentCheckpoint>, row_len: usize) {
+        self.rows.truncate(row_len);
+        self.row_field_bytes.truncate(row_len);
+        if let (Some(b), Some(idx)) = (&mut self.builder, &mut self.batch) {
+            if let Some(cp) = cp {
+                b.rollback(idx, cp);
+            } else {
+                *idx = b.start();
             }
-            for (row, projection, cost) in rows.by_ref().take(file.tail_len) {
-                if !matches!(self.pending.last(), Some(Chunk::Projected(_))) {
-                    self.pending.push(Chunk::Projected(Vec::new()));
-                }
-                let Some(Chunk::Projected(buffer)) = self.pending.last_mut() else {
-                    unreachable!()
-                };
-                let full = self
-                    .fill
-                    .push(cost, self.segment_records, self.segment_bytes);
-                buffer.push((row, projection));
-                if let Some(word) = &prepared {
-                    word_end += 1;
-                    if usize::from(word_end) == batch_len || full {
-                        // Only the first row owns this segment-local slice of the prepared batch.
-                        let first = buffer.len() - usize::from(word_end - word_start);
-                        buffer[first]
-                            .1
-                            .attach_text_window(word, word_start, word_end);
-                        word_start = word_end;
-                    }
-                }
-                self.pending_rows += 1;
-                if full {
-                    jobs.push(self.peel());
-                }
-            }
-            self.group_files.push(file.extent);
-            if self.fill.empty() {
-                closes.push(self.close());
-            }
-            self.check_file_boundary();
         }
-        if prepared.is_some() {
-            assert_eq!(usize::from(word_start), batch_len);
-        }
-        assert!(rows.next().is_none());
-        local.flat_bytes = 0;
-        local.has_parts = false;
-    }
-}
-
-/// Sealed slots can arrive in any order before or after their final file extent.
-#[derive(Default)]
-struct PendingGroup {
-    segments: Vec<Option<PublishedSegment>>,
-    ready: u32,
-    closed: Option<(u32, Vec<FileExtent>)>,
-}
-
-/// Tracks only groups that did not take the single-job publication path.
-#[derive(Default)]
-struct PublishQueue {
-    groups: std::collections::HashMap<u64, PendingGroup>,
-}
-
-type Publication = (Vec<PublishedSegment>, Vec<FileExtent>);
-
-impl PublishQueue {
-    fn take_ready(&mut self, id: u64) -> Option<Publication> {
-        let group = &self.groups[&id];
-        let (total, _) = group.closed.as_ref()?;
-        assert!(group.ready <= *total);
-        if group.ready != *total {
-            return None;
-        }
-        let group = self.groups.remove(&id).unwrap();
-        let (total, files) = group.closed.unwrap();
-        assert_eq!(group.segments.len(), total as usize);
-        Some((
-            group
-                .segments
-                .into_iter()
-                .map(|segment| segment.expect("complete group has every segment"))
-                .collect(),
-            files,
-        ))
     }
 
-    fn close(&mut self, close: GroupClose) -> Option<Publication> {
-        let group = self.groups.entry(close.group_id).or_default();
-        assert!(close.total_segments > 0);
-        assert!(group.closed.is_none());
-        assert!(group.segments.len() <= close.total_segments as usize);
-        assert!(group.ready <= close.total_segments);
-        group.closed = Some((close.total_segments, close.files));
-        self.take_ready(close.group_id)
-    }
-
-    fn insert(&mut self, id: u64, slot: u32, segment: PublishedSegment) -> Option<Publication> {
-        let group = self.groups.entry(id).or_default();
-        assert!(group.closed.as_ref().is_none_or(|(total, _)| slot < *total));
-        let slot = slot as usize;
-        if slot >= group.segments.len() {
-            group.segments.resize_with(slot + 1, || None);
-        }
-        assert!(group.segments[slot].replace(segment).is_none());
-        group.ready += 1;
-        self.take_ready(id)
-    }
-}
-
-fn seal_projected<'a>(
-    rows: impl ExactSizeIterator<Item = (Row, Projection)>,
-    sealer: &mut Option<SegmentBuilder<'a>>,
-    publisher: &'a Publisher,
-    workers: usize,
-) -> Result<(Vec<Row>, SegmentIndexes), Error> {
-    assert!(workers > 0);
-    assert!(rows.len() > 0);
-    let builder = sealer.get_or_insert_with(|| {
-        SegmentBuilder::new(
-            &publisher.settings,
-            DictionaryBackend::from_field_backend(publisher.options.field_backend),
-            publisher.options.fts_backend,
+    fn publish_pending(&mut self) -> Result<(), Error> {
+        self.publisher.publish(
+            self.pending_segments.take_published(),
+            mem::take(&mut self.committed_files),
         )
-    });
-    let mut index = builder.start();
-    let mut out = Vec::with_capacity(rows.len());
-    for (row, projection) in rows {
-        builder.apply(&mut index, projection, &publisher.relation_targets)?;
-        out.push(row);
     }
-    let index = builder.finish_with_workers(index, false, workers);
-    assert_eq!(out.len(), index.count as usize);
-    Ok((out, index))
-}
 
-fn seal_work<'a>(
-    work: SealWork,
-    sealer: &mut Option<SegmentBuilder<'a>>,
-    publisher: &'a Publisher,
-    workers: usize,
-) -> Result<PublishedSegment, Error> {
-    let segment = match work {
-        SealWork::Ready(segment) => segment,
-        SealWork::Build(rows) => {
-            let (rows, indexes) = seal_projected(rows.into_iter(), sealer, publisher, workers)?;
-            assert_eq!(rows.len(), indexes.count as usize);
-            Arc::new(Segment {
-                disk_id: 0,
-                rows: super::mapped_catalog::SegmentRows::Owned(rows),
-                indexes,
-            })
+    fn seal_open(&mut self) -> Piece {
+        assert!(!self.rows.is_empty());
+        let builder = self.builder.as_mut().expect("open builder");
+        let index = self
+            .batch
+            .replace(builder.empty_indexes())
+            .expect("open batch");
+        let index = builder.finish_with_workers(index, false, 1);
+        assert_eq!(self.rows.len(), index.count as usize);
+        assert_eq!(self.rows.len(), self.row_field_bytes.len());
+        Piece {
+            rows: mem::take(&mut self.rows),
+            index,
+            field_bytes: mem::take(&mut self.row_field_bytes),
         }
-        SealWork::Repack(parts) => repack_work(parts, sealer, publisher, workers)?,
-    };
-    if let Some(sink) = &publisher.spill {
-        publisher.cancel.check()?;
-        return Ok(PublishedSegment::Spilled(sink.spill_segment(&segment)?));
     }
-    Ok(PublishedSegment::InMemory(segment))
 }
 
-fn repack_work<'a>(
-    parts: Vec<Chunk>,
-    sealer: &mut Option<SegmentBuilder<'a>>,
-    publisher: &'a Publisher,
-    workers: usize,
-) -> Result<Arc<Segment>, Error> {
-    #[cfg(test)]
-    publisher
-        .repack_calls
-        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let mut rows = Vec::new();
-    let mut slices = Vec::with_capacity(parts.len());
-    for part in parts {
-        let (mut segment_rows, slice) = match part {
-            Chunk::SealedSlice { rows, slice } => (rows, slice),
-            Chunk::Projected(rows) => {
-                let (rows, index) = seal_projected(rows.into_iter(), sealer, publisher, workers)?;
-                (
-                    rows,
-                    IndexSlice {
-                        range: 0..index.count,
-                        index,
-                    },
-                )
-            }
-        };
-        rows.append(&mut segment_rows);
-        slices.push(slice);
-    }
-    let count = u32::try_from(rows.len()).expect("segment count fits u32");
-    let indexes = repack(slices, count, publisher.options, workers)?;
-    Ok(Arc::new(Segment {
+fn segment(piece: Piece) -> Segment {
+    Segment {
         disk_id: 0,
-        rows: super::mapped_catalog::SegmentRows::Owned(rows),
-        indexes,
-    }))
+        rows: super::mapped_catalog::SegmentRows::Owned(piece.rows),
+        indexes: piece.index,
+    }
 }
 
-fn complete_jobs<'a>(
-    mut jobs: Vec<SealJob>,
-    closes: Vec<GroupClose>,
-    sealer: &mut Option<SegmentBuilder<'a>>,
-    publisher: &'a Publisher,
+fn publish_segment(
+    segment: Arc<Segment>,
+    publisher: &Publisher,
     shared: &Shared,
-    workers: usize,
-) -> Result<(), Error> {
-    for close in closes {
-        if close.total_segments == 0 {
-            assert!(!close.files.is_empty());
-            publisher.publish(vec![], close.files)?;
-        } else if close.total_segments == 1
-            && let Some(i) = jobs.iter().position(|job| job.group_id == close.group_id)
-        {
-            shared.shutdown.check()?;
-            let job = jobs.remove(i);
-            assert_eq!(job.slot_in_group, 0);
-            publisher.publish(
-                vec![seal_work(job.work, sealer, publisher, workers)?],
-                close.files,
-            )?;
+) -> Result<PublishedSegment, Error> {
+    shared.shutdown.check()?;
+    publisher.cancel.check()?;
+    if let Some(sink) = &publisher.spill {
+        Ok(PublishedSegment::Spilled(sink.spill_segment(&segment)?))
+    } else {
+        Ok(PublishedSegment::InMemory(segment))
+    }
+}
+
+/// A file's provisional segments, rollback boundary and emitted byte ranges.
+struct FileBuild {
+    file_start_row: usize,
+    mixed: Option<MixedSegment>,
+    segments: PendingSegments,
+    first_range: Option<(u64, u64)>,
+    ranges: Vec<(u64, u64)>,
+    count: usize,
+}
+
+impl FileBuild {
+    fn new(file_start_row: usize, publisher: &Publisher) -> Self {
+        Self {
+            file_start_row,
+            mixed: None,
+            segments: PendingSegments::new(publisher),
+            first_range: None,
+            ranges: Vec::new(),
+            count: 0,
+        }
+    }
+
+    fn emit(
+        &mut self,
+        ws: &mut WorkerSegment<'_>,
+        shared: &Shared,
+        row: Row,
+        value: &dyn Record,
+        len: u64,
+    ) -> Result<(), Error> {
+        shared.shutdown.check()?;
+        ws.publisher.cancel.check()?;
+        let range = (row.loc.start, row.loc.end);
+        if range.0 > range.1 || range.1 > len {
+            return Err(Error::InvalidRecordRange);
+        }
+        ws.add(row, value)?;
+        if self.count == 0 {
+            self.first_range = Some(range);
         } else {
-            let ready = shared.queue.lock().unwrap().close(close);
-            if let Some((segments, files)) = ready {
-                publisher.publish(segments, files)?;
+            self.ranges.extend(self.first_range.take());
+            self.ranges.push(range);
+        }
+        self.count += 1;
+        if ws.is_full() {
+            let piece = ws.seal_open();
+            if !ws.committed_files.is_empty() {
+                assert!(self.mixed.is_none());
+                self.mixed = Some(MixedSegment {
+                    piece,
+                    committed_end_slot: self.file_start_row as u32,
+                    committed_files: mem::take(&mut ws.committed_files),
+                });
+            } else {
+                self.segments.push(piece, ws.publisher, shared)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn discard(&mut self, publisher: &Publisher) {
+        if let (Some(sink), PendingSegments::Streaming(segments)) =
+            (&publisher.spill, &mut self.segments)
+        {
+            for seg in segments.drain(..) {
+                if let PublishedSegment::Spilled(s) = seg {
+                    sink.discard_spilled(s.disk_id);
+                }
             }
         }
     }
-    for job in jobs {
-        shared.shutdown.check()?;
-        let segment = seal_work(job.work, sealer, publisher, workers)?;
-        let ready = shared
-            .queue
-            .lock()
-            .unwrap()
-            .insert(job.group_id, job.slot_in_group, segment);
-        if let Some((segments, files)) = ready {
-            publisher.publish(segments, files)?;
+}
+
+async fn parse_file<L: FileLoader>(
+    loader: &L,
+    source: FileInput<'_>,
+    (id, content_hash): (usize, u64),
+    scratch: &mut L::Scratch,
+    ws: &mut WorkerSegment<'_>,
+    shared: &Shared,
+) -> Result<(), Error> {
+    let mut file = FileBuild::new(ws.rows.len(), ws.publisher);
+    let seen = ws.seen.checkpoint();
+    let checkpoint = ws.checkpoint();
+    let mut callback_error = None;
+    let parsed = loader
+        .records(source, scratch, |range, name, value| {
+            if let Some(error) = &callback_error {
+                return Err(Error::clone(error));
+            }
+            let row = Row {
+                id: name.into(),
+                loc: Location {
+                    file: id,
+                    start: range.start,
+                    end: range.end,
+                },
+            };
+            let result = file.emit(ws, shared, row, value, source.version.len);
+            if let Err(error) = &result {
+                callback_error = Some(error.clone());
+            }
+            result
+        })
+        .await;
+    let result = callback_error
+        .map_or(parsed, Err)
+        .and_then(|()| super::delta::validate_record_ranges(&file.ranges));
+    match result {
+        Ok(range_order) => {
+            let extent = FileExtent {
+                file: id,
+                count: file.count,
+                content_hash,
+                range_order,
+                failure: None,
+            };
+            commit_file(ws, shared, file, extent)
         }
+        Err(error @ (Error::Storage(_) | Error::Cancelled)) => {
+            file.discard(ws.publisher);
+            Err(error)
+        }
+        Err(error) => {
+            ws.seen.rollback(seen);
+            rollback_and_fail(ws, shared, file, checkpoint)?;
+            emit_raw_fallback(
+                ws,
+                shared,
+                (id, content_hash),
+                source,
+                loader.metadata_root(),
+                classify_parse_error(error),
+            )
+        }
+    }
+}
+
+fn commit_file(
+    ws: &mut WorkerSegment<'_>,
+    shared: &Shared,
+    file: FileBuild,
+    extent: FileExtent,
+) -> Result<(), Error> {
+    if file.mixed.is_none() && file.segments.is_empty() {
+        ws.committed_files.push(extent);
+        return flush_full_if_ready(ws, shared);
+    }
+    ws.sync_seen();
+    if let Some(mixed) = file.mixed {
+        ws.pending_segments
+            .push(mixed.piece, ws.publisher, shared)?;
+        ws.committed_files.extend(mixed.committed_files);
+    }
+    ws.pending_segments.append(file.segments);
+    ws.committed_files.push(extent);
+    if ws.rows.is_empty() {
+        ws.publish_pending()?;
     }
     Ok(())
+}
+
+fn flush_full_if_ready(ws: &mut WorkerSegment<'_>, shared: &Shared) -> Result<(), Error> {
+    if ws.is_full() {
+        ws.sync_seen();
+        let piece = ws.seal_open();
+        ws.pending_segments.push(piece, ws.publisher, shared)?;
+        ws.publish_pending()?;
+    }
+    Ok(())
+}
+
+#[cold]
+fn rollback_and_fail(
+    ws: &mut WorkerSegment<'_>,
+    shared: &Shared,
+    mut file: FileBuild,
+    checkpoint: Option<SegmentCheckpoint>,
+) -> Result<(), Error> {
+    let crossed = !file.segments.is_empty();
+    file.discard(ws.publisher);
+    let Some(mixed) = file.mixed else {
+        // A checkpoint for the old segment cannot be applied to a different open segment.
+        ws.rollback(if crossed { None } else { checkpoint }, file.file_start_row);
+        return Ok(());
+    };
+    ws.rollback(None, 0);
+    ws.sync_seen();
+    ws.committed_files = mixed.committed_files;
+    if mixed.committed_end_slot == 0 {
+        return ws.publish_pending();
+    }
+    let mut piece = mixed.piece;
+    piece.rows.truncate(mixed.committed_end_slot as usize);
+    piece
+        .field_bytes
+        .truncate(mixed.committed_end_slot as usize);
+    let slice = IndexSlice {
+        range: 0..mixed.committed_end_slot,
+        index: piece.index,
+    };
+    let indexes = repack(
+        vec![slice],
+        mixed.committed_end_slot,
+        ws.publisher.options,
+        1,
+    )?;
+    piece.index = indexes;
+    ws.pending_segments.push(piece, ws.publisher, shared)?;
+    ws.publish_pending()
+}
+
+#[cold]
+fn emit_raw_fallback(
+    ws: &mut WorkerSegment<'_>,
+    shared: &Shared,
+    (id, content_hash): (usize, u64),
+    source: FileInput<'_>,
+    root: Option<&Path>,
+    (kind, message): (FailureKind, String),
+) -> Result<(), Error> {
+    let FileInput {
+        path,
+        version,
+        bytes,
+    } = source;
+    if !ws.publisher.options.index_failed_as_raw_text {
+        ws.publisher.failed(
+            id,
+            FailedFile::new(path.into(), Some(version), kind, message, Some(bytes)),
+        );
+        return Ok(());
+    }
+    let name = root
+        .and_then(|root| path.strip_prefix(root).ok())
+        .unwrap_or_else(|| path.file_name().map(Path::new).unwrap_or(path));
+    let row = Row {
+        id: name.to_string_lossy().as_ref().into(),
+        loc: Location {
+            file: id,
+            start: 0,
+            end: version.len,
+        },
+    };
+    ws.add(row, &crate::helpers::RawTextRecord::fallback(bytes))?;
+    ws.committed_files.push(FileExtent {
+        file: id,
+        count: 1,
+        content_hash,
+        range_order: None,
+        failure: Some(Box::new(FailedFile::new(
+            path.into(),
+            Some(version),
+            kind,
+            message,
+            None,
+        ))),
+    });
+    flush_full_if_ready(ws, shared)
+}
+
+fn finish_worker(
+    shared: &Shared,
+    ws: &mut WorkerSegment<'_>,
+    publisher: &Publisher,
+) -> Result<(), Error> {
+    shared.shutdown.check()?;
+    publisher.cancel.check()?;
+    ws.sync_seen();
+    if !ws.rows.is_empty() {
+        let piece = ws.seal_open();
+        match &mut ws.pending_segments {
+            PendingSegments::Streaming(v) if !v.is_empty() => {
+                ws.pending_segments.push(piece, publisher, shared)?;
+                ws.publish_pending()?;
+            }
+            pending => {
+                // Append the entire worker group under one lock to keep file extents contiguous.
+                let mut tails = shared.tails.lock().unwrap();
+                if let PendingSegments::Memory(pieces) = pending {
+                    tails.extend(pieces.drain(..).map(|piece| TailPiece {
+                        piece,
+                        files: Vec::new(),
+                    }));
+                }
+                tails.push(TailPiece {
+                    piece,
+                    files: mem::take(&mut ws.committed_files),
+                });
+            }
+        }
+    } else {
+        shared
+            .empty_files
+            .lock()
+            .unwrap()
+            .append(&mut ws.committed_files);
+    }
+    if publisher.spill.is_some()
+        && shared
+            .workers_remaining
+            .fetch_sub(1, std::sync::atomic::Ordering::AcqRel)
+            == 1
+    {
+        publish_eof_tails(shared, publisher, 1)?;
+    }
+    Ok(())
+}
+
+fn publish_eof_tails(shared: &Shared, publisher: &Publisher, workers: usize) -> Result<(), Error> {
+    shared.shutdown.check()?;
+    publisher.cancel.check()?;
+    let mut tails = mem::take(&mut *shared.tails.lock().unwrap());
+    let mut files = mem::take(&mut *shared.empty_files.lock().unwrap());
+    let segments = if tails.len() == 1 {
+        let tail = tails.pop().expect("single tail");
+        files.extend(tail.files);
+        vec![Arc::new(segment(tail.piece))]
+    } else if tails.is_empty() {
+        Vec::new()
+    } else {
+        let mut pieces = Vec::with_capacity(tails.len());
+        for tail in tails {
+            files.extend(tail.files);
+            pieces.push(tail.piece);
+        }
+        super::pack::segments(pieces, publisher.options, workers)?
+    };
+    if files.is_empty() {
+        return Ok(());
+    }
+    let published = segments
+        .into_iter()
+        .map(|seg| publish_segment(seg, publisher, shared))
+        .collect::<Result<_, _>>()?;
+    publisher.publish(published, files)
 }

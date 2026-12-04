@@ -50,6 +50,16 @@ pub(super) fn window_words(
 }
 
 impl Slots {
+    /// Remove all slots `>= start_slot`, keeping slots in `0..start_slot`.
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn truncate_from(&mut self, start_slot: u32) {
+        *self = if start_slot == 0 {
+            Self::default()
+        } else {
+            self.window(0..start_slot, 0)
+        };
+    }
+
     /// Count slots present in both sets without allocating a temporary `Slots`.
     pub(crate) fn intersect_len(&self, other: &Self) -> u64 {
         match (self, other) {

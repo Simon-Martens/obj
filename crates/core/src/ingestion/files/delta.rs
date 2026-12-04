@@ -612,54 +612,100 @@ fn append_ingested_delta(
     Ok((records_added, segments_added))
 }
 
-fn build_inline_segments(
-    settings: &Settings,
-    options: BuildOptions,
-    file_id: usize,
-    rows: Vec<(Row, crate::storage::Projection)>,
-    shared_targets: &crate::storage::relations::SharedRelationTargets,
-) -> Result<Vec<Arc<Segment>>, Error> {
-    let segment_records = options.resolve_segment_records()?;
-    let segment_bytes = options.resolve_segment_bytes()?;
-    let backend = DictionaryBackend::from_field_backend(options.field_backend);
-    let mut builder = SegmentBuilder::new(settings, backend, options.fts_backend);
-    let mut index = builder.start();
-    let mut batch_rows = Vec::new();
-    let mut segments = Vec::new();
-    for (mut row, projected) in rows {
-        row.loc.file = file_id;
-        builder.apply(&mut index, projected, shared_targets)?;
-        batch_rows.push(row);
-        if index.count == segment_records || builder.staging_bytes() >= segment_bytes {
-            let finished = std::mem::replace(&mut index, builder.empty_indexes());
-            segments.push(Arc::new(Segment {
-                disk_id: 0,
-                rows: super::mapped_catalog::SegmentRows::Owned(std::mem::take(&mut batch_rows)),
-                indexes: builder.finish(finished, false),
-            }));
-        }
-    }
-    if !batch_rows.is_empty() {
-        segments.push(Arc::new(Segment {
-            disk_id: 0,
-            rows: super::mapped_catalog::SegmentRows::Owned(batch_rows),
-            indexes: builder.finish(index, false),
-        }));
-    }
-    assert!(segments.iter().all(|s| !s.rows.is_empty()));
-    Ok(segments)
+/// Shared open segment for inline additions and multi-source compaction.
+pub(super) struct InlineBuilder<'a> {
+    builder: SegmentBuilder<'a>,
+    index: SegmentIndexes,
+    rows: Vec<Row>,
+    limits: (u32, usize),
+    pub(super) seen: crate::storage::paths::SeenPathTrie,
+    pub(super) segments: Vec<Arc<Segment>>,
 }
 
-pub(super) fn validate_inline_ranges(
-    rows: &[(Row, crate::storage::Projection)],
-) -> Result<Option<Box<[usize]>>, Error> {
+impl<'a> InlineBuilder<'a> {
+    pub(super) fn new(settings: &'a Settings, options: BuildOptions) -> Result<Self, Error> {
+        let backend = DictionaryBackend::from_field_backend(options.field_backend);
+        let mut builder = SegmentBuilder::new(settings, backend, options.fts_backend);
+        let index = builder.start();
+        Ok(Self {
+            builder,
+            index,
+            rows: Vec::new(),
+            seen: Default::default(),
+            segments: Vec::new(),
+            limits: (
+                options.resolve_segment_records()?,
+                options.resolve_segment_bytes()?,
+            ),
+        })
+    }
+
+    pub(super) fn seal(&mut self) {
+        if self.rows.is_empty() {
+            return;
+        }
+        let index = std::mem::replace(&mut self.index, self.builder.empty_indexes());
+        self.segments.push(Arc::new(Segment {
+            disk_id: 0,
+            rows: super::mapped_catalog::SegmentRows::Owned(std::mem::take(&mut self.rows)),
+            indexes: self.builder.finish(index, false),
+        }));
+    }
+
+    pub(super) async fn parse<L: FileLoader>(
+        &mut self,
+        loader: &L,
+        scratch: &mut L::Scratch,
+        input: FileInput<'_>,
+        file: usize,
+        id: &str,
+    ) -> Result<(usize, Option<Box<[usize]>>), Error> {
+        let mut ranges = Vec::new();
+        let len = input.version.len;
+        let mut callback_error = None;
+        let parsed = loader
+            .inline_records(id, input, scratch, |range, name, record| {
+                let result = (|| {
+                    if range.start > range.end || range.end > len {
+                        return Err(Error::InvalidRecordRange);
+                    }
+                    self.builder
+                        .add_file_record(&mut self.index, record, &mut self.seen)?;
+                    ranges.push((range.start, range.end));
+                    self.rows.push(Row {
+                        id: name.into(),
+                        loc: Location {
+                            file,
+                            start: range.start,
+                            end: range.end,
+                        },
+                    });
+                    if self.index.count == self.limits.0
+                        || self.builder.staging_bytes() >= self.limits.1
+                    {
+                        self.seal();
+                    }
+                    Ok(())
+                })();
+                if let Err(error) = &result {
+                    callback_error = Some(error.clone());
+                }
+                result
+            })
+            .await;
+        callback_error.map_or(parsed, Err)?;
+        Ok((ranges.len(), validate_record_ranges(&ranges)?))
+    }
+}
+
+pub(super) fn validate_record_ranges(rows: &[(u64, u64)]) -> Result<Option<Box<[usize]>>, Error> {
     if rows.len() <= 1 {
         return Ok(None);
     }
     let mut ranges: Vec<_> = rows
         .iter()
         .enumerate()
-        .map(|(i, (row, _))| (row.loc.start, row.loc.end, i))
+        .map(|(i, &(start, end))| (start, end, i))
         .collect();
     let sorted = ranges.is_sorted();
     if !sorted {
@@ -689,44 +735,22 @@ pub(super) async fn build_inline_delta<L: FileLoader>(
         modified: SystemTime::UNIX_EPOCH,
         created: None,
     };
-    let shared_targets = crate::storage::relations::SharedRelationTargets::default();
-    let mut projector = crate::storage::Projector::new(settings, shared_targets.clone());
-    let mut scratch = L::Scratch::default();
-    let mut staged = Vec::new();
+    let mut builder = InlineBuilder::new(settings, options)?;
     let input = FileInput {
         path: &path,
         version,
         bytes: &bytes,
     };
-    loader
-        .inline_records(id, input, &mut scratch, |range, emitted_id, record| {
-            if range.start > range.end || range.end > version.len {
-                return Err(Error::InvalidRecordRange);
-            }
-            let projected = projector.project(record)?;
-            staged.push((
-                Row {
-                    id: emitted_id.into(),
-                    loc: Location {
-                        file: file_id,
-                        start: range.start,
-                        end: range.end,
-                    },
-                },
-                projected,
-            ));
-            Ok(())
-        })
+    let (count, range_order) = builder
+        .parse(loader, &mut L::Scratch::default(), input, file_id, id)
         .await?;
-    let range_order = validate_inline_ranges(&staged)?;
-    let count = staged.len();
-    let segments = build_inline_segments(settings, options, file_id, staged, &shared_targets)?;
+    builder.seal();
     let source = Source::new_inline(path, bytes);
     assert!(source.version.set(version).is_ok());
     Ok(InlineDelta {
-        seen: projector.seen,
+        seen: builder.seen,
         source,
-        segments,
+        segments: builder.segments,
         count,
         range_order,
     })

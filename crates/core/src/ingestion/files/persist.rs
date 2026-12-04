@@ -1543,6 +1543,11 @@ pub(super) struct StagedCollectionCache {
 }
 
 impl SegmentSpillSink {
+    /// Discard a provisional segment when its source file fails validation.
+    pub(super) fn discard_spilled(&self, disk_id: u64) {
+        let _ = fs::remove_file(segment_file_path(&self.stage_dir, disk_id));
+    }
+
     pub(super) fn new(cache_dir: &Path, collection_uid: u64) -> Result<Self, Error> {
         assert_ne!(collection_uid, 0);
         let first = max_existing_segment_id(cache_dir)?

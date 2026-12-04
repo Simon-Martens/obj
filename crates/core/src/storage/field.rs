@@ -46,7 +46,54 @@ pub(crate) struct FieldSegment {
     pub(crate) has_terminal_array: bool,
 }
 
+/// Snapshot of `FieldSegment` metadata flags for per-file rollback.
+#[cfg(feature = "file-ingestion")]
+#[derive(Clone, Copy)]
+pub(crate) struct FieldSegmentCheckpoint {
+    domain_flags: u8,
+    scalar_order: bool,
+    is_multivalued: bool,
+    repeated_targets: bool,
+    direct_strings: bool,
+    element_strings: bool,
+    has_terminal_array: bool,
+    had_present: bool,
+}
+
 impl FieldSegment {
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn checkpoint(&self) -> FieldSegmentCheckpoint {
+        FieldSegmentCheckpoint {
+            domain_flags: self.domain_flags,
+            scalar_order: self.scalar_order,
+            is_multivalued: self.is_multivalued,
+            repeated_targets: self.repeated_targets,
+            direct_strings: self.direct_strings,
+            element_strings: self.element_strings,
+            has_terminal_array: self.has_terminal_array,
+            had_present: self.present.is_some(),
+        }
+    }
+
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn rollback(&mut self, cp: FieldSegmentCheckpoint, start_slot: u32) {
+        self.domain_flags = cp.domain_flags;
+        self.scalar_order = cp.scalar_order;
+        self.is_multivalued = cp.is_multivalued;
+        self.repeated_targets = cp.repeated_targets;
+        self.direct_strings = cp.direct_strings;
+        self.element_strings = cp.element_strings;
+        self.has_terminal_array = cp.has_terminal_array;
+        if !cp.had_present {
+            self.present = None;
+        } else if let Some(present) = &mut self.present {
+            Arc::get_mut(present)
+                .expect("single builder")
+                .truncate_from(start_slot);
+        }
+        self.writable().rollback_slots(start_slot, ELEMENT_BASE);
+    }
+
     /// Append all indexed `ScalarKey`s for `slot` (ascending key order) into `out`.
     pub(crate) fn forward_keys(&self, slot: u32, out: &mut Vec<ScalarKey>) -> Result<(), Error> {
         assert!(slot < self.count);
@@ -188,11 +235,6 @@ impl FieldSegment {
             Event::Relation { .. } => DOMAIN_RELATION,
             _ => 0,
         };
-    }
-
-    #[cfg(feature = "file-ingestion")]
-    pub(super) fn observe_key(&mut self, key: &ScalarKey) {
-        self.domain_flags |= super::flat::domain_flag(super::flat::key_tag(key));
     }
 
     // Only sealed dictionaries are shared with snapshots.

@@ -1,7 +1,5 @@
 //! Route one shallow visit per logical value to every interested index.
 use super::paths::SeenPathTrie;
-#[cfg(feature = "file-ingestion")]
-use super::projection::{FieldOp, Projection};
 use super::{bigram::BigramBuilder, build::SegmentIndexes, flat::FlatFieldBuilder};
 use crate::{Error, Event, Path, PathStep, Record, Settings, model::ScalarKey};
 use std::{
@@ -166,15 +164,20 @@ impl<'a> Routes<'a> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn add(
         &mut self,
         batch: &mut SegmentIndexes,
         buffers: &mut [String],
         field_builders: &mut [FlatFieldBuilder],
         text: &mut Option<BigramBuilder>,
+        seen: &mut SeenPathTrie,
         record: &dyn Record,
         measure: bool,
     ) -> Result<(), Error> {
+        if self.field_count == 0 && text.is_none() {
+            return Ok(());
+        }
         assert!(field_builders.is_empty() || field_builders.len() == batch.fields.len());
         assert_eq!(self.field_count, batch.fields.len());
         assert_eq!(field_builders.len() + buffers.len(), self.field_count);
@@ -185,6 +188,7 @@ impl<'a> Routes<'a> {
         let range = 0..usize::from(self.field_count != 0);
         self.active.truncate(1);
         let mut sink = IndexSink {
+            seen,
             buffers,
             batch,
             field_builders,
@@ -352,6 +356,7 @@ fn visit_scalar<S: VisitSink>(
 
 /// Write routed memberships directly into the active segment.
 struct IndexSink<'a> {
+    seen: &'a mut SeenPathTrie,
     buffers: &'a mut [String],
     batch: &'a mut SegmentIndexes,
     field_builders: &'a mut [FlatFieldBuilder],
@@ -361,7 +366,7 @@ struct IndexSink<'a> {
 
 impl VisitSink for IndexSink<'_> {
     fn paths(&mut self) -> &mut SeenPathTrie {
-        &mut self.batch.seen
+        self.seen
     }
     fn needs_text(&self) -> bool {
         self.text.is_some()
@@ -440,162 +445,6 @@ impl VisitSink for IndexSink<'_> {
         }
     }
 }
-
-/// Lightweight per-worker record projector with no segment index or bigram buffers.
-#[cfg(feature = "file-ingestion")]
-pub(crate) struct Projector<'a> {
-    pub(crate) seen: SeenPathTrie,
-    routes: Routes<'a>,
-    auto_fts: bool,
-    shared_targets: super::relations::SharedRelationTargets,
-    // Worker-local cache of `(name, shared_target_id)` to avoid lock acquisition on the hot path.
-    local_targets: Vec<(Box<str>, u32)>,
-}
-
-#[cfg(feature = "file-ingestion")]
-impl<'a> Projector<'a> {
-    pub(crate) fn new(
-        settings: &'a Settings,
-        shared_targets: super::relations::SharedRelationTargets,
-    ) -> Self {
-        Self {
-            seen: Default::default(),
-            routes: Routes::new(settings),
-            auto_fts: settings.auto_fts,
-            shared_targets,
-            local_targets: Vec::new(),
-        }
-    }
-
-    fn project_raw_text(&self, row: &dyn Record) -> Result<Projection, Error> {
-        let mut out = Projection::default();
-        out.raw = true;
-        if self.auto_fts {
-            row.read(&mut |event| {
-                if let Event::Text(s) = event {
-                    out.spans.push(s);
-                }
-                Ok(Break(()))
-            })?;
-        }
-        Ok(out)
-    }
-
-    pub(crate) fn project(&mut self, row: &dyn Record) -> Result<Projection, Error> {
-        assert_eq!(self.routes.active.first(), Some(&(0, Mode::Direct)));
-        if row.is_raw_fallback() {
-            return self.project_raw_text(row);
-        }
-        let mut out = Projection::default();
-        if self.routes.field_count == 0 && !self.auto_fts {
-            assert_eq!(self.routes.nodes.len(), 1);
-            return Ok(out);
-        }
-        debug_assert!(
-            self.routes.nodes.len() > 1
-                || self.routes.nodes[0].target.is_some()
-                || self.routes.field_count == 0
-        );
-        let range = 0..usize::from(self.routes.field_count != 0);
-        self.routes.active.truncate(1);
-        let mut sink = ProjectSink {
-            auto_fts: self.auto_fts,
-            out: &mut out,
-            seen: &mut self.seen,
-            shared_targets: &self.shared_targets,
-            local_targets: &mut self.local_targets,
-        };
-        visit_record(
-            &mut self.routes,
-            &mut sink,
-            row,
-            range,
-            self.auto_fts.then_some(0),
-            0,
-        )?;
-        assert_eq!(self.routes.active.len(), 1);
-        assert!(self.auto_fts || out.spans.is_empty());
-        Ok(out)
-    }
-}
-
-/// Stage field and text contributions until this file has been validated.
-#[cfg(feature = "file-ingestion")]
-struct ProjectSink<'a> {
-    seen: &'a mut SeenPathTrie,
-    auto_fts: bool,
-    out: &'a mut Projection,
-    shared_targets: &'a super::relations::SharedRelationTargets,
-    local_targets: &'a mut Vec<(Box<str>, u32)>,
-}
-
-#[cfg(feature = "file-ingestion")]
-impl ProjectSink<'_> {
-    fn intern_target(&mut self, name: &str) -> Result<u32, Error> {
-        if let Some(&(_, id)) = self.local_targets.iter().find(|(n, _)| n.as_ref() == name) {
-            return Ok(id);
-        }
-        let id = self.shared_targets.intern(name)?;
-        self.local_targets.push((name.into(), id));
-        Ok(id)
-    }
-}
-
-#[cfg(feature = "file-ingestion")]
-impl VisitSink for ProjectSink<'_> {
-    fn paths(&mut self) -> &mut SeenPathTrie {
-        self.seen
-    }
-    fn needs_text(&self) -> bool {
-        self.auto_fts
-    }
-
-    fn implicit(&mut self, field: usize) {
-        self.out.fields.push(FieldOp::Implicit(field));
-    }
-
-    fn shape(&mut self, field: usize, key: &ScalarKey, element: bool) -> Result<(), Error> {
-        debug_assert!(matches!(
-            key,
-            ScalarKey::EmptyArray
-                | ScalarKey::EmptyObject
-                | ScalarKey::NonEmptyArray
-                | ScalarKey::NonEmptyObject
-        ));
-        self.out
-            .fields
-            .push(FieldOp::Shape(field, key.clone(), element));
-        Ok(())
-    }
-
-    fn scalar(&mut self, field: usize, scalar: Event<'_>, element: bool) -> Result<(), Error> {
-        if let Event::Relation { collection, id } = scalar {
-            let target = self.intern_target(collection)?;
-            self.out.fields.push(FieldOp::Scalar(
-                field,
-                ScalarKey::Relation {
-                    target,
-                    id: id.into(),
-                },
-                element,
-            ));
-            return Ok(());
-        }
-        self.out.scalar(field, scalar, element)
-    }
-
-    fn scalar_text(&mut self, scalar: Event<'_>) {
-        if self.auto_fts
-            && let Event::Text(span)
-            | Event::Id(span)
-            | Event::Relation { id: span, .. }
-            | Event::Number(span) = scalar
-        {
-            self.out.spans.push(span);
-        }
-    }
-}
-
 /// Discover keys and feed the text index in the same visit to an unindexed subtree.
 fn walk_text_and_paths(
     row: &dyn Record,

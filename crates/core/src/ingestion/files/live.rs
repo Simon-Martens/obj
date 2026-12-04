@@ -100,15 +100,8 @@ pub(super) struct State {
 /// Shared state owned by the session and its supervised workers.
 pub(super) struct Publisher {
     pub(super) seen: Mutex<crate::storage::paths::SeenPathTrie>,
-    pub(super) relation_targets: crate::storage::relations::SharedRelationTargets,
     /// A consumed session without receivers and internal delta builds have no change-log readers.
     pub(super) unobserved: AtomicBool,
-    /// Giant-file collisions that needed previously sealed postings rebased.
-    #[cfg(test)]
-    pub repack_calls: std::sync::atomic::AtomicUsize,
-    /// Source handles whose records grew the worker's staging tail during tests.
-    #[cfg(test)]
-    pub tail_growth_files: Mutex<Vec<usize>>,
     pub state: Mutex<State>,
     pub routes: Arc<RwLock<Routes>>,
     pub notify: watch::Sender<u64>,
@@ -123,13 +116,8 @@ pub(super) struct Publisher {
 impl Publisher {
     pub fn new(settings: Settings, options: BuildOptions, mapped: bool, path_order: bool) -> Self {
         Self {
-            #[cfg(test)]
-            repack_calls: Default::default(),
             seen: Default::default(),
-            relation_targets: Default::default(),
             unobserved: AtomicBool::new(false),
-            #[cfg(test)]
-            tail_growth_files: Mutex::default(),
             state: Mutex::new(State {
                 revision: 0,
                 next_segment_id: 1,
@@ -496,13 +484,6 @@ impl<L: FileLoader> LiveBuild<L> {
     #[cfg(test)]
     pub(super) fn publisher(&self) -> &Arc<Publisher> {
         &self.publisher
-    }
-
-    #[cfg(test)]
-    pub(super) fn repack_calls(&self) -> usize {
-        self.publisher
-            .repack_calls
-            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn progress(&self) -> BuildProgress {

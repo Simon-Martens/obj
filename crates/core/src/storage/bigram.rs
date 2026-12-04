@@ -150,6 +150,77 @@ struct Staged<K: PackedKey> {
 }
 
 impl Channel {
+    #[cfg(feature = "file-ingestion")]
+    fn checkpoint(&self) -> ChannelCheckpoint {
+        ChannelCheckpoint {
+            blocks_len: self.staged.blocks.len(),
+        }
+    }
+    #[cfg(feature = "file-ingestion")]
+    fn mask_active(&mut self, keep_mask: u64) {
+        let words = &mut self.words;
+        self.touched.retain(|&pair| {
+            let word = &mut words[usize::from(pair)];
+            *word &= keep_mask;
+            *word != 0
+        });
+    }
+    #[cfg(feature = "file-ingestion")]
+    fn clear_active(&mut self) {
+        for pair in self.touched.drain(..) {
+            self.words[usize::from(pair)] = 0;
+        }
+    }
+    #[cfg(feature = "file-ingestion")]
+    fn rollback(&mut self, cp: ChannelCheckpoint, target_count: u32, flushed: bool) {
+        let keep_bit = target_count % WORD_BITS;
+        let keep_mask = if keep_bit == 0 {
+            0
+        } else {
+            (1u64 << keep_bit) - 1
+        };
+        if !flushed {
+            self.mask_active(keep_mask);
+            return;
+        }
+        self.clear_active();
+        let keep_word_first = target_count - keep_bit;
+        if self.staged.postings.is_some() {
+            self.staged.publish();
+            let mut postings = self.staged.postings.take().unwrap();
+            postings.retain(|&pair, slots| {
+                if keep_bit > 0 {
+                    let tail = slots.window(keep_word_first..target_count, 0);
+                    for bit_idx in tail.iter() {
+                        self.add(pair, 1u64 << bit_idx);
+                    }
+                }
+                if keep_word_first == 0 {
+                    return false;
+                }
+                *slots = slots.window(0..keep_word_first, 0);
+                !slots.is_empty()
+            });
+            if !postings.is_empty() {
+                self.staged.postings = Some(postings);
+            }
+            return;
+        }
+        assert!(cp.blocks_len <= self.staged.blocks.len());
+        if keep_bit > 0 {
+            for idx in cp.blocks_len..self.staged.blocks.len() {
+                let block = self.staged.blocks[idx];
+                if block.first_slot == keep_word_first {
+                    let bits = block.bits & keep_mask;
+                    if bits != 0 {
+                        self.add(block.key, bits);
+                    }
+                }
+            }
+        }
+        self.staged.blocks.truncate(cp.blocks_len);
+    }
+
     fn new() -> Self {
         Self {
             words: vec![0; PAIR_COUNT].into_boxed_slice(),
@@ -197,6 +268,77 @@ struct CodepointChannel {
 }
 
 impl CodepointChannel {
+    #[cfg(feature = "file-ingestion")]
+    fn checkpoint(&self) -> ChannelCheckpoint {
+        ChannelCheckpoint {
+            blocks_len: self.staged.blocks.len(),
+        }
+    }
+    #[cfg(feature = "file-ingestion")]
+    fn mask_active(&mut self, keep_mask: u64) {
+        for word in self.latin1.iter_mut() {
+            *word &= keep_mask;
+        }
+        self.other.retain(|_, word| {
+            *word &= keep_mask;
+            *word != 0
+        });
+    }
+    #[cfg(feature = "file-ingestion")]
+    fn clear_active(&mut self) {
+        self.latin1.fill(0);
+        self.other.clear();
+    }
+    #[cfg(feature = "file-ingestion")]
+    fn rollback(&mut self, cp: ChannelCheckpoint, target_count: u32, flushed: bool) {
+        let keep_bit = target_count % WORD_BITS;
+        let keep_mask = if keep_bit == 0 {
+            0
+        } else {
+            (1u64 << keep_bit) - 1
+        };
+        if !flushed {
+            self.mask_active(keep_mask);
+            return;
+        }
+        self.clear_active();
+        let keep_word_first = target_count - keep_bit;
+        if self.staged.postings.is_some() {
+            self.staged.publish();
+            let mut postings = self.staged.postings.take().unwrap();
+            postings.retain(|&pair, slots| {
+                if keep_bit > 0 {
+                    let tail = slots.window(keep_word_first..target_count, 0);
+                    for bit_idx in tail.iter() {
+                        self.add_raw(pair, 1u64 << bit_idx);
+                    }
+                }
+                if keep_word_first == 0 {
+                    return false;
+                }
+                *slots = slots.window(0..keep_word_first, 0);
+                !slots.is_empty()
+            });
+            if !postings.is_empty() {
+                self.staged.postings = Some(postings);
+            }
+            return;
+        }
+        assert!(cp.blocks_len <= self.staged.blocks.len());
+        if keep_bit > 0 {
+            for idx in cp.blocks_len..self.staged.blocks.len() {
+                let block = self.staged.blocks[idx];
+                if block.first_slot == keep_word_first {
+                    let bits = block.bits & keep_mask;
+                    if bits != 0 {
+                        self.add_raw(block.key, bits);
+                    }
+                }
+            }
+        }
+        self.staged.blocks.truncate(cp.blocks_len);
+    }
+
     fn new() -> Self {
         Self {
             latin1: Box::new([0; 256]),
@@ -212,8 +354,11 @@ impl CodepointChannel {
     }
 
     fn add(&mut self, ch: char, mask: u64) {
+        self.add_raw(u32::from(ch), mask);
+    }
+
+    fn add_raw(&mut self, key: u32, mask: u64) {
         assert_ne!(mask, 0);
-        let key = u32::from(ch);
         if key < 256 {
             self.latin1[key as usize] |= mask;
         } else {
@@ -311,133 +456,49 @@ pub(crate) struct BigramBuilder {
     skip_one: Channel,
     codepoints: CodepointChannel,
     backend: FtsBackend,
-    #[cfg(feature = "file-ingestion")]
-    carry: Option<(std::sync::Arc<ProjectedTextWord>, u8, u8)>,
     count: u32,
 }
 
+/// Snapshot of one bigram channel's staged run length for per-file rollback.
 #[cfg(feature = "file-ingestion")]
-const TERM_PAGE_SIZE: usize = 256;
-#[cfg(feature = "file-ingestion")]
-const CODEPOINT_BASE: u32 = 2 * PAIR_COUNT as u32;
-
-#[cfg(feature = "file-ingestion")]
-const _: () = {
-    assert!(TERM_PAGE_SIZE.is_power_of_two());
-    assert!((2 * PAIR_COUNT).is_multiple_of(TERM_PAGE_SIZE));
-    assert!((2 * PAIR_COUNT) / TERM_PAGE_SIZE < u16::MAX as usize);
-    assert!(CODEPOINT_BASE == 2 * PAIR_COUNT as u32);
-    assert!(CODEPOINT_BASE.checked_add(char::MAX as u32).is_some());
-};
-
-/// Slot masks from at most 64 contiguous projected rows, before destination slots are assigned.
-#[cfg(feature = "file-ingestion")]
-pub(crate) struct ProjectedTextWord {
-    terms: Vec<(u32, u64)>,
+#[derive(Clone, Copy)]
+struct ChannelCheckpoint {
+    blocks_len: usize,
 }
 
-/// Worker-local pages for byte pairs occurring in a read batch, plus exact scalar masks.
+/// Snapshot of `BigramBuilder` progress for per-file rollback.
 #[cfg(feature = "file-ingestion")]
-pub(crate) struct TextWordScratch {
-    /// Page zero holds Latin-1 scalar masks. Other pages serve the two byte-pair channels.
-    pages: Box<[u16]>,
-    words: Vec<[u64; TERM_PAGE_SIZE]>,
-    active_pages: Vec<usize>,
-    others: HashMap<u32, u64>,
-}
-
-#[cfg(feature = "file-ingestion")]
-impl TextWordScratch {
-    pub(crate) fn new() -> Self {
-        Self {
-            pages: vec![u16::MAX; 2 * PAIR_COUNT / TERM_PAGE_SIZE].into_boxed_slice(),
-            words: vec![[0; TERM_PAGE_SIZE]],
-            active_pages: Vec::new(),
-            others: HashMap::new(),
-        }
-    }
-
-    #[cold]
-    fn new_page(&mut self, page_index: usize) -> usize {
-        let page = self.active_pages.len() + 1;
-        assert!(page_index < self.pages.len());
-        assert!(page < usize::from(u16::MAX));
-        assert_eq!(self.pages[page_index], u16::MAX);
-        assert!(page <= self.words.len());
-        self.active_pages.push(page_index);
-        self.pages[page_index] = page as u16;
-        if page == self.words.len() {
-            self.words.push([0; TERM_PAGE_SIZE]);
-        }
-        page
-    }
-
-    #[inline]
-    fn pair(&mut self, key: usize, bit: u64) {
-        assert!(key < CODEPOINT_BASE as usize);
-        let page_index = key / TERM_PAGE_SIZE;
-        assert!(page_index < self.pages.len());
-        let page = self.pages[page_index];
-        let page = if page == u16::MAX {
-            self.new_page(page_index)
-        } else {
-            page as usize
-        };
-        debug_assert!(page < usize::from(u16::MAX));
-        self.words[page][key % TERM_PAGE_SIZE] |= bit;
-    }
-
-    pub(super) fn add(&mut self, slot: usize, text: &str) {
-        assert!(slot < WORD_BITS as usize);
-        let bit = 1 << slot;
-        visit_span(
-            self,
-            text,
-            |scratch, scalar| {
-                if (scalar as usize) < TERM_PAGE_SIZE {
-                    scratch.words[0][scalar as usize] |= bit;
-                } else {
-                    *scratch.others.entry(scalar as u32).or_default() |= bit;
-                }
-            },
-            |scratch, gram| match gram {
-                Gram::Adjacent(key) => scratch.pair(usize::from(key), bit),
-                Gram::SkipOne(key) => scratch.pair(PAIR_COUNT + usize::from(key), bit),
-            },
-        );
-    }
-
-    pub(super) fn take_word(&mut self) -> ProjectedTextWord {
-        assert!(self.active_pages.len() < self.words.len());
-        let mut terms = Vec::new();
-        for (key, bits) in self.words[0].iter_mut().enumerate() {
-            if *bits != 0 {
-                terms.push((CODEPOINT_BASE + key as u32, std::mem::take(bits)));
-            }
-        }
-        terms.extend(
-            self.others
-                .drain()
-                .map(|(key, bits)| (CODEPOINT_BASE + key, bits)),
-        );
-        for page_id in self.active_pages.drain(..) {
-            let page = std::mem::replace(&mut self.pages[page_id], u16::MAX);
-            assert_ne!(page, u16::MAX);
-            assert_ne!(page, 0);
-            for (offset, bits) in self.words[usize::from(page)].iter_mut().enumerate() {
-                if *bits != 0 {
-                    terms.push((
-                        (page_id * TERM_PAGE_SIZE + offset) as u32,
-                        std::mem::take(bits),
-                    ));
-                }
-            }
-        }
-        ProjectedTextWord { terms }
-    }
+#[derive(Clone, Copy)]
+pub(crate) struct BigramCheckpoint {
+    count: u32,
+    adjacent: ChannelCheckpoint,
+    skip_one: ChannelCheckpoint,
+    codepoints: ChannelCheckpoint,
 }
 
 impl BigramBuilder {
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn checkpoint(&self) -> BigramCheckpoint {
+        BigramCheckpoint {
+            count: self.count,
+            adjacent: self.adjacent.checkpoint(),
+            skip_one: self.skip_one.checkpoint(),
+            codepoints: self.codepoints.checkpoint(),
+        }
+    }
+
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn rollback(&mut self, cp: BigramCheckpoint) {
+        assert!(cp.count <= self.count);
+        // A failed record can touch the active word before its count advances.
+        // A flush ran iff the number of completed 64-record words increased.
+        let flushed = (self.count / WORD_BITS) > (cp.count / WORD_BITS);
+        self.adjacent.rollback(cp.adjacent, cp.count, flushed);
+        self.skip_one.rollback(cp.skip_one, cp.count, flushed);
+        self.codepoints.rollback(cp.codepoints, cp.count, flushed);
+        self.count = cp.count;
+    }
+
     #[cfg(test)]
     pub(crate) fn new() -> Self {
         Self::with_backend(FtsBackend::Packed)
@@ -449,8 +510,6 @@ impl BigramBuilder {
             skip_one: Channel::new(),
             codepoints: CodepointChannel::new(),
             backend,
-            #[cfg(feature = "file-ingestion")]
-            carry: None,
             count: 0,
         };
         assert_eq!(builder.count, 0);
@@ -459,65 +518,15 @@ impl BigramBuilder {
     }
 
     pub(crate) fn reset(&mut self) {
-        #[cfg(feature = "file-ingestion")]
-        {
-            self.carry = None;
-        }
         self.adjacent.reset();
         self.skip_one.reset();
         self.codepoints.reset();
         self.count = 0;
     }
 
-    #[cfg(feature = "file-ingestion")]
-    /// The first projected row owns this window. At most one following word can receive its tail.
-    pub(super) fn add_word(
-        &mut self,
-        slot: u32,
-        word: std::sync::Arc<ProjectedTextWord>,
-        start: u8,
-        end: u8,
-    ) {
-        assert!(self.carry.is_none());
-        assert_eq!(slot, self.count);
-        assert!(start < end);
-        assert!(u32::from(end) <= WORD_BITS);
-        let shift = slot % WORD_BITS;
-        let head = (WORD_BITS - shift).min(u32::from(end - start));
-        let middle = start + head as u8;
-        self.apply_window(&word, start, middle, shift);
-        if middle < end {
-            self.carry = Some((word, middle, end));
-        }
-    }
-
-    #[cfg(feature = "file-ingestion")]
-    fn apply_window(&mut self, word: &ProjectedTextWord, start: u8, end: u8, shift: u32) {
-        let slot_count = u32::from(end - start);
-        assert!(slot_count > 0);
-        assert!(shift + slot_count <= WORD_BITS);
-        let filter = u64::MAX >> (WORD_BITS - slot_count);
-        for &(key, source) in &word.terms {
-            let mask = ((source >> start) & filter) << shift;
-            if mask == 0 {
-                continue;
-            }
-            if key < PAIR_COUNT as u32 {
-                self.adjacent.add(key as u16, mask);
-            } else if key < CODEPOINT_BASE {
-                self.skip_one.add(key as u16, mask);
-            } else {
-                self.codepoints
-                    .add(char::from_u32(key - CODEPOINT_BASE).unwrap(), mask);
-            }
-        }
-    }
-
     pub(crate) fn add_span(&mut self, slot: u32, span: &str) {
         assert_eq!(slot, self.count);
         let bit = 1 << (slot % WORD_BITS);
-        #[cfg(feature = "file-ingestion")]
-        assert!(self.carry.is_none());
         visit_span(
             self,
             span,
@@ -534,10 +543,6 @@ impl BigramBuilder {
         self.count += 1;
         if self.count.is_multiple_of(WORD_BITS) {
             self.flush(slot);
-            #[cfg(feature = "file-ingestion")]
-            if let Some((word, start, end)) = self.carry.take() {
-                self.apply_window(&word, start, end, 0);
-            }
         }
     }
 
@@ -549,8 +554,6 @@ impl BigramBuilder {
     }
 
     pub(super) fn finish(&mut self, count: u32) -> BigramIndex {
-        #[cfg(feature = "file-ingestion")]
-        assert!(self.carry.is_none());
         assert_eq!(self.count, count);
         if !count.is_multiple_of(WORD_BITS) {
             self.flush(count - 1);

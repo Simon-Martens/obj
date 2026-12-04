@@ -2,13 +2,13 @@
 
 mod backend;
 pub(crate) mod bigram;
+#[cfg(feature = "file-ingestion")]
+pub(crate) use build::SegmentCheckpoint;
 mod build;
 pub(crate) mod field;
 pub(crate) mod flat;
 pub(crate) mod packed;
 pub(crate) mod paths;
-#[cfg(feature = "file-ingestion")]
-mod projection;
 pub(crate) mod relations;
 #[cfg(feature = "file-ingestion")]
 pub(crate) mod repack;
@@ -16,13 +16,7 @@ mod slots;
 mod text;
 mod walk;
 #[cfg(feature = "file-ingestion")]
-pub(crate) use bigram::{ProjectedTextWord, TextWordScratch};
-#[cfg(feature = "file-ingestion")]
 pub(crate) use field::FieldSegment;
-#[cfg(feature = "file-ingestion")]
-pub(crate) use projection::Projection;
-#[cfg(feature = "file-ingestion")]
-pub(crate) use walk::Projector;
 
 #[cfg(test)]
 pub(crate) use backend::TestTextBackend;
@@ -361,6 +355,28 @@ impl<Key: Ord> Memory<Key> {
 }
 
 impl Store<ScalarKey> {
+    /// Remove direct slots `>= start_slot` and element slots `>= element_base + start_slot`
+    /// from an in-memory BTree store during per-file rollback.
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn rollback_slots(&mut self, start_slot: u32, element_base: u32) {
+        let Self::Memory(inner) = self else {
+            return;
+        };
+        if start_slot == 0 {
+            inner.0.clear();
+            return;
+        }
+        inner.0.retain(|_, slots| {
+            let mut kept = slots.window(0..start_slot, 0);
+            let elem = slots.window(element_base..element_base + start_slot, element_base);
+            if !elem.is_empty() {
+                kept.union(&elem);
+            }
+            *slots = kept;
+            !slots.is_empty()
+        });
+    }
+
     pub(crate) fn insert(&mut self, key: ScalarKey, slot: u32) -> io::Result<bool> {
         match self {
             Self::Memory(inner) => inner.insert(key, slot),

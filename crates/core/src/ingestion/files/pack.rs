@@ -27,14 +27,6 @@ impl Fill {
         self.records == 0
     }
 
-    pub fn records(&self) -> u32 {
-        self.records
-    }
-
-    pub fn bytes(&self) -> usize {
-        self.bytes
-    }
-
     pub fn push(&mut self, bytes: usize, records_max: u32, bytes_max: usize) -> bool {
         assert!(records_max > 0);
         assert!(bytes_max > 0);

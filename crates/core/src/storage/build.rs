@@ -68,8 +68,17 @@ pub(crate) struct SegmentBuilder<'a> {
     backend: DictionaryBackend,
     field_builders: Vec<FlatFieldBuilder>,
     text: Option<BigramBuilder>,
-    #[cfg(feature = "file-ingestion")]
-    target_remap: Vec<Option<u32>>,
+}
+
+/// Snapshot of open-segment builder state for per-file rollback.
+#[cfg(feature = "file-ingestion")]
+pub(crate) struct SegmentCheckpoint {
+    count: u32,
+    relation_targets_len: usize,
+    had_raw_fallback: bool,
+    fields: Vec<super::field::FieldSegmentCheckpoint>,
+    flat: Vec<super::flat::FlatFieldCheckpoint>,
+    bigram: Option<super::bigram::BigramCheckpoint>,
 }
 
 impl<'a> SegmentBuilder<'a> {
@@ -102,8 +111,6 @@ impl<'a> SegmentBuilder<'a> {
             text: settings
                 .auto_fts
                 .then(|| BigramBuilder::with_backend(fts_backend)),
-            #[cfg(feature = "file-ingestion")]
-            target_remap: Vec::new(),
         }
     }
 
@@ -128,8 +135,6 @@ impl<'a> SegmentBuilder<'a> {
         if let Some(text) = &mut self.text {
             text.reset();
         }
-        #[cfg(feature = "file-ingestion")]
-        self.target_remap.clear();
         assert_eq!(self.staging_bytes(), 0);
         let batch = self.empty_indexes();
         assert_eq!(batch.count, 0);
@@ -174,14 +179,18 @@ impl<'a> SegmentBuilder<'a> {
         assert!(batch.count < u32::MAX);
         assert!(batch.text.is_none());
         let before = batch.count;
-        self.routes.add(
+        let mut seen = std::mem::take(&mut batch.seen);
+        let result = self.routes.add(
             batch,
             &mut self.buffers,
             &mut self.field_builders,
             &mut self.text,
+            &mut seen,
             record,
             measure,
-        )?;
+        );
+        batch.seen = seen;
+        result?;
         batch.count += 1;
         assert_eq!(batch.count, before + 1);
         assert_eq!(batch.fields.len(), self.field_count);
@@ -189,32 +198,82 @@ impl<'a> SegmentBuilder<'a> {
     }
 
     #[cfg(feature = "file-ingestion")]
-    pub(crate) fn apply(
+    pub(crate) fn checkpoint(&self, batch: &SegmentIndexes) -> SegmentCheckpoint {
+        SegmentCheckpoint {
+            count: batch.count,
+            relation_targets_len: batch.relation_targets.len(),
+            had_raw_fallback: batch.raw_fallback.is_some(),
+            fields: batch.fields.iter().map(FieldSegment::checkpoint).collect(),
+            flat: self
+                .field_builders
+                .iter()
+                .map(FlatFieldBuilder::checkpoint)
+                .collect(),
+            bigram: self.text.as_ref().map(BigramBuilder::checkpoint),
+        }
+    }
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn rollback(&mut self, batch: &mut SegmentIndexes, cp: SegmentCheckpoint) {
+        assert!(cp.count <= batch.count);
+        batch.count = cp.count;
+        std::sync::Arc::make_mut(&mut batch.relation_targets).truncate(cp.relation_targets_len);
+        if !cp.had_raw_fallback {
+            batch.raw_fallback = None;
+        } else if let Some(raw) = &mut batch.raw_fallback {
+            std::sync::Arc::get_mut(raw)
+                .expect("single builder")
+                .truncate_from(cp.count);
+        }
+        for (field, fcp) in batch.fields.iter_mut().zip(cp.fields) {
+            field.rollback(fcp, cp.count);
+        }
+        for (fb, fcp) in self.field_builders.iter_mut().zip(cp.flat) {
+            fb.rollback(fcp);
+        }
+        if let (Some(text), Some(bcp)) = (&mut self.text, cp.bigram) {
+            text.rollback(bcp);
+        }
+    }
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn add_file_record(
         &mut self,
         batch: &mut SegmentIndexes,
-        row: super::Projection,
-        shared_targets: &super::relations::SharedRelationTargets,
+        record: &dyn crate::Record,
+        seen: &mut super::paths::SeenPathTrie,
     ) -> Result<(), Error> {
-        assert_eq!(batch.fields.len(), self.field_count);
-        let before = batch.count;
-        assert!(before < u32::MAX);
+        assert!(batch.count < u32::MAX);
         assert!(batch.text.is_none());
-        let before_bytes = self.staging_bytes();
-        let field_backend = if self.backend == DictionaryBackend::Flat {
-            crate::FieldBackend::Flat
-        } else {
-            crate::FieldBackend::BTree
-        };
-        let expected_cost = row.flat_bytes(field_backend);
-        row.apply(
+        let slot = batch.count;
+        if record.is_raw_fallback() {
+            std::sync::Arc::get_mut(
+                batch
+                    .raw_fallback
+                    .get_or_insert_with(|| std::sync::Arc::new(super::Slots::default())),
+            )
+            .expect("single builder")
+            .insert(slot);
+            if let Some(text) = &mut self.text {
+                record.read(&mut |event| {
+                    if let crate::Event::Text(span) = event {
+                        text.add_span(slot, span);
+                    }
+                    Ok(std::ops::ControlFlow::Break(()))
+                })?;
+                text.finish_record(slot);
+            }
+            batch.count += 1;
+            return Ok(());
+        }
+        self.routes.add(
             batch,
+            &mut self.buffers,
             &mut self.field_builders,
             &mut self.text,
-            shared_targets,
-            &mut self.target_remap,
+            seen,
+            record,
+            false,
         )?;
-        assert_eq!(batch.count, before + 1);
-        assert_eq!(self.staging_bytes() - before_bytes, expected_cost);
+        batch.count += 1;
         Ok(())
     }
 
@@ -292,8 +351,6 @@ impl<'a> SegmentBuilder<'a> {
         for field in &mut batch.fields {
             field.finish_order();
         }
-        #[cfg(feature = "file-ingestion")]
-        self.target_remap.clear();
         batch.finalization_ns = started.map_or(0, |start| start.elapsed().as_nanos());
         assert_eq!(batch.text.is_some(), has_text);
         assert_eq!(self.staging_bytes(), 0);

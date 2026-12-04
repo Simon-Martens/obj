@@ -2990,3 +2990,146 @@ fn parse_meminfo_available_reads_available_and_falls_back_to_free() {
     );
     assert_eq!(super::build::parse_meminfo_available("invalid"), None);
 }
+
+#[tokio::test]
+async fn build_to_cache_giant_failing_file_recovers_prior_files_and_cleans_spilled_segments() {
+    let data = TestDir::new("late-error");
+    write_numbered_docs(&data, 20);
+    let rows = (0..200)
+        .map(|i| {
+            if i == 179 {
+                "invalid".into()
+            } else {
+                format!(r#"{{"id":"giant-{i}"}}"#)
+            }
+        })
+        .collect::<Vec<_>>();
+    data.write("f009a.jsonl", rows.join("\n").as_bytes());
+    for raw in [false, true] {
+        let cache = TestDir::new("late-error-cache");
+        let options = BuildOptions {
+            index_failed_as_raw_text: raw,
+            ..opts(1, Some(64))
+        };
+        let col = stream_build(
+            &data,
+            &cache,
+            options,
+            Default::default(),
+            &crate::CancelToken::none(),
+        )
+        .await
+        .unwrap();
+        let live_count = col.segments.len();
+        drop(col);
+        assert_no_staging(&cache.0);
+        assert_eq!(
+            list_cache_files(&cache.0)
+                .iter()
+                .filter(|n| n.ends_with(".idx"))
+                .count(),
+            live_count
+        );
+        let reopened = FileCollection::open(
+            PersistJsonLoader::new(&data),
+            roundtrip_settings(),
+            options,
+            &cache.0,
+            Default::default(),
+        )
+        .unwrap();
+        let (hits, _) = run_query(&reopened, Query::default(), FileDelivery::Locator).await;
+        assert_eq!(hits.len(), 20);
+        assert_eq!(reopened.catalog().len(), 20 + usize::from(raw));
+        let fallback = reopened.catalog().metadata("f009a.jsonl");
+        assert_eq!(fallback.len(), usize::from(raw));
+        assert!(fallback.iter().all(|hit| hit.is_raw_fallback));
+        assert!(hits.iter().all(|h| !h.id.starts_with("giant-")));
+        for i in 0..20 {
+            assert_eq!(reopened.catalog().metadata(&format!("doc-{i:03}")).len(), 1);
+        }
+        assert_eq!(reopened.failed_files().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn build_to_cache_multi_worker_eof_tail_packing_and_empty_files() {
+    let data = TestDir::new("worker-tails");
+    let cache = TestDir::new("worker-tails-cache");
+    write_numbered_docs(&data, 150);
+    for i in 0..5 {
+        data.write(&format!("empty-{i}.jsonl"), b"");
+    }
+    let col = stream_build(
+        &data,
+        &cache,
+        opts(4, Some(64)),
+        Default::default(),
+        &crate::CancelToken::none(),
+    )
+    .await
+    .unwrap();
+    let counts: Vec<_> = col.segments.iter().map(|s| s.count()).collect();
+    assert_eq!(counts, [64, 64, 22]);
+    let (hits, _) = run_query(&col, Query::default(), FileDelivery::Locator).await;
+    assert_eq!(hits.len(), 150);
+    for i in 0..150 {
+        assert_eq!(col.catalog().metadata(&format!("doc-{i:03}")).len(), 1);
+    }
+    assert_eq!(
+        col.files()
+            .filter(|f| matches!(f.status, FileStatus::Indexed(0)))
+            .count(),
+        5
+    );
+}
+
+#[tokio::test]
+async fn rollback_publishes_pending_segments_with_their_surviving_file_tail() {
+    let data = TestDir::new("pending-rollback");
+    let rows = |name: &str, count| {
+        (0..count)
+            .map(|i| format!(r#"{{"id":"{name}-{i}"}}"#))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    data.write("a.jsonl", rows("first", 75).as_bytes());
+    // The failed source seals the previous file's 11-row tail and a second full segment.
+    data.write(
+        "b.jsonl",
+        format!("{}\ninvalid", rows("bad", 130)).as_bytes(),
+    );
+    data.write("c.jsonl", rows("last", 3).as_bytes());
+    let options = BuildOptions {
+        index_failed_as_raw_text: false,
+        ..opts(1, Some(64))
+    };
+    for spill in [false, true] {
+        let cache = TestDir::new("pending-rollback-cache");
+        let col = if spill {
+            stream_build(
+                &data,
+                &cache,
+                options,
+                Default::default(),
+                &crate::CancelToken::none(),
+            )
+            .await
+            .unwrap()
+        } else {
+            FileCollection::build(PersistJsonLoader::new(&data), roundtrip_settings(), options)
+                .await
+                .unwrap()
+        };
+        let (hits, _) = run_query(&col, Query::default(), FileDelivery::Locator).await;
+        let expected = (0..75)
+            .map(|i| format!("first-{i}"))
+            .chain((0..3).map(|i| format!("last-{i}")));
+        assert!(
+            hits.iter()
+                .map(|h| &h.id)
+                .eq(expected.collect::<Vec<_>>().iter())
+        );
+        assert_eq!(col.failed_files().len(), 1);
+    }
+}

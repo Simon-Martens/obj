@@ -198,29 +198,6 @@ fn encode_number(number: &NumberKey, out: &mut Vec<u8>) {
     assert_eq!(out.len() - start, NUMBER_HEADER_BYTES + coefficient.len());
 }
 
-/// Exact encoded byte length produced by `encode_key(key, out)`.
-#[cfg(feature = "file-ingestion")]
-pub(super) fn encoded_key_len(key: &ScalarKey) -> usize {
-    let len = match key {
-        ScalarKey::Null
-        | ScalarKey::EmptyArray
-        | ScalarKey::NonEmptyArray
-        | ScalarKey::EmptyObject
-        | ScalarKey::NonEmptyObject => 1,
-        ScalarKey::Bool(_) => 2,
-        ScalarKey::Number(number) => NUMBER_HEADER_BYTES + number.parts().2.len(),
-        ScalarKey::String(text) | ScalarKey::Id(text) => 1 + text.len(),
-        ScalarKey::Relation { id, .. } => RELATION_HEADER_BYTES + id.len(),
-        ScalarKey::Date(_) => 1 + size_of::<i32>(),
-        ScalarKey::Time(_) => 1 + size_of::<u64>(),
-        ScalarKey::Datetime(_) => 1 + size_of::<i128>(),
-        ScalarKey::Ip(crate::IpKey::V4(_)) => 1 + size_of::<u32>(),
-        ScalarKey::Ip(crate::IpKey::V6(_)) => 1 + size_of::<u128>(),
-    };
-    assert!(len >= 1);
-    len
-}
-
 /// Visit every slot in an encoded `FlatFieldStore` posting without allocating `Slots`.
 pub(super) fn visit_posting_slots(bytes: &[u8], mut visit: impl FnMut(u32)) {
     assert!(!bytes.is_empty());
@@ -1301,7 +1278,31 @@ impl DoubleEndedIterator for FlatCursor<'_> {
     }
 }
 
+/// Snapshot of `FlatFieldBuilder` buffer lengths for per-file rollback.
+#[cfg(feature = "file-ingestion")]
+#[derive(Clone, Copy)]
+pub(crate) struct FlatFieldCheckpoint {
+    raw_keys_len: usize,
+    entries_len: usize,
+}
+
 impl FlatFieldBuilder {
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn checkpoint(&self) -> FlatFieldCheckpoint {
+        FlatFieldCheckpoint {
+            raw_keys_len: self.raw_keys.len(),
+            entries_len: self.entries.len(),
+        }
+    }
+
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn rollback(&mut self, cp: FlatFieldCheckpoint) {
+        assert!(cp.raw_keys_len <= self.raw_keys.len());
+        assert!(cp.entries_len <= self.entries.len());
+        self.raw_keys.truncate(cp.raw_keys_len);
+        self.entries.truncate(cp.entries_len);
+    }
+
     /// Clear staged occurrences while keeping allocated capacities warm for the next segment.
     pub(crate) fn reset(&mut self) {
         self.raw_keys.clear();

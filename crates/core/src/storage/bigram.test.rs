@@ -723,7 +723,7 @@ fn scalar_postings_merge_spilled_words_before_sealing() {
 
 #[cfg(feature = "file-ingestion")]
 #[test]
-fn projected_subranges_match_all_direct_text_postings_across_words() {
+fn bigram_builder_rollback_same_word_cross_word_and_post_publish() {
     fn postings(index: &BigramIndex) -> (BTreeMap<Gram, Vec<u32>>, BTreeMap<u32, Vec<u32>>) {
         let mut pairs = BTreeMap::new();
         let mut scalars = BTreeMap::new();
@@ -736,44 +736,47 @@ fn projected_subranges_match_all_direct_text_postings_across_words() {
         (pairs, scalars)
     }
 
-    let rows: &[&[&str]] = &[
-        &["abc", "ABC"],
-        &["Straße", "İSTANBUL"],
-        &["ﬁle"],
-        &["燕🦀", "42"],
-        &[""],
-        &[],
-    ];
-    let mut scratch = super::TextWordScratch::new();
     for backend in [FtsBackend::Packed, FtsBackend::BTree] {
-        for (prefix, start, end) in [(0, 0, 64), (64, 5, 37), (60, 2, 64), (63, 0, 64)] {
-            let mut projected = BigramBuilder::with_backend(backend);
-            let mut direct = BigramBuilder::with_backend(backend);
-            for slot in 0..prefix {
-                direct.add_span(slot, "prefix");
-                projected.add_span(slot, "prefix");
-                direct.finish_record(slot);
-                projected.finish_record(slot);
-            }
-            for index in 0..64 {
-                for span in rows[index % rows.len()] {
-                    scratch.add(index, span);
+        for (prefix, discarded, extra, spill) in [
+            (10, 15, 5, false),
+            (60, 20, 10, false),
+            (64, 70, 5, false),
+            (60, 132, 10, true),
+        ] {
+            let mut actual = BigramBuilder::with_backend(backend);
+            let mut clean = BigramBuilder::with_backend(backend);
+            for builder in [&mut actual, &mut clean] {
+                for slot in 0..prefix {
+                    builder.add_span(slot, "prefix Σ雪");
+                    builder.finish_record(slot);
                 }
             }
-            projected.add_word(prefix, scratch.take_word().into(), start, end);
-            for index in start..end {
-                let slot = prefix + u32::from(index - start);
-                for span in rows[usize::from(index) % rows.len()] {
-                    direct.add_span(slot, span);
+            let cp = actual.checkpoint();
+            for slot in prefix..prefix + discarded {
+                actual.add_span(slot, "rolled back 🦀");
+                if spill && slot % 64 == 63 {
+                    for key in 0..=u16::MAX {
+                        actual.adjacent.add(key, 1 << 63);
+                        actual.skip_one.add(key, 1 << 63);
+                        actual.codepoints.add_raw(u32::from(key) + 65536, 1 << 63);
+                    }
                 }
-                direct.finish_record(slot);
-                projected.finish_record(slot);
+                actual.finish_record(slot);
             }
-            let count = prefix + u32::from(end - start);
-            assert_eq!(
-                postings(&direct.finish(count)),
-                postings(&projected.finish(count))
-            );
+            if spill {
+                assert!(actual.adjacent.staged.postings.is_some());
+                assert!(actual.skip_one.staged.postings.is_some());
+                assert!(actual.codepoints.staged.postings.is_some());
+            }
+            actual.rollback(cp);
+            for builder in [&mut actual, &mut clean] {
+                for slot in prefix..prefix + extra {
+                    builder.add_span(slot, "final ß");
+                    builder.finish_record(slot);
+                }
+            }
+            let n = prefix + extra;
+            assert_eq!(postings(&actual.finish(n)), postings(&clean.finish(n)));
         }
     }
 }

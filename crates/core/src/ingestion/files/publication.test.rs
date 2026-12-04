@@ -388,34 +388,6 @@ fn fatal_duplicate_source_preserves_already_published_segment() {
 }
 
 #[test]
-fn single_worker_grows_its_staging_tail_only_for_the_first_small_file() {
-    let directory = Directory::new();
-    let paths = (0..32)
-        .map(|i| directory.file(&format!("file-{i}"), b"ok"))
-        .collect();
-    let loader = Arc::new(Loader { paths, gates: None });
-    let publisher = Arc::new(live::Publisher::new(
-        Settings::default(),
-        opts(1),
-        false,
-        false,
-    ));
-    tokio::runtime::Runtime::new()
-        .unwrap()
-        .block_on(build::run(
-            loader.clone(),
-            publisher.clone(),
-            (
-                opts(1).resolve_segment_records().unwrap(),
-                opts(1).resolve_segment_bytes().unwrap(),
-            ),
-        ))
-        .unwrap();
-    assert_eq!(publisher.snapshot(loader).catalog().len(), 32);
-    assert_eq!(publisher.tail_growth_files.lock().unwrap().as_slice(), &[0]);
-}
-
-#[test]
 fn single_worker_discards_rejected_rows_and_parts_before_its_next_file() {
     let directory = Directory::new();
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -596,11 +568,6 @@ async fn assert_jsonl_publication(counts: &[usize], segments: &[u32], workers: u
             break;
         }
         events.changed().await.unwrap();
-    }
-    if giant {
-        assert!(session.repack_calls() > 0);
-    } else {
-        assert_eq!(session.repack_calls(), 0);
     }
     let final_snapshot = session.finish().await.unwrap();
     assert_eq!(

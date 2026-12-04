@@ -119,57 +119,6 @@ fn all_backends_support_point_reads_and_bidirectional_ranges() {
     }
 }
 
-#[cfg(feature = "file-ingestion")]
-#[test]
-fn projection_flat_bytes_matches_each_staged_delta() {
-    use crate::{
-        FieldBackend, FtsBackend, Settings,
-        storage::{Projector, SegmentBuilder, projection::FieldOp},
-    };
-    let settings = Settings {
-        fields: ["key", "nested.child", "values[*]"]
-            .map(|s| s.parse().unwrap())
-            .into(),
-        auto_fts: true,
-    };
-    let shared_targets = crate::storage::relations::SharedRelationTargets::default();
-    let mut projector = Projector::new(&settings, shared_targets.clone());
-    let mut builder = SegmentBuilder::new(&settings, DictionaryBackend::Flat, FtsBackend::Packed);
-    let mut batch = builder.start();
-    for token in [
-        "null",
-        "false",
-        "true",
-        "-152",
-        "23",
-        "7.2e-8",
-        r#""""#,
-        r#""雪""#,
-        "[]",
-        "[1]",
-        "{}",
-        "{\"x\":1}",
-    ] {
-        let key: serde_json::Value = serde_json::from_str(token).unwrap();
-        let row = serde_json::json!({"key":key, "nested":[{"child":1}], "values":[1,1,"ß"]});
-        let projection = projector.project(&row).unwrap();
-        assert!(
-            projection
-                .fields
-                .iter()
-                .any(|op| matches!(op, FieldOp::Implicit(_)))
-        );
-        let expected = projection.flat_bytes(FieldBackend::Flat);
-        assert!(expected > 0);
-        assert_eq!(projection.flat_bytes(FieldBackend::BTree), 0);
-        let before = builder.staging_bytes();
-        builder
-            .apply(&mut batch, projection, &shared_targets)
-            .unwrap();
-        assert_eq!(builder.staging_bytes() - before, expected);
-    }
-}
-
 #[test]
 fn parallel_finish_without_text_preserves_every_field_dictionary() {
     let settings = crate::Settings {
@@ -264,4 +213,107 @@ fn sort_bounds_convex_hull() {
         (Included(num_key("10")), Unbounded),
     ];
     assert_eq!(SortBounds::convex_hull(&sides), SortBounds::Unbounded);
+}
+
+#[cfg(feature = "file-ingestion")]
+#[test]
+fn segment_builder_checkpoint_and_rollback_match_clean_build() {
+    use super::{SegmentBuilder, SegmentIndexes, paths::SeenPathTrie};
+    use crate::{FtsBackend, Settings, Value};
+    let settings = Settings {
+        fields: ["key", "ref", "n"].map(|p| p.parse().unwrap()).into(),
+        auto_fts: true,
+    };
+    let add = |b: &mut SegmentBuilder<'_>, idx: &mut SegmentIndexes, seen: &mut SeenPathTrie, i| {
+        if i == 2 || i == 12 {
+            b.add_file_record(idx, &crate::helpers::RawTextRecord::fallback(b"raw"), seen)
+                .unwrap();
+            return;
+        }
+        let value = match i % 8 {
+            0 => Value::Null,
+            1 => Value::Bool(true),
+            2 => Value::Number("12".into()),
+            3 => Value::String("雪".into()),
+            4 => Value::Date(crate::DateKey(5)),
+            5 => Value::Id("id".into()),
+            6 => Value::Array(vec![Value::Null, Value::Bool(false)]),
+            _ => Value::Object(Default::default()),
+        };
+        let row = Value::Object(
+            [
+                ("key".into(), value),
+                ("n".into(), Value::Number(format!("{i}").into())),
+                (format!("path{i}"), Value::Null),
+                (
+                    "ref".into(),
+                    Value::Relation {
+                        collection: format!("collection{i}").into(),
+                        id: "ref".into(),
+                    },
+                ),
+            ]
+            .into(),
+        );
+        b.add_file_record(idx, &row, seen).unwrap();
+    };
+    for backend in [DictionaryBackend::Flat, DictionaryBackend::Memory] {
+        let build = |rollback| {
+            let mut builder = SegmentBuilder::new(&settings, backend, FtsBackend::Packed);
+            let mut batch = builder.start();
+            let mut seen = SeenPathTrie::default();
+            for i in 0..5 {
+                add(&mut builder, &mut batch, &mut seen, i);
+            }
+            if rollback {
+                let cp = builder.checkpoint(&batch);
+                let paths = seen.checkpoint();
+                for i in 5..15 {
+                    add(&mut builder, &mut batch, &mut seen, i);
+                }
+                builder.rollback(&mut batch, cp);
+                seen.rollback(paths);
+            }
+            for i in 15..18 {
+                add(&mut builder, &mut batch, &mut seen, i);
+            }
+            (builder.finish(batch, false), seen)
+        };
+        let (actual, paths) = build(true);
+        let (clean, expected_paths) = build(false);
+        assert_eq!(paths.to_paths(), expected_paths.to_paths());
+        assert_eq!(paths.to_relations(), expected_paths.to_relations());
+        assert_eq!(actual.count, clean.count);
+        assert_eq!(actual.relation_targets, clean.relation_targets);
+        let slots =
+            |v: &Option<std::sync::Arc<Slots>>| v.as_ref().map(|s| s.iter().collect::<Vec<_>>());
+        assert_eq!(slots(&actual.raw_fallback), slots(&clean.raw_fallback));
+        for (a, b) in actual.fields.iter().zip(&clean.fields) {
+            assert_eq!(a.flags_byte(), b.flags_byte());
+            assert_eq!(a.domain_flags, b.domain_flags);
+            assert_eq!(slots(&a.present), slots(&b.present));
+            let entries = |s: &Store| {
+                s.range((Bound::Unbounded, Bound::Unbounded))
+                    .unwrap()
+                    .map(|r| {
+                        let e = r.unwrap();
+                        (e.key.into_owned(), e.slots.iter().collect::<Vec<_>>())
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(entries(&a.store), entries(&b.store));
+            if let (Store::Flat(a), Store::Flat(b)) = (&*a.store, &*b.store) {
+                assert_eq!(a.as_raw_bytes(), b.as_raw_bytes());
+            }
+        }
+        let text = |s: &SegmentIndexes| {
+            let mut grams = Vec::new();
+            let mut scalars = Vec::new();
+            let index = s.text_ref().unwrap();
+            index.visit(|k, c| grams.push((k, c.slots().iter().collect::<Vec<_>>())));
+            index.visit_codepoints(|k, c| scalars.push((k, c.slots().iter().collect::<Vec<_>>())));
+            (grams, scalars)
+        };
+        assert_eq!(text(&actual), text(&clean));
+    }
 }
