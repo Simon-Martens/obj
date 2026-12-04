@@ -88,6 +88,30 @@ impl PersistJsonLoader {
     }
 }
 
+/// A parsed record with independent derived title and ID search spans.
+struct PersistRow<'a>(&'a Value);
+
+impl Record for PersistRow<'_> {
+    fn read(&self, emit: &mut crate::Visitor<'_>) -> Result<(), Error> {
+        self.0.read(emit)
+    }
+
+    fn read_fts(&self, index: &str, sink: &mut crate::FtsSink<'_>) -> Result<(), Error> {
+        match index {
+            "custom_norm" if self.0["title"] == "Normalized Word" => {
+                let _ = sink.emit("normalized_word")?;
+            }
+            "ids" => {
+                if let Some(id) = self.0["id"].as_str() {
+                    let _ = sink.emit(id)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
 /// Emit every non-empty JSONL record from `input` with exact byte ranges.
 fn emit_jsonl(
     input: FileInput<'_>,
@@ -108,7 +132,7 @@ fn emit_jsonl(
             .as_str()
             .or(fallback_id)
             .ok_or_else(|| Error::FileSchema("missing string id".into()))?;
-        emit(start..end, id, &value)?;
+        emit(start..end, id, &PersistRow(&value))?;
     }
     Ok(())
 }
@@ -185,7 +209,7 @@ impl FileLoader for PersistJsonLoader {
     ) -> Result<(), Error> {
         let value: Value =
             serde_json::from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
-        emit(&value)
+        emit(&PersistRow(&value))
     }
 
     async fn scan(
@@ -196,7 +220,7 @@ impl FileLoader for PersistJsonLoader {
     ) -> Result<ScanResult, Error> {
         let value: Value =
             serde_json::from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
-        query.evaluate(&value, scratch)
+        query.evaluate(&PersistRow(&value), scratch)
     }
 }
 
@@ -3073,5 +3097,227 @@ async fn rollback_publishes_pending_segments_with_their_surviving_file_tail() {
                 .eq(expected.collect::<Vec<_>>().iter())
         );
         assert_eq!(col.failed_files().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn named_indexes_roundtrip_with_both_writers_and_backings() {
+    let data = TestDir::new("named-data");
+    let cache = TestDir::new("named-cache");
+    data.write(
+        "a.json",
+        br#"{"id":"a","year":1900,"body":"body_word","title":"Normalized Word"}"#,
+    );
+    data.write("b.json", b"malformed normalized_word");
+    data.write(
+        "c.json",
+        br#"{"id":"c","year":1901,"body":"body_word","title":"other"}"#,
+    );
+    let options = BuildOptions {
+        index_failed_as_raw_text: true,
+        ..opts(1, Some(64))
+    };
+    let settings = Settings::new()
+        .fts_index("custom_norm")
+        .fts_index("ids")
+        .loader_version("ü".repeat(300));
+    for streaming in [false, true] {
+        let loader = PersistJsonLoader::new(&data);
+        if streaming {
+            FileCollection::build_to_cache(
+                loader,
+                settings.clone(),
+                options,
+                &cache.0,
+                CacheOptions::default(),
+                &crate::CancelToken::none(),
+            )
+            .await
+            .unwrap();
+        } else {
+            FileCollection::build(loader, settings.clone(), options)
+                .await
+                .unwrap()
+                .save(&cache.0)
+                .unwrap();
+        }
+        for use_mmap in [false, true] {
+            let loader = PersistJsonLoader::new(&data);
+            let col = FileCollection::open(
+                loader,
+                settings.clone(),
+                options,
+                &cache.0,
+                CacheOptions {
+                    use_mmap,
+                    verify_segment_checksums: true,
+                },
+            )
+            .unwrap();
+            assert!(
+                col.indexes()
+                    .any(|i| i.target == crate::IndexTarget::Fts("ids".into()))
+            );
+            assert!(
+                col.catalog
+                    .sources
+                    .chunks
+                    .iter()
+                    .any(|s| s.indexes.raw_fallback.is_some())
+            );
+            let query = Query::parse(
+                r#"year >= 1800 && "body_word" && custom_norm:"normalized_word":i SORT BY year"#,
+            )
+            .unwrap();
+            let (hits, summary) = run_query(&col, query, FileDelivery::Locator).await;
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].id, "a");
+            assert_eq!(summary.raw_total, 0);
+        }
+    }
+}
+
+#[tokio::test]
+async fn persisted_named_index_order_and_loader_version_define_schema() {
+    let data = TestDir::new("named-schema-data");
+    let cache = TestDir::new("named-schema-cache");
+    data.write("a.json", br#"{"id":"a"}"#);
+    let loader = || PersistJsonLoader::new(&data);
+    let build = opts(1, Some(64));
+    let long = "缓存".repeat(120);
+    for version in ["", long.as_str()] {
+        let settings = Settings::new()
+            .fts_index("first")
+            .fts_index("second")
+            .loader_version(version);
+        FileCollection::build(loader(), settings.clone(), build)
+            .await
+            .unwrap()
+            .save(&cache.0)
+            .unwrap();
+        for names in [
+            vec!["second", "first"],
+            vec!["first"],
+            vec!["first", "renamed"],
+            vec!["first", "second", "third"],
+        ] {
+            let mut changed = settings.clone();
+            changed.fts_indexes = names.into_iter().map(str::to_owned).collect();
+            assert_eq!(
+                FileCollection::open(loader(), changed, build, &cache.0, Default::default()).err(),
+                Some(OpenError::SchemaChanged)
+            );
+        }
+        for different in ["", "1.2.3", long.as_str()] {
+            if different != version {
+                let changed = settings.clone().loader_version(different);
+                assert_eq!(
+                    FileCollection::open(loader(), changed, build, &cache.0, Default::default())
+                        .err(),
+                    Some(OpenError::SchemaChanged)
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn named_postings_survive_delta_and_tombstone_repack() {
+    let data = TestDir::new("named-repack-data");
+    let cache = TestDir::new("named-repack-cache");
+    let p = data.write("first.json", br#"{"id":"first","title":"Normalized Word"}"#);
+    data.write(
+        "second.json",
+        br#"{"id":"second","title":"Normalized Word"}"#,
+    );
+    data.write("other.json", br#"{"id":"other","title":"other"}"#);
+    let settings = Settings::new()
+        .auto_fts(false)
+        .fts_index("custom_norm")
+        .fts_index("ids");
+    let options = opts(1, Some(64));
+    let mut col = FileCollection::build_to_cache(
+        PersistJsonLoader::new(&data),
+        settings.clone(),
+        options,
+        &cache.0,
+        Default::default(),
+        &crate::CancelToken::none(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(col.delete_by_id("second"), 1);
+    fs::remove_file(&p).unwrap();
+    col.remove_file(&p).unwrap();
+    data.write("added.json", br#"{"id":"added","title":"Normalized Word"}"#);
+    col.refresh().await.unwrap();
+    let compacted = col
+        .compact(CompactPolicy {
+            min_deleted_ratio: 0.01,
+            max_small_segments: 0,
+        })
+        .await
+        .unwrap();
+    assert!(compacted.segments_rebuilt > 0);
+    col.save(&cache.0).unwrap();
+    let reopened = FileCollection::open(
+        PersistJsonLoader::new(&data),
+        settings,
+        options,
+        &cache.0,
+        Default::default(),
+    )
+    .unwrap();
+    for q in [r#"custom_norm:"normalized_word""#, r#"ids:/^added$/"#] {
+        let (hits, _) = run_query(&reopened, Query::parse(q).unwrap(), FileDelivery::Locator).await;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, "added");
+    }
+}
+
+#[tokio::test]
+async fn file_build_stream_and_open_validate_custom_index_declarations() {
+    let data = TestDir::new("invalid-fts-data");
+    let cache = TestDir::new("invalid-fts-cache");
+    let open = CacheOptions::default();
+    let options = BuildOptions::default();
+    let loader = || PersistJsonLoader::new(&data);
+    let cancel = crate::CancelToken::none();
+    let mut invalid: Vec<_> = ["", "1abc", "-abc", "a.b", "a:b", "a/b", "a b", "ü"]
+        .into_iter()
+        .map(|name| Settings::new().fts_index(name))
+        .collect();
+    invalid.push(Settings::new().fts_index("x".repeat(65)));
+    invalid.push(Settings {
+        fts_indexes: (0..=32).map(|i| format!("n{i}")).collect(),
+        ..Settings::default()
+    });
+    invalid.push(Settings {
+        fts_indexes: vec!["ok".into(), "ok".into()],
+        ..Settings::default()
+    });
+    for settings in invalid {
+        let build = FileCollection::build(loader(), settings.clone(), options)
+            .await
+            .err()
+            .unwrap();
+        assert!(matches!(
+            build,
+            Error::InvalidFtsIndex(_) | Error::DuplicateFtsIndex(_)
+        ));
+        let staged = FileCollection::build_to_cache(
+            loader(),
+            settings.clone(),
+            options,
+            &cache.0,
+            open,
+            &cancel,
+        )
+        .await
+        .err()
+        .unwrap();
+        assert_eq!(staged, build);
+        let reopened = FileCollection::open(loader(), settings, options, &cache.0, open).err();
+        assert_eq!(reopened, Some(OpenError::SchemaChanged));
     }
 }

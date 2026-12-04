@@ -58,6 +58,12 @@ pub use crate::query::file_filter::{ScanQuery, ScanResult};
 
 /// Callbacks can run concurrently. Each worker owns its reusable scratch.
 pub trait FileLoader: Send + Sync + 'static {
+    /// Verify that this loader can populate and scan all declared custom FTS indexes
+    /// (for example, that closure-based loaders such as `JsonLoader` have extractors attached).
+    fn validate_custom_fts(&self, _fts_indexes: &[String]) -> Result<(), Error> {
+        Ok(())
+    }
+
     /// Append stable loader schema bytes that affect indexed event types.
     fn schema_fingerprint(&self, _out: &mut Vec<u8>) {}
 

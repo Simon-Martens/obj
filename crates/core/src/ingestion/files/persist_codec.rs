@@ -128,9 +128,61 @@ pub(super) fn schema_hash<L: super::FileLoader>(
             }
         }
     }
+    push_u32(&mut buf, settings.fts_indexes.len() as u32);
+    for name in &settings.fts_indexes {
+        push_u32(&mut buf, name.len() as u32);
+        buf.extend_from_slice(name.as_bytes());
+    }
+    push_u32(&mut buf, settings.loader_version.len() as u32);
+    buf.extend_from_slice(settings.loader_version.as_bytes());
     loader.schema_fingerprint(&mut buf);
     assert!(!buf.is_empty());
     fnv1a_64(&buf)
+}
+
+pub(super) fn encode_str(text: &str, out: &mut Vec<u8>) -> Result<(), Error> {
+    push_u32(
+        out,
+        u32::try_from(text.len())
+            .map_err(|_| Error::Storage("persisted string exceeds u32".into()))?,
+    );
+    out.extend_from_slice(text.as_bytes());
+    Ok(())
+}
+
+pub(super) fn encode_fts_indexes(names: &[String], out: &mut Vec<u8>) -> Result<(), Error> {
+    assert!(names.len() <= crate::FTS_INDEXES_MAX);
+    push_u32(
+        out,
+        u32::try_from(names.len())
+            .map_err(|_| Error::Storage("too many custom FTS indexes".into()))?,
+    );
+    for name in names {
+        assert!(crate::is_valid_fts_index_name(name));
+        encode_str(name, out)?;
+    }
+    Ok(())
+}
+
+pub(super) fn decode_fts_indexes(cursor: &mut Cursor<'_>) -> Result<Vec<String>, Error> {
+    let count = cursor.read_u32()? as usize;
+    if count > crate::FTS_INDEXES_MAX {
+        return Err(Error::Storage(
+            "persisted custom FTS count exceeds limit".into(),
+        ));
+    }
+    let mut names = Vec::with_capacity(count);
+    for _ in 0..count {
+        let name = cursor.read_str()?;
+        if !crate::is_valid_fts_index_name(&name) || names.contains(&name) {
+            return Err(Error::Storage(
+                "invalid or duplicate persisted FTS index name".into(),
+            ));
+        }
+        names.push(name);
+    }
+    assert_eq!(names.len(), count);
+    Ok(names)
 }
 
 /// Cursor over a read-only byte slice returning `Err(Error::Storage)` on any out-of-bounds read.
