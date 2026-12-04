@@ -2145,3 +2145,6 @@ fn file_query_builder_collect_count_raw_and_cancel() {
         ));
     });
 }
+
+#[path = "custom_fts_scan.test.rs"]
+mod custom_fts_scan;
