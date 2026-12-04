@@ -204,8 +204,8 @@ pub(crate) enum Cursor<'store> {
 }
 
 /// One ordered key and its posting. The backend can borrow or decode an entry.
-pub(crate) struct Posting<'store, Key: Clone = ScalarKey> {
-    pub(crate) key: Cow<'store, Key>,
+pub(crate) struct Posting<'store> {
+    pub(crate) key: Cow<'store, ScalarKey>,
     pub(crate) slots: Cow<'store, Slots>,
 }
 
@@ -260,7 +260,7 @@ impl<'store> Cursor<'store> {
 }
 
 impl<'store> Iterator for Cursor<'store> {
-    type Item = io::Result<Posting<'store, ScalarKey>>;
+    type Item = io::Result<Posting<'store>>;
 
     fn next(&mut self) -> Option<Self::Item> {
         self.advance(false)

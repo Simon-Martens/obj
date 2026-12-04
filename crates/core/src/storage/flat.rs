@@ -1205,7 +1205,7 @@ impl<'store> FlatCursor<'store> {
         None
     }
 
-    fn decode_entry(&self, index: usize) -> Posting<'store, ScalarKey> {
+    fn decode_entry(&self, index: usize) -> Posting<'store> {
         assert!(index < self.store.count as usize);
         let key = decode_key(self.store.key_slice(index));
         let slots = decode_slots(self.store.posting_slice(index));
@@ -1218,7 +1218,7 @@ impl<'store> FlatCursor<'store> {
 }
 
 impl<'store> Iterator for FlatCursor<'store> {
-    type Item = Posting<'store, ScalarKey>;
+    type Item = Posting<'store>;
 
     fn next(&mut self) -> Option<Self::Item> {
         assert!(self.lo <= self.hi);
