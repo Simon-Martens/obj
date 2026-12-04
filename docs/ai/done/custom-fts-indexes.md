@@ -1092,3 +1092,11 @@ Medians below show base → integration. Durations are microseconds. Allocation 
 Timings are wall-clock observations on a shared host. Four-worker allocation counts vary across runs with scheduling.
 
 The integration worktree is `/home/simon/source/obj-integration-custom-fts-indexes` and is retained for merge review. All three subordinate worktrees were removed after their commits were integrated and pushed.
+
+### Post-review fixes (`48bfd0fa55`)
+
+- Reconciled `JsonLoader::loader_version(...)` and exact-set `validate_custom_fts(...)` in `FileIndex::open_with`, preserved registered custom FTS names across `JsonLoader::settings(...)`, and added `OpenError::InvalidSettings(String)` so invalid settings and `configure` errors are not swallowed as `OpenError::SchemaChanged`.
+- Parallelized custom FTS sealing in `SegmentBuilder::seal_fields_and_text_parallel` and multi-index custom FTS repacking in `repack.rs`.
+- Hoisted `FileFilter::bindings` / `local_bindings` and `truth` reuse once per worker in `eval_column_ordinals_parallel` (`scan.rs` / `relation_cache.rs`).
+- Unified scan scratch APIs (`TextScratch::{fold_mut, format_mut, split_mut}`, `ScanQuery::take_scratch`, `ScanQuery::evaluate_with_text` and `helpers::scan_fts` taking `&mut TextScratch`), added `Records::with_fts_reader`, and tightened TigerStyle assertions, checked `u32` casts, and `serialize_segment` splitting.
+- Re-validated with `cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-features`, `cargo test -p obj-core --no-default-features`, and `bench_file_ingestion` (identical allocation counts: 4,303 packed 1w build, 133/161/89 query).
