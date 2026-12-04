@@ -356,3 +356,61 @@ fn undeclared_id_and_relation_fields_do_not_auto_create_indexes() {
         1
     );
 }
+
+#[cfg(feature = "file-ingestion")]
+#[test]
+fn rollback_discards_partial_custom_indexes_across_a_word_boundary() {
+    /// Fail in the second extractor after the first one has already completed its slot.
+    struct Indexed<'a>(&'a str, bool);
+
+    impl crate::Record for Indexed<'_> {
+        fn read(&self, emit: &mut crate::Visitor<'_>) -> Result<(), Error> {
+            emit(crate::Event::Text(self.0)).map(|_| ())
+        }
+
+        fn read_fts(&self, index: &str, sink: &mut crate::FtsSink<'_>) -> Result<(), Error> {
+            let _ = sink.emit(self.0)?;
+            if self.1 && index == "second" {
+                return Err(Error::Reader("failed extraction".into()));
+            }
+            Ok(())
+        }
+    }
+
+    let settings = Settings::new()
+        .auto_fts(false)
+        .fts_index("first")
+        .fts_index("second");
+    let mut builder = SegmentBuilder::new(&settings);
+    let mut segment = builder.start();
+    let mut seen = Default::default();
+    for _ in 0..63 {
+        builder
+            .add_file_record(&mut segment, &Indexed("base", false), &mut seen)
+            .unwrap();
+    }
+    let checkpoint = builder.checkpoint(&segment);
+    assert!(
+        builder
+            .add_file_record(&mut segment, &Indexed("stale", true), &mut seen)
+            .is_err()
+    );
+    builder.rollback(&mut segment, checkpoint);
+    builder
+        .add_file_record(&mut segment, &Indexed("new", false), &mut seen)
+        .unwrap();
+    let sealed = builder.finish(segment, false);
+    assert_eq!(sealed.count, 64);
+    assert_eq!(sealed.custom_text.len(), 2);
+    for index in &sealed.custom_text {
+        let slots = |needle| {
+            index
+                .candidates(&super::super::bigram::query_keys(needle), &[], None)
+                .iter()
+                .collect::<Vec<_>>()
+        };
+        assert!(slots("stale").is_empty());
+        assert_eq!(slots("new"), [63]);
+        assert_eq!(slots("base"), (0..63).collect::<Vec<_>>());
+    }
+}

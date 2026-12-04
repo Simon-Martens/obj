@@ -13,6 +13,7 @@ use crate::{
 pub enum IndexTarget {
     Field(Path),
     WholeRecord,
+    Fts(String),
 }
 
 /// Public capabilities and coverage of a logical index.

@@ -201,7 +201,7 @@ fn build_inventory_reports_keys_and_posting_memberships() {
         assert_eq!(inventory.info.covered_slots, 4);
         let expected = match info.target {
             crate::IndexTarget::Field(_) => (2, 3, 18),
-            crate::IndexTarget::WholeRecord => (4, 7, 19),
+            crate::IndexTarget::WholeRecord | crate::IndexTarget::Fts(_) => (4, 7, 19),
         };
         assert_eq!(
             (
@@ -242,7 +242,7 @@ fn inventory_counts_shared_field_keys_and_grams_once_across_segments() {
         let inventory = index.inventory().unwrap();
         let expected = match inventory.info.target {
             crate::IndexTarget::Field(_) => (3, 4),
-            crate::IndexTarget::WholeRecord => (7, 12),
+            crate::IndexTarget::WholeRecord | crate::IndexTarget::Fts(_) => (7, 12),
         };
         assert_eq!(
             (inventory.distinct_keys, inventory.posting_memberships),

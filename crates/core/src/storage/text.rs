@@ -99,8 +99,16 @@ pub(crate) struct TextIndex(pub(super) Vec<std::sync::Arc<BigramIndex>>);
 
 impl TextIndex {
     pub(super) fn seal(self, covered_slots: u64) -> Index {
+        self.seal_target(IndexTarget::WholeRecord, covered_slots)
+    }
+
+    pub(super) fn seal_target(self, target: IndexTarget, covered_slots: u64) -> Index {
+        assert!(matches!(
+            target,
+            IndexTarget::Fts(_) | IndexTarget::WholeRecord
+        ));
         let info = IndexInfo {
-            target: IndexTarget::WholeRecord,
+            target,
             equality: false,
             range: false,
             literal_text: true,
@@ -116,7 +124,7 @@ impl TextIndex {
         term: &'a BoundTerm<'a>,
     ) -> Result<Prepared<'a>, ScanReason> {
         let (source, verify) = match term {
-            BoundTerm::Regex(regex) => (
+            BoundTerm::Regex { regex, .. } => (
                 TextSource::Regex(
                     regex
                         .condition

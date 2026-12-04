@@ -123,7 +123,9 @@ pub(crate) fn repack(
 ) -> Result<SegmentIndexes, Error> {
     assert!(!parts.is_empty());
     assert!(count > 0);
+    let custom_count = parts[0].index.custom_text_slice().len();
     for part in &parts {
+        assert_eq!(part.index.custom_text_slice().len(), custom_count);
         assert!(part.range.start < part.range.end);
         assert!(part.range.end <= part.index.count);
         assert_eq!(
@@ -147,16 +149,24 @@ pub(crate) fn repack(
         return Ok(parts.into_iter().next().unwrap().index);
     }
     let targets = merge_relation_targets(&parts)?;
-    let mut indexes = if parts[0].index.text_ref().is_some() {
+    let (fields, text) = if parts[0].index.text_ref().is_some() {
         let (fields, text) = join(
             workers,
             |workers| repack_fields(&parts, count, workers, &targets),
-            |workers| repack_text(&parts, count, workers),
+            |workers| repack_bigram(&parts, count, workers, |idx| idx.text_ref().unwrap()),
         );
-        SegmentIndexes::from_persisted(count, fields, Some(Arc::new(text)))
+        (fields, Some(Arc::new(text)))
     } else {
-        SegmentIndexes::from_persisted(count, repack_fields(&parts, count, workers, &targets), None)
+        (repack_fields(&parts, count, workers, &targets), None)
     };
+    let custom_text = (0..custom_count)
+        .map(|i| {
+            Arc::new(repack_bigram(&parts, count, workers, |idx| {
+                &idx.custom_text_slice()[i]
+            }))
+        })
+        .collect();
+    let mut indexes = SegmentIndexes::from_persisted(count, fields, text, custom_text);
     for field in &mut indexes.fields {
         field.relation_targets = targets.clone();
         field.finish_order();
@@ -450,13 +460,18 @@ fn repack_fields(
     })
 }
 
-fn repack_text(parts: &[IndexSlice], count: u32, workers: usize) -> BigramIndex {
+fn repack_bigram(
+    parts: &[IndexSlice],
+    count: u32,
+    workers: usize,
+    get: impl Fn(&SegmentIndexes) -> &BigramIndex + Sync,
+) -> BigramIndex {
     assert!(!parts.is_empty());
     assert!(count > 0);
     let pairs = |skip| {
         let mut channel = Channel::default();
         for (index, range, base) in slices(parts) {
-            index.text_ref().unwrap().visit_pairs(skip, |key, column| {
+            get(index).visit_pairs(skip, |key, column| {
                 channel.append(key, column, range, base, count)
             });
         }
@@ -465,9 +480,7 @@ fn repack_text(parts: &[IndexSlice], count: u32, workers: usize) -> BigramIndex 
     let codepoints = || {
         let mut channel = Channel::default();
         for (index, range, base) in slices(parts) {
-            index
-                .text_ref()
-                .unwrap()
+            get(index)
                 .visit_codepoints(|key, column| channel.append(key, column, range, base, count));
         }
         channel

@@ -33,7 +33,12 @@ pub(super) async fn run<L: FileLoader>(
 
 fn default_spill_workers(settings: &Settings, limits: (u32, usize)) -> usize {
     let cpus = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-    spill_worker_limit(cpus, available_memory_bytes(), settings.auto_fts, limits)
+    spill_worker_limit(
+        cpus,
+        available_memory_bytes(),
+        usize::from(settings.auto_fts) + settings.fts_indexes.len(),
+        limits,
+    )
 }
 
 /// Derive a dynamic streaming worker cap from CPU count, available memory, FTS mode,
@@ -41,7 +46,7 @@ fn default_spill_workers(settings: &Settings, limits: (u32, usize)) -> usize {
 pub(super) fn spill_worker_limit(
     cpus: usize,
     available_mem: Option<usize>,
-    auto_fts: bool,
+    fts_count: usize,
     (segment_records, segment_bytes): (u32, usize),
 ) -> usize {
     const MIB: usize = 1024 * 1024;
@@ -52,14 +57,11 @@ pub(super) fn spill_worker_limit(
         .max(4 * MIB)
         .saturating_mul(record_scale)
         .saturating_add(4 * MIB);
-    let fts_bytes = if auto_fts {
-        (4 * MIB).saturating_add((4 * MIB).saturating_mul(record_scale))
-    } else {
-        0
-    };
+    let fts_bytes =
+        fts_count.saturating_mul((4 * MIB).saturating_add((4 * MIB).saturating_mul(record_scale)));
     let per_worker = base_bytes.saturating_add(fts_bytes).max(1);
     // Direct FTS ingestion benefits from more parallelism when memory is available.
-    let budget_per_cpu = if auto_fts { 3 * MIB } else { MIB };
+    let budget_per_cpu = if fts_count > 0 { 3 * MIB } else { MIB };
     let cpu_budget = (96 * MIB)
         .saturating_add(cpus.saturating_mul(budget_per_cpu))
         .min(256 * MIB);
