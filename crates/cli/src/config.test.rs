@@ -208,11 +208,12 @@ fn config_rejects_conflicting_types_and_ignores_absent_relation_names() {
 }
 
 #[test]
-fn musenalm_configures_seven_tagged_collections_with_relations() {
+fn musenalm_configures_six_tagged_collections_with_relations() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/musenalm");
     let args = Arguments::try_parse_from(["obj", "--tui"]).unwrap();
     let cfg = WorkspaceConfig::resolve(&args, &root).unwrap();
-    assert_eq!(cfg.collections.len(), 7);
+    assert_eq!(cfg.collections.len(), 6);
+    assert!(cfg.collections.iter().all(|c| c.name != "items"));
     for col in &cfg.collections {
         assert_eq!(col.record_id_mode, obj_loader_json::RecordIdMode::Filename);
         col.make_loader().unwrap();
@@ -223,10 +224,10 @@ fn musenalm_configures_seven_tagged_collections_with_relations() {
         .find(|c| c.name == "entries")
         .unwrap();
     assert_eq!(entries.tags, ["entry"]);
-    assert_eq!(entries.sub_records.len(), 2);
-    assert_eq!(entries.sub_records[0].tags, ["entry_item"]);
-    assert_eq!(entries.sub_records[1].tags, ["entry_agent"]);
-    assert_eq!(entries.relations.len(), 3);
+    assert_eq!(entries.sub_records.len(), 1);
+    assert_eq!(entries.sub_records[0].field, "items");
+    assert_eq!(entries.sub_records[0].tags, ["item"]);
+    assert_eq!(entries.relations.len(), 2);
     let contents = cfg
         .collections
         .iter()

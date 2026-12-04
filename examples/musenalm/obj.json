@@ -95,8 +95,7 @@
     },
     "entries": {
       "sub_records": [
-        { "field": "items", "id_field": "source_id", "tags": ["entry_item"] },
-        { "field": "agents", "id_field": "source_id", "tags": ["entry_agent"] }
+        { "field": "items", "id_field": "source_id", "tags": ["item"] }
       ],
       "tags": ["entry"],
       "path": "data/entries",
@@ -105,7 +104,6 @@
       "extensions": ["json"],
       "auto_fts": true,
       "relations": {
-        "agent": "agents",
         "agents[*].agent": "agents",
         "places[*]": "places"
       },
@@ -116,8 +114,7 @@
         "identifier",
         "basis",
         "public",
-        "type",
-        "agent",
+        "media",
         "edit_state",
         "editor",
         "musenalm_id",
@@ -150,28 +147,6 @@
         "edit_state",
         "language",
         "carrier_type"
-      ]
-    },
-    "items": {
-      "tags": ["item"],
-      "path": "data/items",
-      "recursive": false,
-      "id_mode": "filename",
-      "extensions": ["json"],
-      "auto_fts": true,
-      "fields": [
-        "basis",
-        "condition",
-        "edit_state",
-        "owner",
-        "public",
-        "media"
-      ],
-      "columns": [
-        "edit_state",
-        "owner",
-        "condition",
-        "public"
       ]
     },
     "pages": {

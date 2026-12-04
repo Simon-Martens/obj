@@ -1,4 +1,4 @@
-//! Load all seven Musenalm collections with tags, entry sub-record projections, filename IDs,
+//! Load Musenalm collections with tags, entry item projections, filename IDs,
 //! and cross-collection relations.
 #[path = "musenalm/fixture.rs"]
 mod fixture;
@@ -11,6 +11,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut index = JsonIndex::new();
     let mut total = 0;
     for (name, path, mut settings) in fixture::schemas()? {
+        if name == "items" {
+            continue;
+        }
         let tag = match name.as_str() {
             "entries" => "entry",
             "series" => "series",
@@ -29,8 +32,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 "identifier",
                 "basis",
                 "public",
-                "type",
-                "agent",
+                "media",
                 "agents.agent",
                 "places",
                 "preferred_title",
@@ -46,11 +48,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         let relations: &[(&str, &str)] = match name.as_str() {
             "contents" => &[("contributors[*].agents", "agents"), ("entry", "entries")],
-            "entries" => &[
-                ("agent", "agents"),
-                ("agents[*].agent", "agents"),
-                ("places[*]", "places"),
-            ],
+            "entries" => &[("agents[*].agent", "agents"), ("places[*]", "places")],
             "series" => &[
                 ("entries[*]", "entries"),
                 ("related_entries[*].entry", "entries"),
@@ -61,9 +59,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             loader = loader.with_relation(rel_path.parse()?, Some(target))?;
         }
         if name == "entries" {
-            loader = loader
-                .sub_record_with_id("items", "source_id", ["entry_item"])?
-                .sub_record_with_id("agents", "source_id", ["entry_agent"])?;
+            loader = loader.sub_record_with_id("items", "source_id", ["item"])?;
         }
         runtime.block_on(loader.settings(settings).build_into(
             &mut index,
@@ -85,10 +81,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     for filter in [
         "",
         "#entry",
-        "#entry_item",
-        "#entry_agent",
+        "#item",
         "#entry && items.basis = true",
-        "#entry_item && basis = true",
+        "#item && basis = true",
     ] {
         let query = if filter.is_empty() {
             Query::default()
@@ -100,10 +95,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         counts.push(hits);
     }
     assert_eq!(counts[0], entry_count as u64);
-    assert_eq!(counts[1..4].iter().sum::<u64>(), entry_count as u64);
+    assert_eq!(counts[1] + counts[2], entry_count as u64);
     for (col, filter) in [
         ("entries", r#"#entry && agents.agent.name ?= "Krause""#),
-        ("entries", r#"#entry_agent && agent.name = "Krause""#),
         ("entries", r#"#entry && places.name ?= "Berlin""#),
         (
             "contents",
