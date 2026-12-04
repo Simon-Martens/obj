@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 
 use crate::JsonLoader;
 
-const JSON_LOADER_CONFIG_VERSION: u8 = 3;
+const JSON_LOADER_CONFIG_VERSION: u8 = 4;
 
 const _: () = {
-    assert!(JSON_LOADER_CONFIG_VERSION == 3);
+    assert!(JSON_LOADER_CONFIG_VERSION == 4);
 };
 
 /// Multi-collection persistent index backed by [`JsonLoader`] collections.
@@ -37,6 +37,7 @@ impl IndexLoader for JsonLoader {
         }
         append_types(&self.field_types, out);
         append_relations(&self.relations, out);
+        append_tags_and_sub_records(&self.root_tags, &self.sub_records, out);
         assert!(out.len() >= 14);
         Ok(())
     }
@@ -68,6 +69,25 @@ impl IndexLoader for JsonLoader {
         }
         let types = decode_types(&mut bytes)?;
         let relations = decode_relations(&mut bytes)?;
+        let tags = decode_tags(&mut bytes)?;
+        let rule_count = read_len(&mut bytes)?;
+        if rule_count > crate::SUB_RECORDS_MAX {
+            return Err(config_error());
+        }
+        let mut rules = Vec::new();
+        for _ in 0..rule_count {
+            let field = decode_string(&mut bytes)?;
+            let id_field = match read_array(&mut bytes)? {
+                [0] => None,
+                [1] => Some(decode_string(&mut bytes)?),
+                _ => return Err(config_error()),
+            };
+            rules.push(crate::SubRecordRule {
+                field,
+                id_field,
+                tags: decode_tags(&mut bytes)?,
+            });
+        }
         if !bytes.is_empty() {
             return Err(Error::Storage("trailing bytes in JsonLoader config".into()));
         }
@@ -75,13 +95,53 @@ impl IndexLoader for JsonLoader {
             .recursive(recursive)
             .extensions(exts)?
             .field_types(types)?
-            .relations(relations)?;
+            .relations(relations)?
+            .tags(tags)?
+            .sub_records(rules)?;
         assert_eq!(loader.extensions.len(), count);
         Ok(loader)
     }
 }
 
-/// Shared deterministic encoding for config v3 and the per-collection schema fingerprint.
+fn append_string(text: &str, out: &mut Vec<u8>) {
+    out.extend_from_slice(&(text.len() as u64).to_le_bytes());
+    out.extend_from_slice(text.as_bytes());
+}
+fn append_tags(tags: &[String], out: &mut Vec<u8>) {
+    out.extend_from_slice(&(tags.len() as u64).to_le_bytes());
+    for name in tags {
+        append_string(name, out);
+    }
+}
+pub(super) fn append_tags_and_sub_records(
+    tags: &[String],
+    rules: &[crate::SubRecordRule],
+    out: &mut Vec<u8>,
+) {
+    append_tags(tags, out);
+    out.extend_from_slice(&(rules.len() as u64).to_le_bytes());
+    for rule in rules {
+        append_string(&rule.field, out);
+        out.push(u8::from(rule.id_field.is_some()));
+        if let Some(key) = &rule.id_field {
+            append_string(key, out);
+        }
+        append_tags(&rule.tags, out);
+    }
+}
+fn decode_string(bytes: &mut &[u8]) -> Result<String, Error> {
+    let len = read_len(bytes)?;
+    Ok(read_text(bytes, len)?.to_owned())
+}
+fn decode_tags(bytes: &mut &[u8]) -> Result<Vec<String>, Error> {
+    let count = read_len(bytes)?;
+    if count > obj_core::TAGS_PER_RECORD_MAX {
+        return Err(config_error());
+    }
+    (0..count).map(|_| decode_string(bytes)).collect()
+}
+
+/// Shared deterministic encoding for config v4 and the per-collection schema fingerprint.
 pub(super) fn append_types(types: &BTreeMap<FieldPath, FieldType>, out: &mut Vec<u8>) {
     out.extend_from_slice(&(types.len() as u64).to_le_bytes());
     for (path, ty) in types {

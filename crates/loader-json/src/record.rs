@@ -62,6 +62,29 @@ impl<'a> SonicRecord<'a> {
             children,
         })
     }
+    pub(super) fn is_object(&self) -> bool {
+        self.raw.starts_with('{')
+    }
+    pub(super) fn field_raw(&self, name: &str) -> Option<&'a str> {
+        self.layout
+            .fields
+            .iter()
+            .find(|f| f.visible && f.name == name)
+            .map(|field| &self.raw[field.current.clone()])
+    }
+    pub(super) fn child_node<'b>(
+        &'b self,
+        raw: &'b str,
+        lazy: Option<&'b LazyValue<'b>>,
+    ) -> Node<'b> {
+        Node {
+            types: self.types.map(TypeTrie::root),
+            raw,
+            path: self.path,
+            escaped: self.escaped,
+            lazy,
+        }
+    }
     pub(super) fn unescaped_raw(&self) -> Option<&str> {
         (!self.escaped && !self.types.is_some_and(|t| t.has_reformatted)).then_some(self.raw)
     }

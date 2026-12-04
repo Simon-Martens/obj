@@ -2,6 +2,7 @@
   "cache": ".obj-cache",
   "collections": {
     "agents": {
+      "tags": ["agent"],
       "path": "data/agents",
       "recursive": false,
       "extensions": ["json"],
@@ -57,6 +58,7 @@
       ]
     },
     "contents": {
+      "tags": ["content"],
       "path": "data/contents",
       "recursive": false,
       "extensions": ["json"],
@@ -84,11 +86,24 @@
       ]
     },
     "entries": {
+      "sub_records": [
+        { "field": "items", "id_field": "source_id", "tags": ["entry_item"] },
+        { "field": "agents", "id_field": "source_id", "tags": ["entry_agent"] }
+      ],
+      "tags": ["entry"],
       "path": "data/entries",
       "recursive": false,
       "extensions": ["json"],
       "auto_fts": true,
       "fields": [
+        "owner",
+        "condition",
+        "location",
+        "identifier",
+        "basis",
+        "public",
+        "type",
+        "agent",
         "edit_state",
         "editor",
         "musenalm_id",
@@ -121,6 +136,7 @@
       ]
     },
     "items": {
+      "tags": ["item"],
       "path": "data/items",
       "recursive": false,
       "extensions": ["json"],
@@ -141,6 +157,7 @@
       ]
     },
     "pages": {
+      "tags": ["page"],
       "path": "data/pages",
       "recursive": false,
       "extensions": ["json"],
@@ -149,6 +166,7 @@
       "columns": []
     },
     "places": {
+      "tags": ["place"],
       "path": "data/places",
       "recursive": false,
       "extensions": ["json"],
@@ -165,6 +183,7 @@
       ]
     },
     "series": {
+      "tags": ["series"],
       "path": "data/series",
       "recursive": false,
       "extensions": ["json"],

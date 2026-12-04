@@ -489,7 +489,7 @@ fn json_index_inline_add_and_add_record_persist_and_survive_refresh() {
             col.add(add_doc.as_bytes(), "in-add").await.unwrap().len(),
             1
         );
-        col.add_record("in-rec", rec_doc.as_bytes(), &rec_val)
+        col.add_record("in-rec", rec_doc.as_bytes(), &[], &rec_val)
             .unwrap();
         idx.save(&index_dir).unwrap();
 

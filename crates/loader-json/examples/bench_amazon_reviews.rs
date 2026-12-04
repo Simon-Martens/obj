@@ -76,7 +76,7 @@ impl FileLoader for CountingLoader {
         &self,
         input: FileInput<'_>,
         scratch: &mut Self::Scratch,
-        emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         self.opens.fetch_add(1, Ordering::Relaxed);
         self.json.records(input, scratch, emit).await
@@ -87,7 +87,7 @@ impl FileLoader for CountingLoader {
         id: &str,
         input: FileInput<'_>,
         scratch: &mut Self::Scratch,
-        emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         self.json.inline_records(id, input, scratch, emit).await
     }

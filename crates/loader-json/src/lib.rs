@@ -37,11 +37,24 @@ type CustomFtsExtractor =
 
 type Extractors = BTreeMap<String, Arc<CustomFtsExtractor>>;
 
+/// Maximum number of declarative sub-record extraction rules on one `JsonLoader`.
+pub const SUB_RECORDS_MAX: usize = 32;
+
+/// Declarative rule emitting elements of a top-level JSON array or object field as tagged records.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SubRecordRule {
+    pub field: String,
+    pub id_field: Option<String>,
+    pub tags: Vec<String>,
+}
+
 /// Collection source. Each matching regular file supplies one record in relative-path order.
 /// The ID is its UTF-8 relative path with the final extension removed.
 /// Files with the same stem and different accepted extensions share an ID and are indexed
 /// separately.
 pub struct JsonLoader {
+    root_tags: Vec<String>,
+    sub_records: Vec<SubRecordRule>,
     custom_fts: Option<Arc<Extractors>>,
     loader_version_set: bool,
     settings: Settings,
@@ -54,6 +67,62 @@ pub struct JsonLoader {
 }
 
 impl JsonLoader {
+    /// Set the tags attached to each root record.
+    pub fn tags<I, S>(mut self, tags: I) -> Result<Self, Error>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.root_tags = validated_tags(tags)?;
+        Ok(self)
+    }
+    /// Emit the elements of an array field or a single object as tagged records.
+    pub fn sub_record<I, S>(self, field: impl Into<String>, tags: I) -> Result<Self, Error>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.sub_records([SubRecordRule {
+            field: field.into(),
+            id_field: None,
+            tags: tags.into_iter().map(Into::into).collect(),
+        }])
+    }
+    /// Prefer the named member as the sub-record ID when it is a string or number.
+    pub fn sub_record_with_id<I, S>(
+        self,
+        field: impl Into<String>,
+        id_field: impl Into<String>,
+        tags: I,
+    ) -> Result<Self, Error>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.sub_records([SubRecordRule {
+            field: field.into(),
+            id_field: Some(id_field.into()),
+            tags: tags.into_iter().map(Into::into).collect(),
+        }])
+    }
+    /// Append extraction rules in emission order.
+    pub fn sub_records(
+        mut self,
+        rules: impl IntoIterator<Item = SubRecordRule>,
+    ) -> Result<Self, Error> {
+        for mut rule in rules {
+            if self.sub_records.len() >= SUB_RECORDS_MAX
+                || rule.field.is_empty()
+                || rule.id_field.as_deref() == Some("")
+            {
+                return Err(Error::FileSchema("invalid sub-record rule".into()));
+            }
+            rule.tags = validated_tags(rule.tags)?;
+            self.sub_records.push(rule);
+        }
+        Ok(self)
+    }
+
     /// Set the loader version string persisted in the index manifest for cache invalidation.
     pub fn loader_version(mut self, version: impl Into<String>) -> Self {
         self.loader_version_set = true;
@@ -90,6 +159,66 @@ impl JsonLoader {
         map.insert(name.clone(), Arc::new(extractor));
         self.settings = self.settings.fts_index(name);
         Ok(self)
+    }
+
+    fn emit_records(
+        &self,
+        input: FileInput<'_>,
+        id: &str,
+        row: &record::SonicRecord<'_>,
+        emit: &mut impl FnMut(std::ops::Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        if self.root_tags.is_empty() && self.sub_records.is_empty() {
+            return emit(0..input.version.len, id, &[], &self.wrapped(row));
+        }
+        let tags = self
+            .root_tags
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        emit(0..input.version.len, id, &tags, &self.wrapped(row))?;
+        if !row.is_object() {
+            return Ok(());
+        }
+        for rule in &self.sub_records {
+            let Some(raw) = row.field_raw(&rule.field) else {
+                continue;
+            };
+            let tags = rule.tags.iter().map(String::as_str).collect::<Vec<_>>();
+            let mut child = |value: &sonic_rs::LazyValue<'_>, index: Option<usize>| {
+                let raw = value.as_raw_str();
+                // LazyValue borrows the exact JSON token from the opened input, including quotes.
+                let start = (raw.as_ptr() as usize - input.bytes.as_ptr() as usize) as u64;
+                let end = start + raw.len() as u64;
+                assert!(start <= end);
+                assert!(end <= input.version.len);
+                let child_id = rule
+                    .id_field
+                    .as_deref()
+                    .and_then(|key| extract_sub_id(raw, key))
+                    .unwrap_or_else(|| match index {
+                        Some(i) => format!("{id}#{}[{i}]", rule.field),
+                        None => format!("{id}#{}", rule.field),
+                    });
+                emit(
+                    start..end,
+                    &child_id,
+                    &tags,
+                    &self.wrapped(&row.child_node(raw, Some(value))),
+                )
+            };
+            if raw.starts_with('[') {
+                for (i, elem) in sonic_rs::to_array_iter(raw).enumerate() {
+                    child(&elem.map_err(|e| record::invalid(input.path, e))?, Some(i))?;
+                }
+            } else if raw.starts_with('{') {
+                child(
+                    &sonic_rs::from_str(raw).map_err(|e| record::invalid(input.path, e))?,
+                    None,
+                )?;
+            }
+        }
+        Ok(())
     }
 
     fn wrapped<'a, R>(&'a self, inner: &'a R) -> JsonRecord<'a, R> {
@@ -233,6 +362,8 @@ impl JsonLoader {
             custom_fts: None,
             loader_version_set: false,
             directory,
+            root_tags: Vec::new(),
+            sub_records: Vec::new(),
             field_types: BTreeMap::new(),
             relations: BTreeMap::new(),
             types: None,
@@ -481,6 +612,26 @@ pub struct JsonScratch {
     spans: spans::Spans,
 }
 
+fn extract_sub_id(raw: &str, key: &str) -> Option<String> {
+    use sonic_rs::JsonValueTrait;
+    let value = sonic_rs::get_from_str(raw, &[key]).ok()?;
+    if let Some(text) = value.as_str() {
+        return (!text.is_empty()).then(|| text.to_owned());
+    }
+    value.is_number().then(|| value.as_raw_str().to_owned())
+}
+
+fn validated_tags<I, S>(tags: I) -> Result<Vec<String>, Error>
+where
+    I: IntoIterator<Item = S>,
+    S: Into<String>,
+{
+    let mut names: Vec<String> = tags.into_iter().map(Into::into).collect();
+    obj_core::validate_tags(&names.iter().map(String::as_str).collect::<Vec<_>>())?;
+    let mut seen = std::collections::BTreeSet::new();
+    names.retain(|name| seen.insert(name.clone()));
+    Ok(names)
+}
 impl FileLoader for JsonLoader {
     fn validate_custom_fts(&self, fts_indexes: &[String]) -> Result<(), Error> {
         let map = self.custom_fts.as_deref();
@@ -510,6 +661,7 @@ impl FileLoader for JsonLoader {
     fn schema_fingerprint(&self, out: &mut Vec<u8>) {
         index::append_types(&self.field_types, out);
         index::append_relations(&self.relations, out);
+        index::append_tags_and_sub_records(&self.root_tags, &self.sub_records, out);
     }
 
     fn metadata_root(&self) -> Option<&std::path::Path> {
@@ -567,7 +719,8 @@ impl FileLoader for JsonLoader {
         &self,
         input: FileInput<'_>,
         scratch: &mut JsonScratch,
-        mut emit: impl FnMut(std::ops::Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        mut emit: impl FnMut(std::ops::Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error>
+        + Send,
     ) -> Result<(), Error> {
         let row = record::SonicRecord::parse(
             input.path,
@@ -576,7 +729,7 @@ impl FileLoader for JsonLoader {
             self.types.as_deref(),
         )?;
         let id = self.id(input.path)?;
-        emit(0..input.version.len, id.as_ref(), &self.wrapped(&row))
+        self.emit_records(input, id.as_ref(), &row, &mut emit)
     }
 
     async fn inline_records(
@@ -584,7 +737,8 @@ impl FileLoader for JsonLoader {
         id: &str,
         input: FileInput<'_>,
         scratch: &mut JsonScratch,
-        mut emit: impl FnMut(std::ops::Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        mut emit: impl FnMut(std::ops::Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error>
+        + Send,
     ) -> Result<(), Error> {
         let row = record::SonicRecord::parse(
             input.path,
@@ -592,7 +746,7 @@ impl FileLoader for JsonLoader {
             &mut scratch.layout,
             self.types.as_deref(),
         )?;
-        emit(0..input.version.len, id, &self.wrapped(&row))
+        self.emit_records(input, id, &row, &mut emit)
     }
 
     fn decode(

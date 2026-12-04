@@ -77,14 +77,15 @@ impl FileLoader for TimedLoader {
         &self,
         input: FileInput<'_>,
         scratch: &mut Self::Scratch,
-        mut emit: impl FnMut(std::ops::Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+        mut emit: impl FnMut(std::ops::Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error>
+        + Send,
     ) -> Result<(), Error> {
         self.times.records_opens.fetch_add(1, Ordering::Relaxed);
         let start = Instant::now();
         self.json
-            .records(input, scratch, |range, id, row| {
+            .records(input, scratch, |range, id, tags, row| {
                 let parsed = Instant::now();
-                let result = emit(range, id, row);
+                let result = emit(range, id, tags, row);
                 self.times
                     .insert_ns
                     .fetch_add(parsed.elapsed().as_nanos() as u64, Ordering::Relaxed);

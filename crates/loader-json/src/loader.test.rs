@@ -125,7 +125,9 @@ fn directory_options_control_records_order_and_identity() {
         assert_eq!(hit.range, 0..10);
         assert_eq!(
             all.catalog()
-                .record_id(&dir.0.join("group/entry.json"), 0..10),
+                .record_ids(&dir.0.join("group/entry.json"), 0..10)
+                .first()
+                .copied(),
             Some(hit.id)
         );
         let custom = dir
@@ -626,7 +628,7 @@ fn loader_fts_and_decode_share_canonical_domain_strings() {
 }
 
 #[test]
-fn json_loader_config_v3_round_trips_literal_steps_and_detects_truncation() {
+fn json_loader_config_v4_round_trips_literal_steps_and_detects_truncation() {
     use obj_core::{IndexLoader, PathStep};
     let dir = Directory::new();
     let path = FieldPath(vec![
@@ -642,7 +644,7 @@ fn json_loader_config_v3_round_trips_literal_steps_and_detects_truncation() {
         .unwrap();
     let mut encoded = Vec::new();
     loader.encode_config(&mut encoded).unwrap();
-    assert_eq!(encoded[0], 3);
+    assert_eq!(encoded[0], 4);
     let opened = JsonLoader::decode_config(dir.0.clone(), &encoded).unwrap();
     assert_eq!(
         opened.configured_field_types(),
@@ -732,4 +734,58 @@ async fn versioned_json_cache_requires_matching_extractors_and_settings() {
     let collection = open(load(), settings).unwrap();
     let query = Query::default().with_fts("Faust", CaseSensitivity::Sensitive, Some("titles"));
     assert_eq!(ids(&collection, query).await, ["book"]);
+}
+
+#[test]
+fn configured_projections_preserve_source_slices_ids_and_config() {
+    use obj_core::IndexLoader;
+    let dir = Directory::new();
+    dir.write(
+        "root.json",
+        r#"  {"items":[{"key":"named"},{"key":123},{}],"single":{"x":1},"empty":[]} "#,
+    );
+    let loader = dir
+        .loader()
+        .tags(["root", "root"])
+        .unwrap()
+        .sub_record_with_id("items", "key", ["item", "rare"])
+        .unwrap()
+        .sub_record("single", ["nested"])
+        .unwrap()
+        .sub_record("absent", ["missing"])
+        .unwrap()
+        .sub_record("empty", ["missing"])
+        .unwrap();
+    let mut config = Vec::new();
+    loader.encode_config(&mut config).unwrap();
+    assert_eq!(config[0], 4);
+    let reopened = JsonLoader::decode_config(dir.0.clone(), &config).unwrap();
+    let mut fingerprint = Vec::new();
+    reopened.schema_fingerprint(&mut fingerprint);
+    let mut untagged = Vec::new();
+    dir.loader().schema_fingerprint(&mut untagged);
+    assert_ne!(untagged, fingerprint);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let col = reopened.build(Default::default()).await.unwrap();
+        assert_eq!(
+            ids(&col, Query::default()).await,
+            ["root", "named", "123", "root#items[2]", "root#single"]
+        );
+        assert_eq!(
+            ids(&col, Query::parse("#item && key = 123").unwrap()).await,
+            ["123"]
+        );
+        assert_eq!(
+            ids(&col, Query::parse("#nested && x = 1").unwrap()).await,
+            ["root#single"]
+        );
+        col.query(Query::parse("#nested").unwrap())
+            .delivery(FileDelivery::BytesAndRecord)
+            .for_each(|res| {
+                assert_eq!(res.payload.unwrap(), br#"{"x":1}"#);
+                assert!(res.record.is_some());
+            })
+            .await
+            .unwrap();
+    });
 }
