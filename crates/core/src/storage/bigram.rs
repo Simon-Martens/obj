@@ -513,12 +513,20 @@ impl BigramBuilder {
         let mut previous = second.to_ascii_lowercase();
         self.adjacent
             .add(u16::from_be_bytes([older, previous]), bit);
-        for &byte in rest {
+        let mut remaining = rest;
+        while let Some((&byte, tail)) = remaining.split_first() {
+            remaining = tail;
             self.codepoints.latin1[usize::from(byte)] |= bit;
             let current = byte.to_ascii_lowercase();
             self.adjacent
                 .add(u16::from_be_bytes([previous, current]), bit);
             self.skip_one.add(u16::from_be_bytes([older, current]), bit);
+            // After three identical folded bytes, extending the run adds no new gram.
+            // Skip only identical source bytes because codepoint postings preserve case.
+            if older == previous && previous == current {
+                let repeated = remaining.iter().take_while(|&&next| next == byte).count();
+                remaining = &remaining[repeated..];
+            }
             older = previous;
             previous = current;
         }
