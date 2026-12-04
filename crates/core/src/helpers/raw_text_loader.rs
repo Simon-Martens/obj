@@ -147,7 +147,7 @@ impl RawTextLoader {
 }
 
 impl FileLoader for RawTextLoader {
-    type Scratch = String;
+    type Scratch = crate::TextScratch;
     fn metadata_root(&self) -> Option<&Path> {
         Some(&self.directory)
     }
@@ -171,7 +171,7 @@ impl FileLoader for RawTextLoader {
     async fn records(
         &self,
         input: FileInput<'_>,
-        scratch: &mut String,
+        scratch: &mut Self::Scratch,
         emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         let path = canonical_key(input.path);
@@ -181,24 +181,29 @@ impl FileLoader for RawTextLoader {
                 path.display()
             ))
         })?;
-        self.emit_records(input.bytes, &id.to_string_lossy(), scratch, emit)
+        self.emit_records(
+            input.bytes,
+            &id.to_string_lossy(),
+            &mut scratch.format,
+            emit,
+        )
     }
 
     async fn inline_records(
         &self,
         id: &str,
         input: FileInput<'_>,
-        scratch: &mut String,
+        scratch: &mut Self::Scratch,
         emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
-        self.emit_records(input.bytes, id, scratch, emit)
+        self.emit_records(input.bytes, id, &mut scratch.format, emit)
     }
 
     fn decode(
         &self,
         _: FileHit<'_>,
         bytes: &[u8],
-        _: &mut String,
+        _: &mut Self::Scratch,
         emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
     ) -> Result<(), Error> {
         emit(&self.text(bytes))
@@ -208,7 +213,7 @@ impl FileLoader for RawTextLoader {
         &self,
         query: ScanQuery<'_>,
         bytes: &[u8],
-        scratch: &mut String,
+        scratch: &mut Self::Scratch,
     ) -> Result<ScanResult, Error> {
         query.evaluate(&self.text(bytes), scratch)
     }

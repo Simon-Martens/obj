@@ -632,7 +632,7 @@ fn scalar_predicates_read_each_operand_once() {
         let predicate = super::term::BoundTerm::bind(&term).unwrap();
         assert!(
             predicate
-                .matches(&Row(&children), &mut String::new())
+                .matches(&Row(&children), &mut super::TextScratch::default())
                 .unwrap()
         );
         assert_eq!(children.map(|child| child.reads.get()), expected);
@@ -686,7 +686,11 @@ fn predicate_stops_at_an_object_header_or_the_requested_array_slot() {
         let row = counted.as_field(field);
         let term = parse_filter(filter).unwrap();
         let predicate = super::term::BoundTerm::bind(&term).unwrap();
-        assert!(predicate.matches(&row, &mut String::new()).unwrap());
+        assert!(
+            predicate
+                .matches(&row, &mut super::TextScratch::default())
+                .unwrap()
+        );
         assert_eq!(counted.events(), events, "{filter}");
     }
 }
@@ -700,7 +704,7 @@ fn matching_an_early_array_element_preserves_later_predicate_errors() {
     let predicate = parse_filter("@root ?= 1").unwrap();
     let result = super::term::BoundTerm::bind(&predicate)
         .unwrap()
-        .matches(&numbers, &mut String::new());
+        .matches(&numbers, &mut super::TextScratch::default());
     assert_eq!(
         result,
         Err(Error::Number(crate::NumberError::ExponentOutOfRange))
@@ -710,7 +714,7 @@ fn matching_an_early_array_element_preserves_later_predicate_errors() {
     let predicate = parse_filter("items[*].a ?= items[*].b").unwrap();
     let result = super::term::BoundTerm::bind(&predicate)
         .unwrap()
-        .matches(&row, &mut String::new());
+        .matches(&row, &mut super::TextScratch::default());
     assert!(matches!(result, Err(Error::InvalidPredicate(_))));
 }
 
@@ -1360,4 +1364,31 @@ fn declared_field_indexes_mixed_plain_id_and_relation_values() {
         .diagnostics(|_| {})
         .unwrap();
     assert_eq!(diag.explanation.sort, SortRoute::Computed);
+}
+
+#[test]
+fn named_text_leaves_parse_alongside_modifiers_and_sorting() {
+    for source in [
+        r#"title:"Faust""#,
+        r#"title:"Faust":i"#,
+        r#"title:"Faust":insensitive"#,
+        "title:'Faust'",
+        "title:/Goethe|Schiller/ims",
+        "_a-2:'x'",
+        r#"year >= 1800 && !(title:"Faust":i || authors:"Goethe") SORT BY year DESC"#,
+        r#"title:lower = "faust""#,
+        "title:exists = true",
+        "title:null = false",
+        "title:length > 3",
+        "@file.name:null",
+    ] {
+        crate::Query::parse(source).unwrap_or_else(|e| panic!("{source}: {e}"));
+    }
+    assert!(matches!(
+        crate::Query::parse("title:''"),
+        Err(Error::EmptyNeedle)
+    ));
+    for source in ["bad.name:'Faust'", "title:'Faust':bad", "1abc:/regex/"] {
+        assert!(crate::Query::parse(source).is_err(), "{source}");
+    }
 }

@@ -359,7 +359,7 @@ impl<'a, R> Collection<'a, R> {
         plan: &Plan<'_>,
         mut trace: Option<&mut Trace>,
     ) -> Result<Vec<SegmentHits>, Error> {
-        let mut folded = String::new();
+        let mut folded = super::TextScratch::default();
         let mut matches = Vec::with_capacity(self.segments.len());
         for &segment in &self.segments {
             let mut eval = SegmentEval {
@@ -383,7 +383,7 @@ impl<'a, R> Collection<'a, R> {
         plan: &PlannedTerm<'_>,
         route: AccessRoute,
         hits: &mut SegmentHits,
-        folded: &mut String,
+        folded: &mut super::TextScratch,
         mut work: Option<&mut TermWork>,
     ) -> Result<(), Error> {
         if route.index().is_some() {
@@ -438,7 +438,7 @@ impl<'a, R> Collection<'a, R> {
         predicate: &super::term::BoundTerm<'_>,
         segment: SegmentRange,
         slots: &Slots,
-        folded: &mut String,
+        folded: &mut super::TextScratch,
     ) -> Result<Slots, Error> {
         let mut matched = Slots::default();
         for (i, slot) in slots.iter().enumerate() {
@@ -496,7 +496,7 @@ struct SegmentEval<'a, 'rec, 'q, R> {
     cancel: &'a crate::CancelToken,
     plan: &'a Plan<'q>,
     segment: SegmentRange,
-    folded: &'a mut String,
+    folded: &'a mut super::TextScratch,
     trace: Option<&'a mut Trace>,
 }
 

@@ -30,6 +30,7 @@ pub use relation_cache::FieldExtractor;
 mod sort;
 pub(crate) mod term;
 pub(crate) mod text;
+pub use text::TextScratch;
 
 pub(super) const FILTER_DEPTH_MAX: usize = 64;
 const _: () = assert!(FILTER_DEPTH_MAX > 0);
@@ -188,11 +189,15 @@ pub enum Term<'a> {
         operand: Operand<'a>,
     },
     FtsRegex {
+        #[serde(default)]
+        index: Option<String>,
         pattern: String,
         #[serde(default)]
         flags: RegexFlags,
     },
     Fts {
+        #[serde(default)]
+        index: Option<String>,
         needle: String,
         case: CaseSensitivity,
     },
@@ -254,11 +259,21 @@ impl Term<'_> {
                 modifier: *modifier,
                 operand: operand(o)?,
             },
-            Self::FtsRegex { pattern, flags } => Term::FtsRegex {
+            Self::FtsRegex {
+                pattern,
+                flags,
+                index,
+            } => Term::FtsRegex {
+                index: index.clone(),
                 pattern: pattern.clone(),
                 flags: *flags,
             },
-            Self::Fts { needle, case } => Term::Fts {
+            Self::Fts {
+                needle,
+                case,
+                index,
+            } => Term::Fts {
+                index: index.clone(),
                 needle: needle.clone(),
                 case: *case,
             },
@@ -368,11 +383,34 @@ impl<'a> Query<'a> {
         self
     }
 
-    /// Append a whole-record FTS term to the conjunction.
-    pub fn with_fts(mut self, needle: impl Into<String>, case: CaseSensitivity) -> Self {
+    /// Append an FTS term to the conjunction. Pass `None` for the default whole-record index
+    /// or `Some(name)` for a declared custom FTS index.
+    pub fn with_fts(
+        mut self,
+        needle: impl Into<String>,
+        case: CaseSensitivity,
+        index: Option<&str>,
+    ) -> Self {
         self.terms.push(Term::Fts {
             needle: needle.into(),
             case,
+            index: index.map(str::to_owned),
+        });
+        self
+    }
+
+    /// Append an FTS regex term to the conjunction. Pass `None` for the default whole-record
+    /// index or `Some(name)` for a declared custom FTS index.
+    pub fn with_fts_regex(
+        mut self,
+        pattern: impl Into<String>,
+        flags: RegexFlags,
+        index: Option<&str>,
+    ) -> Self {
+        self.terms.push(Term::FtsRegex {
+            pattern: pattern.into(),
+            flags,
+            index: index.map(str::to_owned),
         });
         self
     }

@@ -176,7 +176,7 @@ impl PreparedEvidence<'_> {
         let mut collector = Collector {
             out: Default::default(),
             options: self.options,
-            scratch: String::new(),
+            scratch: super::TextScratch::default(),
         };
         let mut leaves = self.bound.terms.iter().enumerate();
         let mut matched = true;
@@ -195,7 +195,7 @@ impl PreparedEvidence<'_> {
 struct Collector {
     out: MatchEvidence,
     options: EvidenceOptions,
-    scratch: String,
+    scratch: super::TextScratch,
 }
 impl Collector {
     fn eval<'a>(
@@ -254,7 +254,7 @@ impl Collector {
         let proofs = rel.evidence[index].as_ref().expect("relation proofs");
         let matched = match proofs[handle.segment].truth(handle.slot) {
             Some(b) => b,
-            None => table.matches(row.data, &mut self.scratch)?,
+            None => table.matches(row.data, &mut self.scratch.fold)?,
         };
         if collect && matched {
             self.push(
@@ -283,6 +283,9 @@ impl Collector {
         if let BoundTerm::Predicate(p) = leaf {
             return self.predicate(p, row, index, collect);
         }
+        if leaf.fts_index().is_some() {
+            return leaf.matches(row.data, &mut self.scratch);
+        }
         if !collect || self.out.matches.len() == self.options.max_matches {
             let matched = leaf.matches(row.data, &mut self.scratch)?;
             self.out.truncated |= collect && matched;
@@ -308,7 +311,9 @@ impl Collector {
                 let limit = self.options.max_spans_per_match;
                 let (kind, (ranges, more)) = match leaf {
                     BoundTerm::Fts(n) => (MatchKind::Fts, spans::literal(s, n, limit)),
-                    BoundTerm::Regex(r) => (MatchKind::Regex, spans::regex(s, &r.matcher, limit)),
+                    BoundTerm::Regex { regex: r, .. } => {
+                        (MatchKind::Regex, spans::regex(s, &r.matcher, limit))
+                    }
                     _ => unreachable!(),
                 };
                 if more || !ranges.is_empty() {
@@ -343,12 +348,12 @@ impl Collector {
         let meta = row.file.filter(|_| p.has_metadata());
         #[cfg(feature = "file-ingestion")]
         let matched = if let Some((m, h)) = meta {
-            m.matches(p, h, row.data, &mut self.scratch)?
+            m.matches(p, h, row.data, &mut self.scratch.fold)?
         } else {
-            p.matches(row.data, &mut self.scratch)?
+            p.matches(row.data, &mut self.scratch.fold)?
         };
         #[cfg(not(feature = "file-ingestion"))]
-        let matched = p.matches(row.data, &mut self.scratch)?;
+        let matched = p.matches(row.data, &mut self.scratch.fold)?;
         if !matched || !collect {
             return Ok(matched);
         }
@@ -394,7 +399,7 @@ impl Collector {
             Selection::Field(&p.path.0, flatten),
             &mut Path::default(),
             &mut |path, value, event| {
-                if p.occurrence(value, event, path, rhs, &mut self.scratch)? {
+                if p.occurrence(value, event, path, rhs, &mut self.scratch.fold)? {
                     if self.out.matches.len() == self.options.max_matches {
                         self.out.truncated = true;
                         return Ok(true);

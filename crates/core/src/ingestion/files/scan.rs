@@ -355,7 +355,7 @@ impl<L: FileLoader> ScanPass<L> {
         let local_bindings = self.filter.local_bindings()?;
         let mut reader = read::Reader::default();
         let mut scratch = L::Scratch::default();
-        let mut raw_fold = String::new();
+        let mut raw_scratch = crate::TextScratch::default();
         let mut verified = Vec::new();
         let mut scanned = 0;
         loop {
@@ -390,7 +390,7 @@ impl<L: FileLoader> ScanPass<L> {
                     let result = if request.hit.is_raw_fallback {
                         request.evaluate(
                             &crate::helpers::RawTextRecord::fallback(bytes),
-                            &mut raw_fold,
+                            &mut raw_scratch,
                         )?
                     } else {
                         self.loader.scan(request, bytes, &mut scratch).await?

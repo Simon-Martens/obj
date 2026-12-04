@@ -359,6 +359,16 @@ pub(super) fn plan_indexes<'a>(
     query: &Query,
     bindings: &'a Bindings<'a>,
 ) -> Result<Plan<'a>, Error> {
+    for predicate in &bindings.terms {
+        if let Some(name) = predicate.fts_index() {
+            let exists = indexes
+                .iter()
+                .any(|idx| matches!(&idx.info.target, IndexTarget::Fts(target) if target == name));
+            if !exists {
+                return Err(Error::UnknownFtsIndex(name.to_owned()));
+            }
+        }
+    }
     let terms: Vec<_> = bindings
         .terms
         .iter()
@@ -431,12 +441,15 @@ fn choose_access<'a>(
     }
     let mut fallback = match term {
         BoundTerm::Predicate(_) => ScanReason::UnindexedPath,
-        BoundTerm::Regex(_) | BoundTerm::Fts(_) => ScanReason::TextIndexDisabled,
+        BoundTerm::Regex { .. } | BoundTerm::Fts(_) => ScanReason::TextIndexDisabled,
     };
     for (id, index) in indexes.iter().enumerate() {
         let matches = match (&index.info.target, term) {
             (IndexTarget::Field(field), BoundTerm::Predicate(p)) => field == p.path,
-            (IndexTarget::WholeRecord, BoundTerm::Regex(_) | BoundTerm::Fts(_)) => true,
+            (IndexTarget::WholeRecord, BoundTerm::Regex { .. } | BoundTerm::Fts(_)) => {
+                term.fts_index().is_none()
+            }
+            (IndexTarget::Fts(name), _) => term.fts_index() == Some(name.as_str()),
             _ => false,
         };
         if matches {

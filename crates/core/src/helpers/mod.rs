@@ -19,7 +19,7 @@ pub use decode::{json_from_slice, json_string, json_unescape};
 #[cfg(feature = "file-ingestion")]
 mod scan;
 #[cfg(feature = "file-ingestion")]
-pub use scan::{TextFinder, scan_bytes, scan_str};
+pub use scan::{TextFinder, scan_bytes, scan_fts, scan_str};
 
 mod raw_text;
 #[cfg(feature = "file-ingestion")]

@@ -281,3 +281,128 @@ fn exact_scalar_and_case_sensitive_intersections_match_scans() {
         assert_eq!(trace.work_by_term[0].candidates_checked, checked);
     }
 }
+
+/// The normalized title exists only in its named index.
+struct TitleRow {
+    title: &'static str,
+    body: &'static str,
+}
+
+impl crate::Record for TitleRow {
+    fn read(&self, emit: &mut crate::Visitor<'_>) -> Result<(), crate::Error> {
+        for event in [
+            crate::Event::Object,
+            crate::Event::Field("title", &self.title),
+            crate::Event::Field("body", &self.body),
+        ] {
+            if emit(event)?.is_break() {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn read_fts(&self, name: &str, sink: &mut crate::FtsSink<'_>) -> Result<(), crate::Error> {
+        match name {
+            "titles" => {
+                let _ = sink.emit(self.title)?;
+            }
+            "ascii_folded" => {
+                let text = sink.buffer();
+                for c in self.title.chars().filter(|c| *c != '-') {
+                    text.push(if c == 'ü' { 'u' } else { c });
+                }
+                let _ = sink.emit_buffer()?;
+            }
+            _ => panic!("unexpected index {name}"),
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn named_indexes_isolate_borrowed_and_formatted_spans_across_segments() {
+    use crate::diagnostics::AccessRoute;
+    let rows = [
+        TitleRow {
+            title: "Mül-ler",
+            body: "outside",
+        },
+        TitleRow {
+            title: "Faust",
+            body: "unrelated",
+        },
+    ];
+    for auto in [false, true] {
+        let settings = Settings::new()
+            .auto_fts(auto)
+            .fts_index("titles")
+            .fts_index("ascii_folded");
+        let collection = Collection::build_segmented(&rows, settings, 1).unwrap();
+        for (expr, count) in [
+            ("titles:'Faust'", 1),
+            ("titles:'outside'", 0),
+            ("'Muller'", 0),
+            ("ascii_folded:'Muller'", 1),
+            ("ascii_folded:'muller':i", 1),
+            ("ascii_folded:/^muller$/i", 1),
+            ("titles:'Muller'", 0),
+        ] {
+            let query = Query::parse(expr).unwrap();
+            assert_eq!(collection.query(&query).count().unwrap(), count, "{expr}");
+        }
+        for (literal, exact) in [("ü", true), ("Mül", false)] {
+            let query =
+                Query::default().with_fts(literal, CaseSensitivity::Sensitive, Some("titles"));
+            let route = collection.explain(&query).unwrap().terms[0].route;
+            assert_eq!(matches!(route, AccessRoute::Exact { .. }), exact);
+            assert_eq!(matches!(route, AccessRoute::Candidates { .. }), !exact);
+        }
+        let query = Query::parse("body ~ 'muller'").unwrap();
+        let explanation = collection.explain(&query).unwrap();
+        if let Some(index) = explanation.terms[0].route.index() {
+            assert_eq!(
+                collection.indexes().nth(index).unwrap().target,
+                IndexTarget::WholeRecord
+            );
+        }
+        let query = Query::parse("body = 'outside' && ascii_folded:'Muller'").unwrap();
+        let found = collection
+            .query(&query)
+            .evidence(Default::default())
+            .collect()
+            .unwrap();
+        assert_eq!(found.hits.len(), 1);
+        let matches = &found.hits[0].evidence.as_ref().unwrap().matches;
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].term_index, 0);
+    }
+}
+
+#[test]
+fn planning_checks_literal_and_regex_index_names_even_on_empty_collections() {
+    for rows in [
+        &[][..],
+        &[TitleRow {
+            title: "Faust",
+            body: "",
+        }][..],
+    ] {
+        let collection = Collection::build(rows, Settings::new().fts_index("titles")).unwrap();
+        for name in ["titles", "missing"] {
+            for query in [
+                Query::default().with_fts("Faust", CaseSensitivity::Sensitive, Some(name)),
+                Query::default().with_fts_regex("Faust", Default::default(), Some(name)),
+            ] {
+                if name == "missing" {
+                    let err = crate::Error::UnknownFtsIndex(name.to_owned());
+                    assert_eq!(collection.explain(&query).unwrap_err(), err);
+                    assert_eq!(collection.query(&query).count().unwrap_err(), err);
+                } else {
+                    assert!(collection.explain(&query).is_ok());
+                    assert_eq!(collection.query(&query).count().unwrap(), rows.len() as u64);
+                }
+            }
+        }
+    }
+}

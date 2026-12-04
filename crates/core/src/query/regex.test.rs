@@ -77,6 +77,7 @@ fn indexed_candidates_match_independent_scalar_search() {
             index: None,
             pattern: body,
             flags,
+            ..
         } = &q.terms[0]
         else {
             panic!()
@@ -188,7 +189,7 @@ fn parser_preserves_escapes_comments_and_compilation_bounds() {
     )
     .unwrap();
     assert!(
-        matches!(&q.terms[0],Term::FtsRegex{pattern,flags} if pattern==r"a/b\d\\" && flags.case_insensitive && flags.multi_line && flags.dot_matches_new_line)
+        matches!(&q.terms[0],Term::FtsRegex{pattern,flags,..} if pattern==r"a/b\d\\" && flags.case_insensitive && flags.multi_line && flags.dot_matches_new_line)
     );
     for q in ["/missing", "/abc/x", "//", "/a/ :i"] {
         assert!(Query::parse(q).is_err());

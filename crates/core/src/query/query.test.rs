@@ -38,6 +38,7 @@ pub(super) fn fts(needle: &str, case: CaseSensitivity) -> Term<'static> {
     Term::Fts {
         index: None,
         needle: needle.into(),
+        index: None,
         case,
     }
 }
@@ -943,7 +944,7 @@ fn collection_query_builder_collect_for_each_count_and_diagnostics() {
         3
     );
     let built = Query::default()
-        .with_fts("ger", CaseSensitivity::Insensitive)
+        .with_fts("ger", CaseSensitivity::Insensitive, None)
         .with_sort(Sort {
             path: Path::field("year").into(),
             direction: SortDirection::Descending,
