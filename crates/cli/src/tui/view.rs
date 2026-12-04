@@ -221,7 +221,8 @@ fn draw_records_view(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: 
     }
     if app.focus == Focus::Filter && app.overlay.is_none() && app.autocomplete.open() {
         let popup = &app.autocomplete;
-        let width = area.width.saturating_sub(2).min(60);
+        let x_offset = if area.width >= 36 { 10u16 } else { 2u16 };
+        let width = area.width.saturating_sub(x_offset + 1).min(60);
         let height = (area.bottom() - filter_row.bottom())
             .min(8)
             .min(popup.items.len() as u16);
@@ -233,27 +234,46 @@ fn draw_records_view(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: 
             .skip(first)
             .take(height as usize)
         {
+            let selected = i == popup.selected;
             let row = Rect::new(
-                area.x + 2,
+                area.x + x_offset,
                 filter_row.bottom() + (i - first) as u16,
                 width,
                 1,
             );
-            let style = Style::new().fg(theme.text).bg(if i == popup.selected {
+            let bg = if selected {
                 theme.selected_bg
             } else {
                 theme.surface
-            });
+            };
+            let label_style = Style::new()
+                .fg(theme.text)
+                .bg(bg)
+                .add_modifier(if selected {
+                    Modifier::BOLD
+                } else {
+                    Modifier::empty()
+                });
+            let hint_color = if item.hint.starts_with("[idx") {
+                theme.green
+            } else {
+                theme.dim
+            };
+            let hint_w = (item.hint.width() as u16 + 2).min(width.saturating_sub(4));
             frame.render_widget(Clear, row);
-            let [label, hint] = Layout::horizontal([
-                Constraint::Fill(1),
-                Constraint::Length(item.hint.width() as u16 + 1),
-            ])
-            .areas(row);
-            frame.render_widget(Paragraph::new(item.display.as_str()).style(style), label);
+            let [label, hint] =
+                Layout::horizontal([Constraint::Fill(1), Constraint::Length(hint_w)]).areas(row);
+            let label_line = Line::from(vec![
+                Span::styled(
+                    if selected { "▌ " } else { "  " },
+                    Style::new().fg(theme.accent).bg(bg),
+                ),
+                Span::styled(item.display.as_str(), label_style),
+            ]);
+            frame.render_widget(Paragraph::new(label_line).style(Style::new().bg(bg)), label);
             frame.render_widget(
-                Paragraph::new(item.hint.as_str())
-                    .style(style)
+                Paragraph::new(format!("{} ", item.hint))
+                    .style(Style::new().fg(hint_color).bg(bg))
                     .right_aligned(),
                 hint,
             );
@@ -805,6 +825,14 @@ fn draw_preview_rows(
     content_area: Rect,
     parsed: &obj_core::Value,
 ) {
+    let inner = Rect {
+        x: content_area.x.saturating_add(1),
+        width: content_area.width.saturating_sub(2),
+        ..content_area
+    };
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
     let all_rows = app.detail.build_rows(
         parsed,
         app.hits.get(app.selected).and_then(|h| h.evidence.as_ref()),
@@ -822,18 +850,11 @@ fn draw_preview_rows(
             !is_empty
         })
         .collect();
-    let max_lines = content_area.height as usize;
-    let show_limit = if empty_hidden > 0 {
-        max_lines.saturating_sub(1)
-    } else {
-        max_lines
-    };
-    let val_w = content_area.width.saturating_sub(3) as usize;
-    let mut lines = Vec::with_capacity(max_lines);
-    for r in populated.into_iter().take(show_limit) {
+    let max_lines = inner.height as usize;
+    let mut lines = Vec::with_capacity(populated.len().min(max_lines) + 1);
+    for r in populated.into_iter().take(max_lines) {
         let indent = "  ".repeat(r.depth.min(4));
-        let prefix = format!(" {indent}{}: ", r.label);
-        let remaining = val_w.saturating_sub(prefix.width());
+        let prefix = format!("{indent}{}: ", r.label);
         let key_color = if r.matched {
             theme.accent
         } else {
@@ -841,28 +862,28 @@ fn draw_preview_rows(
         };
         let mut spans = vec![Span::styled(prefix, Style::new().fg(key_color))];
         if r.matched {
-            spans.extend(highlighted_cell_spans(
+            spans.extend(highlighted_value_spans(
                 &r.value,
                 &r.highlight_spans,
-                remaining,
+                value_color(r.kind, theme),
                 theme,
                 theme.bg,
             ));
         } else {
             spans.push(Span::styled(
-                clip_width(&r.value, remaining),
+                r.value,
                 Style::new().fg(value_color(r.kind, theme)),
             ));
         }
         lines.push(Line::from(spans));
     }
-    if empty_hidden > 0 && lines.len() < max_lines {
+    if empty_hidden > 0 {
         lines.push(Line::from(Span::styled(
-            format!(" + {empty_hidden} empty fields · Enter for full Detail"),
+            format!("+ {empty_hidden} empty fields · Enter for full Detail"),
             Style::new().fg(theme.faint),
         )));
     }
-    frame.render_widget(Paragraph::new(lines), content_area);
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 }
 
 fn draw_files_view(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: Rect) {
@@ -1675,7 +1696,7 @@ fn draw_actions_overlay(frame: &mut Frame<'_>, app: &App, theme: &Theme, area: R
 }
 
 fn draw_help_overlay(frame: &mut Frame<'_>, theme: &Theme, area: Rect) {
-    let rect = centered_modal(area, 66, 23);
+    let rect = centered_modal(area, 66, 24);
     frame.render_widget(Clear, rect);
     let block = modal_block("Keyboard Shortcuts (Esc close)", theme);
     let inner = block.inner(rect);
@@ -1687,6 +1708,10 @@ fn draw_help_overlay(frame: &mut Frame<'_>, theme: &Theme, area: Rect) {
         (
             "  ↑↓ / PgUp / PgDn",
             "Scroll records, files, or JSON fields",
+        ),
+        (
+            "  Ctrl+Space / ↑↓",
+            "Autocomplete fields & indexed values (Enter/Tab)",
         ),
         ("  Enter / Esc", "Open record detail / Return or clear"),
         ("  Ctrl+I", "Toggle Files catalogue ↔ Records search"),
@@ -1772,6 +1797,12 @@ fn draw_footer(frame: &mut Frame<'_>, app: &App, theme: &Theme, area: Rect) {
             ("F5", "refresh"),
             ("Ctrl+Q", "quit"),
         ],
+        View::Records if app.focus == Focus::Filter && app.autocomplete.open() => &[
+            ("↑↓", "select"),
+            ("Enter/Tab", "accept"),
+            ("Esc", "close"),
+            ("Ctrl+Q", "quit"),
+        ],
         View::Records if area.width < 88 => &[
             ("Tab", "focus"),
             ("Ctrl+E", "export"),
@@ -1838,6 +1869,39 @@ fn value_color(kind: ValueKind, theme: &Theme) -> Color {
         ValueKind::Null => theme.faint,
         ValueKind::Container => theme.dim,
     }
+}
+
+/// Highlight matched byte ranges across a full, unwrapped field value without truncation.
+fn highlighted_value_spans(
+    text: &str,
+    ranges: &[obj_core::MatchSpan],
+    value_fg: Color,
+    theme: &Theme,
+    bg: Color,
+) -> Vec<Span<'static>> {
+    let normal = Style::new().fg(value_fg).bg(bg);
+    let highlight = Style::new()
+        .fg(theme.match_fg)
+        .bg(theme.match_bg)
+        .add_modifier(Modifier::BOLD);
+    let mut spans = Vec::new();
+    let mut pos = 0;
+    for range in ranges {
+        let start = range.start.min(text.len()).max(pos);
+        let stop = range.end.min(text.len());
+        if start >= stop || !text.is_char_boundary(start) || !text.is_char_boundary(stop) {
+            continue;
+        }
+        if start > pos {
+            spans.push(Span::styled(text[pos..start].to_owned(), normal));
+        }
+        spans.push(Span::styled(text[start..stop].to_owned(), highlight));
+        pos = stop;
+    }
+    if pos < text.len() || spans.is_empty() {
+        spans.push(Span::styled(text[pos..].to_owned(), normal));
+    }
+    spans
 }
 
 fn highlighted_cell_spans(

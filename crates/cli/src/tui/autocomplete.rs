@@ -16,7 +16,9 @@ enum CompletionKind {
 struct Context {
     kind: CompletionKind,
     prefix: String,
+    quoted: bool,
     pattern: bool,
+    after_connector: bool,
     range: Range<usize>,
 }
 /// A display row and its corresponding query-language insertion.
@@ -33,13 +35,53 @@ pub(super) struct AutocompleteState {
     range: Range<usize>,
 }
 
-/// Locate the current predicate, ignoring operators inside string literals and bracket keys.
-fn find_operator(s: &str, cursor: usize) -> (usize, Option<(usize, usize)>) {
+/// Scanner result for the clause ending at the cursor.
+struct ClauseScan {
+    start: usize,
+    op: Option<(usize, usize)>,
+    after_connector: bool,
+}
+
+/// Match an ASCII keyword at `pos` with word boundaries on both sides.
+fn match_sort_by_at(s: &str, pos: usize, cursor: usize) -> Option<usize> {
+    if pos > 0 {
+        let prev = s[..pos].chars().next_back()?;
+        if prev.is_alphanumeric() || matches!(prev, '_' | '.') {
+            return None;
+        }
+    }
+    let tail = &s[pos..cursor];
+    if tail.len() < 4 || !tail.is_char_boundary(4) || !tail[..4].eq_ignore_ascii_case("SORT") {
+        return None;
+    }
+    let after_sort = &tail[4..];
+    let ws1 = after_sort.len() - after_sort.trim_start().len();
+    if ws1 == 0 {
+        return None;
+    }
+    let by_tail = &after_sort[ws1..];
+    if by_tail.len() < 2 || !by_tail.is_char_boundary(2) || !by_tail[..2].eq_ignore_ascii_case("BY")
+    {
+        return None;
+    }
+    let after_by = &by_tail[2..];
+    let ws2 = after_by.len() - after_by.trim_start().len();
+    if ws2 == 0 {
+        return None;
+    }
+    Some(pos + 4 + ws1 + 2 + ws2)
+}
+
+/// Locate the current predicate or `SORT BY` clause, ignoring operators inside string literals.
+fn scan_clause(s: &str, cursor: usize) -> ClauseScan {
     let mut pos = 0;
     let mut start = 0;
     let mut op = None;
     let mut quote = None;
     let mut escaped = false;
+    let mut paren_depth = 0usize;
+    let mut in_sort_by = false;
+    let mut after_connector = false;
     while pos < cursor {
         let tail = &s[pos..cursor];
         let ch = tail.chars().next().unwrap();
@@ -53,15 +95,39 @@ fn find_operator(s: &str, cursor: usize) -> (usize, Option<(usize, usize)>) {
             }
         } else if matches!(ch, '\'' | '"') {
             quote = Some(ch);
-        } else if tail.starts_with("&&") || tail.starts_with("||") {
+        } else if paren_depth == 0
+            && !in_sort_by
+            && let Some(after_sort_by) = match_sort_by_at(s, pos, cursor)
+        {
+            pos = after_sort_by;
+            start = pos;
+            op = None;
+            in_sort_by = true;
+            after_connector = true;
+            continue;
+        } else if in_sort_by && ch == ',' {
+            pos += 1;
+            start = pos;
+            op = None;
+            after_connector = true;
+            continue;
+        } else if !in_sort_by && (tail.starts_with("&&") || tail.starts_with("||")) {
             pos += 2;
             start = pos;
             op = None;
+            after_connector = true;
             continue;
         } else if ch == '(' {
-            start = pos + 1;
-            op = None;
-        } else if op.is_none()
+            paren_depth += 1;
+            if !in_sort_by {
+                start = pos + 1;
+                op = None;
+                after_connector = true;
+            }
+        } else if ch == ')' {
+            paren_depth = paren_depth.saturating_sub(1);
+        } else if !in_sort_by
+            && op.is_none()
             && let Some(symbol) = [
                 "?!~i", "?!~", "?~i", "?!=", "?<=", "?>=", "!~i", "?=", "?~", "?<", "?>", "!~",
                 "!=", "~i", "<=", ">=", "=", "~", "<", ">",
@@ -75,23 +141,29 @@ fn find_operator(s: &str, cursor: usize) -> (usize, Option<(usize, usize)>) {
         }
         pos += ch.len_utf8();
     }
-    (start, op)
+    ClauseScan {
+        start,
+        op,
+        after_connector,
+    }
 }
+
 fn parse_completion_context(input: &Input) -> Option<Context> {
     let s = &input.text;
     let cursor = input.byte_at(input.cursor);
-    let (start, op) = find_operator(s, cursor);
-    let (kind, begin) = match op {
+    let scan = scan_clause(s, cursor);
+    let (kind, begin) = match scan.op {
         Some((op_start, end)) => (
-            CompletionKind::Value(s[start..op_start].trim().parse().ok()?),
+            CompletionKind::Value(s[scan.start..op_start].trim().parse().ok()?),
             end,
         ),
-        None => (CompletionKind::Field, start),
+        None => (CompletionKind::Field, scan.start),
     };
     let typed = s[begin..cursor].trim_start();
     let begin = cursor - typed.len();
     let mut end = cursor;
-    let prefix = if matches!(kind, CompletionKind::Value(_)) && typed.starts_with(['\'', '"']) {
+    let quoted = matches!(kind, CompletionKind::Value(_)) && typed.starts_with(['\'', '"']);
+    let prefix = if quoted {
         let q = typed.chars().next()?;
         let mut value = String::new();
         let mut chars = typed[1..].chars();
@@ -125,19 +197,23 @@ fn parse_completion_context(input: &Input) -> Option<Context> {
     } else {
         if typed
             .chars()
-            .any(|c| c.is_whitespace() || "()&|=<>~!?".contains(c))
+            .any(|c| c.is_whitespace() || "()&|=<>~!?,".contains(c))
         {
             return None;
         }
         end += s[cursor..]
-            .find(|c: char| c.is_whitespace() || "()&|=<>~!?".contains(c))
+            .find(|c: char| c.is_whitespace() || "()&|=<>~!?,".contains(c))
             .unwrap_or(s.len() - cursor);
         typed.to_owned()
     };
     Some(Context {
         kind,
         prefix,
-        pattern: op.is_some_and(|(i, op_end)| s[i..op_end].contains('~')),
+        quoted,
+        pattern: scan
+            .op
+            .is_some_and(|(i, op_end)| s[i..op_end].contains('~')),
+        after_connector: scan.after_connector,
         range: s[..begin].chars().count()..s[..end].chars().count(),
     })
 }
@@ -169,36 +245,44 @@ impl AutocompleteState {
         index: &JsonIndex,
         selected: &[String],
     ) {
-        let was_open = self.open();
         *self = Self::default();
         let Some(ctx) = parse_completion_context(input) else {
             return;
         };
         self.range = ctx.range;
         match ctx.kind {
-            CompletionKind::Field if explicit || was_open => {
+            CompletionKind::Field if explicit || !ctx.prefix.is_empty() || ctx.after_connector => {
                 self.items = field_items(index, selected, &ctx.prefix);
             }
             CompletionKind::Field => {}
             CompletionKind::Value(path) => {
-                let mut req = FacetRequest::new(path.clone());
-                req.prefix = Some(ctx.prefix);
-                req.prefix_case = CaseSensitivity::Insensitive;
-                req.limit = 12;
-                req.order = FacetOrder::CountDesc;
                 let mut targets = std::collections::BTreeSet::new();
                 for name in selected {
                     value_targets(index, name, &path, 0, &mut targets);
                 }
+                if targets.is_empty() {
+                    return;
+                }
+                // `FacetRequest::prefix` restricts results to string/id/relation keys, so skip it
+                // whenever the typed prefix can match numbers, booleans, null, or temporal/IP keys.
+                let use_server_prefix =
+                    ctx.quoted || ctx.pattern || !could_be_non_string(&ctx.prefix);
+                let client_filter = !use_server_prefix && !ctx.prefix.is_empty();
+                let mut req = FacetRequest::new(path.clone());
+                req.prefix = use_server_prefix.then(|| ctx.prefix.clone());
+                req.prefix_case = CaseSensitivity::Insensitive;
+                req.include_null = !ctx.quoted && !ctx.pattern;
+                req.limit = 12;
+                req.order = FacetOrder::CountDesc;
                 let mut pages = Vec::new();
-                let local_limit = if targets.len() == 1 {
+                let local_limit = if targets.len() == 1 && !client_filter {
                     req.limit
                 } else {
                     usize::MAX
                 };
-                for (name, path) in targets {
+                for (name, target_path) in targets {
                     let local = FacetRequest {
-                        path,
+                        path: target_path,
                         limit: local_limit,
                         ..req.clone()
                     };
@@ -209,28 +293,103 @@ impl AutocompleteState {
                         pages.push(page);
                     }
                 }
-                if let Ok(page) = obj_core::FacetPage::merge(pages, &req) {
+                let merge_req = if client_filter {
+                    FacetRequest {
+                        limit: usize::MAX,
+                        ..req.clone()
+                    }
+                } else {
+                    req.clone()
+                };
+                if let Ok(page) = obj_core::FacetPage::merge(pages, &merge_req) {
+                    let folded_prefix: String = ctx.prefix.case_fold().collect();
                     self.items = page
                         .buckets
                         .into_iter()
                         .filter_map(|b| {
-                            let (Value::String(s) | Value::Id(s) | Value::Relation { id: s, .. }) =
-                                b.value
-                            else {
-                                return None;
-                            };
-                            let insert = quoted_value(&s, ctx.pattern);
-                            Some(Item {
-                                display: insert.clone(),
-                                insert,
-                                hint: format!("({})", b.count),
-                            })
+                            value_item(
+                                b.value,
+                                b.count,
+                                ctx.quoted,
+                                ctx.pattern,
+                                client_filter.then_some(folded_prefix.as_str()),
+                            )
                         })
+                        .take(req.limit)
                         .collect();
                 }
             }
         }
     }
+}
+
+/// True when an unquoted prefix can match a non-string scalar literal (number, bool, null, date, time, IP).
+fn could_be_non_string(prefix: &str) -> bool {
+    if prefix.is_empty() {
+        return true;
+    }
+    if prefix.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '-' | '+' | ':'))
+        || prefix.contains(':')
+    {
+        return true;
+    }
+    let folded: String = prefix.case_fold().collect();
+    "true".starts_with(&folded) || "false".starts_with(&folded) || "null".starts_with(&folded)
+}
+
+/// Convert one indexed facet bucket into a query-valid completion item, optionally filtering by prefix.
+fn value_item(
+    value: Value,
+    count: u64,
+    quoted: bool,
+    pattern: bool,
+    folded_prefix: Option<&str>,
+) -> Option<Item> {
+    let (match_text, insert) = match value {
+        Value::String(s) | Value::Id(s) | Value::Relation { id: s, .. } => {
+            let insert = quoted_value(&s, pattern);
+            (s.into_owned(), insert)
+        }
+        Value::Number(n) if !quoted && !pattern => {
+            let text = n.into_owned();
+            (text.clone(), text)
+        }
+        Value::Bool(b) if !quoted && !pattern => {
+            let text = if b { "true" } else { "false" }.to_owned();
+            (text.clone(), text)
+        }
+        Value::Null if !quoted && !pattern => ("null".to_owned(), "null".to_owned()),
+        Value::Date(d) if !quoted && !pattern => {
+            let text = d.format();
+            (text.clone(), text)
+        }
+        Value::Time(t) if !quoted && !pattern => {
+            let text = t.format();
+            (text.clone(), text)
+        }
+        Value::Datetime(dt) if !quoted && !pattern => {
+            let text = dt.format();
+            (text.clone(), text)
+        }
+        Value::Ip(ip) if !quoted && !pattern => {
+            let text = ip.format();
+            (text.clone(), text)
+        }
+        _ => return None,
+    };
+    if let Some(prefix) = folded_prefix
+        && !match_text
+            .case_fold()
+            .collect::<String>()
+            .starts_with(prefix)
+    {
+        return None;
+    }
+    Some(Item {
+        display: insert.clone(),
+        insert,
+        hint: format!("({count})"),
+    })
 }
 
 fn path_keys(steps: &[PathStep]) -> impl Iterator<Item = &str> {
@@ -300,10 +459,11 @@ fn field_items(index: &JsonIndex, selected: &[String], prefix: &str) -> Vec<Item
         }
     }
     let mut fields = fields.into_iter().collect::<Vec<_>>();
-    fields.sort_by_key(|(_, (indexed, _))| !*indexed);
+    // Rank prefix matches ahead of substring matches, and indexed fields ahead of unindexed ones.
+    fields.sort_by_key(|(_, (is_prefix, indexed, _))| (!*is_prefix, !*indexed));
     fields
         .into_iter()
-        .map(|(name, (indexed, target))| {
+        .map(|(name, (_, indexed, target))| {
             let hint = match (indexed, target.is_empty()) {
                 (true, true) => "[idx]".into(),
                 (false, true) => String::new(),
@@ -319,6 +479,7 @@ fn field_items(index: &JsonIndex, selected: &[String], prefix: &str) -> Vec<Item
         .collect()
 }
 
+/// Traversal state while collecting field completions across direct and relation paths.
 struct FieldCursor<'a> {
     base: &'a str,
     target: &'a str,
@@ -327,20 +488,34 @@ struct FieldCursor<'a> {
     depth: usize,
 }
 
+/// Match a formatted field path against a case-folded query prefix: `Some(true)` for prefix,
+/// `Some(false)` for substring, `None` for no match.
+fn match_field_name(name: &str, folded_prefix: &str) -> Option<bool> {
+    let folded: String = name.case_fold().collect();
+    if folded.starts_with(folded_prefix) {
+        Some(true)
+    } else if !folded_prefix.is_empty() && folded.contains(folded_prefix) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 /// Expand only the branch being typed so cyclic schemas cannot flood the menu.
 fn complete_fields(
     index: &JsonIndex,
     col: &FileCollection<JsonLoader>,
     cur: FieldCursor<'_>,
-    fields: &mut BTreeMap<String, (bool, String)>,
+    fields: &mut BTreeMap<String, (bool, bool, String)>,
 ) {
     for f in col.known_fields() {
         let name = format!("{}{}", cur.base, crate::runner::format_field_path(&f.path));
-        if name.case_fold().collect::<String>().starts_with(cur.prefix) {
+        if let Some(is_prefix) = match_field_name(&name, cur.prefix) {
             let entry = fields.entry(name).or_default();
-            entry.0 |= cur.hop_indexed && f.indexed;
-            if entry.1.is_empty() {
-                entry.1 = cur.target.to_owned();
+            entry.0 |= is_prefix;
+            entry.1 |= cur.hop_indexed && f.indexed;
+            if entry.2.is_empty() {
+                entry.2 = cur.target.to_owned();
             }
         }
     }
@@ -349,8 +524,10 @@ fn complete_fields(
         .strip_prefix(&cur.base.case_fold().collect::<String>());
     for (path, names) in col.relations() {
         let name = format!("{}{}", cur.base, crate::runner::format_field_path(path));
-        if name.case_fold().collect::<String>().starts_with(cur.prefix) {
-            fields.entry(name).or_default().1 = names.join("|");
+        if let Some(is_prefix) = match_field_name(&name, cur.prefix) {
+            let entry = fields.entry(name).or_default();
+            entry.0 |= is_prefix;
+            entry.2 = names.join("|");
         }
         let Some((next_seg, positional)) = rest
             .filter(|_| cur.depth < 2)
@@ -399,7 +576,10 @@ fn value_targets(
     for idx in col.indexes() {
         if let obj_core::IndexTarget::Field(p) = &idx.target
             && (p == path
-                || (p.0.iter().all(|s| matches!(s, PathStep::Key(_)))
+                || (p
+                    .0
+                    .iter()
+                    .all(|s| matches!(s, PathStep::Key(_) | PathStep::Each))
                     && path_keys(&p.0).eq(path_keys(&path.0))))
         {
             out.insert((name.to_owned(), p.clone()));

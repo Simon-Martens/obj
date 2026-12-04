@@ -230,6 +230,151 @@ fn filter_value_popup_uses_live_dictionaries_without_source_files() {
 }
 
 #[test]
+fn typing_fields_and_numeric_or_bool_indexed_values_autocompletes_with_arrows_and_enter() {
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let temp = TempDir::new("auto-fields-and-values");
+    for (name, body) in [
+        (
+            "r1.json",
+            r#"{"rating":5.0,"helpful_vote":10,"verified":true,"title":"Great","tags":["synth"]}"#,
+        ),
+        (
+            "r2.json",
+            r#"{"rating":5.0,"helpful_vote":0,"verified":true,"title":"Nice","tags":["piano"]}"#,
+        ),
+        (
+            "r3.json",
+            r#"{"rating":3.0,"helpful_vote":1,"verified":false,"title":"Okay","tags":["synth"]}"#,
+        ),
+        (
+            "r4.json",
+            r#"{"rating":4.0,"helpful_vote":12,"verified":null,"title":"Good","tags":["drums"]}"#,
+        ),
+    ] {
+        fs::write(temp.0.join(name), body).unwrap();
+    }
+    let args = Arguments::try_parse_from([
+        "obj",
+        "-p",
+        temp.0.to_str().unwrap(),
+        "-f",
+        "rating",
+        "-f",
+        "helpful_vote",
+        "-f",
+        "verified",
+        "-f",
+        "tags[*]",
+        "--tui",
+    ])
+    .unwrap();
+    let config = WorkspaceConfig::resolve(&args, &temp.0).unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread().build().unwrap();
+    let ws = rt
+        .block_on(OpenedWorkspace::open_or_build(config, false, false, false))
+        .unwrap();
+    let mut app = App::from_opened(ws, rt.handle().clone(), false);
+    let key =
+        |app: &mut App, key| super::super::handle_key(app, KeyEvent::new(key, KeyModifiers::NONE));
+
+    // Typing a field prefix automatically opens field suggestions without Ctrl+Space.
+    app.focus = Focus::Filter;
+    key(&mut app, KeyCode::Char('r'));
+    assert!(app.autocomplete.open());
+    assert_eq!(app.autocomplete.items[0].insert, "rating");
+    assert_eq!(app.autocomplete.items[0].hint, "[idx]");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.filter.text, "rating");
+    assert!(!app.autocomplete.open());
+
+    // Typing ` = ` opens numeric indexed values sorted by frequency; Down + Enter picks second.
+    for ch in [' ', '=', ' '] {
+        key(&mut app, KeyCode::Char(ch));
+    }
+    assert!(app.autocomplete.open());
+    assert_eq!(app.autocomplete.items[0].insert, "5");
+    assert_eq!(app.autocomplete.items[0].hint, "(2)");
+    assert!(app.autocomplete.items.iter().any(|i| i.insert == "3"));
+    assert!(app.autocomplete.items.iter().any(|i| i.insert == "4"));
+    key(&mut app, KeyCode::Down);
+    let picked = app.autocomplete.items[app.autocomplete.selected]
+        .insert
+        .clone();
+    key(&mut app, KeyCode::Enter);
+    assert!(!app.autocomplete.open());
+    assert_eq!(app.filter.text, format!("rating = {picked}"));
+    assert!(obj_core::Query::parse(&app.filter.text).is_ok());
+
+    // Substring match (`vote` -> `helpful_vote`) and numeric prefix filtering (`1` -> 1, 10, 12).
+    app.filter.set_text("rating = 5 && ");
+    app.complete_filter(false);
+    assert!(app.autocomplete.open());
+    for ch in "vote".chars() {
+        key(&mut app, KeyCode::Char(ch));
+    }
+    assert_eq!(app.autocomplete.items[0].insert, "helpful_vote");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.filter.text, "rating = 5 && helpful_vote");
+
+    for ch in [' ', '>', '=', ' ', '1'] {
+        key(&mut app, KeyCode::Char(ch));
+    }
+    let inserts: Vec<_> = app
+        .autocomplete
+        .items
+        .iter()
+        .map(|i| i.insert.as_str())
+        .collect();
+    assert!(inserts.contains(&"1"));
+    assert!(inserts.contains(&"10"));
+    assert!(inserts.contains(&"12"));
+    assert!(!inserts.contains(&"0"));
+    key(&mut app, KeyCode::Down);
+    key(&mut app, KeyCode::Up);
+    key(&mut app, KeyCode::Enter);
+    assert!(obj_core::Query::parse(&app.filter.text).is_ok());
+
+    // Boolean and null indexed values complete cleanly.
+    app.filter.set_text("verified ");
+    key(&mut app, KeyCode::Char('='));
+    let bool_inserts: Vec<_> = app
+        .autocomplete
+        .items
+        .iter()
+        .map(|i| i.insert.as_str())
+        .collect();
+    assert!(bool_inserts.contains(&"true"));
+    assert!(bool_inserts.contains(&"false"));
+    assert!(bool_inserts.contains(&"null"));
+    key(&mut app, KeyCode::Char(' '));
+    key(&mut app, KeyCode::Char('f'));
+    assert_eq!(app.autocomplete.items.len(), 1);
+    assert_eq!(app.autocomplete.items[0].insert, "false");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.filter.text, "verified = false");
+
+    // Wildcard-indexed field (`tags[*]`) also completes when queried without `[*]`.
+    app.filter.set_text("tags ");
+    key(&mut app, KeyCode::Char('='));
+    assert!(
+        app.autocomplete
+            .items
+            .iter()
+            .any(|i| i.insert == r#""synth""#)
+    );
+
+    // `SORT BY ` opens field suggestions and accepts with Enter.
+    app.filter.set_text("rating = 5 SORT BY");
+    key(&mut app, KeyCode::Char(' '));
+    assert!(app.autocomplete.open());
+    key(&mut app, KeyCode::Char('h'));
+    assert_eq!(app.autocomplete.items[0].insert, "helpful_vote");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.filter.text, "rating = 5 SORT BY helpful_vote");
+    assert!(obj_core::Query::parse(&app.filter.text).is_ok());
+}
+
+#[test]
 fn raw_matches_open_as_text_with_line_relative_evidence() {
     use crate::tui::snapshot::{buffer_to_plain_text, render_buffer};
     let temp = TempDir::new("raw-results");

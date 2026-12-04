@@ -84,3 +84,81 @@ fn tui_export_overlay_renders_cleanly() {
         }
     }
 }
+
+#[test]
+fn preview_sidebar_wraps_full_field_content_without_ellipsis_truncation() {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("obj_cli_view_preview_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let long_review = concat!(
+        "Great headphones, comfortable and sound is very clear across all frequencies. ",
+        "The cable feels sturdy and the ear pads stayed soft after hours of studio mixing. ",
+        "FINAL_TAIL_MARKER_98765"
+    );
+    fs::write(
+        dir.join("r1.json"),
+        serde_json::json!({
+            "rating": 5.0,
+            "helpful_vote": 42,
+            "title": "Long title with studio mixing details TITLE_END_MARKER",
+            "text": long_review
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let args = Arguments::try_parse_from([
+        "obj",
+        "-p",
+        dir.to_str().unwrap(),
+        "-f",
+        "rating",
+        "-f",
+        "helpful_vote",
+        "--no-cache",
+        "--tui",
+    ])
+    .unwrap();
+    let cfg = WorkspaceConfig::resolve(&args, &dir).unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let ws = rt
+        .block_on(OpenedWorkspace::open_or_build(cfg, false, false, false))
+        .unwrap();
+    let mut app = App::from_opened(ws, rt.handle().clone(), false);
+
+    // Unmatched long field renders completely without `…`.
+    app.execute_query_blocking();
+    let buf = render_buffer(&mut app, 130, 36);
+    let plain = buffer_to_plain_text(&buf);
+    assert!(plain.contains("TITLE_END_MARKER"), "{plain}");
+    assert!(plain.contains("FINAL_TAIL_MARKER_98765"), "{plain}");
+
+    // FTS-matched long field also renders completely without `…` and highlights the match.
+    app.search.set_text("studio");
+    app.execute_query_blocking();
+    let buf_matched = render_buffer(&mut app, 130, 36);
+    let plain_matched = buffer_to_plain_text(&buf_matched);
+    assert!(
+        plain_matched.contains("TITLE_END_MARKER"),
+        "{plain_matched}"
+    );
+    assert!(
+        plain_matched.contains("FINAL_TAIL_MARKER_98765"),
+        "{plain_matched}"
+    );
+
+    // Autocomplete popup renders cleanly when Filter is focused.
+    app.focus = crate::tui::app::Focus::Filter;
+    app.filter.set_text("rating = ");
+    app.complete_filter(false);
+    assert!(app.autocomplete.open());
+    let buf_popup = render_buffer(&mut app, 130, 36);
+    let plain_popup = buffer_to_plain_text(&buf_popup);
+    assert!(plain_popup.contains("Enter/Tab accept"), "{plain_popup}");
+    assert!(plain_popup.contains("(1)"), "{plain_popup}");
+
+    let _ = fs::remove_dir_all(&dir);
+}

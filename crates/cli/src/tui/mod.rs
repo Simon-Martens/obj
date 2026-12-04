@@ -599,6 +599,7 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent) {
             let row = (mouse.row - app.results_area.y - 1) as usize;
             if let Some(idx) = app.index_at_row(app.scroll + row) {
                 app.focus = Focus::Results;
+                app.autocomplete = Default::default();
                 app.selected = idx;
             }
         }
