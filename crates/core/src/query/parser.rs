@@ -39,6 +39,9 @@ pub(super) fn parse_query_with<'a>(
     input: &str,
     parameter: impl Fn(&str) -> Option<Literal<'a>>,
 ) -> Result<Query<'a>, Error> {
+    if input.trim().is_empty() {
+        return Ok(Query::default());
+    }
     let mut parser = Parser {
         input,
         pos: 0,
@@ -288,7 +291,13 @@ impl<'a> Parser<'_, 'a> {
             self.comparison_operator()?
         };
         self.space();
-        let operand = self.operand(comparison.is_contains())?;
+        let operand = if path.metadata() == Some(crate::MetadataField::RecordTags)
+            && self.rest().starts_with('[')
+        {
+            self.tag_array_operand(comparison.is_contains())?
+        } else {
+            self.operand(comparison.is_contains())?
+        };
         Ok(match modifier {
             Some(modifier) => Term::ModifiedPredicate {
                 path,
@@ -304,6 +313,34 @@ impl<'a> Parser<'_, 'a> {
                 operand,
             },
         })
+    }
+
+    /// A tag list is ordered. Preserve ordinary field paths with a bracketed first step.
+    fn tag_array_operand(&mut self, pattern: bool) -> Result<Operand<'a>, Error> {
+        let start = self.pos;
+        self.require("[")?;
+        self.space();
+        let mut items = Vec::new();
+        if !self.eat("]") {
+            loop {
+                if !self.rest().starts_with(['"', '\'']) {
+                    self.pos = start;
+                    return self.operand(pattern);
+                }
+                items.push(Literal::String(self.string(false)?.into()));
+                self.space();
+                if self.eat("]") {
+                    break;
+                }
+                self.require(",")?;
+                self.space();
+            }
+        }
+        if self.rest().starts_with(['.', '[']) {
+            self.pos = start;
+            return self.operand(pattern);
+        }
+        Ok(Operand::Literal(Literal::Array(items)))
     }
 
     fn tag_leaf(&mut self) -> Result<Term<'a>, Error> {

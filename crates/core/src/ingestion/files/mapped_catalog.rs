@@ -74,7 +74,7 @@ impl MappedRows {
             }
             if verify {
                 let mut prev = 0;
-                for chunk in raw[offsets as usize..ids as usize].chunks_exact(4) {
+                for chunk in raw[offsets as usize..ids as usize].as_chunks::<4>().0 {
                     let end = word(chunk, 0);
                     if end < prev || end > refs {
                         return Err(invalid());
@@ -82,7 +82,9 @@ impl MappedRows {
                     prev = end;
                 }
                 if raw[ids as usize..]
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .any(|chunk| word(chunk, 0) >= dir_len)
                 {
                     return Err(invalid());
@@ -136,7 +138,9 @@ impl MappedRows {
     }
     pub(super) fn owned_tags(&self, slot: u32) -> Box<[u32]> {
         self.tag_bytes(slot)
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|b| word(b, 0))
             .collect()
     }
@@ -234,6 +238,7 @@ impl SegmentRows {
     /// Insert every row's ID into `routes` starting at `first_row`, avoiding extra `Arc` clones
     /// for freshly built owned segments.
     pub(super) fn index_into(&self, routes: &mut super::catalog::Routes, first_row: usize) {
+        routes.reserve_ids(self.len());
         match self {
             Self::Owned(rows) => {
                 for (offset, row) in rows.iter().enumerate() {
@@ -250,19 +255,21 @@ impl SegmentRows {
 
     pub(super) fn to_owned_remapped(&self, map_file: impl Fn(usize) -> usize) -> Vec<Row> {
         (0..self.len() as u32)
-            .map(|slot| {
-                let mut loc = self.loc(slot);
-                loc.file = map_file(loc.file);
-                Row {
-                    tags: match self {
-                        Self::Owned(rows) => rows[slot as usize].tags.clone(),
-                        Self::Mapped(rows) => rows.owned_tags(slot),
-                    },
-                    id: self.shared_id(slot),
-                    loc,
-                }
-            })
+            .map(|slot| self.owned_row(slot, &map_file))
             .collect()
+    }
+
+    pub(super) fn owned_row(&self, slot: u32, map_file: impl FnOnce(usize) -> usize) -> Row {
+        let mut loc = self.loc(slot);
+        loc.file = map_file(loc.file);
+        Row {
+            id: self.shared_id(slot),
+            loc,
+            tags: match self {
+                Self::Owned(rows) => rows[slot as usize].tags.clone(),
+                Self::Mapped(rows) => rows.owned_tags(slot),
+            },
+        }
     }
 }
 

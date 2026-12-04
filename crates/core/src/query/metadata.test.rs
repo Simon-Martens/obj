@@ -27,6 +27,8 @@ fn metadata_time_literals_validate_dates_offsets_and_subseconds() {
 fn reserved_targets_are_disjoint_from_data_and_require_files() {
     let resident = crate::Collection::build(&[1], crate::Settings::default()).unwrap();
     for q in [
+        "#item",
+        "@record.tags = []",
         "x = @file.name",
         "@record.id = '1'",
         "SORT BY @file.size",

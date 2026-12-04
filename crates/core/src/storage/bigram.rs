@@ -46,35 +46,6 @@ impl PairWalker {
     }
 }
 
-/// Keep the scalar and gram callbacks separate so the ASCII loop specializes both updates.
-#[inline]
-fn visit_span<T>(
-    target: &mut T,
-    span: &str,
-    mut on_scalar: impl FnMut(&mut T, char),
-    mut on_gram: impl FnMut(&mut T, Gram),
-) {
-    let mut pairs = PairWalker::default();
-    if span.is_ascii() {
-        for byte in span.bytes() {
-            on_scalar(target, char::from(byte));
-            pairs.push(byte.to_ascii_lowercase(), |gram| on_gram(target, gram));
-        }
-    } else {
-        for scalar in span.chars() {
-            on_scalar(target, scalar);
-            let mut walk = |byte| pairs.push(byte, |gram| on_gram(target, gram));
-            if scalar.is_ascii() {
-                walk((scalar as u8).to_ascii_lowercase());
-            } else {
-                crate::query::text::fold_scalar(scalar, |folded| {
-                    folded.encode_utf8(&mut [0; 4]).bytes().for_each(&mut walk);
-                });
-            }
-        }
-    }
-}
-
 pub(crate) fn folded_pairs(span: &str, emit: impl FnMut(Gram)) {
     let mut walker = PairWalker::default();
     let mut emit = emit;
@@ -506,15 +477,51 @@ impl BigramBuilder {
     pub(crate) fn add_span(&mut self, slot: u32, span: &str) {
         assert_eq!(slot, self.count);
         let bit = 1 << (slot % WORD_BITS);
-        visit_span(
-            self,
-            span,
-            |builder, scalar| builder.codepoints.add(scalar, bit),
-            |builder, gram| match gram {
-                Gram::Adjacent(pair) => builder.adjacent.add(pair, bit),
-                Gram::SkipOne(pair) => builder.skip_one.add(pair, bit),
-            },
-        );
+        if span.is_ascii() {
+            self.add_ascii_span(span.as_bytes(), bit);
+            return;
+        }
+        let mut pairs = PairWalker::default();
+        for scalar in span.chars() {
+            self.codepoints.add(scalar, bit);
+            let mut walk = |byte| {
+                pairs.push(byte, |gram| match gram {
+                    Gram::Adjacent(pair) => self.adjacent.add(pair, bit),
+                    Gram::SkipOne(pair) => self.skip_one.add(pair, bit),
+                })
+            };
+            if scalar.is_ascii() {
+                walk((scalar as u8).to_ascii_lowercase());
+            } else {
+                crate::query::text::fold_scalar(scalar, |folded| {
+                    folded.encode_utf8(&mut [0; 4]).bytes().for_each(&mut walk);
+                });
+            }
+        }
+    }
+
+    fn add_ascii_span(&mut self, bytes: &[u8], bit: u64) {
+        let Some((&first, rest)) = bytes.split_first() else {
+            return;
+        };
+        self.codepoints.latin1[usize::from(first)] |= bit;
+        let Some((&second, rest)) = rest.split_first() else {
+            return;
+        };
+        self.codepoints.latin1[usize::from(second)] |= bit;
+        let mut older = first.to_ascii_lowercase();
+        let mut previous = second.to_ascii_lowercase();
+        self.adjacent
+            .add(u16::from_be_bytes([older, previous]), bit);
+        for &byte in rest {
+            self.codepoints.latin1[usize::from(byte)] |= bit;
+            let current = byte.to_ascii_lowercase();
+            self.adjacent
+                .add(u16::from_be_bytes([previous, current]), bit);
+            self.skip_one.add(u16::from_be_bytes([older, current]), bit);
+            older = previous;
+            previous = current;
+        }
     }
 
     pub(crate) fn finish_record(&mut self, slot: u32) {

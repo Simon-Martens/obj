@@ -71,28 +71,33 @@ impl FileLoader for Loader {
             "broken" | "large" => {
                 for i in 0..8193 {
                     if name == "broken" && i == 1 {
-                        emit(i..i + 1, "fast", &[], &"item")?;
+                        emit(i..i + 1, "fast", &[name], &"item")?;
                     } else if name == "large" && matches!(i, 4095 | 4096) {
-                        emit(i..i + 1, "shared", &[], &"item")?;
+                        emit(i..i + 1, "shared", &[name], &"item")?;
                     } else {
-                        emit(i..i + 1, &format!("r{i}"), &[], &"item")?;
+                        emit(i..i + 1, &format!("r{i}"), &[name], &"item")?;
                     }
                 }
                 if name == "broken" {
                     return Err(Error::FileSchema("invalid last record".into()));
                 }
             }
-            "slow" => emit(0..input.version.len, "fast", &[], &"ok")?,
+            "slow" => emit(0..input.version.len, "fast", &[name], &"ok")?,
             "bad-range" => {
-                emit(0..1, "rejected-range-a", &[], &"item")?;
-                emit(0..input.version.len + 1, "rejected-range-b", &[], &"item")?;
+                emit(0..1, "rejected-range-a", &[name], &"item")?;
+                emit(
+                    0..input.version.len + 1,
+                    "rejected-range-b",
+                    &[name],
+                    &"item",
+                )?;
             }
             "empty" => {}
             "dup-a" | "dup-b" => {
-                emit(0..1, name, &[], &"first")?;
-                emit(1..2, "shared", &[], &"second")?;
+                emit(0..1, name, &[name], &"first")?;
+                emit(1..2, "shared", &[name], &"second")?;
             }
-            _ => emit(0..input.version.len, name, &[], &"ok")?,
+            _ => emit(0..input.version.len, name, &[name], &"ok")?,
         }
         Ok(())
     }
@@ -427,6 +432,10 @@ fn single_worker_discards_rejected_rows_and_parts_before_its_next_file() {
                 .await
                 .unwrap();
             assert_eq!(ids, ["before", "after"]);
+            assert_eq!(
+                collection.tag_counts_sync(),
+                [("after".to_owned(), 1), ("before".to_owned(), 1)]
+            );
             for id in [
                 "r0",
                 "fast",

@@ -7,15 +7,15 @@ use std::{
 };
 
 use super::{
-    FailedFile, FileCatalog, FileCollection, FileInput, FileLoader, FileVersion,
+    FailedFile, FileCatalog, FileCollection, FileLoader,
     catalog::{FileTable, Placement, Routes, Segment, Source},
     delta::{
-        IngestedDelta, InlineBuilder, clone_segment_with_file_map, clone_source_for_revision,
+        IngestedDelta, clone_segment_with_file_map, clone_source_for_revision,
         ingest_paths_into_delta,
     },
     tombstones::Tombstones,
 };
-use crate::{BuildOptions, Error, Settings, segmentation};
+use crate::{BuildOptions, Error, segmentation};
 
 /// Thresholds controlling when [`FileCollection::compact`] rewrites segments.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -49,7 +49,7 @@ pub struct CompactSummary {
 
 /// One live file-less inline source belonging to a dirty segment.
 struct DirtyInlineSource {
-    id: Arc<str>,
+    file: usize,
     path: Arc<Path>,
     bytes: Arc<[u8]>,
     deleted_ordinals: Vec<usize>,
@@ -259,10 +259,8 @@ fn collect_dirty_inputs(catalog: &FileCatalog, dirty: &[bool]) -> DirtyInputs {
         }
         let table = &catalog.sources.files;
         if let Some(bytes) = table.inline_bytes(file) {
-            let live_id =
-                first_live_id(catalog, placement.first..placement.first + placement.count);
             inline_sources.push(DirtyInlineSource {
-                id: live_id,
+                file,
                 path: table.file_path(file).into_owned().into(),
                 bytes: Arc::from(bytes.as_ref()),
                 deleted_ordinals,
@@ -296,16 +294,6 @@ fn collect_file_deleted_ordinals(
     }
     assert!(deleted.len() <= range.len());
     deleted
-}
-
-fn first_live_id(catalog: &FileCatalog, range: std::ops::Range<usize>) -> Arc<str> {
-    for physical in range {
-        let handle = catalog.sources.handle(physical);
-        if !catalog.tombstones.is_deleted(handle) {
-            return catalog.sources.row_id(physical).into();
-        }
-    }
-    unreachable!("dirty inline source had at least one live record")
 }
 
 fn append_clean_segments(
@@ -465,46 +453,73 @@ struct PackedInlineDelta {
     segments: Vec<Arc<Segment>>,
 }
 
-async fn rebuild_inline_sources<L: FileLoader>(
-    loader: &L,
-    settings: &Settings,
+/// Retain sealed inline projections. Replaying a loader cannot reproduce the ID, fields or
+/// tags a caller supplied to add_record, even when the retained bytes are valid loader input.
+fn rebuild_inline_sources(
+    catalog: &FileCatalog,
     options: BuildOptions,
     sources: Vec<DirtyInlineSource>,
 ) -> Result<PackedInlineDelta, Error> {
-    let mut builder = InlineBuilder::new(settings, options)?;
-    let mut scratch = L::Scratch::default();
-    let mut out_sources = Vec::with_capacity(sources.len());
-    let mut physical = 0usize;
+    let mut rebuilt = Vec::with_capacity(sources.len());
+    let mut runs: Vec<(usize, std::ops::Range<u32>, Vec<super::catalog::Row>)> = Vec::new();
+    let mut physical = 0;
     for (local_file, item) in sources.into_iter().enumerate() {
-        let version = FileVersion {
-            len: item.bytes.len() as u64,
-            modified: std::time::SystemTime::UNIX_EPOCH,
-            created: None,
-        };
-        let input = FileInput {
-            path: &item.path,
-            version,
-            bytes: &item.bytes,
-        };
-        let (count, range_order) = builder
-            .parse(loader, &mut scratch, input, local_file, &item.id)
-            .await?;
-        let first = physical;
-        physical += count;
+        let placement = catalog.placement(item.file).expect("live inline source");
+        let mut next = placement.first;
+        let end = next + placement.count;
+        while next < end {
+            let handle = catalog.sources.handle(next);
+            let segment = &catalog.sources.chunks[handle.segment];
+            let take = (end - next).min((segment.indexes.count - handle.slot) as usize);
+            let slots = handle.slot..handle.slot + take as u32;
+            // Group adjacent original rows before repacking so common dictionaries are copied once.
+            if runs
+                .last()
+                .is_none_or(|(seg, range, _)| *seg != handle.segment || range.end != slots.start)
+            {
+                runs.push((handle.segment, slots.start..slots.start, Vec::new()));
+            }
+            let (_, range, rows) = runs.last_mut().unwrap();
+            range.end = slots.end;
+            rows.extend(slots.map(|slot| segment.rows.owned_row(slot, |_| local_file)));
+            next += take;
+        }
         let source = Source::new_inline(item.path, item.bytes);
-        assert!(source.version.set(version).is_ok());
-        out_sources.push(RebuiltInlineSource {
+        assert!(
+            source
+                .version
+                .set(catalog.sources.files.version(item.file).unwrap())
+                .is_ok()
+        );
+        rebuilt.push(RebuiltInlineSource {
             source,
-            first,
-            count,
-            range_order,
+            first: physical,
+            count: placement.count,
+            range_order: placement.range_order.to_boxed(placement.count),
             deleted_ordinals: item.deleted_ordinals,
         });
+        physical += placement.count;
     }
-    builder.seal();
+    let mut pieces = Vec::with_capacity(runs.len());
+    for (seg, range, mut rows) in runs {
+        use crate::storage::repack::{IndexSlice, field_costs, repack};
+        let count = range.len() as u32;
+        let slice = IndexSlice {
+            index: catalog.sources.chunks[seg].indexes.clone(),
+            range,
+        };
+        let (index, remaps) = repack(vec![slice], count, 1)?;
+        super::pack::remap_row_tags(&mut rows, &[count as usize], &remaps, index.tags.as_deref());
+        pieces.push(super::pack::Piece {
+            rows,
+            field_bytes: field_costs(&index),
+            index,
+        });
+    }
+    let workers = options.workers(pieces.len());
     Ok(PackedInlineDelta {
-        sources: out_sources,
-        segments: builder.segments,
+        sources: rebuilt,
+        segments: super::pack::segments(pieces, options, workers)?,
     })
 }
 
@@ -661,15 +676,11 @@ impl<L: FileLoader> FileCollection<L> {
         let inline_delta = if dirty_inputs.inline_sources.is_empty() {
             None
         } else {
-            Some(
-                rebuild_inline_sources(
-                    &*self.loader,
-                    &self.settings,
-                    self.options,
-                    dirty_inputs.inline_sources,
-                )
-                .await?,
-            )
+            Some(rebuild_inline_sources(
+                &self.catalog,
+                self.options,
+                dirty_inputs.inline_sources,
+            )?)
         };
         let mut summary = self.commit_compaction(
             segments_before,

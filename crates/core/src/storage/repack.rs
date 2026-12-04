@@ -147,6 +147,9 @@ pub(crate) fn repack(
     if parts.len() == 1 && parts[0].range == (0..parts[0].index.count) {
         assert_eq!(parts[0].index.count, count);
         let index = parts.into_iter().next().unwrap().index;
+        if index.tags.is_none() {
+            return Ok((index, Vec::new()));
+        }
         let remap = index.tags.as_ref().map_or_else(Vec::new, |tags| {
             (0..tags.directory().len() as u32).collect()
         });
@@ -180,6 +183,9 @@ pub(crate) fn repack(
                     .union(&translated);
             }
         }
+    }
+    if parts.iter().all(|p| p.index.tags.is_none()) {
+        return Ok((indexes, Vec::new()));
     }
     let (tags, remaps) = super::tags::TagIndex::repack_slices(&slices(&parts).collect::<Vec<_>>())?;
     indexes.tags = tags;

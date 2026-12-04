@@ -278,7 +278,24 @@ impl<'a> SegmentBuilder<'a> {
         }
     }
     #[cfg(feature = "file-ingestion")]
+    #[inline]
     pub(crate) fn add_file_record(
+        &mut self,
+        batch: &mut SegmentIndexes,
+        record: &dyn crate::Record,
+        seen: &mut super::paths::SeenPathTrie,
+        tags: &[&str],
+        out_ids: &mut Vec<u32>,
+    ) -> Result<(), Error> {
+        if tags.is_empty() {
+            out_ids.clear();
+            return self.index_file_fields(batch, record, seen);
+        }
+        self.add_tagged_file_record(batch, record, seen, tags, out_ids)
+    }
+
+    #[cfg(feature = "file-ingestion")]
+    fn add_tagged_file_record(
         &mut self,
         batch: &mut SegmentIndexes,
         record: &dyn crate::Record,

@@ -7,11 +7,7 @@ fn projected(folder: &Folder) -> JsonLoader {
 }
 
 async fn check(collection: &FileCollection<JsonLoader>, filter: &str, want: &[&str]) {
-    let query = if filter.is_empty() {
-        Query::default()
-    } else {
-        Query::parse(filter).unwrap()
-    };
+    let query = Query::parse(filter).unwrap();
     let mut ids = Vec::new();
     let summary = collection
         .query(query)
@@ -89,6 +85,29 @@ fn projected_rows_query_delivery_and_reopen() {
                     .await
                     .unwrap();
             }
+            let mut scanned = Vec::new();
+            let summary = col
+                .query(Query::parse("note = 'Straße'").unwrap())
+                .delivery(FileDelivery::BytesAndRecord)
+                .for_each(|result| {
+                    scanned.push(result.hit.id.to_owned());
+                    assert_eq!(result.payload.unwrap(), ROWS[0].as_bytes());
+                    assert!(result.record.is_some());
+                })
+                .await
+                .unwrap();
+            assert_eq!(scanned, ["root", "item", "other", "a"]);
+            assert_eq!(summary.candidates_scanned, 4);
+            assert_eq!(summary.payload_bytes_reused, 4 * ROWS[0].len() as u64);
+            for id in &scanned {
+                let handle = col.catalog().metadata(id)[0].handle;
+                assert_eq!(
+                    col.load_value(handle).await.unwrap(),
+                    col.load_value(col.catalog().metadata("root")[0].handle)
+                        .await
+                        .unwrap()
+                );
+            }
             col.save(&cache.0).unwrap();
             for use_mmap in [false, true] {
                 let reopened = FileCollection::open(
@@ -99,7 +118,6 @@ fn projected_rows_query_delivery_and_reopen() {
                     CacheOptions {
                         use_mmap,
                         verify_segment_checksums: true,
-                        ..Default::default()
                     },
                 )
                 .unwrap();
@@ -125,5 +143,122 @@ fn compact_preserves_identical_range_siblings() {
         check(&col, "", &["item", "other", "a"]).await;
         check(&col, "#items", &["item", "other"]).await;
         assert_eq!(col.tag_counts_sync().len(), 3);
+    });
+}
+
+#[test]
+fn metadata_evidence_facets_and_invalid_predicates() {
+    let folder = Folder::new();
+    runtime().block_on(async {
+        let col = FileCollection::build(
+            projected(&folder),
+            Settings::default().field(field("title")),
+            workers(1),
+        )
+        .await
+        .unwrap();
+        let q = Query::parse("#rare").unwrap();
+        let mut request = crate::FacetRequest::new(field("title"));
+        request.query = Some(&q);
+        assert_eq!(col.facets(&request).await.unwrap().buckets[0].count, 1);
+        col.query(q)
+            .evidence(Default::default())
+            .for_each(|result| {
+                let matched = &result.evidence.as_ref().unwrap().matches[0];
+                assert_eq!(
+                    matched.target,
+                    crate::Target::Metadata(crate::MetadataField::RecordTags)
+                );
+                let mut out = Vec::new();
+                crate::write_file_result_json(None, &result, &mut out, &Default::default())
+                    .unwrap();
+                let envelope: Value = serde_json::from_slice(&out).unwrap();
+                assert_eq!(
+                    envelope["tags"],
+                    serde_json::json!(["items", "rare", "quoted tag"])
+                );
+            })
+            .await
+            .unwrap();
+        for invalid in ["#", "#\"\""] {
+            assert!(Query::parse(invalid).is_err());
+        }
+        assert!(matches!(
+            col.query(Query::parse("SORT BY @record.tags").unwrap())
+                .count()
+                .await,
+            Err(Error::InvalidPredicate(_))
+        ));
+        for (query, want) in [
+            ("@record.tags ?!= 'rare'", &["root", "item", "other"][..]),
+            ("@record.tags = ['items']", &["other"]),
+            (
+                "@record.tags:exists = true",
+                &["root", "item", "other", "a"],
+            ),
+            ("@record.tags:null = true", &[]),
+        ] {
+            check(&col, query, want).await;
+        }
+    });
+}
+
+#[test]
+fn invalid_inline_tags_and_truncated_tagged_cache_are_rejected() {
+    let folder = Folder::new();
+    let cache = Folder::new();
+    runtime().block_on(async {
+        let mut col = FileCollection::build(projected(&folder), Settings::default(), workers(1))
+            .await
+            .unwrap();
+        for name in ["", "a\nb", &"x".repeat(crate::TAG_BYTES_MAX + 1)] {
+            assert!(matches!(
+                col.add_record("bad", vec![], &[name], &true),
+                Err(Error::InvalidTag(_))
+            ));
+        }
+        assert!(matches!(
+            col.add_record("bad", vec![], &["x"; crate::TAGS_PER_RECORD_MAX + 1], &true),
+            Err(Error::TooManyTags)
+        ));
+        check(&col, "", &["root", "item", "other", "a"]).await;
+        col.query(Query::parse("@record.tags = []").unwrap())
+            .for_each(|result| {
+                let mut out = Vec::new();
+                crate::write_file_result_json(None, &result, &mut out, &Default::default())
+                    .unwrap();
+                assert!(
+                    serde_json::from_slice::<Value>(&out)
+                        .unwrap()
+                        .get("tags")
+                        .is_none()
+                );
+            })
+            .await
+            .unwrap();
+        col.save(&cache.0).unwrap();
+        let path = fs::read_dir(&cache.0)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|ext| ext == "idx"))
+            .unwrap();
+        let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(file.metadata().unwrap().len() - 1).unwrap();
+        for use_mmap in [false, true] {
+            assert!(matches!(
+                FileCollection::open(
+                    JsonLoader::default(),
+                    Settings::default(),
+                    workers(1),
+                    &cache.0,
+                    CacheOptions {
+                        use_mmap,
+                        verify_segment_checksums: true
+                    }
+                ),
+                Err(OpenError::CorruptCache(_))
+            ));
+        }
     });
 }

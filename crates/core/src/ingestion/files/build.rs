@@ -509,29 +509,27 @@ impl<'a> WorkerSegment<'a> {
         }
     }
 
-    fn ensure_open(
+    fn add(
         &mut self,
-    ) -> (
-        &mut SegmentBuilder<'a>,
-        &mut SegmentIndexes,
-        &mut SeenPathTrie,
-        &mut Vec<u32>,
-    ) {
+        id: Arc<str>,
+        loc: Location,
+        tags: &[&str],
+        record: &dyn Record,
+    ) -> Result<(), Error> {
         let builder = self
             .builder
             .get_or_insert_with(|| SegmentBuilder::new(&self.publisher.settings));
         let index = self.batch.get_or_insert_with(|| builder.start());
-        (builder, index, &mut self.seen, &mut self.tag_ids)
-    }
-
-    fn add(&mut self, mut row: Row, tags: &[&str], record: &dyn Record) -> Result<(), Error> {
-        let (builder, index, seen, ids) = self.ensure_open();
         let before = builder.staging_bytes();
-        builder.add_file_record(index, record, seen, tags, ids)?;
-        row.tags = ids.as_slice().into();
+        builder.add_file_record(index, record, &mut self.seen, tags, &mut self.tag_ids)?;
+        let tags = if self.tag_ids.is_empty() {
+            Box::default()
+        } else {
+            self.tag_ids.as_slice().into()
+        };
         let bytes = builder.staging_bytes() - before;
         self.row_field_bytes.push(bytes);
-        self.rows.push(row);
+        self.rows.push(Row { id, loc, tags });
         Ok(())
     }
 
@@ -642,18 +640,18 @@ impl FileBuild {
         &mut self,
         ws: &mut WorkerSegment<'_>,
         shared: &Shared,
-        row: Row,
+        (id, loc): (Arc<str>, Location),
         tags: &[&str],
         value: &dyn Record,
         len: u64,
     ) -> Result<(), Error> {
         shared.shutdown.check()?;
         ws.publisher.cancel.check()?;
-        let range = (row.loc.start, row.loc.end);
+        let range = (loc.start, loc.end);
         if range.0 > range.1 || range.1 > len {
             return Err(Error::InvalidRecordRange);
         }
-        ws.add(row, tags, value)?;
+        ws.add(id, loc, tags, value)?;
         if self.count == 0 {
             self.first_range = Some(range);
         } else {
@@ -707,16 +705,19 @@ async fn parse_file<L: FileLoader>(
             if let Some(error) = &callback_error {
                 return Err(Error::clone(error));
             }
-            let row = Row {
-                tags: Box::default(),
-                id: name.into(),
-                loc: Location {
-                    file: id,
-                    start: range.start,
-                    end: range.end,
-                },
+            let loc = Location {
+                file: id,
+                start: range.start,
+                end: range.end,
             };
-            let result = file.emit(ws, shared, row, tags, value, source.version.len);
+            let result = file.emit(
+                ws,
+                shared,
+                (name.into(), loc),
+                tags,
+                value,
+                source.version.len,
+            );
             if let Err(error) = &result {
                 callback_error = Some(error.clone());
             }
@@ -855,16 +856,17 @@ fn emit_raw_fallback(
     let name = root
         .and_then(|root| path.strip_prefix(root).ok())
         .unwrap_or_else(|| path.file_name().map(Path::new).unwrap_or(path));
-    let row = Row {
-        tags: Box::default(),
-        id: name.to_string_lossy().as_ref().into(),
-        loc: Location {
-            file: id,
-            start: 0,
-            end: version.len,
-        },
+    let loc = Location {
+        file: id,
+        start: 0,
+        end: version.len,
     };
-    ws.add(row, &[], &crate::helpers::RawTextRecord::fallback(bytes))?;
+    ws.add(
+        name.to_string_lossy().as_ref().into(),
+        loc,
+        &[],
+        &crate::helpers::RawTextRecord::fallback(bytes),
+    )?;
     ws.committed_files.push(FileExtent {
         file: id,
         count: 1,

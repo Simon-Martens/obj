@@ -800,6 +800,7 @@ fn query_parse_supports_sort_by_asc_desc_and_preserves_filter_edge_cases() {
     assert_eq!(run(&catalog, &q1).1, vec![1, 2]);
     assert_eq!(run(&catalog, &q3).1, vec![0, 2, 1]);
 
+    assert!(Query::parse("").unwrap().terms.is_empty());
     for bad in [
         "SORT BY",
         "SORT BY n UP",
@@ -807,7 +808,6 @@ fn query_parse_supports_sort_by_asc_desc_and_preserves_filter_edge_cases() {
         "SORT BY n,",
         "(n = 1 SORT BY n)",
         "n = 1 SORT BY",
-        "",
     ] {
         assert!(Query::parse(bad).is_err(), "expected error for {bad:?}");
     }

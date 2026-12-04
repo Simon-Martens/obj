@@ -172,3 +172,27 @@ fn force_hash_bucket(bytes: &mut [u8], hash: u64) {
         entry[8..].copy_from_slice(&(i as u32).to_le_bytes());
     }
 }
+
+#[test]
+fn tagged_row_directory_rejects_bad_extents_offsets_and_ids() {
+    let base = row_section();
+    let load = |tail: &[u32]| {
+        let mut bytes = base.clone();
+        for word in tail {
+            bytes.extend(word.to_le_bytes());
+        }
+        MappedRows::from_bytes(FlatBytes::Owned(bytes.into()), 2, true, 2, Some(2))
+    };
+    let rows = load(&[3, 0, 2, 3, 1, 0, 0]).unwrap();
+    assert_eq!(rows.owned_tags(0).as_ref(), [1, 0]);
+    assert_eq!(rows.owned_tags(1).as_ref(), [0]);
+    for bad in [
+        &[3, 0, 2, 3, 1, 0][..],
+        &[3, 1, 2, 3, 1, 0, 0],
+        &[3, 0, 4, 3, 1, 0, 0],
+        &[3, 0, 2, 2, 1, 0, 0],
+        &[3, 0, 2, 3, 1, 2, 0],
+    ] {
+        assert!(load(bad).is_err());
+    }
+}

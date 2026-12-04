@@ -62,3 +62,26 @@ fn overflowing_last_name_in_a_record_rolls_back_first_name() {
         Err(Error::TooManyTags)
     ));
 }
+
+#[test]
+fn sliced_directory_rebases_membership_and_drops_unused_names() {
+    let settings = crate::Settings::default();
+    let mut builder = crate::storage::SegmentBuilder::new(&settings);
+    let mut source = builder.start();
+    let mut seen = Default::default();
+    for tags in [&["dropped"][..], &["items", "rare"], &["items"]] {
+        builder
+            .add_file_record(&mut source, &true, &mut seen, tags, &mut Vec::new())
+            .unwrap();
+    }
+    let source = builder.finish(source, false);
+    let (tags, remaps) =
+        TagIndex::repack_slices(&[(&source, &(2..3), 0), (&source, &(1..2), 1)]).unwrap();
+    let tags = tags.unwrap();
+    assert_eq!(remaps, [vec![u32::MAX, 0, u32::MAX], vec![u32::MAX, 0, 1]]);
+    assert_eq!(
+        tags.slots("items").unwrap().iter().collect::<Vec<_>>(),
+        [0, 1]
+    );
+    assert_eq!(tags.slots("rare").unwrap().iter().collect::<Vec<_>>(), [1]);
+}

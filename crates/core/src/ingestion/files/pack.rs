@@ -57,11 +57,14 @@ impl Job {
         assert!(!self.rows.is_empty());
         assert!(!self.slices.is_empty());
         let count = u32::try_from(self.rows.len()).expect("segment count fits in u32");
-        let lengths = self
-            .slices
-            .iter()
-            .map(|s| s.range.len())
-            .collect::<Vec<_>>();
+        let lengths = if self.slices.iter().any(|s| s.index.tags.is_some()) {
+            self.slices
+                .iter()
+                .map(|s| s.range.len())
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
         let (indexes, remaps) = repack(self.slices, count, workers)?;
         remap_row_tags(&mut self.rows, &lengths, &remaps, indexes.tags.as_deref());
         Ok(Arc::new(Segment {
@@ -186,11 +189,11 @@ pub(super) fn remap_row_tags(
     remaps: &[Vec<u32>],
     tags: Option<&crate::storage::tags::TagIndex>,
 ) {
-    assert_eq!(lengths.len(), remaps.len());
     if tags.is_none() {
         debug_assert!(rows.iter().all(|r| r.tags.is_empty()));
         return;
     }
+    assert_eq!(lengths.len(), remaps.len());
     let mut slot = 0;
     for (&len, remap) in lengths.iter().zip(remaps) {
         for row in &mut rows[slot..slot + len] {

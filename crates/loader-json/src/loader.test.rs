@@ -789,3 +789,77 @@ fn configured_projections_preserve_source_slices_ids_and_config() {
             .unwrap();
     });
 }
+
+#[tokio::test]
+async fn file_mutations_replace_all_projections_and_inline_compaction_preserves_ordinals() {
+    let dir = Directory::new();
+    let path = dir.0.join("root.json");
+    dir.write("root.json", r#"{"items":[{"x":1}]}"#);
+    let mut col = dir
+        .loader()
+        .tags(["root"])
+        .unwrap()
+        .sub_record("items", ["item"])
+        .unwrap()
+        .sub_record("items", ["sibling"])
+        .unwrap()
+        .build(Default::default())
+        .await
+        .unwrap();
+    assert_eq!(col.catalog().len(), 3);
+    dir.write("root.json", r#"{"items":[{},{}]}"#);
+    col.refresh().await.unwrap();
+    assert_eq!(ids(&col, Query::parse("#item").unwrap()).await.len(), 2);
+    dir.write("root.json", r#"{"items":[]}"#);
+    col.apply_changes(obj_core::ingestion::FileMutation {
+        updated: vec![path.clone()],
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    assert_eq!(col.tag_counts_sync(), [("root".to_owned(), 1)]);
+    assert_eq!(col.remove_file(path), Some(1));
+    let handles = col
+        .add(br#"{"items":[{"x":2}]}"#.to_vec(), "inline")
+        .await
+        .unwrap();
+    assert_eq!(handles.len(), 3);
+    assert!(col.delete_handle(handles[1]));
+    col.compact(Default::default()).await.unwrap();
+    assert!(ids(&col, Query::parse("#item").unwrap()).await.is_empty());
+    assert_eq!(ids(&col, Query::parse("#sibling").unwrap()).await.len(), 1);
+}
+
+#[tokio::test]
+async fn compaction_preserves_caller_supplied_inline_projection() {
+    let dir = Directory::new();
+    let mut col = dir
+        .loader()
+        .tags(["root"])
+        .unwrap()
+        .sub_record("items", ["item"])
+        .unwrap()
+        .settings(Settings::default().field("x".parse().unwrap()))
+        .build(Default::default())
+        .await
+        .unwrap();
+    let record = serde_json::json!({"x":17});
+    col.add_record(
+        "projection",
+        br#"{"items":[{}]}"#.to_vec(),
+        &["custom"],
+        &record,
+    )
+    .unwrap();
+    col.compact(obj_core::CompactPolicy {
+        min_deleted_ratio: 0.0,
+        max_small_segments: 0,
+    })
+    .await
+    .unwrap();
+    assert_eq!(col.catalog().len(), 1);
+    assert_eq!(
+        ids(&col, Query::parse("#custom && x = 17").unwrap()).await,
+        ["projection"]
+    );
+}

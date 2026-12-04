@@ -48,7 +48,7 @@ pub struct SubRecordRule {
     pub tags: Vec<String>,
 }
 
-/// Collection source. Each matching regular file supplies one record in relative-path order.
+/// Each matching file supplies a root record, followed by any configured sub-records.
 /// The ID is its UTF-8 relative path with the final extension removed.
 /// Files with the same stem and different accepted extensions share an ID and are indexed
 /// separately.

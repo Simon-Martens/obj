@@ -204,6 +204,11 @@ impl Routes {
         self.first_by_id.is_empty() && self.additional.is_empty()
     }
 
+    /// Reserve for a publication batch before walking rows with potentially shared locations.
+    pub(super) fn reserve_ids(&mut self, count: usize) {
+        self.first_by_id.reserve(count);
+    }
+
     pub(super) fn index_id(&mut self, id: &Arc<str>, row: usize) -> bool {
         match self.first_by_id.entry(id.clone()) {
             std::collections::hash_map::Entry::Vacant(entry) => {

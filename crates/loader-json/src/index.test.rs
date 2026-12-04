@@ -1915,3 +1915,64 @@ async fn related_column_comparisons_retain_custom_text_truth_from_decoded_source
         assert_eq!(ids, ["match"], "{q}");
     }
 }
+
+#[tokio::test]
+async fn spilled_tagged_duplicates_and_self_relations_round_trip() {
+    let ws = Workspace::new("tagged-spill");
+    let rows = (0..135)
+        .map(|i| serde_json::json!({"key":if i%2==0 {"a"}else{"b"},"parent":"root","n":i}))
+        .collect::<Vec<_>>();
+    ws.write(
+        "docs/root.json",
+        &serde_json::json!({"name":"parent","children":rows}).to_string(),
+    );
+    let load = || {
+        JsonLoader::new(ws.path("docs"))
+            .unwrap()
+            .settings(
+                Settings::default()
+                    .field(field("name"))
+                    .field(field("parent")),
+            )
+            .with_relation(field("parent"), Some("docs"))
+            .unwrap()
+            .tags(["root"])
+            .unwrap()
+            .sub_record_with_id("children", "key", ["child"])
+            .unwrap()
+    };
+    let build = BuildOptions {
+        segment_records: Some(64),
+        ..Default::default()
+    };
+    let cancel = obj_core::CancelToken::none();
+    let col = load()
+        .build_to_cache(build, ws.path("cache"), Default::default(), &cancel)
+        .await
+        .unwrap();
+    assert_eq!(col.catalog().metadata("a").len(), 68);
+    assert_eq!(
+        col.tag_counts_sync(),
+        [("child".to_owned(), 135), ("root".to_owned(), 1)]
+    );
+    let mut builder =
+        JsonIndex::cache_builder(ws.path("index"), build, Default::default(), &cancel).unwrap();
+    load().build_into_cache(&mut builder, "docs").await.unwrap();
+    let index = builder.finish().unwrap();
+    assert_eq!(
+        index
+            .query(
+                "docs",
+                Query::parse("#child && parent.name = 'parent'").unwrap()
+            )
+            .count()
+            .await
+            .unwrap(),
+        135
+    );
+    assert_eq!(
+        index.tag_counts_sync(Some(&["docs"])),
+        col.tag_counts_sync()
+    );
+    assert!(index.tag_counts_sync(Some(&[])).is_empty());
+}

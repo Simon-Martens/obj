@@ -704,8 +704,9 @@ impl<'a> InlineBuilder<'a> {
     }
 }
 
+/// Equal locations retain emission order. Monotonic inputs use identity ordering with no allocation.
 pub(super) fn validate_record_ranges(rows: &[(u64, u64)]) -> Result<Option<Box<[usize]>>, Error> {
-    if rows.len() <= 1 {
+    if rows.is_sorted() {
         return Ok(None);
     }
     let mut ranges: Vec<_> = rows
@@ -713,13 +714,9 @@ pub(super) fn validate_record_ranges(rows: &[(u64, u64)]) -> Result<Option<Box<[
         .enumerate()
         .map(|(i, &(start, end))| (start, end, i))
         .collect();
-    let sorted = ranges.is_sorted();
-    if !sorted {
-        ranges.sort_unstable();
-    }
-
+    ranges.sort_unstable();
     assert_eq!(ranges.len(), rows.len());
-    Ok((!sorted).then(|| ranges.into_iter().map(|r| r.2).collect()))
+    Ok(Some(ranges.into_iter().map(|(_, _, i)| i).collect()))
 }
 
 pub(super) async fn build_inline_delta<L: FileLoader>(

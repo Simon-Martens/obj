@@ -143,6 +143,8 @@ impl TagIndexBuilder {
     }
 }
 
+type RepackedTags = (Option<Arc<TagIndex>>, Vec<Vec<u32>>);
+
 impl TagIndex {
     pub(crate) fn from_parts(directory: TagDirectory, postings: Vec<Slots>) -> Self {
         assert!(!directory.is_empty());
@@ -186,7 +188,7 @@ impl TagIndex {
     }
     pub(crate) fn repack_slices(
         parts: &[(&SegmentIndexes, &Range<u32>, u32)],
-    ) -> Result<(Option<Arc<Self>>, Vec<Vec<u32>>), Error> {
+    ) -> Result<RepackedTags, Error> {
         let mut directory = TagDirectory::default();
         let mut postings = Vec::<Slots>::new();
         let mut remaps = Vec::with_capacity(parts.len());
