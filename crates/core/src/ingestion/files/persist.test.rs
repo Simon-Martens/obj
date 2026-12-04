@@ -114,7 +114,7 @@ fn emit_jsonl(
 }
 
 impl FileLoader for PersistJsonLoader {
-    type Scratch = String;
+    type Scratch = crate::TextScratch;
 
     async fn discover(&self, sender: Discovery) -> Result<(), Error> {
         let mut paths = Vec::new();
@@ -139,7 +139,7 @@ impl FileLoader for PersistJsonLoader {
     async fn records(
         &self,
         input: FileInput<'_>,
-        _: &mut String,
+        _: &mut crate::TextScratch,
         emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         if input.path.ends_with("reverse.jsonl") && input.bytes == b"01" {
@@ -170,7 +170,7 @@ impl FileLoader for PersistJsonLoader {
         &self,
         id: &str,
         input: FileInput<'_>,
-        _: &mut String,
+        _: &mut crate::TextScratch,
         emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         emit_jsonl(input, Some(id), emit)
@@ -180,7 +180,7 @@ impl FileLoader for PersistJsonLoader {
         &self,
         _: FileHit<'_>,
         bytes: &[u8],
-        _: &mut String,
+        _: &mut crate::TextScratch,
         emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let value: Value =
@@ -192,7 +192,7 @@ impl FileLoader for PersistJsonLoader {
         &self,
         query: ScanQuery<'_>,
         bytes: &[u8],
-        scratch: &mut String,
+        scratch: &mut crate::TextScratch,
     ) -> Result<ScanResult, Error> {
         let value: Value =
             serde_json::from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
@@ -284,6 +284,7 @@ pub(super) fn base_settings() -> Settings {
     Settings {
         fields: vec![field("group"), field("score")],
         auto_fts: true,
+        ..Default::default()
     }
 }
 
@@ -297,6 +298,7 @@ fn roundtrip_settings() -> Settings {
             field("empty_field"),
         ],
         auto_fts: true,
+        ..Default::default()
     }
 }
 
@@ -604,16 +606,19 @@ fn range_and_fts_queries() -> Vec<Query<'static>> {
             Literal::Bool(true),
         )]),
         query_of(vec![Term::Fts {
+            index: None,
             needle: "café".into(),
             case: CaseSensitivity::Insensitive,
         }]),
         query_of(vec![Term::Fts {
+            index: None,
             needle: "Needle".into(),
             case: CaseSensitivity::Sensitive,
         }]),
         query_of(vec![
             cmp_term("group", Comparison::Eq, Literal::String("alpha".into())),
             Term::Fts {
+                index: None,
                 needle: "日本語".into(),
                 case: CaseSensitivity::Sensitive,
             },
@@ -1122,6 +1127,7 @@ fn open_error_missing_incompatible_version_and_schema_changed() {
         let extra_fields = Settings {
             fields: vec![field("group"), field("score"), field("rank")],
             auto_fts: true,
+            ..Default::default()
         };
         let loaded =
             assert_open_err_then_rebuild_and_open(&data, &cache, extra_fields, strict, |e| {
@@ -1134,6 +1140,7 @@ fn open_error_missing_incompatible_version_and_schema_changed() {
         let no_fts = Settings {
             fields: vec![field("group"), field("score"), field("rank")],
             auto_fts: false,
+            ..Default::default()
         };
         let loaded_no_fts =
             assert_open_err_then_rebuild_and_open(&data, &cache, no_fts, strict, |e| {
@@ -1164,6 +1171,7 @@ fn same_field_count_schema_change_overwrites_segments_on_save() {
         let swapped = Settings {
             fields: vec![field("group"), field("rank")],
             auto_fts: true,
+            ..Default::default()
         };
         let loaded = assert_open_err_then_rebuild_and_open(&data, &cache, swapped, strict, |e| {
             assert_eq!(e, &OpenError::SchemaChanged);
@@ -1266,6 +1274,7 @@ fn zero_copy_mmap_verification_contrasts_in_memory_and_loaded_segments() {
     let settings = Settings {
         fields: vec![field("group"), field("score"), field("never_present")],
         auto_fts: true,
+        ..Default::default()
     };
     runtime().block_on(async {
         let in_mem = FileCollection::build(
@@ -1654,6 +1663,7 @@ fn open_without_mmap_loads_owned_buffers_with_full_parity() {
             Query::parse("score >= 20 && score <= 60").unwrap(),
             Query {
                 terms: vec![Term::Fts {
+                    index: None,
                     needle: "needle".into(),
                     case: CaseSensitivity::Sensitive,
                 }],
@@ -1805,6 +1815,7 @@ fn exact_scalars_survive_reopen_refresh_and_compaction() {
         expected: &[&str],
     ) {
         let query = query_of(vec![Term::Fts {
+            index: None,
             needle: needle.into(),
             case: CaseSensitivity::Sensitive,
         }]);
@@ -1925,6 +1936,7 @@ fn modifiers_survive_heap_and_mapped_reopen_refresh_and_compaction() {
     let settings = Settings {
         fields: vec!["id".parse().unwrap(), "rows.v".parse().unwrap()],
         auto_fts: false,
+        ..Default::default()
     };
     runtime().block_on(async {
         let mut col = FileCollection::build(
@@ -2115,6 +2127,7 @@ fn persisted_file_relations_survive_incremental_adds_tombstones_and_compaction()
         let settings = Settings {
             fields: vec!["a".parse().unwrap(), "z".parse().unwrap()],
             auto_fts: false,
+            ..Default::default()
         };
         let build = || RelationTestLoader(data.0.clone());
         let col = FileCollection::build(build(), settings.clone(), Default::default())
@@ -2194,6 +2207,7 @@ fn late_file_relation_on_declared_field_preserves_earlier_plain_string_membershi
         let settings = Settings {
             fields: vec!["ref".parse().unwrap()],
             auto_fts: false,
+            ..Default::default()
         };
         let mut col = FileCollection::build(
             RelationTestLoader(data.0.clone()),
@@ -2272,6 +2286,7 @@ fn forward_field_column_round_trips_through_save_mmap_delta_and_compact() {
         let settings = Settings {
             fields: vec![field("group"), field("id"), field("tag")],
             auto_fts: false,
+            ..Default::default()
         };
         let build = opts(1, Some(64));
         let mut col = FileCollection::build(PersistJsonLoader::new(&data), settings.clone(), build)
@@ -2327,6 +2342,7 @@ fn compact_forward_relations_with_different_segment_local_ids() {
         let settings = Settings {
             fields: vec![field("ref")],
             auto_fts: false,
+            ..Default::default()
         };
         let build = opts(1, Some(64));
         let loader = || RelationTestLoader(data.0.clone());
@@ -2380,6 +2396,7 @@ fn corrupt_forward_section_detected_with_checksum_verification() {
         let settings = Settings {
             fields: vec![field("v")],
             auto_fts: false,
+            ..Default::default()
         };
         let build = opts(1, Some(64));
         FileCollection::build(PersistJsonLoader::new(&data), settings.clone(), build)

@@ -74,6 +74,7 @@ fn indexed_candidates_match_independent_scalar_search() {
     ] {
         let q = Query::parse(pattern).unwrap();
         let Term::FtsRegex {
+            index: None,
             pattern: body,
             flags,
         } = &q.terms[0]

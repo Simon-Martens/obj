@@ -56,6 +56,7 @@ fn parallel_finish_without_text_preserves_every_field_dictionary() {
             .map(|field| field.parse().unwrap())
             .into(),
         auto_fts: false,
+        ..Default::default()
     };
     let rows: Vec<_> = (0..640)
         .map(|row| {
@@ -149,6 +150,7 @@ fn segment_builder_checkpoint_and_rollback_match_clean_build() {
     let settings = Settings {
         fields: ["key", "ref", "n"].map(|p| p.parse().unwrap()).into(),
         auto_fts: true,
+        ..Default::default()
     };
     let add = |b: &mut SegmentBuilder<'_>, idx: &mut SegmentIndexes, seen: &mut SeenPathTrie, i| {
         if i == 2 || i == 12 {

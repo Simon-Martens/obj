@@ -195,6 +195,7 @@ fn collection_from_config(
         settings: Settings {
             fields,
             auto_fts: entry.auto_fts,
+            ..Default::default()
         },
         field_labels: entry.fields,
         columns: entry.columns,
@@ -230,6 +231,7 @@ fn adhoc_collection(
         settings: Settings {
             fields,
             auto_fts: !args.no_fts,
+            ..Default::default()
         },
         field_labels: args.index_field.clone(),
         columns: args.index_field.clone(),

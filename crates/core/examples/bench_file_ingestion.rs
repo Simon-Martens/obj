@@ -93,7 +93,10 @@ impl FileLoader for PlainText {
     ) -> Result<ScanResult, Error> {
         self.bytes.fetch_add(bytes.len(), Relaxed);
         let text = std::str::from_utf8(bytes).map_err(|e| Error::Reader(e.to_string()))?;
-        query.evaluate_with_text(&text, scratch, |finder, buf| scan_bytes(finder, bytes, buf))
+        query.evaluate_with_text(&text, scratch, |index, finder, buf| match index {
+            None => scan_bytes(finder, bytes, buf),
+            Some(_) => Ok(false),
+        })
     }
 }
 

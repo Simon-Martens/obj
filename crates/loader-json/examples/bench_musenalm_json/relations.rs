@@ -22,6 +22,7 @@ pub(super) async fn run(build: BuildOptions) -> Result<(), Box<dyn std::error::E
                 .map(str::parse)
                 .collect::<Result<_, _>>()?,
             auto_fts: true,
+            ..Default::default()
         };
         if name == "contents" {
             index

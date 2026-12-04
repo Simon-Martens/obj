@@ -115,7 +115,7 @@ fn emit_jsonl(
 }
 
 impl FileLoader for CountingJsonLoader {
-    type Scratch = String;
+    type Scratch = crate::TextScratch;
 
     async fn discover(&self, sender: Discovery) -> Result<(), Error> {
         let mut paths = Vec::new();
@@ -137,7 +137,7 @@ impl FileLoader for CountingJsonLoader {
     async fn records(
         &self,
         input: FileInput<'_>,
-        _: &mut String,
+        _: &mut crate::TextScratch,
         emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         self.tracker.disk_opens.fetch_add(1, Ordering::SeqCst);
@@ -153,7 +153,7 @@ impl FileLoader for CountingJsonLoader {
         &self,
         id: &str,
         input: FileInput<'_>,
-        _: &mut String,
+        _: &mut crate::TextScratch,
         emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         self.tracker.inline_calls.fetch_add(1, Ordering::SeqCst);
@@ -164,7 +164,7 @@ impl FileLoader for CountingJsonLoader {
         &self,
         _: FileHit<'_>,
         bytes: &[u8],
-        _: &mut String,
+        _: &mut crate::TextScratch,
         emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let value: Value =
@@ -176,7 +176,7 @@ impl FileLoader for CountingJsonLoader {
         &self,
         query: ScanQuery<'_>,
         bytes: &[u8],
-        scratch: &mut String,
+        scratch: &mut crate::TextScratch,
     ) -> Result<ScanResult, Error> {
         let value: Value =
             serde_json::from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
@@ -208,6 +208,7 @@ fn delta_settings() -> Settings {
     Settings {
         fields: vec![field("group"), field("score")],
         auto_fts: true,
+        ..Default::default()
     }
 }
 
@@ -296,6 +297,7 @@ fn group_and_fts_query(group: &str, needle: &str) -> Query<'static> {
         terms: vec![
             group_term,
             Term::Fts {
+                index: None,
                 needle: needle.to_owned(),
                 case: CaseSensitivity::Sensitive,
             },
@@ -1542,6 +1544,7 @@ fn compaction_repacks_disk_and_inline_tails_with_duplicate_field_memberships() {
     let settings = Settings {
         fields: vec!["tags[*]".parse().unwrap()],
         auto_fts: true,
+        ..Default::default()
     };
     let options = BuildOptions {
         segment_bytes: Some(70),
@@ -1589,6 +1592,7 @@ fn coalesced_field_flags_keep_array_traversal_and_container_sort_semantics() {
     let settings = Settings {
         fields: vec![field("tag"), "nested.name".parse().unwrap()],
         auto_fts: false,
+        ..Default::default()
     };
     for i in 0..31 {
         let doc = if i == 7 {
@@ -1633,6 +1637,7 @@ fn compact_preserves_clean_byte_budgeted_segments_before_dirty_suffix() {
             Settings {
                 fields: vec!["tags[*]".parse().unwrap()],
                 auto_fts: false,
+                ..Default::default()
             },
             BuildOptions {
                 segment_bytes: Some(70),

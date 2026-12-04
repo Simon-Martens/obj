@@ -345,3 +345,51 @@ fn path_and_settings_ergonomic_builders() {
     assert_eq!(from_iter.fields, [literal, nested]);
     assert!(from_iter.auto_fts);
 }
+
+#[test]
+fn named_fts_settings_validate_bounds_and_preserve_order() {
+    use crate::{Collection, Error, Settings};
+    let defaults: Settings = serde_json::from_str("{}").unwrap();
+    assert_eq!(defaults, Settings::default());
+    let mut settings = defaults;
+    for name in ["a", "title_norm", "meta-2", "_internal", "a"] {
+        settings = settings.fts_index(name);
+    }
+    assert_eq!(
+        settings.fts_indexes,
+        ["a", "title_norm", "meta-2", "_internal"]
+    );
+    let rows = [true];
+    for version in [String::new(), "v1".into(), "λ📚".repeat(256)] {
+        let versioned = settings.clone().loader_version(&version);
+        assert_eq!(versioned.loader_version, version);
+        assert!(Collection::build(&rows, versioned).is_ok());
+    }
+    for name in [
+        "",
+        &"x".repeat(65),
+        "1abc",
+        "-abc",
+        "a.b",
+        "a:b",
+        "a/b",
+        "a b",
+        "ö",
+    ] {
+        let result = Collection::build(&rows, Settings::new().fts_index(name));
+        assert_eq!(result.err(), Some(Error::InvalidFtsIndex(name.into())));
+    }
+    assert!(Collection::build(&rows, Settings::new().fts_index("x".repeat(64))).is_ok());
+    let mut duplicate = settings;
+    duplicate.fts_indexes.push("a".into());
+    assert_eq!(
+        Collection::build(&rows, duplicate).err(),
+        Some(Error::DuplicateFtsIndex("a".into()))
+    );
+    let full = (0..32).fold(Settings::new(), |s, i| s.fts_index(format!("idx{i}")));
+    assert!(Collection::build(&rows, full.clone()).is_ok());
+    assert!(matches!(
+        Collection::build(&rows, full.fts_index("more")),
+        Err(Error::InvalidFtsIndex(_))
+    ));
+}

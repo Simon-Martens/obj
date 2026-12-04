@@ -32,11 +32,17 @@ use std::{
     sync::Arc,
 };
 
+type CustomFtsExtractor =
+    dyn Fn(&dyn Record, &mut obj_core::FtsSink<'_>) -> Result<(), Error> + Send + Sync;
+
+type Extractors = BTreeMap<String, Arc<CustomFtsExtractor>>;
+
 /// Collection source. Each matching regular file supplies one record in relative-path order.
 /// The ID is its UTF-8 relative path with the final extension removed.
 /// Files with the same stem and different accepted extensions share an ID and are indexed
 /// separately.
 pub struct JsonLoader {
+    custom_fts: Option<Arc<Extractors>>,
     settings: Settings,
     relations: BTreeMap<FieldPath, String>,
     field_types: BTreeMap<FieldPath, FieldType>,
@@ -47,6 +53,50 @@ pub struct JsonLoader {
 }
 
 impl JsonLoader {
+    /// Set the loader version string persisted in the index manifest for cache invalidation.
+    pub fn loader_version(mut self, version: impl Into<String>) -> Self {
+        self.settings = self.settings.loader_version(version);
+        self
+    }
+
+    /// Register a custom FTS extractor under `name` AND add `name` to `self.settings.fts_indexes`.
+    ///
+    /// The callback receives the already-parsed `&dyn Record` (zero re-parsing) and a reusable
+    /// `FtsSink` (zero per-record heap allocations).
+    pub fn custom_fts(
+        mut self,
+        name: impl Into<String>,
+        extractor: impl Fn(&dyn Record, &mut obj_core::FtsSink<'_>) -> Result<(), Error>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Result<Self, Error> {
+        let name = name.into();
+        if !obj_core::is_valid_fts_index_name(&name) {
+            return Err(Error::InvalidFtsIndex(name));
+        }
+        let map = Arc::make_mut(self.custom_fts.get_or_insert_with(Default::default));
+        if map.contains_key(&name) {
+            return Err(Error::DuplicateFtsIndex(name));
+        }
+        if map.len() >= obj_core::FTS_INDEXES_MAX {
+            return Err(Error::InvalidFtsIndex(format!(
+                "cannot declare more than {} custom FTS indexes",
+                obj_core::FTS_INDEXES_MAX
+            )));
+        }
+        map.insert(name.clone(), Arc::new(extractor));
+        self.settings = self.settings.fts_index(name);
+        Ok(self)
+    }
+
+    fn wrapped<'a, R>(&'a self, inner: &'a R) -> JsonRecord<'a, R> {
+        JsonRecord {
+            inner,
+            custom_fts: self.custom_fts.as_deref(),
+        }
+    }
+
     /// Replace the collection index settings carried by this loader.
     pub fn settings(mut self, settings: Settings) -> Self {
         self.settings = settings;
@@ -171,6 +221,7 @@ impl JsonLoader {
         assert!(directory.is_absolute());
         Ok(Self {
             settings: Settings::default(),
+            custom_fts: None,
             directory,
             field_types: BTreeMap::new(),
             relations: BTreeMap::new(),
@@ -392,15 +443,50 @@ fn normalize_lexical(path: &Path) -> PathBuf {
     out
 }
 
+/// Zero-cost borrowed wrapper pairing a parsed JSON record with optional custom FTS extractors.
+struct JsonRecord<'a, R> {
+    inner: &'a R,
+    custom_fts: Option<&'a Extractors>,
+}
+
+impl<R: Record> Record for JsonRecord<'_, R> {
+    fn read(&self, emit: &mut obj_core::Visitor<'_>) -> Result<(), Error> {
+        self.inner.read(emit)
+    }
+
+    fn read_fts(&self, index: &str, sink: &mut obj_core::FtsSink<'_>) -> Result<(), Error> {
+        if let Some(extractors) = self.custom_fts
+            && let Some(extractor) = extractors.get(index)
+        {
+            return extractor(self.inner, sink);
+        }
+        Ok(())
+    }
+}
+
 /// Per-worker JSON layout and Unicode folding scratch.
 #[derive(Default)]
 pub struct JsonScratch {
     layout: layout::Layout,
     spans: spans::Spans,
     fold: String,
+    format: String,
 }
 
 impl FileLoader for JsonLoader {
+    fn validate_custom_fts(&self, fts_indexes: &[String]) -> Result<(), Error> {
+        for name in fts_indexes {
+            let registered = self
+                .custom_fts
+                .as_ref()
+                .is_some_and(|map| map.contains_key(name));
+            if !registered {
+                return Err(Error::UnknownFtsIndex(name.clone()));
+            }
+        }
+        Ok(())
+    }
+
     fn schema_fingerprint(&self, out: &mut Vec<u8>) {
         index::append_types(&self.field_types, out);
         index::append_relations(&self.relations, out);
@@ -470,7 +556,7 @@ impl FileLoader for JsonLoader {
             self.types.as_deref(),
         )?;
         let id = self.id(input.path)?;
-        emit(0..input.version.len, id.as_ref(), &row)
+        emit(0..input.version.len, id.as_ref(), &self.wrapped(&row))
     }
 
     async fn inline_records(
@@ -486,7 +572,7 @@ impl FileLoader for JsonLoader {
             &mut scratch.layout,
             self.types.as_deref(),
         )?;
-        emit(0..input.version.len, id, &row)
+        emit(0..input.version.len, id, &self.wrapped(&row))
     }
 
     fn decode(
@@ -497,7 +583,7 @@ impl FileLoader for JsonLoader {
         emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
     ) -> Result<(), Error> {
         if let Some(row) = scratch.spans.parse(bytes, &hit.path, self.types.as_deref()) {
-            return emit(&row);
+            return emit(&self.wrapped(&row));
         }
         let row = record::SonicRecord::parse(
             &hit.path,
@@ -505,7 +591,7 @@ impl FileLoader for JsonLoader {
             &mut scratch.layout,
             self.types.as_deref(),
         )?;
-        emit(&row)
+        emit(&self.wrapped(&row))
     }
 
     async fn scan(
@@ -521,8 +607,18 @@ impl FileLoader for JsonLoader {
                 .spans
                 .parse(bytes, &query.hit().path, self.types.as_deref())
         {
-            return query.evaluate_with_text(&row, &mut scratch.fold, |finder, buf| {
-                row.matches(finder, buf)
+            let wrapped = self.wrapped(&row);
+            return query.evaluate_with_text(&wrapped, &mut scratch.fold, |index, finder, buf| {
+                match index {
+                    None => row.matches(finder, buf),
+                    Some(name) => obj_core::helpers::scan_fts(
+                        &wrapped,
+                        name,
+                        finder,
+                        buf,
+                        &mut scratch.format,
+                    ),
+                }
             });
         }
         let row = record::SonicRecord::parse(
@@ -531,9 +627,17 @@ impl FileLoader for JsonLoader {
             &mut scratch.layout,
             self.types.as_deref(),
         )?;
-        query.evaluate_with_text(&row, &mut scratch.fold, |finder, buf| {
-            scan::matches(finder, &row, buf)
-        })
+        let wrapped = self.wrapped(&row);
+        query.evaluate_with_text(
+            &wrapped,
+            &mut scratch.fold,
+            |index, finder, buf| match index {
+                None => scan::matches(finder, &row, buf),
+                Some(name) => {
+                    obj_core::helpers::scan_fts(&wrapped, name, finder, buf, &mut scratch.format)
+                }
+            },
+        )
     }
 }
 

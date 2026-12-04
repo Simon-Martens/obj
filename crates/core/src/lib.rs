@@ -48,7 +48,7 @@
 //!
 //! ```
 //! use obj_core::{parse_filter, CaseSensitivity, Term};
-//! let tree = Term::Fts { needle: "Faust".into(), case: CaseSensitivity::Sensitive };
+//! let tree = Term::Fts { index: None, needle: "Faust".into(), case: CaseSensitivity::Sensitive };
 //! assert_eq!(tree, parse_filter(r#""Faust""#)?);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
@@ -68,13 +68,16 @@ mod storage;
 pub use index::{IndexInfo, IndexTarget};
 
 pub use collection::FieldType;
-pub use collection::{BuildOptions, Collection, Settings};
+pub use collection::{
+    BuildOptions, Collection, FTS_INDEXES_MAX, FTS_NAME_BYTES_MAX, Settings,
+    is_valid_fts_index_name,
+};
 pub use model::{
     CidrRange, DateKey, DatePeriod, DatetimeKey, IpKey, ResolvedTemporal, TemporalAnchor,
     TemporalMacro, TimeKey, parse_duration_ns,
 };
 pub use model::{
-    DomainText, Event, IndexedFieldValue, Literal, NumberError, Path, PathStep, Record,
+    DomainText, Event, FtsSink, IndexedFieldValue, Literal, NumberError, Path, PathStep, Record,
     SerializableValue, Value, Visitor, extract_field,
 };
 pub use query::{
@@ -82,7 +85,7 @@ pub use query::{
     Comparison, CompiledCollation, Error, EvidenceOptions, ExecuteError, FacetBucket, FacetOrder,
     FacetPage, FacetRequest, FieldMatch, Hit, KnownField, MatchEvidence, MatchKind, MatchSpan,
     MetadataField, Modifier, Operand, Quantifier, Query, QuerySummary, RegexFlags, Sort,
-    SortCollation, SortDirection, Target, Term, parse_filter, parse_filter_with,
+    SortCollation, SortDirection, Target, Term, TextScratch, parse_filter, parse_filter_with,
 };
 
 pub use ingestion::Records;

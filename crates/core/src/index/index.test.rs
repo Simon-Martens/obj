@@ -142,6 +142,7 @@ fn worker_caps_preserve_exact_dictionaries_and_coverage() {
             bucket.clone(),
         ],
         auto_fts: true,
+        ..Default::default()
     };
     let build = |cap| {
         let mut report = BuildDiagnostics::default();
@@ -207,6 +208,7 @@ fn parallel_build_reports_the_first_invalid_input_number() {
     let settings = Settings {
         fields: vec![Path::default()],
         auto_fts: true,
+        ..Default::default()
     };
     let result = Collection::build_segmented(&records, settings.clone(), 2);
     assert!(matches!(
@@ -225,6 +227,7 @@ fn diagnostics_count_workers_only_for_indexed_segments() {
             Settings {
                 fields: vec![],
                 auto_fts,
+                ..Default::default()
             },
             BuildOptions {
                 max_workers,
@@ -278,6 +281,7 @@ fn whole_record_backends_choose_their_own_queries_and_verification() {
     let run = |collection: &Collection<'_, serde_json::Value>, needle: &str| {
         let query = Query {
             terms: vec![Term::Fts {
+                index: None,
                 needle: needle.into(),
                 case: CaseSensitivity::Sensitive,
             }],

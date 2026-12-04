@@ -61,6 +61,7 @@ fn only_indexed_execution_prepares_a_text_probe_once_per_term() {
     let records = vec![serde_json::json!("abc"); 5];
     let query = Query {
         terms: vec![Term::Fts {
+            index: None,
             needle: "abc".into(),
             case: CaseSensitivity::Sensitive,
         }],

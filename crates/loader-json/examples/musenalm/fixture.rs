@@ -45,6 +45,7 @@ impl Schema {
             Settings {
                 fields,
                 auto_fts: true,
+                ..Default::default()
             },
         ))
     }

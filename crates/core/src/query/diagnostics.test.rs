@@ -23,6 +23,7 @@ fn trace_counts_exact_work_in_caller_order() {
     let settings = Settings {
         fields: vec![path("year")],
         auto_fts: true,
+        ..Default::default()
     };
     let indexed = Collection::build_segmented(&records, settings, 2).unwrap();
     let query = worked_query();
@@ -89,6 +90,7 @@ fn reversed_work_and_empty_delivery_are_reported() {
     let settings = Settings {
         fields: vec![path("year")],
         auto_fts: true,
+        ..Default::default()
     };
     let indexed = Collection::build_segmented(&records, settings, 2).unwrap();
     let mut query = worked_query();
@@ -129,6 +131,7 @@ fn scan_reasons_and_sort_route_are_explained() {
     let settings = Settings {
         fields: vec![path("year")],
         auto_fts: false,
+        ..Default::default()
     };
     let collection = Collection::build(&records, settings).unwrap();
     let mut query = Query {
@@ -189,6 +192,7 @@ fn build_inventory_reports_keys_and_posting_memberships() {
     let settings = Settings {
         fields: vec![path("v")],
         auto_fts: true,
+        ..Default::default()
     };
     let (collection, report) = Collection::build_with_diagnostics(&records, settings).unwrap();
     assert_eq!(report.records, 4);
@@ -229,6 +233,7 @@ fn inventory_counts_shared_field_keys_and_grams_once_across_segments() {
     let settings = Settings {
         fields: vec![crate::Path::default()],
         auto_fts: true,
+        ..Default::default()
     };
     let collection = Collection::build_segmented(&records, settings.clone(), 2).unwrap();
     let (_, first) = Collection::build_with_diagnostics(&records[..2], settings.clone()).unwrap();
@@ -269,6 +274,7 @@ fn whole_record_candidates_require_field_verification() {
         Settings {
             fields: vec![path("title")],
             auto_fts: true,
+            ..Default::default()
         },
     )
     .unwrap();
@@ -319,6 +325,7 @@ fn field_index_has_priority_and_unsupported_predicates_keep_scan_semantics() {
         Settings {
             fields: vec![path("title"), path("rank")],
             auto_fts: true,
+            ..Default::default()
         },
     )
     .unwrap();
@@ -379,6 +386,7 @@ fn nested_and_or_not_preserves_sort_bounds_and_trace_observations() {
         Settings {
             fields: vec![path("n")],
             auto_fts: false,
+            ..Default::default()
         },
     )
     .unwrap();

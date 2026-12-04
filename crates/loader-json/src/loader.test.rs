@@ -155,6 +155,7 @@ fn loader_schema_and_search_agree_for_indexed_and_scanned_json() {
                     Vec::new()
                 },
                 auto_fts: indexed,
+                ..Default::default()
             };
             let collection = dir
                 .loader()
@@ -189,6 +190,7 @@ fn loader_schema_and_search_agree_for_indexed_and_scanned_json() {
             }
             let query = Query {
                 terms: vec![Term::Fts {
+                    index: None,
                     case: CaseSensitivity::Insensitive,
                     needle: "STRASSE".into(),
                 }],
@@ -267,6 +269,7 @@ fn field_restriction_is_local_to_conjunctive_text_evidence() {
                             Vec::new()
                         },
                         auto_fts: indexed,
+                        ..Default::default()
                     },
                     BuildOptions::default(),
                 )
@@ -274,6 +277,7 @@ fn field_restriction_is_local_to_conjunctive_text_evidence() {
                 .unwrap();
             let field = || obj_core::parse_filter("group = 1").unwrap();
             let text = || Term::Fts {
+                index: None,
                 needle: "battery".into(),
                 case: CaseSensitivity::Sensitive,
             };
@@ -392,6 +396,7 @@ fn json_loader_inline_add_delta_refresh_and_compact_end_to_end() {
     let schema = Settings {
         fields: vec!["group".parse().unwrap(), "year".parse().unwrap()],
         auto_fts: true,
+        ..Default::default()
     };
     let options = BuildOptions {
         segment_records: Some(64),
@@ -441,6 +446,7 @@ fn json_loader_delivers_structured_records_and_loads_values_by_handle() {
     let schema = Settings {
         fields: vec!["year".parse().unwrap()],
         auto_fts: true,
+        ..Default::default()
     };
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let col = dir
@@ -482,6 +488,7 @@ fn malformed_unindexed_subtrees_are_reported_on_ingestion() {
                 Settings {
                     fields: vec![],
                     auto_fts: false,
+                    ..Default::default()
                 },
                 BuildOptions::default(),
             )

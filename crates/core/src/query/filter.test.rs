@@ -26,6 +26,7 @@ fn check(rows: &[Value], cases: &[(&str, &[u64])]) {
         Settings {
             fields: fields(),
             auto_fts: true,
+            ..Default::default()
         },
         2,
     )
@@ -97,6 +98,7 @@ fn boolean_routes_verify_before_complement_and_observe_only_remaining_slots() {
         Settings {
             fields: fields(),
             auto_fts: true,
+            ..Default::default()
         },
         2,
     )
@@ -973,6 +975,7 @@ fn modifiers_preserve_missing_values_shapes_and_unicode_across_index_routes() {
         Settings {
             fields: fields(),
             auto_fts: true,
+            ..Default::default()
         },
     )
     .unwrap();
@@ -1028,6 +1031,7 @@ fn check_domain_queries(rows: &[Literal<'static>], cases: &[(&str, &[u64], bool)
     let settings = Settings {
         fields: vec![path("v")],
         auto_fts: true,
+        ..Default::default()
     };
     let indexed = Collection::build_segmented(rows, settings.clone(), 2).unwrap();
     for &(filter, expected, exact) in cases {
@@ -1224,6 +1228,7 @@ fn indexed_relations_resolve_target_names_for_queries_and_facets() {
         Settings {
             fields: vec![path("ref"), path("id")],
             auto_fts: false,
+            ..Default::default()
         },
         2,
     )
@@ -1274,6 +1279,7 @@ fn identifier_comparisons_and_long_search_spans_preserve_collection_identity() {
         Settings {
             fields: vec![path("list")],
             auto_fts: true,
+            ..Default::default()
         },
     )
     .unwrap();
@@ -1327,6 +1333,7 @@ fn declared_field_indexes_mixed_plain_id_and_relation_values() {
         Settings {
             fields: vec![path("ref")],
             auto_fts: false,
+            ..Default::default()
         },
         2,
     )

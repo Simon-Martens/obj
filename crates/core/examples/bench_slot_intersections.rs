@@ -18,6 +18,7 @@ impl Case {
         let mut query = Query::parse(self.filter)?;
         if let Some(needle) = self.text {
             let term = Term::Fts {
+                index: None,
                 needle: needle.into(),
                 case: CaseSensitivity::Sensitive,
             };
@@ -51,6 +52,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             .map(str::parse)
             .collect::<Result<_, _>>()?,
         auto_fts: true,
+        ..Default::default()
     };
     let started = Instant::now();
     let collection = Collection::build(&records, settings)?;

@@ -2,6 +2,42 @@
 use crate::{Error, PathStep};
 use std::ops::ControlFlow::{self, Break, Continue};
 
+/// Reusable zero-allocation sink passed to [`Record::read_fts`].
+///
+/// Use [`Self::emit`] to pass borrowed slices with zero copies.
+/// Use [`Self::buffer`] followed by [`Self::emit_buffer`] to format derived text without
+/// per-record heap allocations.
+pub struct FtsSink<'a> {
+    format: &'a mut String,
+    emit: &'a mut dyn FnMut(&str) -> Result<ControlFlow<()>, Error>,
+}
+
+impl<'a> FtsSink<'a> {
+    pub fn new(
+        format: &'a mut String,
+        emit: &'a mut dyn FnMut(&str) -> Result<ControlFlow<()>, Error>,
+    ) -> Self {
+        Self { format, emit }
+    }
+
+    /// Emit a borrowed text slice directly with zero copies.
+    pub fn emit(&mut self, span: &str) -> Result<ControlFlow<()>, Error> {
+        (self.emit)(span)
+    }
+
+    /// Clear and return the reusable formatting scratch buffer. Call [`Self::emit_buffer`] next.
+    pub fn buffer(&mut self) -> &mut String {
+        self.format.clear();
+        assert!(self.format.is_empty());
+        self.format
+    }
+
+    /// Emit the text currently stored in [`Self::buffer`] with zero copies.
+    pub fn emit_buffer(&mut self) -> Result<ControlFlow<()>, Error> {
+        (self.emit)(self.format.as_str())
+    }
+}
+
 /// Emit one scalar, or an Array/Object marker followed by its elements/fields in order.
 /// Object field names must be unique. Emit decoded Unicode text and valid
 /// decimal number tokens. On `Ok(ControlFlow::Break(()))`, stop emitting events for this
@@ -17,6 +53,17 @@ use std::ops::ControlFlow::{self, Break, Continue};
 /// map can lend key and value together with serialize_entry. When a serializer
 /// provides a transient key separately, the adapter retains it until the value.
 pub trait Record {
+    /// Emit custom-selected or custom-formatted text spans for one declared custom FTS index.
+    ///
+    /// Called during indexing only for index names declared in [`crate::Settings::fts_indexes`],
+    /// and during default candidate verification only for the queried custom FTS index.
+    /// Stop emitting and return `Ok(())` when `sink.emit` or `sink.emit_buffer` returns
+    /// `Ok(ControlFlow::Break(()))`.
+    fn read_fts(&self, index: &str, sink: &mut FtsSink<'_>) -> Result<(), Error> {
+        let _ = (index, sink);
+        Ok(())
+    }
+
     /// Mark a malformed record slice for raw full-text indexing and core decoding.
     fn is_raw_fallback(&self) -> bool {
         false

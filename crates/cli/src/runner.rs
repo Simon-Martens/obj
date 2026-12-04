@@ -259,6 +259,7 @@ impl QueryLineSource {
 
 pub(crate) fn regex_term(pattern: &str, case_sensitive: bool) -> Term<'static> {
     Term::FtsRegex {
+        index: None,
         pattern: pattern.to_owned(),
         flags: obj_core::RegexFlags {
             case_insensitive: !case_sensitive,
@@ -288,7 +289,9 @@ pub fn build_query(
             // Standalone quoted positional FTS literal follows the CLI's default case sensitivity.
             if !case_sensitive
                 && parsed.terms.len() == 1
-                && let Term::Fts { case, .. } = &mut parsed.terms[0]
+                && let Term::Fts {
+                    case, index: None, ..
+                } = &mut parsed.terms[0]
             {
                 *case = CaseSensitivity::Insensitive;
             }
@@ -298,6 +301,7 @@ pub fn build_query(
     };
     if let Some(needle) = fts_text.filter(|s| !s.is_empty()) {
         query.terms.push(Term::Fts {
+            index: None,
             needle: needle.to_owned(),
             case: fts_case,
         });

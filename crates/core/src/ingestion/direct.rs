@@ -5,11 +5,14 @@ use std::ops::Range;
 
 type ReadRow<'a, R> = dyn Fn(&R, &mut Visitor<'_>) -> Result<(), Error> + Sync + 'a;
 
+type ReadFts<R> = fn(&R, &str, &mut crate::FtsSink<'_>) -> Result<(), Error>;
+
 /// An immutable row slice with one shared reader. Hits borrow the original R,
 /// including when a loader uses offsets or other external metadata to read it.
 pub struct Records<'a, R> {
     pub(crate) rows: &'a [R],
     read: &'a ReadRow<'a, R>,
+    read_fts: ReadFts<R>,
 }
 
 impl<R> Copy for Records<'_, R> {}
@@ -27,18 +30,24 @@ impl<'a, R> Records<'a, R> {
         rows: &'a [R],
         read: &'a (impl Fn(&R, &mut Visitor<'_>) -> Result<(), Error> + Sync),
     ) -> Self {
-        Self { rows, read }
+        Self {
+            rows,
+            read,
+            read_fts: |_, _, _| Ok(()),
+        }
     }
     pub(crate) fn range(self, range: Range<usize>) -> Self {
         Self {
             rows: &self.rows[range],
             read: self.read,
+            read_fts: self.read_fts,
         }
     }
     pub(crate) fn view(self, ordinal: usize) -> impl Record + 'a {
         Row {
             row: &self.rows[ordinal],
             read: self.read,
+            read_fts: self.read_fts,
         }
     }
 }
@@ -47,8 +56,12 @@ impl<'a, R> Records<'a, R> {
 struct Row<'a, R> {
     row: &'a R,
     read: &'a ReadRow<'a, R>,
+    read_fts: ReadFts<R>,
 }
 impl<R> Record for Row<'_, R> {
+    fn read_fts(&self, index: &str, sink: &mut crate::FtsSink<'_>) -> Result<(), Error> {
+        (self.read_fts)(self.row, index, sink)
+    }
     fn read(&self, emit: &mut Visitor<'_>) -> Result<(), Error> {
         (self.read)(self.row, emit)
     }
@@ -58,6 +71,7 @@ impl<'a, R: Record> From<&'a [R]> for Records<'a, R> {
         Self {
             rows,
             read: &R::read,
+            read_fts: R::read_fts,
         }
     }
 }

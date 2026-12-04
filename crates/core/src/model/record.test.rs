@@ -76,6 +76,7 @@ fn serde_struct_lends_its_original_text_and_returns_the_original_record() {
                 vec![]
             },
             auto_fts: indexed,
+            ..Default::default()
         };
         let collection = Collection::build(&rows, settings).unwrap();
         let mut query = query_label(&name);
@@ -93,6 +94,7 @@ fn serde_struct_lends_its_original_text_and_returns_the_original_record() {
                 operand: crate::Operand::Literal("ger".into()),
             },
             Term::Fts {
+                index: None,
                 needle: "1808".into(),
                 case: CaseSensitivity::Sensitive,
             },
@@ -141,6 +143,7 @@ fn custom_loader_keeps_long_sort_keys_and_hits_in_the_source() {
             Settings {
                 fields,
                 auto_fts: true,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -217,6 +220,7 @@ fn single_threaded_serde_records_can_be_built_and_queried() {
         Settings {
             fields: vec![Path::default()],
             auto_fts: true,
+            ..Default::default()
         },
     )
     .unwrap();
@@ -255,6 +259,7 @@ fn an_external_buffer_reader_preserves_original_row_handles() {
         Settings {
             fields: vec![path("label")],
             auto_fts: true,
+            ..Default::default()
         },
     )
     .unwrap();
@@ -357,16 +362,24 @@ fn selecting_a_unique_field_or_fixed_index_stops_its_container() {
 fn first_matching_span_stops_the_sequence_and_its_enclosing_map() {
     use crate::query::text::Needle;
 
-    let needle = Needle::new("needle", CaseSensitivity::Sensitive).unwrap();
+    let needle = Needle::new("needle", CaseSensitivity::Sensitive, None).unwrap();
     let array = ["needle", "later"];
     let counted_array = CountedRecord::new(&array);
     let row = counted_array.as_field("a");
-    assert!(needle.matches(&row, &mut String::new()).unwrap());
+    assert!(
+        needle
+            .matches(&row, &mut crate::TextScratch::default())
+            .unwrap()
+    );
     assert_eq!(counted_array.events(), 2);
 
     let map = serde_json::json!({"a": ["needle"], "b": ["later"]});
     let counted_map = CountedRecord::new(&map);
-    assert!(needle.matches(&counted_map, &mut String::new()).unwrap());
+    assert!(
+        needle
+            .matches(&counted_map, &mut crate::TextScratch::default())
+            .unwrap()
+    );
     assert_eq!(counted_map.events(), 2);
 }
 

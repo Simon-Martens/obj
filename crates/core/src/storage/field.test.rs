@@ -10,6 +10,7 @@ fn a_covered_storage_read_error_is_propagated() {
     let settings = Settings {
         fields: vec![root.clone()],
         auto_fts: false,
+        ..Default::default()
     };
     let mut collection = Collection::build(&records, settings).unwrap();
     let mut backend = super::FieldIndex::new(1);

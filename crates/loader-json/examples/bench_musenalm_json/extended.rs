@@ -242,6 +242,7 @@ fn events_loader_and_settings(dir: &Path) -> Result<(JsonLoader, Settings), Erro
         Settings {
             fields,
             auto_fts: true,
+            ..Default::default()
         },
     ))
 }

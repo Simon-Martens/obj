@@ -15,6 +15,7 @@ pub(super) fn scan(records: &[Value]) -> Collection<'_, serde_json::Value> {
         Settings {
             fields: vec![],
             auto_fts: false,
+            ..Default::default()
         },
     )
     .unwrap()
@@ -35,6 +36,7 @@ pub(super) fn compare(path: Path, comparison: Comparison, literal: Value) -> Ter
 
 pub(super) fn fts(needle: &str, case: CaseSensitivity) -> Term<'static> {
     Term::Fts {
+        index: None,
         needle: needle.into(),
         case,
     }
@@ -502,6 +504,7 @@ fn large_computed_pages_extract_each_numeric_key_once() {
         Settings {
             fields: vec![],
             auto_fts: false,
+            ..Default::default()
         },
     )
     .unwrap();
@@ -550,6 +553,7 @@ fn compound_order_matches_across_indexed_and_computed_routes() {
         Settings {
             fields: vec![path("n")],
             auto_fts: false,
+            ..Default::default()
         },
         2,
     )
@@ -593,6 +597,7 @@ fn indexed_prefix_reads_container_suffix_only_for_overlapping_ties() {
         Settings {
             fields: vec![path("n")],
             auto_fts: false,
+            ..Default::default()
         },
     )
     .unwrap();
@@ -616,6 +621,7 @@ fn indexed_sort_range_bounds_skip_out_of_range_keys() {
         Settings {
             fields: vec![path("n")],
             auto_fts: false,
+            ..Default::default()
         },
     )
     .unwrap();
@@ -658,6 +664,7 @@ fn indexed_sort_bounds_soundness_matrix() {
         Settings {
             fields: vec![path("n")],
             auto_fts: false,
+            ..Default::default()
         },
         crate::BuildOptions {
             segment_records: Some(64),
@@ -743,6 +750,7 @@ fn indexed_sort_bounds_on_typed_fields() {
                 Settings {
                     fields,
                     auto_fts: false,
+                    ..Default::default()
                 },
                 crate::BuildOptions {
                     segment_records: Some(64),
@@ -822,6 +830,7 @@ fn collection_indexed_field_values() {
         Settings {
             fields: vec![field.clone()],
             auto_fts: false,
+            ..Default::default()
         },
         crate::BuildOptions {
             segment_records: Some(64),
@@ -880,6 +889,7 @@ fn forward_values_preserve_typed_domains_and_implicit_arrays() {
         Settings {
             fields: vec![path("v"), nested.clone()],
             auto_fts: false,
+            ..Default::default()
         },
         crate::BuildOptions {
             segment_records: Some(64),

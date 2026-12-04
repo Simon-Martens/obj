@@ -145,6 +145,7 @@ fn empty_array_queries_use_exact_field_postings_across_segments() {
     let settings = Settings {
         fields: fields.to_vec(),
         auto_fts: false,
+        ..Default::default()
     };
     let indexed = Collection::build_segmented(&records, settings, 1).unwrap();
     for (index, field) in fields.into_iter().enumerate() {
@@ -250,6 +251,7 @@ fn indexed_boolean_ranges_stop_at_boolean_keys() {
         Settings {
             fields: vec![Path::default()],
             auto_fts: false,
+            ..Default::default()
         },
     )
     .unwrap();
@@ -278,6 +280,7 @@ fn diagnostics_count_the_unrestricted_range_after_a_selective_equality() {
         Settings {
             fields: vec![Path::default()],
             auto_fts: false,
+            ..Default::default()
         },
     )
     .unwrap();

@@ -16,6 +16,7 @@ fn serial_and_parallel_workers_seal_identical_postings_in_segment_order() {
             Path(vec![PathStep::Key("tag".into()), PathStep::Each]),
         ],
         auto_fts: true,
+        ..Default::default()
     };
     let build = |workers| {
         ingestion::dispatch(
@@ -110,6 +111,7 @@ fn overlapping_fields_and_text_read_each_value_once() {
             .map(|p| p.parse().unwrap())
             .collect(),
         auto_fts: true,
+        ..Default::default()
     };
     let mut builder = SegmentBuilder::new(&settings);
     let mut batch = builder.start();
@@ -137,6 +139,7 @@ fn restarting_a_failed_segment_discards_all_partial_text_postings() {
     let settings = Settings {
         fields: vec![Path::default()],
         auto_fts: true,
+        ..Default::default()
     };
     let mut builder = SegmentBuilder::new(&settings);
     // Fill a whole 64-row block and leave another word partially populated.
@@ -169,6 +172,7 @@ fn indexing_terminal_arrays_visits_every_element() {
     let settings = Settings {
         fields: vec!["places".parse().unwrap()],
         auto_fts: false,
+        ..Default::default()
     };
     let mut builder = SegmentBuilder::new(&settings);
     let mut batch = builder.start();
@@ -190,6 +194,7 @@ fn restarting_a_failed_flat_segment_discards_partial_field_postings() {
     let settings = Settings {
         fields: vec![Path::default()],
         auto_fts: false,
+        ..Default::default()
     };
     let mut builder = SegmentBuilder::new(&settings);
     let failed = vec![
@@ -237,6 +242,7 @@ fn collection_segment_sizes_produce_identical_query_results() {
             "title".parse().unwrap(),
         ],
         auto_fts: true,
+        ..Default::default()
     };
     let mut sorted = Query::parse("bucket >= 2 && bucket <= 4").unwrap();
     sorted.sort = vec![Sort {
@@ -246,6 +252,7 @@ fn collection_segment_sizes_produce_identical_query_results() {
     }];
     let mut fts = Query::default();
     fts.terms.push(Term::Fts {
+        index: None,
         needle: "Straße Leipzig".into(),
         case: CaseSensitivity::Insensitive,
     });
@@ -299,6 +306,7 @@ fn undeclared_id_and_relation_fields_do_not_auto_create_indexes() {
         Settings {
             fields: vec![],
             auto_fts: false,
+            ..Default::default()
         },
     )
     .unwrap();
@@ -313,6 +321,7 @@ fn undeclared_id_and_relation_fields_do_not_auto_create_indexes() {
         Settings {
             fields: vec![],
             auto_fts: true,
+            ..Default::default()
         },
     )
     .unwrap();
@@ -336,6 +345,7 @@ fn undeclared_id_and_relation_fields_do_not_auto_create_indexes() {
         Settings {
             fields: vec!["id".parse().unwrap(), "ref".parse().unwrap()],
             auto_fts: false,
+            ..Default::default()
         },
     )
     .unwrap();

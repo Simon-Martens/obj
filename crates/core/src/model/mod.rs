@@ -13,7 +13,7 @@ mod number;
 mod path;
 pub(crate) mod record;
 pub use literal::{IndexedFieldValue, Literal, SerializableValue, Value, extract_field};
-pub use record::{DomainText, Event, Record, Visitor};
+pub use record::{DomainText, Event, FtsSink, Record, Visitor};
 
 #[cfg(any(feature = "file-ingestion", test))]
 use crate::Error;

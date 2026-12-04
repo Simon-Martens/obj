@@ -22,6 +22,7 @@ fn resident_cancellation_preserves_callback_errors() {
         Settings {
             fields: vec![crate::Path::default()],
             auto_fts: false,
+            ..Default::default()
         },
     )
     .unwrap();

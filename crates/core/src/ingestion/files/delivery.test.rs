@@ -217,6 +217,7 @@ fn top_k_prefers_present_keys_and_unbounded_page_falls_back_within_budget() {
             Settings {
                 fields: vec![],
                 auto_fts: false,
+                ..Default::default()
             },
             workers(1),
         )
@@ -401,6 +402,7 @@ fn record_and_bytes_and_record_delivery_and_load_value_work_across_disk_and_inli
     let settings = Settings {
         fields: vec![field("tag"), field("score")],
         auto_fts: true,
+        ..Default::default()
     };
     runtime().block_on(async {
         let mut files = FileCollection::build(loader, settings, workers(1))

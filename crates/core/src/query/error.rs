@@ -20,6 +20,9 @@ pub enum Error {
     DuplicateField(Path),
     TooManySegments,
     Storage(String),
+    InvalidFtsIndex(String),
+    DuplicateFtsIndex(String),
+    UnknownFtsIndex(String),
     EmptyNeedle,
     InvalidRegex(String),
     InvalidRangeLiteral,
@@ -61,6 +64,9 @@ impl fmt::Display for Error {
             Self::TooManySegments => formatter.write_str("segment count exceeds u32"),
             Self::Storage(message) => write!(formatter, "index storage error: {message}"),
             Self::InvalidRegex(reason) => write!(formatter, "invalid FTS regex: {reason}"),
+            Self::InvalidFtsIndex(name) => write!(formatter, "invalid FTS index name {name:?}"),
+            Self::DuplicateFtsIndex(name) => write!(formatter, "duplicate FTS index {name:?}"),
+            Self::UnknownFtsIndex(name) => write!(formatter, "unknown FTS index {name:?}"),
             Self::EmptyNeedle => formatter.write_str("text search requires a nonempty needle"),
             Self::InvalidRangeLiteral => {
                 formatter.write_str("ranges compare booleans, numbers or strings")

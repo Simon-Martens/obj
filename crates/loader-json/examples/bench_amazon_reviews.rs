@@ -196,7 +196,11 @@ fn default_data_dir() -> PathBuf {
 fn review_settings(auto_fts: bool) -> Settings {
     let fields = vec![FieldPath::field("rating"), FieldPath::field("helpful_vote")];
     assert_eq!(fields.len(), 2);
-    Settings { fields, auto_fts }
+    Settings {
+        fields,
+        auto_fts,
+        ..Default::default()
+    }
 }
 
 fn usage() -> Box<dyn std::error::Error> {
@@ -357,6 +361,7 @@ fn fts_query(filter: Option<&str>, needle: &str) -> Result<Query<'static>, Error
         None => Query::default(),
     };
     q.terms.push(Term::Fts {
+        index: None,
         needle: needle.to_owned(),
         case: CaseSensitivity::Insensitive,
     });

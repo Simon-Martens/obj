@@ -69,7 +69,7 @@ struct JsonLoader {
     scanned: Mutex<Vec<u64>>,
 }
 impl FileLoader for JsonLoader {
-    type Scratch = String;
+    type Scratch = crate::TextScratch;
     async fn discover(&self, sender: Discovery) -> Result<(), Error> {
         let mut seen = std::collections::HashSet::new();
         let paths: Vec<_> = self
@@ -92,7 +92,7 @@ impl FileLoader for JsonLoader {
     async fn records(
         &self,
         input: FileInput<'_>,
-        _: &mut String,
+        _: &mut crate::TextScratch,
         mut emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         self.opened.lock().unwrap().push(input.path.to_owned());
@@ -131,7 +131,7 @@ impl FileLoader for JsonLoader {
         &self,
         _: FileHit<'_>,
         bytes: &[u8],
-        _: &mut String,
+        _: &mut crate::TextScratch,
         emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let value: Value =
@@ -142,7 +142,7 @@ impl FileLoader for JsonLoader {
         &self,
         query: ScanQuery<'_>,
         bytes: &[u8],
-        scratch: &mut String,
+        scratch: &mut crate::TextScratch,
     ) -> Result<ScanResult, Error> {
         if self.reject_scan {
             return Err(Error::Reader("scan failed".into()));
@@ -215,6 +215,7 @@ fn file_queries_match_direct_order_counts_and_pages() {
             let settings = Settings {
                 fields: if indexed { vec![field("rank")] } else { vec![] },
                 auto_fts: indexed,
+                ..Default::default()
             };
             let direct = Collection::build(&rows, settings.clone()).unwrap();
             let files = FileCollection::build(fixture(&folder, &ROWS), settings, workers(2))
@@ -242,6 +243,7 @@ fn file_queries_match_direct_order_counts_and_pages() {
             .collect::<Vec<_>>();
             queries.push(Query {
                 terms: vec![Term::Fts {
+                    index: None,
                     needle: "STRASSE".into(),
                     case: CaseSensitivity::Insensitive,
                 }],
@@ -312,6 +314,7 @@ fn interleaved_segments_page_in_logical_path_order() {
         let settings = Settings {
             fields: vec![field("indexed")],
             auto_fts: false,
+            ..Default::default()
         };
         let files = FileCollection::build(
             loader,
@@ -643,6 +646,7 @@ fn compound_filter_and_computed_order_share_one_decode_per_candidate() {
             Settings {
                 fields: vec![field("rank")],
                 auto_fts: false,
+                ..Default::default()
             },
             workers(2),
         )
@@ -680,6 +684,7 @@ fn computed_sort_opens_proven_matches_only_when_page_needs_them() {
             Settings {
                 fields: vec![field("rank")],
                 auto_fts: false,
+                ..Default::default()
             },
             workers(2),
         )
@@ -848,12 +853,14 @@ fn bounded_ranges_agree_with_scans_for_file_and_memory_collections() {
             .map(|path| path.parse().unwrap())
             .to_vec(),
         auto_fts: true,
+        ..Default::default()
     };
     let oracle = Collection::build(
         &rows,
         Settings {
             fields: vec![],
             auto_fts: false,
+            ..Default::default()
         },
     )
     .unwrap();
@@ -970,6 +977,7 @@ fn file_build_rejects_invalid_segment_limits() {
     let settings = Settings {
         fields: vec![field("tag")],
         auto_fts: false,
+        ..Default::default()
     };
     runtime().block_on(async {
         for invalid in [Some(0), Some(100), Some(65_600)] {
@@ -1022,6 +1030,7 @@ fn byte_budget_sealing_and_custom_segment_records_preserve_catalog_and_queries()
     let settings = Settings {
         fields: vec![field("tag"), field("group")],
         auto_fts: false,
+        ..Default::default()
     };
     let options = BuildOptions {
         segment_records: Some(64),
@@ -1072,6 +1081,7 @@ fn file_collection_explain_and_indexes_report_exact_candidate_scan_and_sort_rout
     let settings = Settings {
         fields: vec![field("tag")],
         auto_fts: true,
+        ..Default::default()
     };
     runtime().block_on(async {
         let files = FileCollection::build(loader, settings, workers(1))
@@ -1128,6 +1138,7 @@ fn string_predicates_open_only_files_with_uncertain_field_matches() {
     let settings = Settings {
         fields: vec![field("year")],
         auto_fts: true,
+        ..Default::default()
     };
     runtime().block_on(async {
         let files = FileCollection::build(loader, settings, workers(1))
@@ -1178,6 +1189,7 @@ fn indexed_prefix_reads_only_ties_overlapping_the_page() {
     let settings = Settings {
         fields: vec![field("year"), field("number")],
         auto_fts: true,
+        ..Default::default()
     };
     runtime().block_on(async {
         let files = FileCollection::build(loader, settings, workers(2))
@@ -1585,6 +1597,7 @@ async fn page_fixture(dir: &Folder, per_file: usize, reverse: bool) -> FileColle
     let settings = Settings {
         fields: ["x", "sample", "group"].map(field).into(),
         auto_fts: false,
+        ..Default::default()
     };
     let options = BuildOptions {
         segment_records: Some(64),
@@ -1893,6 +1906,7 @@ fn forward_prefix_collated_and_small_set_sorts_match_scanned_pages() {
         let settings = Settings {
             fields: ["group", "rank", "sample", "name"].map(field).into(),
             auto_fts: false,
+            ..Default::default()
         };
         let build = BuildOptions {
             segment_records: Some(64),
@@ -1946,6 +1960,7 @@ fn forward_sort_preserves_container_errors_and_implicit_array_fallback() {
                 Settings {
                     fields,
                     auto_fts: false,
+                    ..Default::default()
                 },
                 workers(1),
             )
@@ -1984,6 +1999,7 @@ fn scanned_filter_retains_bytes_while_collation_uses_indexed_keys() {
             Settings {
                 fields: vec![field("title")],
                 auto_fts: false,
+                ..Default::default()
             },
             workers(1),
         )
@@ -2042,6 +2058,7 @@ fn duplicate_object_key_falls_back_from_forward_sort() {
             Settings {
                 fields: vec![field("group"), field("rank")],
                 auto_fts: false,
+                ..Default::default()
             },
             workers(1),
         )

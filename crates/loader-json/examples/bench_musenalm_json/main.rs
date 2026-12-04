@@ -176,6 +176,7 @@ fn prepare(c: &Case) -> Result<Query<'static>, Error> {
             ))?);
         } else {
             query.terms.push(Term::Fts {
+                index: None,
                 needle: text.clone(),
                 case: CaseSensitivity::Sensitive,
             });
@@ -460,6 +461,7 @@ async fn domain_bench(collections: &Collections) -> Result<Vec<Value>, Box<dyn s
     let settings = Settings {
         fields: vec![ts.clone(), ip.clone()],
         auto_fts: false,
+        ..Default::default()
     };
     let loader = JsonLoader::new(&dir.path)?
         .with_field_type(ts, obj_core::FieldType::Datetime)?

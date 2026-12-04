@@ -18,6 +18,7 @@ fn dictionary_counts_match_across_segments() {
             Settings {
                 fields: vec![path.clone()],
                 auto_fts: true,
+                ..Default::default()
             },
             size,
         )
@@ -99,6 +100,7 @@ fn relation_prefix_matches_colon_ids_and_qualified_names() {
     let settings = Settings {
         fields: vec!["ref".parse().unwrap()],
         auto_fts: false,
+        ..Default::default()
     };
     let col = Collection::build_segmented(&rows, settings.clone(), 2).unwrap();
     for (prefix, case, expected) in [
@@ -155,6 +157,7 @@ fn scoped_forward_facets_match_posting_counts_and_order() {
     let settings = Settings {
         fields: vec![path.clone(), "n".parse().unwrap()],
         auto_fts: false,
+        ..Default::default()
     };
     let flat = Collection::build_segmented(&rows, settings.clone(), 384).unwrap();
     // Single-row segments force posting counts even when the larger segments use forward keys.

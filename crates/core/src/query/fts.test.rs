@@ -116,6 +116,7 @@ fn worked_conjunction_verifies_candidates_in_either_term_order() {
         let settings = Settings {
             fields: vec![path("year")],
             auto_fts,
+            ..Default::default()
         };
         let collection = Collection::build_segmented(&records, settings, 2).unwrap();
         assert_eq!(matching(&collection, terms.clone()), [1]);
@@ -144,9 +145,16 @@ fn generated_records_agree_with_scans_across_coverage_and_page_shapes() {
     for size in [1, 3, 8] {
         for auto_fts in [false, true] {
             for fields in [vec![], vec![path("score"), path("tags"), tags.clone()]] {
-                let corpus =
-                    Collection::build_segmented(&records, Settings { fields, auto_fts }, size)
-                        .unwrap();
+                let corpus = Collection::build_segmented(
+                    &records,
+                    Settings {
+                        fields,
+                        auto_fts,
+                        ..Default::default()
+                    },
+                    size,
+                )
+                .unwrap();
                 assert_parity(&corpus, &oracle, &term_sets);
             }
         }
@@ -237,6 +245,7 @@ fn exact_scalar_and_case_sensitive_intersections_match_scans() {
         Settings {
             fields: vec![path("year")],
             auto_fts: true,
+            ..Default::default()
         },
     )
     .unwrap();

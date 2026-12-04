@@ -177,14 +177,17 @@ async fn build_three_collection_index(ws: &Workspace) -> JsonIndex {
     let agents_settings = Settings {
         fields: vec![field("name"), field("born")],
         auto_fts: true,
+        ..Default::default()
     };
     let entries_settings = Settings {
         fields: vec![field("year")],
         auto_fts: true,
+        ..Default::default()
     };
     let contents_settings = Settings {
         fields: vec![field("kind"), field("pages")],
         auto_fts: false,
+        ..Default::default()
     };
     idx.build_collection(
         "agents",
@@ -392,6 +395,7 @@ fn json_index_full_workspace_relocation_refresh_and_resave() {
     let settings = Settings {
         fields: vec![field("tag"), field("v")],
         auto_fts: true,
+        ..Default::default()
     };
 
     runtime().block_on(async {
@@ -464,6 +468,7 @@ fn json_index_inline_add_and_add_record_persist_and_survive_refresh() {
     let settings = Settings {
         fields: vec![field("group")],
         auto_fts: true,
+        ..Default::default()
     };
 
     runtime().block_on(async {
@@ -572,6 +577,7 @@ fn json_index_open_never_auto_refreshes_or_auto_compacts() {
     let settings = Settings {
         fields: vec![field("group"), field("n")],
         auto_fts: true,
+        ..Default::default()
     };
 
     runtime().block_on(async {
@@ -610,6 +616,7 @@ fn json_index_clone_isolates_snapshot_during_refresh() {
     let settings = Settings {
         fields: vec![field("group"), field("n")],
         auto_fts: true,
+        ..Default::default()
     };
     runtime().block_on(async {
         let mut live = JsonIndex::new();
@@ -668,6 +675,7 @@ fn json_loader_parent_dir_path_roundtrips_save_open_refresh_and_mutations() {
     let settings = Settings {
         fields: vec![field("group"), field("n")],
         auto_fts: true,
+        ..Default::default()
     };
 
     let loader = JsonLoader::new(&dotdot_dir).unwrap();
@@ -895,6 +903,7 @@ fn collated_pages_match_resident_order_and_retain_winning_bytes() {
     let settings = Settings {
         fields: vec![field("title"), field("year")],
         auto_fts: false,
+        ..Default::default()
     };
     let resident = obj_core::Collection::build(rows.as_slice(), settings.clone()).unwrap();
     runtime().block_on(async {
@@ -1001,6 +1010,7 @@ fn typed_schema_and_facets_survive_reopen_refresh_and_compaction() {
         let settings = Settings {
             fields: vec![field("day"), field("ip")],
             auto_fts: true,
+            ..Default::default()
         };
         let schema = std::collections::BTreeMap::from([
             (field("day"), obj_core::FieldType::Date),
@@ -1114,6 +1124,7 @@ fn standalone_cache_rejects_a_changed_loader_schema() {
         let settings = Settings {
             fields: vec![field("day")],
             auto_fts: false,
+            ..Default::default()
         };
         let loader = || JsonLoader::new(ws.path("docs")).unwrap();
         let typed = || {
@@ -1169,6 +1180,7 @@ fn declared_identifier_postings_and_relation_edges_survive_cache_and_changes() {
         let settings = Settings {
             fields: vec![field("id"), field("ref")],
             auto_fts: false,
+            ..Default::default()
         };
         let mut index = JsonIndex::new();
         index
@@ -1244,6 +1256,7 @@ fn unindexed_relations_survive_seen_paths_persistence_and_incremental_refresh() 
         let settings = Settings {
             fields: vec![],
             auto_fts: true,
+            ..Default::default()
         };
         let mut index = JsonIndex::new();
         index
@@ -1362,6 +1375,7 @@ fn dotted_relations_filter_indexed_and_unindexed_sources() {
                         Settings {
                             fields,
                             auto_fts: true,
+                            ..Default::default()
                         },
                         Default::default(),
                     )
@@ -1491,6 +1505,7 @@ async fn reopen_relation_fixture(ws: &Workspace, build: BuildOptions) -> JsonInd
                 Settings {
                     fields,
                     auto_fts: true,
+                    ..Default::default()
                 },
                 build,
             )
@@ -1508,6 +1523,7 @@ async fn reopen_relation_fixture(ws: &Workspace, build: BuildOptions) -> JsonInd
             Settings {
                 fields: vec![field("date"), field("title")],
                 auto_fts: true,
+                ..Default::default()
             },
             build,
         )
@@ -1720,4 +1736,107 @@ async fn json_loader_build_to_cache_and_build_into_cache() {
         .unwrap();
     let index = builder.finish().unwrap();
     assert_unified_schema(index.collection("docs").unwrap()).await;
+}
+
+/// Format two selected fields into a single searchable span across their boundary.
+fn author_extractor(loader: JsonLoader) -> Result<JsonLoader, Error> {
+    let paths = [field("first"), field("last")];
+    loader.custom_fts("author", move |row, sink| {
+        let output = sink.buffer();
+        for path in &paths {
+            path.visit(row, |child| {
+                child.read(&mut |event| {
+                    if let obj_core::Event::Text(name) = event {
+                        if !output.is_empty() {
+                            output.push('/');
+                        }
+                        output.push_str(name);
+                    }
+                    Ok(std::ops::ControlFlow::Break(()))
+                })
+            })?;
+        }
+        let _ = sink.emit_buffer()?;
+        Ok(())
+    })
+}
+
+#[tokio::test]
+async fn staged_and_reopened_named_indexes_use_attached_extractors() {
+    let ws = Workspace::new("named-fts");
+    ws.write(
+        "docs/a.json",
+        r#"{"first":"Ada","last":"Lovelace","body":"omitted"}"#,
+    );
+    let load = || {
+        JsonLoader::new(ws.path("docs"))
+            .unwrap()
+            .loader_version("1")
+    };
+    assert!(matches!(
+        load().custom_fts("bad.name", |_, _| Ok(())),
+        Err(Error::InvalidFtsIndex(_))
+    ));
+    assert!(matches!(
+        author_extractor(load())
+            .unwrap()
+            .custom_fts("author", |_, _| Ok(())),
+        Err(Error::DuplicateFtsIndex(_))
+    ));
+    let build = BuildOptions::default();
+    let cache = CacheOptions::default();
+    let missing = load()
+        .settings(Settings::new().fts_index("missing"))
+        .build(build)
+        .await;
+    assert!(matches!(missing, Err(Error::UnknownFtsIndex(name)) if name == "missing"));
+    let token = obj_core::CancelToken::none();
+    let mut builder = JsonIndex::cache_builder(ws.path("index"), build, cache, &token).unwrap();
+    author_extractor(load())
+        .unwrap()
+        .build_into_cache(&mut builder, "people")
+        .await
+        .unwrap();
+    let index = builder.finish().unwrap();
+    index.save(ws.path("saved")).unwrap();
+    assert!(matches!(
+        JsonIndex::open(ws.path("saved"), build, cache),
+        Err(obj_core::OpenError::SchemaChanged)
+    ));
+    let changed = JsonIndex::open_with(ws.path("saved"), build, cache, |_, loader, settings| {
+        settings.loader_version = "2".into();
+        author_extractor(loader)
+    });
+    assert!(matches!(changed, Err(obj_core::OpenError::SchemaChanged)));
+    let reopened =
+        JsonIndex::open_with(ws.path("saved"), build, cache, |name, loader, settings| {
+            assert_eq!(name, "people");
+            assert_eq!(settings.loader_version, "1");
+            author_extractor(loader)
+        })
+        .unwrap();
+    for index in [&index, &reopened] {
+        let people = index.collection("people").unwrap();
+        for query in [
+            r#"author:"Ada/Lovelace""#,
+            r#"author:"ADA/LOVELACE":i"#,
+            "author:/ada.lovelace/i",
+        ] {
+            assert_eq!(
+                run_bytes(people, Query::parse(query).unwrap())
+                    .await
+                    .0
+                    .len(),
+                1
+            );
+        }
+        for query in [r#"author:"omitted""#, r#""Ada/Lovelace""#] {
+            assert!(
+                run_bytes(people, Query::parse(query).unwrap())
+                    .await
+                    .0
+                    .is_empty()
+            );
+        }
+    }
 }

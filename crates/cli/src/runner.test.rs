@@ -45,6 +45,7 @@ fn build_query_defaults_fts_insensitive_and_combines_filter_with_sort() {
     assert_eq!(
         q.terms[1],
         Term::Fts {
+            index: None,
             needle: "Headphones".into(),
             case: CaseSensitivity::Insensitive,
         }
@@ -57,6 +58,7 @@ fn build_query_defaults_fts_insensitive_and_combines_filter_with_sort() {
     assert_eq!(
         sensitive.terms,
         vec![Term::Fts {
+            index: None,
             needle: "Headphones".into(),
             case: CaseSensitivity::Sensitive,
         }]
@@ -66,6 +68,7 @@ fn build_query_defaults_fts_insensitive_and_combines_filter_with_sort() {
     assert_eq!(
         quoted_pos.terms,
         vec![Term::Fts {
+            index: None,
             needle: "Goethe".into(),
             case: CaseSensitivity::Insensitive,
         }]

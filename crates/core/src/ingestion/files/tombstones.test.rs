@@ -108,7 +108,7 @@ fn emit_jsonl_lines(
 }
 
 impl FileLoader for MultiJsonLoader {
-    type Scratch = String;
+    type Scratch = crate::TextScratch;
 
     async fn discover(&self, sender: Discovery) -> Result<(), Error> {
         for chunk in self.paths.chunks(2) {
@@ -124,7 +124,7 @@ impl FileLoader for MultiJsonLoader {
     async fn records(
         &self,
         input: FileInput<'_>,
-        _: &mut String,
+        _: &mut crate::TextScratch,
         emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         emit_jsonl_lines(input, emit)
@@ -134,7 +134,7 @@ impl FileLoader for MultiJsonLoader {
         &self,
         _: FileHit<'_>,
         bytes: &[u8],
-        _: &mut String,
+        _: &mut crate::TextScratch,
         emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let value: Value =
@@ -146,7 +146,7 @@ impl FileLoader for MultiJsonLoader {
         &self,
         query: ScanQuery<'_>,
         bytes: &[u8],
-        scratch: &mut String,
+        scratch: &mut crate::TextScratch,
     ) -> Result<ScanResult, Error> {
         self.scanned_ordinals
             .lock()
@@ -178,7 +178,7 @@ struct GatedJsonLoader {
 }
 
 impl FileLoader for GatedJsonLoader {
-    type Scratch = String;
+    type Scratch = crate::TextScratch;
 
     async fn discover(&self, sender: Discovery) -> Result<(), Error> {
         for path in &self.paths {
@@ -190,7 +190,7 @@ impl FileLoader for GatedJsonLoader {
     async fn records(
         &self,
         input: FileInput<'_>,
-        _: &mut String,
+        _: &mut crate::TextScratch,
         emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         let name = input.path.file_name().and_then(|n| n.to_str());
@@ -208,7 +208,7 @@ impl FileLoader for GatedJsonLoader {
         &self,
         _: FileHit<'_>,
         bytes: &[u8],
-        _: &mut String,
+        _: &mut crate::TextScratch,
         emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let value: Value =
@@ -220,7 +220,7 @@ impl FileLoader for GatedJsonLoader {
         &self,
         query: ScanQuery<'_>,
         bytes: &[u8],
-        scratch: &mut String,
+        scratch: &mut crate::TextScratch,
     ) -> Result<ScanResult, Error> {
         let value: Value =
             serde_json::from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
@@ -810,6 +810,7 @@ fn parity_settings() -> Settings {
     Settings {
         fields: vec![field("group"), field("score"), field("bucket")],
         auto_fts: true,
+        ..Default::default()
     }
 }
 
@@ -1003,6 +1004,7 @@ fn computed_sort_deferred_path_respects_tombstones() {
         let settings = Settings {
             fields: vec![field("group")],
             auto_fts: false,
+            ..Default::default()
         };
         let (fixture, deleted) = build_parity_fixture(settings, false).await;
         // Corrupt the removed file on disk to prove deferred scan never reopens it.

@@ -77,7 +77,7 @@ impl TestIndexLoader {
 }
 
 impl FileLoader for TestIndexLoader {
-    type Scratch = String;
+    type Scratch = crate::TextScratch;
 
     async fn discover(&self, sender: Discovery) -> Result<(), Error> {
         assert!(self.source_dir.is_dir());
@@ -102,7 +102,7 @@ impl FileLoader for TestIndexLoader {
     async fn records(
         &self,
         input: FileInput<'_>,
-        _: &mut String,
+        _: &mut crate::TextScratch,
         mut emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         assert_eq!(input.bytes.len() as u64, input.version.len);
@@ -127,7 +127,7 @@ impl FileLoader for TestIndexLoader {
         &self,
         _: FileHit<'_>,
         bytes: &[u8],
-        _: &mut String,
+        _: &mut crate::TextScratch,
         emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let value: Value =
@@ -139,7 +139,7 @@ impl FileLoader for TestIndexLoader {
         &self,
         query: ScanQuery<'_>,
         bytes: &[u8],
-        scratch: &mut String,
+        scratch: &mut crate::TextScratch,
     ) -> Result<ScanResult, Error> {
         assert!(!bytes.is_empty());
         let value: Value =
@@ -407,10 +407,12 @@ fn file_index_way1_build_insert_save_and_way2_open_parity() {
     let settings_a = Settings {
         fields: vec![field("group"), field("score")],
         auto_fts: true,
+        ..Default::default()
     };
     let settings_b = Settings {
         fields: vec![field("group")],
         auto_fts: false,
+        ..Default::default()
     };
     runtime().block_on(async {
         let mut index = FileIndex::<TestIndexLoader>::new();
@@ -511,6 +513,7 @@ fn file_index_open_error_matrix() {
                 Settings {
                     fields: vec![field("group")],
                     auto_fts: true,
+                    ..Default::default()
                 },
                 opts(64),
             )
@@ -540,6 +543,7 @@ fn file_index_remove_collection_cleans_orphan_subdir_on_save() {
     let settings = Settings {
         fields: vec![field("group")],
         auto_fts: true,
+        ..Default::default()
     };
 
     runtime().block_on(async {
@@ -597,6 +601,7 @@ fn file_index_collection_replacement_overwrites_stale_segments() {
     let settings = Settings {
         fields: vec![field("group"), field("score")],
         auto_fts: true,
+        ..Default::default()
     };
 
     runtime().block_on(async {
@@ -669,6 +674,7 @@ fn file_index_case_insensitive_subdir_collision_safety() {
     let settings = Settings {
         fields: vec![field("group")],
         auto_fts: true,
+        ..Default::default()
     };
 
     runtime().block_on(async {
@@ -736,6 +742,7 @@ fn file_index_failed_file_relocates_after_workspace_rename() {
                 Settings {
                     fields: vec![field("group")],
                     auto_fts: true,
+                    ..Default::default()
                 },
                 opts(64),
             )
@@ -785,6 +792,7 @@ fn standalone_file_collection_open_rejects_file_index_subdir() {
     let settings = Settings {
         fields: vec![field("group")],
         auto_fts: true,
+        ..Default::default()
     };
 
     runtime().block_on(async {

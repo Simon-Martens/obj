@@ -391,6 +391,7 @@ impl<L: FileLoader> FileCollection<L> {
         let mut matched = std::collections::HashSet::new();
         let mut query = crate::Query::parse("@record.raw = true")?;
         query.terms.push(crate::Term::Fts {
+            index: None,
             needle: term.to_owned(),
             case,
         });

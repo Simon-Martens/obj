@@ -1,7 +1,7 @@
 //! Construction over a borrowed slice, including the single-threaded non-Sync path.
 use crate::{
     BuildOptions, Collection, Error, Records, Settings,
-    collection::validate_fields,
+    collection::validate_settings,
     diagnostics::BuildDiagnostics,
     index::Index,
     ingestion,
@@ -167,7 +167,7 @@ impl<'a, R> Collection<'a, R> {
             bool,
         ) -> Result<(Vec<SegmentIndexes>, usize), Error>,
     ) -> Result<Self, Error> {
-        validate_fields(&settings.fields)?;
+        validate_settings(&settings)?;
         let segments = segmentation::layout(records.rows.len(), segment_size)?;
         let measure = report.is_some();
         let (built, workers) = if !segments.is_empty() {

@@ -42,12 +42,24 @@ impl FieldType {
         })
     }
 }
+/// Maximum number of custom named FTS bigram indexes per collection.
+pub const FTS_INDEXES_MAX: usize = 32;
+/// Maximum UTF-8 byte length of a custom FTS index name.
+pub const FTS_NAME_BYTES_MAX: usize = 64;
+
+const _: () = {
+    assert!(FTS_INDEXES_MAX > 0);
+    assert!(FTS_NAME_BYTES_MAX > 0);
+};
+
 /// The fields to index and whether to build a whole-record text index.
 #[derive(serde::Deserialize, Clone, Debug, Eq, PartialEq)]
 #[serde(default)]
 pub struct Settings {
     pub fields: Vec<Path>,
     pub auto_fts: bool,
+    pub fts_indexes: Vec<String>,
+    pub loader_version: String,
 }
 
 impl Default for Settings {
@@ -55,11 +67,29 @@ impl Default for Settings {
         Self {
             fields: Vec::new(),
             auto_fts: true,
+            fts_indexes: Vec::new(),
+            loader_version: String::new(),
         }
     }
 }
 
 impl Settings {
+    /// Declare an additional named bigram FTS index (deduplicated, preserving insertion order).
+    pub fn fts_index(mut self, name: impl Into<String>) -> Self {
+        let name = name.into();
+        if !self.fts_indexes.contains(&name) {
+            self.fts_indexes.push(name);
+        }
+        self
+    }
+
+    /// Set an arbitrary-length loader version string stored in the manifest.
+    /// Reopening a persisted cache with a different version returns `OpenError::SchemaChanged`.
+    pub fn loader_version(mut self, version: impl Into<String>) -> Self {
+        self.loader_version = version.into();
+        self
+    }
+
     /// Default settings (no indexed field paths, `auto_fts: true`).
     pub fn new() -> Self {
         Self::default()
@@ -277,6 +307,44 @@ impl<R> Collection<'_, R> {
     pub fn indexes(&self) -> impl ExactSizeIterator<Item = &IndexInfo> {
         self.indexes.iter().map(|index| &index.info)
     }
+}
+
+/// Custom FTS index names must be non-empty ASCII identifiers up to `FTS_NAME_BYTES_MAX` bytes,
+/// starting with an ASCII letter or `_` and containing only ASCII alphanumerics, `_`, or `-`.
+/// This matches the `index_name:"Term"` query syntax 1-to-1 with zero ambiguity.
+pub fn is_valid_fts_index_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if bytes.is_empty() || bytes.len() > FTS_NAME_BYTES_MAX {
+        return false;
+    }
+    let first = bytes[0];
+    if !(first.is_ascii_alphabetic() || first == b'_') {
+        return false;
+    }
+    bytes[1..]
+        .iter()
+        .all(|&b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+pub(crate) fn validate_settings(settings: &Settings) -> Result<(), Error> {
+    validate_fields(&settings.fields)?;
+    if settings.fts_indexes.len() > FTS_INDEXES_MAX {
+        return Err(Error::InvalidFtsIndex(format!(
+            "cannot declare more than {FTS_INDEXES_MAX} custom FTS indexes"
+        )));
+    }
+    for (index, name) in settings.fts_indexes.iter().enumerate() {
+        if !is_valid_fts_index_name(name) {
+            return Err(Error::InvalidFtsIndex(name.clone()));
+        }
+        if settings.fts_indexes[..index].contains(name) {
+            return Err(Error::DuplicateFtsIndex(name.clone()));
+        }
+    }
+    if u32::try_from(settings.loader_version.len()).is_err() {
+        return Err(Error::Storage("loader_version exceeds u32 bytes".into()));
+    }
+    Ok(())
 }
 
 pub(crate) fn validate_fields(fields: &[Path]) -> Result<(), Error> {

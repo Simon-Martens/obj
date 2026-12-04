@@ -44,7 +44,7 @@ struct Loader {
     gates: Option<Arc<Gates>>,
 }
 impl FileLoader for Loader {
-    type Scratch = String;
+    type Scratch = crate::TextScratch;
     async fn discover(&self, tx: Discovery) -> Result<(), Error> {
         for path in &self.paths {
             tx.send(vec![path.clone()]).await?;
@@ -57,7 +57,7 @@ impl FileLoader for Loader {
     async fn records(
         &self,
         input: FileInput<'_>,
-        _: &mut String,
+        _: &mut crate::TextScratch,
         mut emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         let name = input.path.file_stem().unwrap().to_str().unwrap();
@@ -100,13 +100,18 @@ impl FileLoader for Loader {
         &self,
         _: FileHit<'_>,
         bytes: &[u8],
-        _: &mut String,
+        _: &mut crate::TextScratch,
         emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let text = std::str::from_utf8(bytes).map_err(|e| Error::Reader(e.to_string()))?;
         emit(&text)
     }
-    async fn scan(&self, q: ScanQuery<'_>, _: &[u8], s: &mut String) -> Result<ScanResult, Error> {
+    async fn scan(
+        &self,
+        q: ScanQuery<'_>,
+        _: &[u8],
+        s: &mut crate::TextScratch,
+    ) -> Result<ScanResult, Error> {
         q.evaluate(&"ok", s)
     }
 }
@@ -543,6 +548,7 @@ async fn assert_jsonl_publication(counts: &[usize], segments: &[u32], workers: u
         Settings {
             fields: vec![],
             auto_fts: true,
+            ..Default::default()
         },
         BuildOptions {
             segment_records: Some(64),
@@ -712,6 +718,7 @@ fn prepared_text_survives_byte_boundaries_and_preceding_sealed_slices() {
             Settings {
                 fields: vec!["tag".parse().unwrap()],
                 auto_fts: true,
+                ..Default::default()
             },
             BuildOptions {
                 segment_bytes: Some(14 * 138),
@@ -732,6 +739,7 @@ fn prepared_text_survives_byte_boundaries_and_preceding_sealed_slices() {
         ] {
             let query = Query {
                 terms: vec![crate::Term::Fts {
+                    index: None,
                     needle: needle.into(),
                     case,
                 }],

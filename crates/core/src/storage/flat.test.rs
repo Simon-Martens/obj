@@ -304,6 +304,7 @@ fn flat_segment_layouts_agree_on_queries_sorts_and_inventory() {
             .map(|p| p.parse().unwrap())
             .to_vec(),
         auto_fts: false,
+        ..Default::default()
     };
     let (flat, flat_diag) = Collection::build_with_diagnostics_and_options(
         &rows,
@@ -364,6 +365,7 @@ fn custom_segment_records_and_invalid_options_are_enforced() {
     let settings = Settings {
         fields: vec![Path(vec![PathStep::Key("v".into())])],
         auto_fts: false,
+        ..Default::default()
     };
     let query = Query {
         terms: vec![Term::Predicate {

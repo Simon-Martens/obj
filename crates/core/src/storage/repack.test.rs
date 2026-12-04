@@ -10,6 +10,7 @@ fn sliced_postings_and_decoded_costs_match_direct_build() {
             .map(|s| s.parse().unwrap())
             .into(),
         auto_fts: true,
+        ..Default::default()
     };
     let rows = (0..120).map(|i|json!({
         "key": match i%7 {0=>json!(null),1=>json!(true),2=>json!(i-37),3=>json!("é"),4=>json!([]),5=>json!({"n":1}),_=>json!(false)},
@@ -94,6 +95,7 @@ fn sliced_field_flags_reflect_surviving_dictionary_keys() {
     let settings = Settings {
         fields: vec![crate::Path::default()],
         auto_fts: false,
+        ..Default::default()
     };
     let records = vec![
         Value::Date(DateKey::parse("2000-02-29").unwrap()),
@@ -127,6 +129,7 @@ fn repacking_remaps_polymorphic_targets() {
     let settings = Settings {
         fields: vec!["ref".parse().unwrap()],
         auto_fts: false,
+        ..Default::default()
     };
     let rows = |order: [&str; 2]| {
         order.map(|name| {
@@ -178,6 +181,7 @@ fn repacking_clears_element_strings_and_terminal_array_flags_after_deletion() {
     let settings = Settings {
         fields: vec!["ref".parse().unwrap()],
         auto_fts: false,
+        ..Default::default()
     };
     let rows = [
         Value::Object(
