@@ -411,7 +411,10 @@ impl JsonLoader {
         Ok(loader.add_indexed_path(parsed))
     }
 
-    fn add_indexed_path(mut self, path: FieldPath) -> Self {
+    fn add_indexed_path(mut self, mut path: FieldPath) -> Self {
+        if path.0.iter().any(|step| *step != obj_core::PathStep::Each) {
+            path.0.retain(|step| *step != obj_core::PathStep::Each);
+        }
         self.settings = self.settings.field(path);
         self
     }

@@ -1015,9 +1015,7 @@ async fn filename_id_mode_resolves_folder_self_relations_and_persists() {
         .unwrap()
         .index_field("name")
         .unwrap()
-        .index_field("agents.agent")
-        .unwrap()
-        .with_relation("agents[*].agent".parse().unwrap(), Some("docs"))
+        .index_relation("agents[*].agent", "docs")
         .unwrap()
         .index_relation("agent", "docs")
         .unwrap();
@@ -1043,6 +1041,66 @@ async fn filename_id_mode_resolves_folder_self_relations_and_persists() {
         (r#"#entry && agents.agent.name ?= "Krause""#, &["e1"][..]),
         (r#"#entry_agent && agent.name = "Krause""#, &["ea1"]),
         (r#"#agent && name = "Goethe""#, &["a2"]),
+    ] {
+        let mut found = Vec::new();
+        let summary = index
+            .query("docs", Query::parse(filter).unwrap())
+            .delivery(FileDelivery::Locator)
+            .for_each(|res| found.push(res.hit.id.to_owned()))
+            .await
+            .unwrap();
+        assert_eq!(found, want, "{filter}");
+        assert_eq!(summary.candidates_scanned, 0, "{filter}");
+        assert_eq!(summary.scan_files_opened, 0, "{filter}");
+    }
+}
+
+#[tokio::test]
+async fn wildcard_index_relation_and_typed_field_normalize_settings_paths() {
+    let dir = Directory::new();
+    dir.write("places/p1.json", r#"{"name":"Weimar"}"#);
+    dir.write("places/p2.json", r#"{"name":"Berlin"}"#);
+    dir.write(
+        "docs/d1.json",
+        r#"{"places":["p1","p2"],"dates":["1796-01-15","1797-05-01"]}"#,
+    );
+    dir.write(
+        "docs/d2.json",
+        r#"{"places":["p2"],"dates":["1800-03-10"]}"#,
+    );
+
+    let mut index = JsonIndex::new();
+    JsonLoader::new(dir.0.join("places"))
+        .unwrap()
+        .index_field("name")
+        .unwrap()
+        .build_into(&mut index, "places", BuildOptions::default())
+        .await
+        .unwrap();
+    let docs_loader = JsonLoader::new(dir.0.join("docs"))
+        .unwrap()
+        .index_relation("places[*]", "places")
+        .unwrap()
+        .index_typed_field("dates[*]", FieldType::Date)
+        .unwrap();
+    assert_eq!(
+        docs_loader
+            .settings
+            .fields
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        vec!["places", "dates"]
+    );
+    docs_loader
+        .build_into(&mut index, "docs", BuildOptions::default())
+        .await
+        .unwrap();
+
+    for (filter, want) in [
+        (r#"places.name ?= "Weimar""#, &["d1"][..]),
+        (r#"dates ?= 1796-01-15"#, &["d1"]),
+        (r#"dates >= 1800-01-01"#, &["d2"]),
     ] {
         let mut found = Vec::new();
         let summary = index
