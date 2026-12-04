@@ -208,28 +208,31 @@ fn config_rejects_conflicting_types_and_ignores_absent_relation_names() {
 }
 
 #[test]
-fn musenalm_uses_single_tagged_collection_with_folder_rules() {
+fn musenalm_configures_seven_tagged_collections_with_relations() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/musenalm");
     let args = Arguments::try_parse_from(["obj", "--tui"]).unwrap();
     let cfg = WorkspaceConfig::resolve(&args, &root).unwrap();
-    assert_eq!(cfg.collections.len(), 1);
-    let musenalm = &cfg.collections[0];
-    assert_eq!(musenalm.name, "musenalm");
-    assert!(musenalm.recursive);
-    assert_eq!(
-        musenalm.record_id_mode,
-        obj_loader_json::RecordIdMode::Filename
-    );
-    assert_eq!(musenalm.relations.len(), 7);
-    assert_eq!(musenalm.folder_rules.len(), 7);
-    let entries = musenalm
-        .folder_rules
+    assert_eq!(cfg.collections.len(), 7);
+    for col in &cfg.collections {
+        assert_eq!(col.record_id_mode, obj_loader_json::RecordIdMode::Filename);
+        col.make_loader().unwrap();
+    }
+    let entries = cfg
+        .collections
         .iter()
-        .find(|r| r.path == "entries")
+        .find(|c| c.name == "entries")
         .unwrap();
     assert_eq!(entries.tags, ["entry"]);
     assert_eq!(entries.sub_records.len(), 2);
     assert_eq!(entries.sub_records[0].tags, ["entry_item"]);
     assert_eq!(entries.sub_records[1].tags, ["entry_agent"]);
-    musenalm.make_loader().unwrap();
+    assert_eq!(entries.relations.len(), 3);
+    let contents = cfg
+        .collections
+        .iter()
+        .find(|c| c.name == "contents")
+        .unwrap();
+    assert_eq!(contents.relations.len(), 2);
+    let series = cfg.collections.iter().find(|c| c.name == "series").unwrap();
+    assert_eq!(series.relations.len(), 2);
 }
