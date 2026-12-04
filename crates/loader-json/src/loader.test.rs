@@ -691,3 +691,45 @@ fn json_loader_rejects_empty_index_relation_target() {
         Err(Error::InvalidPredicate("relation target cannot be empty"))
     ));
 }
+
+#[tokio::test]
+async fn versioned_json_cache_requires_matching_extractors_and_settings() {
+    let source = Directory::new();
+    let cache_dir = Directory::new();
+    source.write("book.json", r#"{"title":"Faust","body":"other"}"#);
+    let load = || {
+        let title = FieldPath::field("title");
+        source
+            .loader()
+            .loader_version("ü".repeat(300))
+            .custom_fts("titles", move |row, sink| {
+                title.visit(row, |value| {
+                    value.read(&mut |event| match event {
+                        obj_core::Event::Text(span) => sink.emit(span),
+                        _ => Ok(std::ops::ControlFlow::Continue(())),
+                    })
+                })
+            })
+            .unwrap()
+    };
+    let settings = load().configured_settings().clone();
+    let build = BuildOptions::default();
+    let cache = obj_core::CacheOptions::default();
+    load()
+        .build_to_cache(build, &cache_dir.0, cache, &obj_core::CancelToken::none())
+        .await
+        .unwrap();
+    let open =
+        |loader, settings| FileCollection::open(loader, settings, build, &cache_dir.0, cache);
+    assert!(matches!(
+        open(source.loader(), settings.clone()),
+        Err(obj_core::OpenError::SchemaChanged)
+    ));
+    assert!(matches!(
+        open(load(), settings.clone().loader_version("")),
+        Err(obj_core::OpenError::SchemaChanged)
+    ));
+    let collection = open(load(), settings).unwrap();
+    let query = Query::default().with_fts("Faust", CaseSensitivity::Sensitive, Some("titles"));
+    assert_eq!(ids(&collection, query).await, ["book"]);
+}
