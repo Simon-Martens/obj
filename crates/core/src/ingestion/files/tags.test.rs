@@ -181,7 +181,10 @@ fn metadata_evidence_facets_and_invalid_predicates() {
             })
             .await
             .unwrap();
-        for filter in ["@record.tags ?=i \"ITEMS\"", "@record.tags:lower ?= \"items\""] {
+        for filter in [
+            "@record.tags ?=i \"ITEMS\"",
+            "@record.tags:lower ?= \"items\"",
+        ] {
             let mut ids = Vec::new();
             let summary = col
                 .query(Query::parse(filter).unwrap())
