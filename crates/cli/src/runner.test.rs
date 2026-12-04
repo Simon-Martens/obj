@@ -1163,3 +1163,53 @@ fn folder_tag_rules_filter_single_collection_and_invalidate_cache() {
         }
     }
 }
+
+#[test]
+fn filename_id_mode_supports_relation_filtering_across_tagged_folders() {
+    let dir = TempDir::new("folder-self-relations");
+    fs::create_dir_all(dir.0.join("data/entries")).unwrap();
+    fs::create_dir_all(dir.0.join("data/agents")).unwrap();
+    fs::write(dir.0.join("data/agents/a1.json"), r#"{"name":"Krause"}"#).unwrap();
+    fs::write(
+        dir.0.join("data/entries/e1.json"),
+        r#"{"title":"Almanach","agents":[{"source_id":"ea1","agent":"a1"}]}"#,
+    )
+    .unwrap();
+    let config = r#"{
+        "collections": {
+            "musenalm": {
+                "path": "data",
+                "recursive": true,
+                "id_mode": "filename",
+                "relations": {
+                    "agents[*].agent": "musenalm",
+                    "agent": "musenalm"
+                },
+                "fields": ["name", "agents.agent", "agent"],
+                "folders": {
+                    "agents": { "tags": ["agent"] },
+                    "entries": {
+                        "tags": ["entry"],
+                        "sub_records": [
+                            { "field": "agents", "id_field": "source_id", "tags": ["entry_agent"] }
+                        ]
+                    }
+                }
+            }
+        }
+    }"#;
+    fs::write(dir.0.join("obj.json"), config).unwrap();
+    for (query, expected_id) in [
+        (r#"#entry && agents.agent.name ?= "Krause""#, "e1"),
+        (r#"#entry_agent && agent.name = "Krause""#, "ea1"),
+    ] {
+        let mut out = Vec::new();
+        assert_eq!(
+            run_export(&dir.0, &["--format", "json", "--envelope", query], &mut out),
+            crate::ExitCode::Success
+        );
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&out).unwrap();
+        assert_eq!(rows.len(), 1, "{query}");
+        assert_eq!(rows[0]["id"], expected_id, "{query}");
+    }
+}

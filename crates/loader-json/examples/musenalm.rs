@@ -1,8 +1,9 @@
-//! Load the entire Musenalm dataset into a single tagged collection using per-folder rules.
+//! Load the entire Musenalm dataset into a single tagged collection using per-folder rules
+//! and self-relations resolved by filename ID.
 #[path = "musenalm/fixture.rs"]
 mod fixture;
-use obj_core::{BuildOptions, Query, Settings};
-use obj_loader_json::{FolderRule, JsonLoader, SubRecordRule};
+use obj_core::{BuildOptions, FileDelivery, Query, Settings};
+use obj_loader_json::{FolderRule, JsonIndex, JsonLoader, RecordIdMode, SubRecordRule};
 use std::error::Error;
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -55,18 +56,39 @@ fn main() -> Result<(), Box<dyn Error>> {
         "public",
         "type",
         "agent",
+        "agents.agent",
+        "contributors.agents",
+        "entries",
         "media",
+        "name",
+        "places",
+        "preferred_title",
+        "related_entries.entry",
     ] {
         let path = name.parse()?;
         if !settings.fields.contains(&path) {
             settings.fields.push(path);
         }
     }
-    let loader = JsonLoader::new(fixture::root().join("data"))?
+    let mut loader = JsonLoader::new(fixture::root().join("data"))?
         .recursive(true)
+        .record_id_mode(RecordIdMode::Filename)
         .folder_rules(folder_rules)?
         .settings(settings);
-    let collection = runtime.block_on(loader.build(BuildOptions::default()))?;
+    for rel in [
+        "agent",
+        "agents[*].agent",
+        "contributors[*].agents",
+        "entries[*]",
+        "entry",
+        "places[*]",
+        "related_entries[*].entry",
+    ] {
+        loader = loader.with_relation(rel.parse()?, Some("musenalm"))?;
+    }
+    let mut index = JsonIndex::new();
+    runtime.block_on(loader.build_into(&mut index, "musenalm", BuildOptions::default()))?;
+    let collection = index.collection("musenalm").unwrap();
     let total = collection.catalog().len();
     println!(
         "musenalm: {total} records, {} indexes, {:?}",
@@ -93,12 +115,32 @@ fn main() -> Result<(), Box<dyn Error>> {
         } else {
             Query::parse(filter)?
         };
-        let hits = runtime.block_on(collection.query(query).count())?;
+        let hits = runtime.block_on(index.query("musenalm", query).count())?;
         println!("{filter:?}: {hits}");
         if filter.starts_with('#') && !filter.contains("&&") {
             tag_sum += hits;
         }
     }
     assert_eq!(tag_sum, total as u64);
+    for filter in [
+        r#"#entry && agents.agent.name ?= "Krause""#,
+        r#"#entry_agent && agent.name = "Krause""#,
+        r#"#entry && places.name ?= "Berlin""#,
+        r#"#content && entry.agents.agent.name ?= "Krause""#,
+    ] {
+        let summary = runtime.block_on(
+            index
+                .query("musenalm", Query::parse(filter)?)
+                .delivery(FileDelivery::Locator)
+                .for_each(|_| {}),
+        )?;
+        println!(
+            "{filter:?}: {} (scanned={}, files_opened={})",
+            summary.total, summary.candidates_scanned, summary.scan_files_opened
+        );
+        assert!(summary.total > 0, "{filter}");
+        assert_eq!(summary.candidates_scanned, 0, "{filter}");
+        assert_eq!(summary.scan_files_opened, 0, "{filter}");
+    }
     Ok(())
 }

@@ -4,8 +4,18 @@
     "musenalm": {
       "path": "data",
       "recursive": true,
+      "id_mode": "filename",
       "extensions": ["json"],
       "auto_fts": true,
+      "relations": {
+        "agent": "musenalm",
+        "agents[*].agent": "musenalm",
+        "contributors[*].agents": "musenalm",
+        "entries[*]": "musenalm",
+        "entry": "musenalm",
+        "places[*]": "musenalm",
+        "related_entries[*].entry": "musenalm"
+      },
       "folders": {
         "agents": {
           "tags": ["agent"]
@@ -35,6 +45,7 @@
       },
       "fields": [
         "agent",
+        "agents.agent",
         "agents.conjecture",
         "agents.type",
         "agents.uncertain",
@@ -42,6 +53,7 @@
         "carrier_type",
         "condition",
         "content_type",
+        "contributors.agents",
         "contributors.conjecture",
         "contributors.type",
         "contributors.uncertain",
@@ -85,6 +97,7 @@
         "edit_fielddata.places.conjecture",
         "edit_state",
         "editor",
+        "entries",
         "entry",
         "fictional",
         "frequency",
@@ -106,11 +119,15 @@
         "musenalm_id",
         "musenalm_pagination",
         "musenalm_type",
+        "name",
         "numbering",
         "owner",
+        "places",
+        "preferred_title",
         "profession",
         "pseudonym",
         "public",
+        "related_entries.entry",
         "type",
         "year"
       ],

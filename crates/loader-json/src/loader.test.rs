@@ -982,3 +982,77 @@ async fn folder_rules_and_nested_sub_record_paths_round_trip() {
         ["entries_other/o1", "top"]
     );
 }
+
+#[tokio::test]
+async fn filename_id_mode_resolves_folder_self_relations_and_persists() {
+    use obj_core::IndexLoader;
+    let dir = Directory::new();
+    dir.write("agents/a1.json", r#"{"name":"Krause"}"#);
+    dir.write("agents/a2.json", r#"{"name":"Goethe"}"#);
+    dir.write(
+        "entries/e1.json",
+        r#"{"title":"Almanach","agents":[{"source_id":"ea1","agent":"a1"}]}"#,
+    );
+    dir.write(
+        "entries/e2.json",
+        r#"{"title":"Other","agents":[{"source_id":"ea2","agent":"a2"}]}"#,
+    );
+    let loader = dir
+        .loader()
+        .recursive(true)
+        .record_id_mode(RecordIdMode::Filename)
+        .folder_tags("agents", ["agent"])
+        .unwrap()
+        .folder_rule(FolderRule {
+            path: "entries".into(),
+            tags: vec!["entry".into()],
+            sub_records: vec![SubRecordRule {
+                field: "agents".into(),
+                id_field: Some("source_id".into()),
+                tags: vec!["entry_agent".into()],
+            }],
+        })
+        .unwrap()
+        .index_field("name")
+        .unwrap()
+        .index_field("agents.agent")
+        .unwrap()
+        .with_relation("agents[*].agent".parse().unwrap(), Some("docs"))
+        .unwrap()
+        .index_relation("agent", "docs")
+        .unwrap();
+    let mut encoded = Vec::new();
+    loader.encode_config(&mut encoded).unwrap();
+    let reopened = JsonLoader::decode_config(dir.0.clone(), &encoded).unwrap();
+    assert_eq!(reopened.configured_record_id_mode(), RecordIdMode::Filename);
+    let mut fp_filename = Vec::new();
+    reopened.schema_fingerprint(&mut fp_filename);
+    let mut fp_rel = Vec::new();
+    JsonLoader::decode_config(dir.0.clone(), &encoded)
+        .unwrap()
+        .record_id_mode(RecordIdMode::RelativePath)
+        .schema_fingerprint(&mut fp_rel);
+    assert_ne!(fp_filename, fp_rel);
+
+    let mut index = JsonIndex::new();
+    loader
+        .build_into(&mut index, "docs", BuildOptions::default())
+        .await
+        .unwrap();
+    for (filter, want) in [
+        (r#"#entry && agents.agent.name ?= "Krause""#, &["e1"][..]),
+        (r#"#entry_agent && agent.name = "Krause""#, &["ea1"]),
+        (r#"#agent && name = "Goethe""#, &["a2"]),
+    ] {
+        let mut found = Vec::new();
+        let summary = index
+            .query("docs", Query::parse(filter).unwrap())
+            .delivery(FileDelivery::Locator)
+            .for_each(|res| found.push(res.hit.id.to_owned()))
+            .await
+            .unwrap();
+        assert_eq!(found, want, "{filter}");
+        assert_eq!(summary.candidates_scanned, 0, "{filter}");
+        assert_eq!(summary.scan_files_opened, 0, "{filter}");
+    }
+}

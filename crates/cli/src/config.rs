@@ -76,6 +76,24 @@ struct FolderConfigFile {
     sub_records: Vec<SubRecordConfigFile>,
 }
 
+/// Record ID derivation mode inside a collection block of `obj.json`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RecordIdModeConfig {
+    #[default]
+    RelativePath,
+    Filename,
+}
+
+impl From<RecordIdModeConfig> for obj_loader_json::RecordIdMode {
+    fn from(mode: RecordIdModeConfig) -> Self {
+        match mode {
+            RecordIdModeConfig::RelativePath => Self::RelativePath,
+            RecordIdModeConfig::Filename => Self::Filename,
+        }
+    }
+}
+
 /// One collection entry inside `obj.json`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -86,6 +104,8 @@ struct CollectionConfigFile {
     sub_records: Vec<SubRecordConfigFile>,
     #[serde(default)]
     folders: BTreeMap<String, FolderConfigFile>,
+    #[serde(default)]
+    id_mode: RecordIdModeConfig,
     #[serde(default)]
     field_types: BTreeMap<String, obj_core::FieldType>,
     #[serde(default)]
@@ -119,6 +139,7 @@ pub struct CollectionSpec {
     pub tags: Vec<String>,
     pub sub_records: Vec<obj_loader_json::SubRecordRule>,
     pub folder_rules: Vec<obj_loader_json::FolderRule>,
+    pub record_id_mode: obj_loader_json::RecordIdMode,
     pub default_collation: Option<obj_core::SortCollation>,
     pub name: String,
     pub path: PathBuf,
@@ -138,6 +159,7 @@ impl CollectionSpec {
             .map_err(|err| format!("collection `{}`: {err}", self.name))?
             .settings(self.settings.clone())
             .recursive(self.recursive)
+            .record_id_mode(self.record_id_mode)
             .extensions(&self.extensions)
             .map_err(|err| format!("collection `{}`: {err}", self.name))?;
         let loader = if self.tags.is_empty() {
@@ -248,6 +270,7 @@ fn collection_from_config(
                 sub_records: convert_sub_records(folder.sub_records),
             })
             .collect(),
+        record_id_mode: entry.id_mode.into(),
         recursive: entry.recursive,
         extensions,
         field_types,
@@ -298,6 +321,7 @@ fn adhoc_collection(
         tags: Vec::new(),
         sub_records: Vec::new(),
         folder_rules: Vec::new(),
+        record_id_mode: obj_loader_json::RecordIdMode::RelativePath,
         recursive: args.recursive,
         extensions: extensions.to_vec(),
         field_types: Default::default(),

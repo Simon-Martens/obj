@@ -216,6 +216,11 @@ fn musenalm_uses_single_tagged_collection_with_folder_rules() {
     let musenalm = &cfg.collections[0];
     assert_eq!(musenalm.name, "musenalm");
     assert!(musenalm.recursive);
+    assert_eq!(
+        musenalm.record_id_mode,
+        obj_loader_json::RecordIdMode::Filename
+    );
+    assert_eq!(musenalm.relations.len(), 7);
     assert_eq!(musenalm.folder_rules.len(), 7);
     let entries = musenalm
         .folder_rules

@@ -39,6 +39,7 @@ impl IndexLoader for JsonLoader {
         append_relations(&self.relations, out);
         append_tags_and_sub_records(&self.root_tags, &self.sub_records, out);
         append_folder_rules(&self.folder_rules, out);
+        out.push(self.record_id_mode as u8);
         assert!(out.len() >= 14);
         Ok(())
     }
@@ -73,6 +74,11 @@ impl IndexLoader for JsonLoader {
         let tags = decode_tags(&mut bytes)?;
         let rules = decode_sub_records(&mut bytes)?;
         let folder_rules = decode_folder_rules(&mut bytes)?;
+        let record_id_mode = match read_array(&mut bytes)? {
+            [0] => crate::RecordIdMode::RelativePath,
+            [1] => crate::RecordIdMode::Filename,
+            _ => return Err(config_error()),
+        };
         if !bytes.is_empty() {
             return Err(Error::Storage("trailing bytes in JsonLoader config".into()));
         }
@@ -83,7 +89,8 @@ impl IndexLoader for JsonLoader {
             .relations(relations)?
             .tags(tags)?
             .sub_records(rules)?
-            .folder_rules(folder_rules)?;
+            .folder_rules(folder_rules)?
+            .record_id_mode(record_id_mode);
         assert_eq!(loader.extensions.len(), count);
         Ok(loader)
     }

@@ -52,6 +52,16 @@ pub struct SubRecordRule {
     pub tags: Vec<String>,
 }
 
+/// Strategy for deriving a file's root record ID from its path under the loader directory.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RecordIdMode {
+    /// Relative path under the loader root without the final extension (e.g. `"entries/abc"`).
+    #[default]
+    RelativePath,
+    /// Filename stem without directory prefix or final extension (e.g. `"abc"`).
+    Filename,
+}
+
 /// Per-subdirectory tags and sub-record extraction rules relative to `JsonLoader`'s root directory.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FolderRule {
@@ -61,13 +71,15 @@ pub struct FolderRule {
 }
 
 /// Each matching file supplies a root record, followed by any configured sub-records.
-/// The ID is its UTF-8 relative path with the final extension removed.
+/// The ID defaults to its UTF-8 relative path with the final extension removed (or just the
+/// filename stem when [`RecordIdMode::Filename`] is selected).
 /// Files with the same stem and different accepted extensions share an ID and are indexed
 /// separately.
 pub struct JsonLoader {
     root_tags: Vec<String>,
     sub_records: Vec<SubRecordRule>,
     folder_rules: Vec<FolderRule>,
+    record_id_mode: RecordIdMode,
     custom_fts: Option<Arc<Extractors>>,
     loader_version_set: bool,
     settings: Settings,
@@ -187,6 +199,17 @@ impl JsonLoader {
     /// Return the normalized per-folder rules configured on this loader.
     pub fn configured_folder_rules(&self) -> &[FolderRule] {
         &self.folder_rules
+    }
+
+    /// Choose whether root record IDs use the relative path or only the filename stem.
+    pub fn record_id_mode(mut self, mode: RecordIdMode) -> Self {
+        self.record_id_mode = mode;
+        self
+    }
+
+    /// Return the configured root record ID derivation mode.
+    pub fn configured_record_id_mode(&self) -> RecordIdMode {
+        self.record_id_mode
     }
 
     /// Set the loader version string persisted in the index manifest for cache invalidation.
@@ -459,6 +482,7 @@ impl JsonLoader {
             root_tags: Vec::new(),
             sub_records: Vec::new(),
             folder_rules: Vec::new(),
+            record_id_mode: RecordIdMode::RelativePath,
             field_types: BTreeMap::new(),
             relations: BTreeMap::new(),
             types: None,
@@ -831,6 +855,7 @@ impl FileLoader for JsonLoader {
         index::append_relations(&self.relations, out);
         index::append_tags_and_sub_records(&self.root_tags, &self.sub_records, out);
         index::append_folder_rules(&self.folder_rules, out);
+        out.push(self.record_id_mode as u8);
     }
 
     fn metadata_root(&self) -> Option<&std::path::Path> {
@@ -897,11 +922,17 @@ impl FileLoader for JsonLoader {
             &mut scratch.layout,
             self.types.as_deref(),
         )?;
-        let id = self.id(input.path)?;
+        let rel_stem = self.id(input.path)?;
         let folder = (!self.folder_rules.is_empty())
-            .then(|| folder_from_id(id.as_ref()))
+            .then(|| folder_from_id(rel_stem.as_ref()))
             .flatten();
-        self.emit_records(input, id.as_ref(), folder.as_deref(), &row, &mut emit)
+        let id = match self.record_id_mode {
+            RecordIdMode::RelativePath => rel_stem.as_ref(),
+            RecordIdMode::Filename => rel_stem
+                .rsplit_once(['/', '\\'])
+                .map_or(rel_stem.as_ref(), |(_, file)| file),
+        };
+        self.emit_records(input, id, folder.as_deref(), &row, &mut emit)
     }
 
     async fn inline_records(
