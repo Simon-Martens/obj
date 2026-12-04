@@ -267,10 +267,12 @@ impl<'a, L: IndexLoader> FieldExtractor<'a, L> {
         self.cache.extract(relation, tail, 0, cancel).await
     }
 
+    /// Total target records decoded from disk to resolve uncached relation hops.
     pub fn candidates_scanned(&self) -> u64 {
         self.cache.scanned
     }
 
+    /// Total target files opened on disk by this extractor's cache.
     pub fn files_opened(&self) -> u64 {
         self.cache.files
     }

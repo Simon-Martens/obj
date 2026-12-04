@@ -4,15 +4,42 @@ use std::ops::ControlFlow::{self, Break, Continue};
 
 /// Reusable zero-allocation sink passed to [`Record::read_fts`].
 ///
-/// Use [`Self::emit`] to pass borrowed slices with zero copies.
-/// Use [`Self::buffer`] followed by [`Self::emit_buffer`] to format derived text without
-/// per-record heap allocations.
+/// `FtsSink` lets loaders feed text into custom named FTS indexes without allocating a
+/// `String` per record:
+///
+/// - Call [`Self::emit`] to borrow an existing `&str` directly with zero copies.
+/// - Call [`Self::buffer`] to obtain a cleared reusable `&mut String`, format derived or
+///   normalized text into it, and then call [`Self::emit_buffer`].
+///
+/// Both [`Self::emit`] and [`Self::emit_buffer`] return `Ok(ControlFlow::Break(()))` when
+/// the consumer has already matched and needs no further spans; implementations should stop
+/// emitting immediately on `Break(())`.
+///
+/// ```
+/// use obj_core::FtsSink;
+/// use std::fmt::Write;
+/// use std::ops::ControlFlow;
+///
+/// let mut scratch = String::new();
+/// let mut seen = Vec::new();
+/// let mut on_span = |span: &str| {
+///     seen.push(span.to_owned());
+///     Ok(ControlFlow::Continue(()))
+/// };
+/// let mut sink = FtsSink::new(&mut scratch, &mut on_span);
+/// sink.emit("raw-field")?;
+/// write!(sink.buffer(), "{}-{}", "prefix", 42).unwrap();
+/// sink.emit_buffer()?;
+/// assert_eq!(seen, ["raw-field", "prefix-42"]);
+/// # Ok::<(), obj_core::Error>(())
+/// ```
 pub struct FtsSink<'a> {
     format: &'a mut String,
     emit: &'a mut dyn FnMut(&str) -> Result<ControlFlow<()>, Error>,
 }
 
 impl<'a> FtsSink<'a> {
+    /// Construct a sink backed by a caller-owned reusable `format` buffer and `emit` callback.
     pub fn new(
         format: &'a mut String,
         emit: &'a mut dyn FnMut(&str) -> Result<ControlFlow<()>, Error>,
@@ -21,11 +48,17 @@ impl<'a> FtsSink<'a> {
     }
 
     /// Emit a borrowed text slice directly with zero copies.
+    ///
+    /// Returns `Ok(ControlFlow::Break(()))` when the consumer can stop early (for example,
+    /// once a candidate scan has already found a match).
     pub fn emit(&mut self, span: &str) -> Result<ControlFlow<()>, Error> {
         (self.emit)(span)
     }
 
-    /// Clear and return the reusable formatting scratch buffer. Call [`Self::emit_buffer`] next.
+    /// Clear and return the reusable formatting scratch buffer.
+    ///
+    /// Write derived or normalized text into the returned `&mut String`, then call
+    /// [`Self::emit_buffer`] to emit it without allocating per record.
     pub fn buffer(&mut self) -> &mut String {
         self.format.clear();
         assert!(self.format.is_empty());
@@ -38,64 +71,110 @@ impl<'a> FtsSink<'a> {
     }
 }
 
-/// Emit one scalar, or an Array/Object marker followed by its elements/fields in order.
-/// Object field names must be unique. Emit decoded Unicode text and valid
-/// decimal number tokens. On `Ok(ControlFlow::Break(()))`, stop emitting events for this
-/// read and return `Ok(())`. Return visitor errors to the caller. Readers must
-/// keep values logically immutable for the entire collection lifetime. Traversal supports
-/// up to 128 levels below the root.
+/// Format-independent streaming interface for a record or nested value.
 ///
-/// All Serde Serialize types implement this trait. A loader can also implement
-/// it directly on its own record type and lend fields from its input buffer.
-/// For existing or foreign row types use [crate::Records::with_reader].
-/// Use field names for map keys. The Serde adapter also accepts numbers and
-/// booleans as map keys and requires finite floating-point values. A Serde
-/// map can lend key and value together with serialize_entry. When a serializer
-/// provides a transient key separately, the adapter retains it until the value.
+/// # Contract
+///
+/// Implementations of [`Record::read`] must emit either:
+/// - a single scalar [`Event`], or
+/// - [`Event::Array`] followed by zero or more [`Event::Element`] events in order, or
+/// - [`Event::Object`] followed by zero or more [`Event::Field`] events with unique keys.
+///
+/// Child references passed in [`Event::Element`] and [`Event::Field`] need only live for the
+/// duration of the callback invocation. When `emit` returns `Ok(ControlFlow::Break(()))`, stop
+/// emitting events for this call and return `Ok(())`. Propagate any `Err` returned by `emit`.
+///
+/// Emit decoded UTF-8 text and valid decimal number tokens (up to 4,096 significant digits).
+/// Traversal supports up to 128 levels below the root ([`Error::DepthLimit`]). Records must
+/// remain logically immutable for the lifetime of an in-memory [`Collection`](crate::Collection).
+///
+/// # Implementations
+///
+/// - Every `T: serde::Serialize` implements `Record` automatically (map keys may be strings,
+///   numbers, or booleans; floating-point values must be finite).
+/// - Custom loaders typically implement `Record` directly on a lightweight borrowed view over
+///   their parsed file buffer to avoid allocating an intermediate DOM.
+/// - For foreign types that cannot implement `Record` directly, wrap a slice with
+///   [`Records::with_reader`](crate::Records::with_reader) (and optionally
+///   [`Records::with_fts_reader`](crate::Records::with_fts_reader)).
 pub trait Record {
     /// Emit custom-selected or custom-formatted text spans for one declared custom FTS index.
     ///
-    /// Called during indexing only for index names declared in [`crate::Settings::fts_indexes`],
-    /// and during default candidate verification only for the queried custom FTS index.
-    /// Stop emitting and return `Ok(())` when `sink.emit` or `sink.emit_buffer` returns
-    /// `Ok(ControlFlow::Break(()))`.
+    /// Called during indexing only for index names declared in [`Settings::fts_indexes`](crate::Settings::fts_indexes),
+    /// and during candidate verification only for the queried custom FTS index.
+    /// Stop emitting and return `Ok(())` when [`FtsSink::emit`] or [`FtsSink::emit_buffer`]
+    /// returns `Ok(ControlFlow::Break(()))`.
+    ///
+    /// The default implementation emits nothing.
     fn read_fts(&self, index: &str, sink: &mut FtsSink<'_>) -> Result<(), Error> {
         let _ = (index, sink);
         Ok(())
     }
 
-    /// Mark a malformed record slice for raw full-text indexing and core decoding.
+    /// Return `true` when this record is a raw-text fallback emitted for a malformed file.
+    ///
+    /// Used by the file-ingestion engine to route malformed files through raw full-text indexing
+    /// and core fallback decoding when [`BuildOptions::index_failed_as_raw_text`](crate::BuildOptions::index_failed_as_raw_text)
+    /// is enabled.
     fn is_raw_fallback(&self) -> bool {
         false
     }
 
+    /// Stream this value's scalar event or container header and immediate children into `emit`.
     fn read(&self, emit: &mut Visitor<'_>) -> Result<(), Error>;
 }
 
-/// Requests the next event or ends this shallow read.
+/// Callback passed to [`Record::read`]; returns `Continue(())` to request the next event
+/// or `Break(())` to stop the current shallow visit early.
 pub type Visitor<'a> = dyn FnMut(Event<'_>) -> Result<ControlFlow<()>, Error> + 'a;
 
-/// A scalar value or a borrowed child. Decimal text retains its source spelling.
+/// One scalar value or shallow container/child event emitted by [`Record::read`].
+///
+/// Borrowed slices (`&'a str`) and child [`Record`] references live only for the single
+/// callback invocation. Decimal number tokens retain their exact source spelling.
 #[derive(Clone, Copy)]
 pub enum Event<'a> {
+    /// Proleptic Gregorian calendar date.
     Date(crate::DateKey),
+    /// Wall-clock time of day with nanosecond precision.
     Time(crate::TimeKey),
+    /// UTC timestamp with nanosecond precision.
     Datetime(crate::DatetimeKey),
+    /// IPv4 or IPv6 address.
     Ip(crate::IpKey),
 
+    /// JSON/domain `null` value.
     Null,
+    /// Boolean scalar.
     Bool(bool),
+    /// Valid decimal number token (exact source spelling, e.g. `"-12.50"` or `"1e6"`).
     Number(&'a str),
+    /// Decoded UTF-8 string scalar.
     Text(&'a str),
+    /// Record or field identifier string (indexed with identifier semantics).
     Id(&'a str),
-    Relation { collection: &'a str, id: &'a str },
+    /// Cross-collection reference pointing to record `id` in `collection`.
+    Relation {
+        /// Name of the referenced target collection.
+        collection: &'a str,
+        /// Referenced record identifier in `collection`.
+        id: &'a str,
+    },
+    /// Header announcing an array; followed by zero or more [`Event::Element`] events.
     Array,
+    /// Header announcing an object; followed by zero or more [`Event::Field`] events.
     Object,
+    /// One element of an array, borrowed as a nested [`Record`].
     Element(&'a dyn Record),
+    /// One named field `(key, value)` of an object, with `value` borrowed as a nested [`Record`].
     Field(&'a str, &'a dyn Record),
 }
 
-/// Every domain spelling fits in 64 ASCII bytes, including an out-of-calendar i128.
+/// Stack-allocated canonical ASCII string for native domain events (`Date`, `Time`, `Datetime`,
+/// `Ip`).
+///
+/// Every canonical domain spelling fits within 64 ASCII bytes, avoiding heap allocation when
+/// scanning or formatting domain scalars. Dereferences to `&str`.
 pub struct DomainText {
     bytes: [u8; 64],
     len: usize,

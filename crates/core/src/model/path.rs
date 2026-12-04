@@ -1,12 +1,22 @@
-/// A path is a sequence of literal property names and explicit array steps.
+/// A sequence of literal property names and explicit array steps addressing values in a [`Record`](crate::Record).
+///
+/// An empty `Path` (`Path::root()`) addresses the record root (`@root`).
 #[derive(serde::Deserialize, Clone, Debug, Default, Eq, PartialEq, Ord, PartialOrd)]
-pub struct Path(pub Vec<PathStep>);
+pub struct Path(
+    /// Ordered traversal steps from the record root.
+    pub Vec<PathStep>,
+);
 
-/// A single traversal step. An array step selects immediate elements in order.
+/// A single traversal step inside a [`Path`].
+///
+/// Array steps select immediate elements in source order; object keys match exact property names.
 #[derive(serde::Deserialize, Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum PathStep {
+    /// Select an object property by exact UTF-8 key name.
     Key(String),
+    /// Select every immediate element of an array (`[*]`).
     Each,
+    /// Select a single zero-based element of an array (`[index]`).
     Index(u32),
 }
 

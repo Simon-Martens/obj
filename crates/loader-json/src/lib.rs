@@ -1,13 +1,124 @@
-//! Load one JSON value per file into an obj collection.
+//! JSON file loader ([`JsonLoader`]) and multi-collection index alias ([`JsonIndex`]) for
+//! `obj-core`.
+//!
+//! `obj-loader-json` indexes directories of JSON documents (one JSON value per regular file) into
+//! [`obj_core::FileCollection`] or multi-collection [`JsonIndex`] (`obj_core::FileIndex<JsonLoader>`)
+//! stores. Parsing is backed by reusable per-worker scratch buffers ([`JsonScratch`]) so files are
+//! read and parsed once per worker without constructing an intermediate DOM.
+//!
+//! # Discovery & Record Identifiers
+//!
+//! - [`JsonLoader::new`] scans immediate regular files matching `.json` (case-sensitive).
+//! - Enable subdirectories with [`JsonLoader::recursive`] (symlinks are skipped) and customize
+//!   suffixes with [`JsonLoader::extensions`] (accepting `"json"`, `".json"`, or `"*.json"`).
+//! - Logical input order is deterministic path order (`path_order() == true`).
+//! - Each file's record ID is its UTF-8 path relative to the loader's root directory with the
+//!   final extension removed. Files sharing a stem across different accepted extensions keep the
+//!   same ID and are indexed as separate records.
+//!
+//! # Indexing, Typed Fields, and Relations
+//!
+//! Configure schema directly on the loader with fluent helpers:
+//! - [`JsonLoader::index_field`] / [`JsonLoader::index_fields`] — index paths for `O(log N)`
+//!   equality, range scans, facets, and zero-scan sorting.
+//! - [`JsonLoader::index_typed_field`] / [`JsonLoader::with_field_type`] — parse JSON strings at
+//!   a path into native [`obj_core::FieldType`] scalars (`Date`, `Time`, `Datetime`, `Ip`, `Id`).
+//! - [`JsonLoader::index_relation`] / [`JsonLoader::with_relation`] — declare foreign-key
+//!   references to another named collection inside a [`JsonIndex`].
+//! - [`JsonLoader::auto_fts`] — toggle automatic whole-record bigram FTS indexing (on by default).
 //!
 //! ```no_run
-//! use obj_core::BuildOptions;
+//! use obj_core::{BuildOptions, FieldType, Query};
 //! use obj_loader_json::JsonLoader;
+//!
 //! # async fn run() -> Result<(), obj_core::Error> {
-//! let collection = JsonLoader::new("records")?.recursive(true)
+//! let collection = JsonLoader::new("records")?
+//!     .recursive(true)
 //!     .extensions(["json", "*.record"])?
-//!     .index_field("year")?.build(BuildOptions::default()).await?;
-//! # Ok(()) }
+//!     .index_field("year")?
+//!     .index_typed_field("published", FieldType::Date)?
+//!     .build(BuildOptions::default())
+//!     .await?;
+//!
+//! let page = collection
+//!     .query(Query::parse(r#"published >= 2024-01-01 && "Faust""#)?)
+//!     .collect()
+//!     .await?;
+//! println!("matched {} records", page.summary.total);
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # Custom Named FTS Indexes & Cache Versioning
+//!
+//! Register up to [`obj_core::FTS_INDEXES_MAX`] custom named bigram FTS indexes with
+//! [`JsonLoader::custom_fts`]. Extractors receive the already-parsed `&dyn Record` (zero
+//! re-parsing) and a reusable [`obj_core::FtsSink`] (zero per-record heap allocation).
+//!
+//! Because Rust closures cannot be serialized into on-disk caches:
+//! 1. Set [`JsonLoader::loader_version`] whenever your extraction or normalization logic changes
+//!    so reopening a stale cache fails fast with [`obj_core::OpenError::SchemaChanged`].
+//! 2. When reopening a single collection via [`JsonLoader::open`], register the same `custom_fts`
+//!    extractors on the loader first.
+//! 3. When reopening a multi-collection [`JsonIndex`], use [`JsonIndex::open_with`] to reattach
+//!    extractors and set the expected `loader_version` per collection.
+//!
+//! ```no_run
+//! use obj_core::{
+//!     BuildOptions, CacheOptions, CancelToken, Event, Path, Query, Record,
+//! };
+//! use obj_loader_json::{JsonIndex, JsonLoader};
+//! use std::fmt::Write;
+//!
+//! fn extract_digits(record: &dyn Record, sink: &mut obj_core::FtsSink<'_>) -> Result<(), obj_core::Error> {
+//!     Path::field("phone").visit(record, |field| {
+//!         field.read(&mut |event| {
+//!             if let Event::Text(text) = event {
+//!                 let buf = sink.buffer();
+//!                 for ch in text.chars().filter(char::is_ascii_digit) {
+//!                     let _ = write!(buf, "{ch}");
+//!                 }
+//!                 return sink.emit_buffer();
+//!             }
+//!             Ok(std::ops::ControlFlow::Continue(()))
+//!         })
+//!     })
+//! }
+//!
+//! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
+//! // Build a persistent multi-collection cache:
+//! let mut builder = JsonIndex::cache_builder(
+//!     "cache",
+//!     BuildOptions::default(),
+//!     CacheOptions::default(),
+//!     &CancelToken::none(),
+//! )?;
+//! JsonLoader::new("contacts")?
+//!     .loader_version("contacts-v1")
+//!     .custom_fts("digits", extract_digits)?
+//!     .build_into_cache(&mut builder, "contacts")
+//!     .await?;
+//! let _built = builder.finish()?;
+//!
+//! // Reopen via zero-copy mmap, reattaching the runtime extractor and checking loader_version:
+//! let reopened = JsonIndex::open_with(
+//!     "cache",
+//!     BuildOptions::default(),
+//!     CacheOptions::default(),
+//!     |name, loader, _settings| match name {
+//!         "contacts" => loader
+//!             .loader_version("contacts-v1")
+//!             .custom_fts("digits", extract_digits),
+//!         _ => Ok(loader),
+//!     },
+//! )?;
+//! let page = reopened
+//!     .query("contacts", Query::parse(r#"digits:"555010""#)?)
+//!     .collect()
+//!     .await?;
+//! println!("matched {} contacts", page.summary.total);
+//! # Ok(())
+//! # }
 //! ```
 mod discovery;
 mod index;
@@ -37,10 +148,16 @@ type CustomFtsExtractor =
 
 type Extractors = BTreeMap<String, Arc<CustomFtsExtractor>>;
 
-/// Collection source. Each matching regular file supplies one record in relative-path order.
-/// The ID is its UTF-8 relative path with the final extension removed.
-/// Files with the same stem and different accepted extensions share an ID and are indexed
-/// separately.
+/// JSON directory loader implementing [`obj_core::FileLoader`] and [`obj_core::IndexLoader`].
+///
+/// Each matching regular file supplies one record in deterministic relative-path order.
+/// Its record ID is its UTF-8 relative path with the final extension removed (files sharing a stem
+/// with different accepted extensions share an ID and are indexed as separate records).
+///
+/// Configure discovery, indexed fields, semantic [`FieldType`]s, cross-collection relations,
+/// custom named FTS extractors ([`Self::custom_fts`]), and cache invalidation version
+/// ([`Self::loader_version`]) via builder methods, then build or open a [`FileCollection`] or
+/// [`JsonIndex`].
 pub struct JsonLoader {
     custom_fts: Option<Arc<Extractors>>,
     loader_version_set: bool,
@@ -309,10 +426,12 @@ impl JsonLoader {
         Ok(self)
     }
 
+    /// Borrow the relation declarations configured on this loader (`field_path -> target_collection`).
     pub fn configured_relations(&self) -> &BTreeMap<FieldPath, String> {
         &self.relations
     }
 
+    /// Borrow the semantic [`FieldType`] declarations configured on this loader (`field_path -> type`).
     pub fn configured_field_types(&self) -> &BTreeMap<FieldPath, FieldType> {
         &self.field_types
     }
@@ -474,7 +593,10 @@ impl<R: Record> Record for JsonRecord<'_, R> {
     }
 }
 
-/// Per-worker JSON layout and span scratch.
+/// Per-worker reusable JSON parser layout and string-span scratch buffers.
+///
+/// Owned by each `obj-core` ingestion and scan worker via [`FileLoader::Scratch`] so JSON files
+/// are parsed and scanned without per-record heap allocations.
 #[derive(Default)]
 pub struct JsonScratch {
     layout: layout::Layout,

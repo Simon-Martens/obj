@@ -31,34 +31,50 @@ const _: () = {
     assert!(STAT_WORKERS_MAX > 0);
 };
 
-/// File path and metadata collected without opening the file's contents.
+/// Source file path and captured OS metadata returned by [`FileLoader::discover_metadata`]
+/// without reading file contents.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DiscoveredFile {
+    /// Absolute or loader-canonical path to the source file.
     pub path: PathBuf,
+    /// File length and timestamps read from filesystem metadata.
     pub version: FileVersion,
 }
 
-/// Explicit file-level mutations to apply atomically to a [`FileCollection`].
+/// Explicit file-level mutations applied atomically via [`FileCollection::apply_changes`].
 #[derive(Clone, Debug, Default)]
 pub struct FileMutation {
+    /// Newly created file paths to ingest (existing paths are treated as updates).
     pub added: Vec<PathBuf>,
+    /// Modified file paths whose old slots should be tombstoned and replaced with fresh segments.
     pub updated: Vec<PathBuf>,
+    /// Deleted file paths whose slots and failure diagnostics should be removed.
     pub removed: Vec<PathBuf>,
 }
 
-/// Counts and wall timings from an incremental mutation or [`FileCollection::refresh`] call.
+/// Counts and wall-clock timing reported by [`FileCollection::apply_changes`],
+/// [`FileCollection::add_file`], [`FileCollection::update_file`], and [`FileCollection::refresh`].
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct RefreshSummary {
+    /// New files ingested.
     pub files_added: u64,
+    /// Existing files whose contents changed and were re-indexed.
     pub files_updated: u64,
+    /// Previously tracked files removed from the collection.
     pub files_removed: u64,
+    /// Tracked files whose metadata (or content hash) matched with no changes.
     pub files_unchanged: u64,
     /// Files whose `mtime` changed without changing bytes (metadata updated, zero re-indexing).
     pub files_metadata_only: u64,
+    /// Added or updated files that failed ingestion and were recorded in `failed_files`.
     pub files_failed: u64,
+    /// New record slots appended into fresh delta segments.
     pub records_added: u64,
+    /// Previous record slots tombstoned for removed or updated files.
     pub records_deleted: u64,
+    /// New sealed delta segments appended to the collection.
     pub segments_added: u32,
+    /// Total wall-clock duration of the mutation/refresh in nanoseconds.
     pub elapsed_ns: u128,
 }
 

@@ -1,6 +1,14 @@
-//! Loader-side decoding. Keep plain input borrowed. Retain the returned
-//! owned text in the loader when escape or entity expansion changes bytes.
-//! Enable individual decoders with the `json-helpers`, `xml-helpers`, or `html-helpers` feature.
+//! Reusable building blocks for custom [`FileLoader`](crate::ingestion) authors:
+//!
+//! - **Scanning & custom FTS verification (`file-ingestion` feature):** `TextFinder`, `scan_str`,
+//!   `scan_bytes`, and `scan_fts` implement the engine's exact literal and regex matching rules
+//!   (including Unicode case folding and custom [`Record::read_fts`](crate::Record::read_fts)
+//!   verification) with reusable scratch buffers.
+//! - **Plain-text ingestion:** [`RawTextRecord`], [`is_likely_binary`], and (with
+//!   `file-ingestion`) `RawTextLoader` / `RawTextMode` for indexing whole plain-text files or
+//!   newline-delimited lines.
+//! - **Zero-copy text decoders (optional features):** Enable `json-helpers`, `xml-helpers`, or
+//!   `html-helpers` to decode escaped strings/entities while borrowing unescaped input slices.
 #[cfg(any(
     feature = "json-helpers",
     feature = "xml-helpers",

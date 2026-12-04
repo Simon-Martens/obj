@@ -14,27 +14,47 @@ use crate::Error;
 /// Owned format-independent structured record value preserving exact decimal numbers.
 pub type Value = Literal<'static>;
 
-/// Format-independent value or query literal. Numeric tokens retain exact decimal precision.
+/// Format-independent structured value or query literal.
+///
+/// Numeric tokens are stored as exact decimal strings rather than IEEE 754 floats so large
+/// integers and high-precision decimals compare without loss of precision.
 #[derive(serde::Deserialize, Debug, Clone, Eq, PartialEq)]
 pub enum Literal<'a> {
+    /// Proleptic Gregorian calendar date (`@date(...)`).
     Date(crate::DateKey),
+    /// Wall-clock time of day (`@time(...)`).
     Time(crate::TimeKey),
+    /// UTC timestamp (`@datetime(...)`).
     Datetime(crate::DatetimeKey),
+    /// IPv4 or IPv6 address (`@ip(...)`).
     Ip(crate::IpKey),
+    /// Inclusive calendar date period (`@period(...)`), used in query comparisons.
     DatePeriod(crate::DatePeriod),
+    /// Dynamic UTC temporal macro (`@now`, `@today`, `@now - 7d`, etc.), resolved at query time.
     TemporalMacro(crate::TemporalMacro),
+    /// Normalized IPv4/IPv6 CIDR network range (`@cidr(...)`), used in query comparisons.
     Cidr(crate::CidrRange),
 
+    /// Null scalar.
     Null,
+    /// Boolean scalar.
     Bool(bool),
+    /// Exact decimal number token (e.g. `"42"`, `"-3.14"`, `"1e18"`).
     Number(Cow<'a, str>),
+    /// UTF-8 string scalar.
     String(Cow<'a, str>),
+    /// Identifier scalar (`Event::Id`).
     Id(Cow<'a, str>),
+    /// Cross-collection relation reference (`Event::Relation`).
     Relation {
+        /// Target collection name.
         collection: Cow<'a, str>,
+        /// Target record identifier within `collection`.
         id: Cow<'a, str>,
     },
+    /// Ordered sequence of nested values.
     Array(Vec<Literal<'a>>),
+    /// Map of property names to nested values.
     Object(BTreeMap<String, Literal<'a>>),
 }
 

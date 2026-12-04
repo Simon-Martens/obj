@@ -67,13 +67,16 @@ impl<'a> FacetRequest<'a> {
 /// One distinct scalar value and the number of live records containing it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FacetBucket {
+    /// Distinct scalar value observed at the requested field path.
     pub value: Value,
+    /// Number of live (matching) records containing `value`.
     pub count: u64,
 }
 
 /// One page of enumerated facet buckets plus exact cardinality metadata.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FacetPage {
+    /// Ordered facet buckets for the requested `offset`/`limit` slice.
     pub buckets: Vec<FacetBucket>,
     /// Total number of distinct matching values with `count > 0` before `offset`/`limit`.
     pub distinct_total: u64,

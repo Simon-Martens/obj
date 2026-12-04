@@ -70,14 +70,24 @@ const _: () = {
     assert!(MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR == 4);
 };
 
-/// Why opening a persisted index or collection failed.
+/// Reason why opening a persisted [`FileCollection`] or [`super::FileIndex`] failed.
+///
+/// `open` never silently rebuilds a cache; callers match on `OpenError` to decide whether to
+/// build a fresh cache, rebuild on schema change, or surface corruption/I/O failures.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum OpenError {
+    /// The cache directory or manifest (`manifest.bin` / `index.bin`) does not exist.
     MissingCache,
+    /// The persisted binary format version is incompatible with this version of `obj-core`.
     IncompatibleVersion,
+    /// The persisted schema, [`Settings::loader_version`], loader `schema_fingerprint`,
+    /// `path_order`, or registered custom FTS indexes do not match the caller's configuration.
     SchemaChanged,
+    /// Caller-supplied [`Settings`] or `open_with` configuration callback failed validation.
     InvalidSettings(String),
+    /// A manifest, tombstone file, or segment file failed structural or checksum validation.
     CorruptCache(String),
+    /// Filesystem or `mmap` I/O error while opening the cache.
     Io(String),
 }
 

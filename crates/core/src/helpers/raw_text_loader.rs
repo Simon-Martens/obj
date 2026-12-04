@@ -13,16 +13,40 @@ use std::{
 
 const RAW_TEXT_LOADER_CONFIG_VERSION: u8 = 1;
 
-/// Split plain text into whole files or newline-delimited records.
+/// Record boundary policy for [`RawTextLoader`].
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[serde(rename_all = "kebab-case")]
 pub enum RawTextMode {
+    /// Emit one record per file whose ID is its path relative to the loader's root directory.
     #[default]
     WholeFile,
+    /// Emit one record per newline-delimited line (`<relative_path>:<1-based-line>`), stripping a
+    /// trailing `\r` on read while preserving exact source byte ranges.
     Lines,
 }
 
-/// Read plain text as ordinary root string records. Discovery skips symlink entries.
+/// Built-in [`FileLoader`] and [`IndexLoader`] for plain-text directories.
+///
+/// Each record is exposed as a root UTF-8 string (`@root`) via [`RawTextRecord`], making logs,
+/// notes, and source trees searchable with full-text queries, regexes, and catalog metadata filters.
+/// Discovery skips symlink entries and by default skips binary files detected by
+/// [`is_likely_binary`].
+///
+/// ```no_run
+/// use obj_core::{BuildOptions, FileCollection, Query, Settings};
+/// use obj_core::helpers::{RawTextLoader, RawTextMode};
+///
+/// # async fn run() -> Result<(), obj_core::Error> {
+/// let loader = RawTextLoader::new("logs")?
+///     .recursive(true)
+///     .extensions(["log", "txt"])
+///     .mode(RawTextMode::Lines);
+/// let col = FileCollection::build(loader, Settings::new(), BuildOptions::default()).await?;
+/// let page = col.query(Query::parse(r#""ERROR" && @file.size >= 1KB"#)?).collect().await?;
+/// println!("matched {} lines", page.summary.total);
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RawTextLoader {
     directory: PathBuf,
@@ -33,7 +57,8 @@ pub struct RawTextLoader {
 }
 
 impl RawTextLoader {
-    /// Index all regular files immediately under the directory, skipping binary content.
+    /// Create a loader indexing immediate regular files under `directory` in
+    /// [`RawTextMode::WholeFile`] mode while skipping likely binary files.
     pub fn new(directory: impl AsRef<Path>) -> Result<Self, Error> {
         let path = std::path::absolute(directory)?;
         Ok(Self {
@@ -45,22 +70,25 @@ impl RawTextLoader {
         })
     }
 
+    /// Recurse into subdirectories when `true` (default `false`; symlinks are skipped).
     pub fn recursive(mut self, recursive: bool) -> Self {
         self.recursive = recursive;
         self
     }
 
-    /// Match exact, case-sensitive extensions without a leading dot. Empty matches every file.
+    /// Filter to exact, case-sensitive file extensions without a leading dot (empty matches all).
     pub fn extensions(mut self, extensions: impl IntoIterator<Item = impl Into<OsString>>) -> Self {
         self.extensions = extensions.into_iter().map(Into::into).collect();
         self
     }
 
+    /// Choose whether each file emits a single record or one record per line.
     pub fn mode(mut self, mode: RawTextMode) -> Self {
         self.mode = mode;
         self
     }
 
+    /// Skip files containing a NUL byte in their first 8 KiB when `true` (default `true`).
     pub fn skip_binary(mut self, skip_binary: bool) -> Self {
         self.skip_binary = skip_binary;
         self

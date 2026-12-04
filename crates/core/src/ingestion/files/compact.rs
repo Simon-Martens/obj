@@ -36,14 +36,20 @@ impl Default for CompactPolicy {
     }
 }
 
-/// Work performed by [`FileCollection::compact`].
+/// Counts and wall-clock timing reported by [`FileCollection::compact`].
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct CompactSummary {
+    /// Segment count before compaction.
     pub segments_before: u32,
+    /// Segment count after compaction.
     pub segments_after: u32,
+    /// Clean segments kept without re-reading their source files.
     pub segments_reused: u32,
+    /// Dirty or merged segments freshly rebuilt during compaction.
     pub segments_rebuilt: u32,
+    /// Number of tombstoned record slots reclaimed.
     pub tombstones_reclaimed: u64,
+    /// Total wall-clock duration of compaction in nanoseconds.
     pub elapsed_ns: u128,
 }
 

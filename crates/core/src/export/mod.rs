@@ -24,7 +24,10 @@ pub enum JsonStyle {
     #[default]
     Compact,
     /// Multi-line indented JSON using `indent` per nesting level.
-    Pretty { indent: &'static str },
+    Pretty {
+        /// Indentation sequence emitted once per nesting level (e.g. `"  "` or `"\t"`).
+        indent: &'static str,
+    },
 }
 
 impl JsonStyle {
@@ -54,7 +57,9 @@ pub enum RelationJsonMode {
 /// Configuration for direct [`Record`](crate::Record) JSON encoding.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct JsonOptions {
+    /// Compact vs. pretty-printed whitespace formatting.
     pub style: JsonStyle,
+    /// Encoding used for [`Event::Relation`](crate::Event::Relation) values.
     pub relations: RelationJsonMode,
 }
 

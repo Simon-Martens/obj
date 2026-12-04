@@ -15,7 +15,9 @@ pub enum JsonStreamFormat {
 /// Options for high-level query-to-JSON export methods on collections and indexes.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct JsonExportOptions {
+    /// Multi-record stream framing (`JsonArray`, `JsonArrayPretty`, or `Ndjson`).
     pub format: JsonStreamFormat,
+    /// Encoding used for [`Event::Relation`](crate::Event::Relation) values.
     pub relations: RelationJsonMode,
     /// When true, wrap each file hit in a metadata envelope (`collection`, `id`, `ordinal`,
     /// `path`, `byte_start`, `byte_end`, `size`, `modified_ms`, `data`, optional `matches`).
@@ -28,9 +30,8 @@ pub struct JsonExportOptions {
 /// Stateful streaming writer emitting a sequence of structured records or file hits as JSON.
 ///
 /// Designed to be driven directly inside [`CollectionQuery`](crate::CollectionQuery),
-/// [`FileQuery`](crate::FileQuery), or
-/// [`IndexQuery`](crate::IndexQuery) callbacks without buffering hits or
-/// converting records into [`Value`](crate::Value).
+/// `FileQuery`, or `IndexQuery` callbacks without buffering hits or converting records into
+/// [`Value`](crate::Value).
 pub struct JsonStreamWriter<W: io::Write> {
     writer: W,
     format: JsonStreamFormat,
@@ -69,6 +70,7 @@ impl<'a, R> crate::Collection<'a, R> {
 }
 
 impl<W: Write> JsonStreamWriter<W> {
+    /// Create a new streaming JSON writer wrapping `writer`.
     pub fn new(writer: W, format: JsonStreamFormat, relations: RelationJsonMode) -> Self {
         Self {
             writer,
@@ -78,9 +80,12 @@ impl<W: Write> JsonStreamWriter<W> {
             count: 0,
         }
     }
+
+    /// Number of records/envelopes written to the stream so far.
     pub fn count(&self) -> u64 {
         self.count
     }
+
     fn item(
         &mut self,
         write: impl FnOnce(&mut W, &JsonOptions, usize) -> Result<(), JsonExportError>,
@@ -111,9 +116,14 @@ impl<W: Write> JsonStreamWriter<W> {
         self.count += 1;
         Ok(())
     }
+
+    /// Serialize one [`Record`](crate::Record) as the next item in the stream.
     pub fn write_record(&mut self, record: &dyn crate::Record) -> Result<(), JsonExportError> {
         self.item(|w, o, l| write_record_at(record, w, o, 0, l))
     }
+
+    /// Write one [`FileResult`](crate::FileResult) either as a raw record payload
+    /// (`include_metadata == false`) or wrapped in a metadata envelope (`include_metadata == true`).
     #[cfg(feature = "file-ingestion")]
     pub fn write_file_result(
         &mut self,
@@ -128,6 +138,8 @@ impl<W: Write> JsonStreamWriter<W> {
         }
         self.item(|w, o, l| super::envelope::file_result_at(collection, result, w, o, l))
     }
+
+    /// Write one [`RawFallbackResult`](crate::RawFallbackResult) envelope as the next stream item.
     #[cfg(feature = "file-ingestion")]
     pub fn write_raw_fallback_result(
         &mut self,
@@ -136,6 +148,8 @@ impl<W: Write> JsonStreamWriter<W> {
     ) -> Result<(), JsonExportError> {
         self.item(|w, o, l| super::envelope::raw_result_at(collection, result, w, o, l))
     }
+
+    /// Emit any closing stream delimiter (such as `]` for JSON arrays) and return the inner writer.
     pub fn finish(mut self) -> Result<W, JsonExportError> {
         use JsonStreamFormat::*;
         let end: &[u8] = match (self.format, self.started) {

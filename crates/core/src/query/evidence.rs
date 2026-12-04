@@ -5,20 +5,26 @@ use super::{
     term::{BoundTerm, BoundValue},
 };
 use crate::{Comparison, Error, Event, Modifier, Path, PathStep, Query, Record, Target, Term};
-/// Which kind of query leaf produced a field match.
+/// Kind of query leaf that produced a [`FieldMatch`] highlight.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum MatchKind {
+    /// Literal full-text search leaf ([`Term::Fts`]).
     Fts,
+    /// Regular-expression full-text search leaf ([`Term::FtsRegex`]).
     Regex,
+    /// Structured field or metadata comparison ([`Term::Predicate`]).
     Predicate,
+    /// Modified field or metadata predicate ([`Term::ModifiedPredicate`]).
     Modifier,
 }
 
-/// Half-open UTF-8 byte range `[start, end)` within a matched scalar's decoded text.
+/// Half-open UTF-8 byte range `[start, end)` within a matched scalar's decoded text (or snippet).
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MatchSpan {
+    /// Inclusive UTF-8 byte offset of the match start.
     pub start: usize,
+    /// Exclusive UTF-8 byte offset of the match end.
     pub end: usize,
 }
 
@@ -45,19 +51,23 @@ pub struct FieldMatch {
     pub spans: Vec<MatchSpan>,
 }
 
-/// All bounded match evidence collected for one hit.
+/// All bounded match evidence collected for one delivered hit.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, Eq, PartialEq)]
 pub struct MatchEvidence {
+    /// Matched field/metadata occurrences in evaluation order, bounded by [`EvidenceOptions::max_matches`].
     pub matches: Vec<FieldMatch>,
     /// True when a match, span, or snippet was clipped by an evidence limit.
     pub truncated: bool,
 }
 
-/// Bounds controlling evidence collection size per hit.
+/// Bounds controlling match-evidence collection size per delivered hit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EvidenceOptions {
+    /// Maximum number of [`FieldMatch`] entries recorded per hit (default `32`).
     pub max_matches: usize,
+    /// Maximum number of [`MatchSpan`] ranges recorded per matched field (default `8`).
     pub max_spans_per_match: usize,
+    /// Maximum UTF-8 byte length of the windowed text snippet stored in [`FieldMatch::value`] (default `512`).
     pub max_value_bytes: usize,
 }
 

@@ -35,6 +35,8 @@ pub struct SortCollation {
 }
 
 impl SortCollation {
+    /// Construct a collation spec for a BCP-47 `locale` with default `Tertiary` strength and
+    /// non-numeric digit comparison.
     pub fn new(locale: impl Into<String>) -> Self {
         Self {
             locale: locale.into(),
@@ -109,6 +111,10 @@ pub struct CompiledCollation {
 }
 
 impl CompiledCollation {
+    /// Compile a [`SortCollation`] into a thread-safe ICU collator.
+    ///
+    /// Returns [`Error::InvalidPredicate`] if the `locale-sort` feature is disabled or if
+    /// `spec.locale` is not a valid BCP-47 tag.
     #[cfg(feature = "locale-sort")]
     pub fn compile(spec: &SortCollation) -> Result<Self, Error> {
         use icu_collator::{
@@ -155,6 +161,7 @@ impl CompiledCollation {
         })
     }
 
+    /// Compile a [`SortCollation`] (returns an error when the `locale-sort` feature is disabled).
     #[cfg(not(feature = "locale-sort"))]
     pub fn compile(_: &SortCollation) -> Result<Self, Error> {
         Err(Error::InvalidPredicate(
@@ -162,11 +169,13 @@ impl CompiledCollation {
         ))
     }
 
+    /// Compare two UTF-8 strings using this compiled Unicode collation.
     #[cfg(feature = "locale-sort")]
     pub fn compare(&self, left: &str, right: &str) -> Ordering {
         self.inner.compare(left, right)
     }
 
+    /// Compare two UTF-8 strings (unreachable when the `locale-sort` feature is disabled).
     #[cfg(not(feature = "locale-sort"))]
     pub fn compare(&self, _: &str, _: &str) -> Ordering {
         match self.inner {}

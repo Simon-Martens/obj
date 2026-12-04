@@ -41,66 +41,98 @@ use crate::Path;
 
 pub use error::{Error, ExecuteError};
 
-/// A comparison applied to the values selected by a path.
+/// Comparison operator applied to values selected by a [`Target`].
 #[derive(serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Comparison {
+    /// Exact equality (`=`).
     Eq,
+    /// Inequality (`!=`).
     Ne,
+    /// Strictly less than (`<`).
     Lt,
+    /// Less than or equal (`<=`).
     Le,
+    /// Strictly greater than (`>`).
     Gt,
+    /// Greater than or equal (`>=`).
     Ge,
+    /// Case-sensitive substring/wildcard match (`~`, where `%` matches any sequence).
     Contains,
+    /// Negated case-sensitive substring/wildcard match (`!~`).
     NotContains,
+    /// Unicode case-insensitive substring/wildcard match (`~i`).
     ContainsInsensitive,
+    /// Negated Unicode case-insensitive substring/wildcard match (`!~i`).
     NotContainsInsensitive,
 }
 
-/// Case handling for whole-record literal text search.
+/// Case handling for literal full-text search terms (`Term::Fts`) and facet prefix filters.
 #[derive(serde::Deserialize, Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum CaseSensitivity {
+    /// Exact Unicode scalar matching (default).
     #[default]
     Sensitive,
+    /// Unicode simple/full case-folded matching (`:i` / `:insensitive`).
     Insensitive,
 }
 
-/// Matching options supplied by the trailing regex flags.
+/// Matching options supplied by trailing regex flags on `/pattern/ims`.
 #[derive(serde::Deserialize, Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct RegexFlags {
+    /// Unicode case-insensitive matching (`i`).
     pub case_insensitive: bool,
+    /// Allow `^` and `$` to match line boundaries (`m`).
     pub multi_line: bool,
+    /// Allow `.` to match `\n` (`s`).
     pub dot_matches_new_line: bool,
 }
 
-/// How an operator combines the values selected from an array.
+/// Quantifier combining multiple values selected from an array traversal.
 #[derive(serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Quantifier {
+    /// Require at least one selected value and require every selected value to match (default).
     All,
+    /// Require at least one selected value to match (`?` operator prefix, e.g. `?=`).
     Any,
 }
 
-/// Built-in file catalog and collection fields.
+/// Reserved catalog and file metadata fields available on file-backed collections without
+/// reading record payloads.
 #[derive(serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum MetadataField {
+    /// Loader-assigned record identifier (`@record.id`).
     RecordId,
+    /// Boolean flag indicating whether the record is a raw-text fallback (`@record.raw`).
     RecordRaw,
+    /// Name of the owning collection inside a `FileIndex` or via `with_name` (`@record.collection`).
     RecordCollection,
+    /// Zero-based logical record ordinal in the queried snapshot (`@record.ordinal`).
     RecordOrdinal,
+    /// Inclusive starting byte offset of the record within its source file (`@record.byte_start`).
     RecordByteStart,
+    /// Exclusive ending byte offset of the record within its source file (`@record.byte_end`).
     RecordByteEnd,
+    /// Record payload length in bytes (`@record.byte_length`).
     RecordByteLength,
+    /// Source file path relative to the active metadata root (`@file.path`).
     FilePath,
+    /// Final file name component of the source file (`@file.name`).
     FileName,
+    /// Source file size in bytes (`@file.size`).
     FileSize,
+    /// Source file last-modified UTC timestamp (`@file.modified`).
     FileModified,
+    /// Source file creation UTC timestamp, when available (`@file.created`).
     FileCreated,
 }
 
-/// A record traversal or a reserved catalog field.
+/// A structured record field path or a reserved catalog [`MetadataField`].
 #[derive(serde::Deserialize, Clone, Debug, Eq, PartialEq)]
 pub enum Target {
+    /// Structured field path inside the record body.
     Data(Path),
+    /// Reserved catalog or file metadata field (e.g. `@file.size`, `@record.id`).
     Metadata(MetadataField),
 }
 
@@ -111,6 +143,7 @@ impl From<Path> for Target {
 }
 
 impl MetadataField {
+    /// Return the canonical query-language spelling (e.g. `"@file.size"`).
     pub fn as_str(self) -> &'static str {
         match self {
             Self::RecordRaw => "@record.raw",
@@ -134,6 +167,7 @@ impl MetadataField {
 }
 
 impl Target {
+    /// Return the reserved [`MetadataField`] if this target addresses catalog metadata.
     pub fn metadata(&self) -> Option<MetadataField> {
         match self {
             Self::Metadata(field) => Some(*field),
@@ -141,7 +175,7 @@ impl Target {
         }
     }
 
-    /// Return the record path of a data field.
+    /// Return the record [`Path`] if this target addresses a structured data field.
     pub fn data(&self) -> Option<&Path> {
         match self {
             Self::Data(path) => Some(path),
@@ -150,55 +184,84 @@ impl Target {
     }
 }
 
-/// Right-hand side of a filter comparison.
+/// Right-hand side of a filter comparison: a constant [`Literal`] or another [`Target`] field.
 #[derive(serde::Deserialize, Clone, Debug, Eq, PartialEq)]
 pub enum Operand<'a> {
+    /// Constant literal value (or dynamic temporal macro).
     Literal(Literal<'a>),
+    /// Another field or metadata target evaluated on the same record.
     Field(#[serde(deserialize_with = "deserialize_target")] Target),
 }
 
-/// Transformation applied to selected values before comparison.
+/// Transformation applied to selected values before comparison (`:<modifier>`).
 #[derive(serde::Deserialize, Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Modifier {
+    /// Boolean test for whether the target path exists on the record (`:exists`).
     Exists,
+    /// Boolean test for whether the selected value is `null` or absent (`:null`).
     Null,
+    /// Length of a string (Unicode scalar count), array (element count), or object (field count) (`:length`).
     Length,
+    /// Unicode case-folded lowercase text of a string scalar (`:lower`).
     Lower,
 }
 
-/// Boolean expressions over quantified field predicates and full-text searches.
+/// Filter expression tree combining Boolean operators, quantified field predicates, and
+/// whole-record or custom named FTS searches.
 #[derive(serde::Deserialize, Clone, Debug, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub enum Term<'a> {
+    /// Conjunction requiring every child term to match (`&&`).
     And(Vec<Self>),
+    /// Disjunction requiring at least one child term to match (`||`).
     Or(Vec<Self>),
+    /// Logical negation (`!(...)`).
     Not(Box<Self>),
+    /// Direct comparison against values selected by `path`.
     Predicate {
+        /// Left-hand record path or metadata field.
         #[serde(deserialize_with = "deserialize_target")]
         path: Target,
+        /// Comparison operator.
         comparison: Comparison,
+        /// Array quantification mode (`All` vs `Any`).
         quantifier: Quantifier,
+        /// Right-hand literal or field operand.
         operand: Operand<'a>,
     },
+    /// Comparison after transforming `path` with a [`Modifier`] (`:exists`, `:null`, `:length`, `:lower`).
     ModifiedPredicate {
+        /// Left-hand record path or metadata field.
         #[serde(deserialize_with = "deserialize_target")]
         path: Target,
+        /// Transformation applied before comparing.
         modifier: Modifier,
+        /// Comparison operator.
         comparison: Comparison,
+        /// Array quantification mode (`All` vs `Any`).
         quantifier: Quantifier,
+        /// Right-hand literal or field operand.
         operand: Operand<'a>,
     },
+    /// Regular-expression FTS leaf (`/pattern/flags` or `index_name:/pattern/flags`).
     FtsRegex {
+        /// Target custom FTS index name, or `None` for the default whole-record FTS index.
         #[serde(default)]
         index: Option<String>,
+        /// Rust `regex` pattern string.
         pattern: String,
+        /// Optional `i`, `m`, `s` regex flags.
         #[serde(default)]
         flags: RegexFlags,
     },
+    /// Literal substring FTS leaf (`"needle"` or `index_name:"needle":i`).
     Fts {
+        /// Target custom FTS index name, or `None` for the default whole-record FTS index.
         #[serde(default)]
         index: Option<String>,
+        /// Non-empty substring to search for.
         needle: String,
+        /// Exact vs. Unicode case-folded matching.
         case: CaseSensitivity,
     },
 }
@@ -281,22 +344,27 @@ impl Term<'_> {
     }
 }
 
-/// Direction of present values. Missing values follow all present values.
+/// Ordering direction for present scalar values. Missing and null values always sort last.
 #[derive(serde::Deserialize, Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SortDirection {
+    /// Lowest value first (`ASC`, default).
     #[default]
     Ascending,
+    /// Highest value first (`DESC`).
     Descending,
 }
 
-/// One scalar ordering key. Input ordinal breaks ties after the final key.
+/// One scalar ordering key. Logical input ordinal breaks ties after the final key.
 #[derive(serde::Deserialize, Clone, Debug, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Sort {
+    /// Optional locale-aware Unicode collation applied when comparing string scalars.
     #[serde(default)]
     pub collation: Option<SortCollation>,
+    /// Field path or metadata target providing the sort key.
     #[serde(deserialize_with = "deserialize_target")]
     pub path: Target,
+    /// Ascending or descending direction.
     pub direction: SortDirection,
 }
 
@@ -316,18 +384,26 @@ fn deserialize_target<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Target, 
     }
 }
 
-/// A conjunction evaluated in caller order, with optional ordering and a page.
+/// Top-level query request: conjunction of filter [`Term`]s, optional [`Sort`] keys, pagination,
+/// and optional pinned UTC clock for temporal macros.
 ///
-/// An empty conjunction matches every record. A zero limit still counts all matches.
+/// An empty `terms` list matches every live record. Setting `limit: Some(0)` still computes the
+/// exact total match count while emitting zero hits.
 #[derive(serde::Deserialize, Clone, Debug, Default, Eq, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Query<'a> {
+    /// Optional pinned UTC timestamp in nanoseconds since the Unix epoch used to resolve
+    /// relative temporal macros (`@now`, `@today`, etc.). Defaults to current wall-clock time.
     #[serde(default)]
     pub now_utc_ns: Option<i128>,
+    /// Top-level filter terms combined with logical `AND` in caller order.
     pub terms: Vec<Term<'a>>,
+    /// Ordered sort keys applied before pagination (empty preserves logical input order).
     #[serde(default, deserialize_with = "deserialize_sort")]
     pub sort: Vec<Sort>,
+    /// Number of leading matches to skip before emitting hits.
     pub offset: u64,
+    /// Maximum number of hits to emit (`None` emits all remaining matches).
     pub limit: Option<u64>,
 }
 
@@ -430,18 +506,24 @@ impl<'a> Query<'a> {
     }
 }
 
-/// A result borrowing the original record for its input lifetime.
+/// One matching record yielded from an in-memory [`Collection`](crate::Collection), borrowing
+/// the original input element for its lifetime `'a`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Hit<'a, R> {
+    /// Zero-based index of this record in the input slice.
     pub ordinal: u64,
+    /// Reference to the original input record.
     pub record: &'a R,
+    /// Bounded match highlights when requested via [`CollectionQuery::evidence`].
     pub evidence: Option<MatchEvidence>,
 }
 
-/// Counts from a successful query. The exact total includes matches outside the page.
+/// Exact match and emission counts returned by an in-memory [`CollectionQuery`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct QuerySummary {
+    /// Exact total number of matching records across the entire collection before pagination.
     pub total: u64,
+    /// Number of hits delivered to the caller (bounded by `offset` and `limit`).
     pub emitted: u64,
 }
 

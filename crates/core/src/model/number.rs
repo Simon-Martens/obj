@@ -13,11 +13,14 @@ pub struct NumberKey {
     exponent: i64,
 }
 
-/// A numeric token outside the supported decimal representation.
+/// Error returned when a decimal number token cannot be represented as a normalized key.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NumberError {
+    /// Syntax error (empty token, leading zero on multi-digit integer, invalid characters, etc.).
     InvalidToken,
+    /// Significant coefficient exceeds the engine limit of 4,096 decimal digits.
     CoefficientTooLong,
+    /// Base-10 exponent overflows signed 64-bit integer range.
     ExponentOutOfRange,
 }
 

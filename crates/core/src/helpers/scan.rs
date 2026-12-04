@@ -27,11 +27,15 @@ impl TextFinder {
         }
     }
 
-    /// Whether a nonmatching enclosing raw span can rule out all its decoded scalar spans.
+    /// Return `true` when failing to match an enclosing raw span guarantees that no decoded
+    /// scalar span inside it can match (used by loaders to skip full decoding on literal terms).
     pub fn allows_raw_rejection(&self) -> bool {
         self.compiled().is_none_or(|r| r.raw_rejection_safe)
     }
 
+    /// Compile a literal substring finder with the requested [`CaseSensitivity`].
+    ///
+    /// Returns [`Error::EmptyNeedle`] if `term` is empty.
     pub fn new(term: &str, case: CaseSensitivity) -> Result<Self, Error> {
         if term.is_empty() {
             return Err(Error::EmptyNeedle);
@@ -70,7 +74,43 @@ pub fn scan_bytes(term: &TextFinder, bytes: &[u8], scratch: &mut String) -> Resu
     }
 }
 
-/// Verify a named extractor against a prepared finder using reusable folding and formatting buffers.
+/// Verify one custom named FTS index on `record` against a prepared [`TextFinder`].
+///
+/// Calls [`Record::read_fts`](crate::Record::read_fts) with `index`, passing the reusable
+/// formatting buffer from `scratch`, and checks each emitted span with [`scan_str`] using
+/// `scratch`'s folding buffer. Stops early on the first matching span with zero per-record heap
+/// allocations.
+///
+/// Typical use inside a custom [`FileLoader::scan`](crate::FileLoader::scan) override:
+///
+/// ```
+/// use obj_core::{CaseSensitivity, Error, Event, FtsSink, Record, TextScratch, Visitor};
+/// use obj_core::helpers::{TextFinder, scan_fts};
+///
+/// struct Doc<'a>(&'a str);
+///
+/// impl Record for Doc<'_> {
+///     fn read(&self, emit: &mut Visitor<'_>) -> Result<(), Error> {
+///         let _ = emit(Event::Text(self.0))?;
+///         Ok(())
+///     }
+///
+///     fn read_fts(&self, index: &str, sink: &mut FtsSink<'_>) -> Result<(), Error> {
+///         if index == "lower" {
+///             let buf = sink.buffer();
+///             buf.push_str(&self.0.to_ascii_lowercase());
+///             let _ = sink.emit_buffer()?;
+///         }
+///         Ok(())
+///     }
+/// }
+///
+/// let doc = Doc("Hello-World");
+/// let finder = TextFinder::new("hello", CaseSensitivity::Sensitive)?;
+/// let mut scratch = TextScratch::default();
+/// assert!(scan_fts(&doc, "lower", &finder, &mut scratch)?);
+/// # Ok::<(), Error>(())
+/// ```
 pub fn scan_fts(
     record: &dyn crate::Record,
     index: &str,

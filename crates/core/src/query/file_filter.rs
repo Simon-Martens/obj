@@ -576,7 +576,12 @@ pub(crate) enum ScanSort {
     SuffixOnly(usize),
 }
 
-/// All residual predicates and the optional sort for one borrowed candidate.
+/// Residual predicates, FTS matchers, and optional sort-key extraction for one candidate record
+/// passed to [`FileLoader::scan`](crate::FileLoader::scan).
+///
+/// Loaders overriding `FileLoader::scan` typically call [`Self::take_scratch`] to borrow the
+/// scan worker's reusable [`TextScratch`](super::TextScratch), parse the record once from
+/// `bytes`, and finish by calling either [`Self::evaluate`] or [`Self::evaluate_with_text`].
 pub struct ScanQuery<'a> {
     // Worker-owned buffers for loaders using the default decode-and-evaluate path.
     pub(crate) worker_text: Option<&'a mut super::TextScratch>,
@@ -588,25 +593,34 @@ pub struct ScanQuery<'a> {
     pub(crate) sort: ScanSort,
     pub(crate) hit: FileHit<'a>,
 }
-/// The result of checking a candidate with its optional computed ordering key.
+
+/// Opaque outcome produced by [`ScanQuery::evaluate`] or [`ScanQuery::evaluate_with_text`],
+/// carrying whether the candidate matched along with any deferred sort keys.
 pub struct ScanResult(pub(crate) Option<Result<Box<[Option<ScalarKey>]>, Error>>);
 
 impl<'a> ScanQuery<'a> {
+    /// Borrow the full [`Query`] being executed (for example, to inspect whether text terms are
+    /// present before choosing a parsing strategy).
     pub fn query(&self) -> &Query<'_> {
         &self.filter.query
     }
+
+    /// Borrow the candidate's [`FileHit`] metadata (path, byte range, ID, ordinal, handle).
     pub fn hit(&self) -> &FileHit<'a> {
         &self.hit
     }
 
-    /// Take the scan worker's reusable text scratch buffers if not already taken.
-    /// Loaders overriding [`crate::FileLoader::scan`] can reuse this instead of storing
-    /// a separate [`super::TextScratch`] in `Self::Scratch`.
+    /// Take the scan worker's reusable [`TextScratch`](super::TextScratch) buffers if not already
+    /// taken.
+    ///
+    /// Loaders overriding [`FileLoader::scan`](crate::FileLoader::scan) can reuse these buffers
+    /// instead of allocating separate folding/formatting strings in `Self::Scratch`.
     pub fn take_scratch(&mut self) -> Option<&'a mut super::TextScratch> {
         self.worker_text.take()
     }
 
-    /// Evaluate all remaining conditions on this decoded record and extract a key if it matches.
+    /// Evaluate all residual predicates, whole-record/custom FTS terms, and sort keys against
+    /// `row` in a single pass.
     pub fn evaluate(
         &self,
         row: &dyn Record,
@@ -615,8 +629,11 @@ impl<'a> ScanQuery<'a> {
         self.evaluate_terms(row, |i| self.matches(i, row, scratch))
     }
 
-    /// Verify text against the same decoded record used for field predicates and sorting.
-    /// The callback receives the borrowed index name, or `None` for whole-record FTS.
+    /// Evaluate residual predicates and sort keys against `row`, delegating each FTS or FTS-regex
+    /// term to `text(index, finder, scratch)`.
+    ///
+    /// `index` is `None` for the default whole-record FTS index, or `Some(name)` for a declared
+    /// custom FTS index (typically verified with [`crate::helpers::scan_fts`]).
     pub fn evaluate_with_text(
         &self,
         row: &dyn Record,

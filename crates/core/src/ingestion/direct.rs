@@ -11,8 +11,54 @@ fn empty_read_fts<R>(_: &R, _: &str, _: &mut crate::FtsSink<'_>) -> Result<(), E
     Ok(())
 }
 
-/// An immutable row slice with one shared reader. Hits borrow the original R,
-/// including when a loader uses offsets or other external metadata to read it.
+/// Borrowed slice of records paired with a shared reader and optional custom FTS extractor.
+///
+/// Any `&[R]`, `&[R; N]`, or `&Vec<R>` where `R: Record` converts into `Records<'a, R>`
+/// automatically. For foreign types that cannot implement [`Record`] directly (or when reading
+/// through an external buffer or offset table), construct `Records` with
+/// [`Records::with_reader`] and optionally attach custom FTS extraction via
+/// [`Records::with_fts_reader`].
+///
+/// Query hits borrow the original `&'a R` elements without storing per-record wrapper objects.
+///
+/// ```
+/// use obj_core::{Collection, Event, FtsSink, Query, Records, Settings};
+/// use std::fmt::Write;
+///
+/// struct Row {
+///     id: u32,
+///     code: String,
+/// }
+///
+/// let rows = [
+///     Row { id: 1, code: "AB-123".into() },
+///     Row { id: 2, code: "XY-999".into() },
+/// ];
+/// let read = |row: &Row, emit: &mut obj_core::Visitor<'_>| {
+///     if emit(Event::Object)?.is_continue()
+///         && emit(Event::Field("id", &row.id))?.is_continue()
+///     {
+///         let _ = emit(Event::Field("code", &row.code))?;
+///     }
+///     Ok(())
+/// };
+/// let read_fts = |row: &Row, index: &str, sink: &mut FtsSink<'_>| {
+///     if index == "compact" {
+///         let buf = sink.buffer();
+///         for ch in row.code.chars().filter(char::is_ascii_alphanumeric) {
+///             let _ = write!(buf, "{}", ch.to_ascii_lowercase());
+///         }
+///         let _ = sink.emit_buffer()?;
+///     }
+///     Ok(())
+/// };
+/// let input = Records::with_reader(&rows, &read).with_fts_reader(&read_fts);
+/// let catalog = Collection::build(input, Settings::new().fts_index("compact"))?;
+/// let hits = catalog.query(&Query::parse(r#"compact:"ab123""#)?).collect()?.hits;
+/// assert_eq!(hits.len(), 1);
+/// assert_eq!(hits[0].record.id, 1);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub struct Records<'a, R> {
     pub(crate) rows: &'a [R],
     read: &'a ReadRow<'a, R>,

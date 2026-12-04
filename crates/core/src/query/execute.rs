@@ -16,7 +16,9 @@ use super::{
 /// Page of borrowed resident hits paired with its exact query summary.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CollectionPage<'a, R> {
+    /// Exact match and emission counts for this query.
     pub summary: QuerySummary,
+    /// Matching records for the requested `offset`/`limit` page, borrowing the input slice.
     pub hits: Vec<Hit<'a, R>>,
 }
 

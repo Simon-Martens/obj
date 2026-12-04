@@ -35,19 +35,30 @@ const _: () = {
     assert!(INDEX_FLAG_AUTO_FTS == 2);
 };
 
-/// Loader hook enabling a multi-collection [`FileIndex`] to persist and reconstruct
-/// each collection's source directory (as a relative path) and loader settings.
+/// Persistence hook enabling a multi-collection [`FileIndex`] to save and reconstruct each
+/// collection's source directory (stored relative to the index directory) and loader settings.
+///
+/// Implement `IndexLoader` in addition to [`FileLoader`] when a loader should participate in
+/// multi-collection [`FileIndex`] persistence (`save`, `open`, `open_with`, and
+/// [`FileIndexCacheBuilder`]).
+///
+/// Runtime-only closures (such as custom FTS extractors) cannot be serialized into `encode_config`;
+/// instead, persist deterministic configuration bytes here and reattach runtime closures via
+/// [`FileIndex::open_with`].
 pub trait IndexLoader: FileLoader + Sized {
-    /// Source root directory for this loader (stored relative to `index_dir`).
+    /// Absolute source root directory for this loader (persisted relative to `index_dir`).
     fn source_dir(&self) -> &Path;
 
-    /// Serialize loader-specific configuration (e.g. `recursive`, `extensions`) into `out`.
-    /// Defaults to empty config bytes for loaders that need only `source_dir`.
+    /// Serialize loader-specific configuration (such as `recursive`, `extensions`, field types,
+    /// and relations) into `out`.
+    ///
+    /// Defaults to writing zero bytes for loaders that need only `source_dir`.
     fn encode_config(&self, _out: &mut Vec<u8>) -> Result<(), Error> {
         Ok(())
     }
 
-    /// Reconstruct the loader from a resolved source directory and saved config bytes.
+    /// Reconstruct the loader from its resolved `source_dir` and the bytes written by
+    /// [`Self::encode_config`].
     fn decode_config(source_dir: PathBuf, config: &[u8]) -> Result<Self, Error>;
 }
 
@@ -368,12 +379,16 @@ fn cleanup_orphan_subdirs(
     Ok(())
 }
 
-/// One declared or observed collection reference.
+/// One declared or observed cross-collection relation edge inside a [`FileIndex`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RelationEdge {
+    /// Name of the source collection holding the relation field.
     pub source: String,
+    /// Field path inside `source` that emits [`Event::Relation`](crate::Event::Relation) values.
     pub path: crate::Path,
+    /// Referenced target collection name.
     pub target: String,
+    /// Whether `target` is currently loaded in the [`FileIndex`].
     pub target_loaded: bool,
 }
 
@@ -682,7 +697,15 @@ impl<L: IndexLoader> FileIndex<L> {
         Self::open_with(index_dir, options, cache_options, |_, loader, _| Ok(loader))
     }
 
-    /// Reattach runtime extractors or set the expected loader version before mapping each collection.
+    /// Synchronously open a persisted multi-collection index from `index_dir`, invoking
+    /// `configure(collection_name, decoded_loader, &mut settings)` before mapping each collection.
+    ///
+    /// Use `open_with` whenever collections require runtime-only configuration that is not stored
+    /// in `index.bin` (for example, reattaching custom FTS extractors on `JsonLoader`, or
+    /// asserting an expected [`Settings::loader_version`] so stale caches return
+    /// [`OpenError::SchemaChanged`]).
+    ///
+    /// Never auto-refreshes, auto-compacts, or silently rebuilds on error.
     pub fn open_with(
         index_dir: impl AsRef<Path>,
         options: BuildOptions,
@@ -838,11 +861,13 @@ impl<L: IndexLoader> FileIndex<L> {
         Ok((&entry.collection, related))
     }
 
+    /// Borrow a loaded collection by `name`, or `None` if not present.
     pub fn collection(&self, name: &str) -> Option<&FileCollection<L>> {
         self.collection_id(name)
             .and_then(|id| self.collection_by_id(id))
     }
 
+    /// Mutably borrow a loaded collection by `name` (for example, to call `refresh` or `compact`).
     pub fn collection_mut(&mut self, name: &str) -> Option<&mut FileCollection<L>> {
         let id = self.collection_id(name)?;
         self.entries[id.0 as usize].as_mut().map(|e| {
@@ -851,6 +876,7 @@ impl<L: IndexLoader> FileIndex<L> {
         })
     }
 
+    /// Iterate over all `(name, &FileCollection)` pairs in deterministic lexicographic name order.
     pub fn collections(&self) -> impl Iterator<Item = (&str, &FileCollection<L>)> {
         self.by_name.iter().map(|(name, &id)| {
             (
@@ -860,7 +886,8 @@ impl<L: IndexLoader> FileIndex<L> {
         })
     }
 
-    /// Set the workspace base for existing and subsequently inserted collections.
+    /// Set the workspace base path used for relative `@file.path` metadata on existing and
+    /// subsequently inserted collections.
     pub fn set_path_root(&mut self, root: impl AsRef<Path>) {
         self.root = Some(super::relpath::metadata_root(root.as_ref()));
         for entry in self.entries.iter_mut().flatten() {
@@ -868,14 +895,17 @@ impl<L: IndexLoader> FileIndex<L> {
         }
     }
 
+    /// Monotonic index revision, incremented whenever collections are added, replaced, or removed.
     pub fn revision(&self) -> u64 {
         self.revision
     }
 
+    /// Number of loaded collections in this index.
     pub fn len(&self) -> usize {
         self.by_name.len()
     }
 
+    /// Return `true` if this index contains zero loaded collections.
     pub fn is_empty(&self) -> bool {
         self.by_name.is_empty()
     }

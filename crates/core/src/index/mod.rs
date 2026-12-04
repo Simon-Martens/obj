@@ -8,26 +8,36 @@ use crate::{
     storage::{Backend, Cursor, Prepared},
 };
 
-/// The selection indexed by one logical index instance.
+/// The logical target covered by one index instance in a collection.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum IndexTarget {
+    /// A structured field index covering values at one [`Path`].
     Field(Path),
+    /// The automatic whole-record bigram FTS index (enabled by [`Settings::auto_fts`](crate::Settings::auto_fts)).
     WholeRecord,
+    /// A custom named bigram FTS index declared in [`Settings::fts_indexes`](crate::Settings::fts_indexes).
     Fts(String),
 }
 
-/// Public capabilities and coverage of a logical index.
+/// Public capabilities and segment coverage of a logical index.
 ///
-/// Coverage includes each slot in the listed segment prefix, including records
-/// whose field is missing. An empty collection covers zero segments and slots.
+/// Coverage includes every slot in the listed segment prefix, including records whose
+/// indexed field is missing. An empty collection covers zero segments and zero slots.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct IndexInfo {
+    /// Field path or FTS target covered by this index.
     pub target: IndexTarget,
+    /// Whether this index can accelerate exact equality predicates (`=`, `!=`).
     pub equality: bool,
+    /// Whether this index can accelerate ordered range predicates (`<`, `<=`, `>`, `>=`).
     pub range: bool,
+    /// Whether this index can prune literal substring/FTS predicates via bigrams.
     pub literal_text: bool,
+    /// Whether this index can stream slots directly in scalar `SORT BY` order.
     pub scalar_order: bool,
+    /// Number of leading segments covered by this index.
     pub covered_segments: u32,
+    /// Total number of record slots across `covered_segments`.
     pub covered_slots: u64,
 }
 

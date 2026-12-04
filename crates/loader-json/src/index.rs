@@ -12,6 +12,11 @@ const _: () = {
 };
 
 /// Multi-collection persistent index backed by [`JsonLoader`] collections.
+///
+/// Alias for [`obj_core::FileIndex<JsonLoader>`]. Use [`JsonIndex::new`] +
+/// [`JsonLoader::build_into`] + [`JsonIndex::save`] for in-memory builds,
+/// [`JsonIndex::cache_builder`] + [`JsonLoader::build_into_cache`] for bounded-memory streaming
+/// cache builds, and [`JsonIndex::open`] or [`JsonIndex::open_with`] for zero-copy `mmap` opens.
 pub type JsonIndex = FileIndex<JsonLoader>;
 
 impl IndexLoader for JsonLoader {

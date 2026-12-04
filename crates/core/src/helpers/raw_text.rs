@@ -1,13 +1,16 @@
 //! Reusable raw-text record adapter and binary-content heuristic.
 use crate::{Error, Event, Record, Visitor};
 
-/// Borrowed bytes exposed as a single text scalar. Invalid UTF-8 is replaced on read.
+/// Borrowed byte slice exposed as a single root [`Event::Text`] scalar.
+///
+/// Invalid UTF-8 sequences are lossily replaced with U+FFFD on [`Record::read`].
 pub struct RawTextRecord<'a> {
     bytes: &'a [u8],
     fallback: bool,
 }
 
 impl<'a> RawTextRecord<'a> {
+    /// Wrap `bytes` as a normal plain-text record (`is_raw_fallback() == false`).
     pub const fn new(bytes: &'a [u8]) -> Self {
         Self {
             bytes,
@@ -15,6 +18,7 @@ impl<'a> RawTextRecord<'a> {
         }
     }
 
+    /// Wrap `bytes` as a raw-text fallback record for a malformed file (`is_raw_fallback() == true`).
     pub const fn fallback(bytes: &'a [u8]) -> Self {
         Self {
             bytes,
@@ -22,6 +26,7 @@ impl<'a> RawTextRecord<'a> {
         }
     }
 
+    /// Borrow the underlying raw byte slice.
     pub const fn as_bytes(&self) -> &'a [u8] {
         self.bytes
     }

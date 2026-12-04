@@ -25,16 +25,24 @@ pub(super) fn next_collection_uid() -> u64 {
     uid
 }
 
-/// Completion state at one revision. A failed or cancelled build retains its last publications.
+/// Completion state of a [`LiveBuild`] or [`FileCollection`] snapshot.
+///
+/// A failed or cancelled build retains all segments and file diagnostics published prior to
+/// stopping.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BuildState {
+    /// Discovery and worker ingestion are still running.
     Building,
+    /// All discovered files were processed and final ordering was published.
     Complete,
+    /// A fatal error terminated ingestion (individual malformed files are instead recorded as
+    /// [`FailedFile`] entries).
     Failed(Error),
+    /// Ingestion was cancelled via [`LiveBuild::cancel`] or dropping the session.
     Cancelled,
 }
 
-/// Status of a discovered file at a particular revision.
+/// Status of a discovered file at a particular [`LiveBuild`] or snapshot revision.
 #[derive(Debug, Clone)]
 pub enum FileStatus {
     /// Metadata is available. Reading, parsing, or publication is still in progress.
@@ -45,31 +53,50 @@ pub enum FileStatus {
     Failed(FailedFile),
 }
 
-/// One GUI file-list entry. The handle remains stable until the session is discarded.
+/// One file-list entry reported by [`LiveBuild::changes_since`] and [`FileCollection::files`].
+///
+/// `handle` remains stable across revisions for the lifetime of the build session.
 #[derive(Debug, Clone)]
 pub struct FileEntry {
+    /// Stable integer handle identifying this source file within the session.
     pub handle: usize,
+    /// Path of the discovered source file.
     pub path: Arc<Path>,
+    /// Captured OS metadata once the file has been opened.
     pub version: Option<FileVersion>,
+    /// Current ingestion status of this file at the reported revision.
     pub status: FileStatus,
 }
 
-/// Coalescible notification cursor; use changes_since to catch up without polling every file.
+/// Incremental file-status diff returned by [`LiveBuild::changes_since`].
+///
+/// Callers can store `revision` and pass it back on the next notification to coalesce updates
+/// without re-scanning every file.
 #[derive(Debug, Clone)]
 pub struct FileChanges {
+    /// Latest publication revision reflected in `state` and `files`.
     pub revision: u64,
+    /// Overall build state at `revision`.
     pub state: BuildState,
+    /// Deduplicated file entries whose status changed after the requested revision (or all
+    /// visible files when `since == 0`).
     pub files: Vec<FileEntry>,
 }
 
-/// Counters for GUI progress without copying catalog or file rows.
+/// Lightweight progress counters returned by [`LiveBuild::progress`] without copying file rows.
 #[derive(Debug, Clone)]
 pub struct BuildProgress {
+    /// Current publication revision.
     pub revision: u64,
+    /// Current build state.
     pub state: BuildState,
+    /// Number of discovered files opened or failed so far.
     pub visible_files: usize,
+    /// Number of files recorded as failed so far.
     pub failed_files: usize,
+    /// Number of sealed segments published so far.
     pub segments: usize,
+    /// Total records published across all sealed segments so far.
     pub records: usize,
 }
 
@@ -487,6 +514,7 @@ impl<L: FileLoader> LiveBuild<L> {
         &self.publisher
     }
 
+    /// Read a lightweight snapshot of build counters without copying file entries.
     pub fn progress(&self) -> BuildProgress {
         let state = self.publisher.state.lock().unwrap();
         BuildProgress {
@@ -499,6 +527,7 @@ impl<L: FileLoader> LiveBuild<L> {
         }
     }
 
+    /// Subscribe to coalesced publication revision notifications via a Tokio `watch` channel.
     pub fn subscribe(&self) -> watch::Receiver<u64> {
         let state = self.publisher.state.lock().unwrap();
         // Advance elides watch traffic when nobody is listening. Capture the latest
@@ -509,19 +538,24 @@ impl<L: FileLoader> LiveBuild<L> {
         self.publisher.notify.subscribe()
     }
 
+    /// Return all files whose status changed after `revision` (pass `0` for all visible files).
     pub fn changes_since(&self, revision: u64) -> FileChanges {
         self.publisher.changes(revision)
     }
 
+    /// Capture an immutable, immediately queryable [`FileCollection`] pinned to the latest
+    /// published revision.
     pub fn snapshot(&self) -> FileCollection<L> {
         self.publisher.snapshot(self.loader.clone())
     }
 
+    /// Cancel outstanding discovery and worker tasks; previously published segments remain intact.
     pub fn cancel(&self) {
         self.publisher.end(BuildState::Cancelled);
         self.task.abort();
     }
 
+    /// Wait for the build to reach a terminal state and return the final [`FileCollection`].
     pub async fn finish(mut self) -> Result<FileCollection<L>, Error> {
         // Only live observers need metadata revisions. The coordinator publishes terminal state
         // before it exits, so waiting for completion needs a single wakeup.

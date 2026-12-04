@@ -5,7 +5,11 @@ use crate::{
 };
 use std::{num::NonZeroUsize, thread};
 
-/// Optional semantic interpretation of text at a configured path.
+/// Optional semantic interpretation of string values at a configured field path.
+///
+/// Loaders (such as `JsonLoader`) use `FieldType` to upgrade raw string values into native
+/// domain [`Event`](crate::Event) scalars during ingestion, enabling type-aware range queries,
+/// sorting, and identifier/relation lookups.
 #[derive(
     serde::Deserialize,
     serde::Serialize,
@@ -21,16 +25,25 @@ use std::{num::NonZeroUsize, thread};
 #[serde(rename_all = "lowercase")]
 #[repr(u8)]
 pub enum FieldType {
+    /// Leave string values as plain [`Event::Text`](crate::Event::Text).
     #[default]
     Auto,
+    /// Parse `YYYY-MM-DD` strings as [`Event::Date`](crate::Event::Date).
     Date,
+    /// Parse `HH:MM` or `HH:MM:SS[.frac]` strings as [`Event::Time`](crate::Event::Time).
     Time,
+    /// Parse RFC 3339 / ISO-8601 timestamps as [`Event::Datetime`](crate::Event::Datetime).
     Datetime,
+    /// Parse IPv4 or IPv6 addresses as [`Event::Ip`](crate::Event::Ip).
     Ip,
+    /// Emit strings as identifier scalars ([`Event::Id`](crate::Event::Id)).
     Id,
 }
 impl FieldType {
-    /// Parse a loader-provided string as a native domain scalar.
+    /// Parse a loader-provided string as a native domain scalar [`Event`](crate::Event).
+    ///
+    /// Returns `None` for [`FieldType::Auto`] or when `text` does not match the target syntax,
+    /// allowing loaders to fall back to [`Event::Text`](crate::Event::Text).
     pub fn parse_event(self, text: &str) -> Option<crate::Event<'_>> {
         Some(match self {
             Self::Date => crate::Event::Date(crate::DateKey::parse(text)?),
@@ -42,7 +55,7 @@ impl FieldType {
         })
     }
 }
-/// Maximum number of custom named FTS bigram indexes per collection.
+/// Maximum number of custom named FTS bigram indexes allowed per collection.
 pub const FTS_INDEXES_MAX: usize = 32;
 /// Maximum UTF-8 byte length of a custom FTS index name.
 pub const FTS_NAME_BYTES_MAX: usize = 64;
@@ -52,13 +65,28 @@ const _: () = {
     assert!(FTS_NAME_BYTES_MAX > 0);
 };
 
-/// Indexed field paths, whole-record FTS toggle, named custom FTS indexes, and loader version.
+/// Collection indexing schema: indexed field paths, whole-record FTS, custom named FTS indexes,
+/// and an optional loader version string for persisted cache invalidation.
+///
+/// Use the builder methods ([`Settings::field`], [`Settings::parse_field`],
+/// [`Settings::auto_fts`], [`Settings::fts_index`], [`Settings::loader_version`]) or construct
+/// directly / deserialize via Serde.
 #[derive(serde::Deserialize, Clone, Debug, Eq, PartialEq)]
 #[serde(default)]
 pub struct Settings {
+    /// Field paths indexed for exact equality, range scans, facets, and forward column lookups.
     pub fields: Vec<Path>,
+    /// Whether to build the default whole-record bigram FTS index (enabled by default).
     pub auto_fts: bool,
+    /// Declared custom named bigram FTS indexes populated via [`Record::read_fts`](crate::Record::read_fts).
+    ///
+    /// Names must satisfy [`is_valid_fts_index_name`] and at most [`FTS_INDEXES_MAX`] indexes
+    /// may be declared per collection.
     pub fts_indexes: Vec<String>,
+    /// Arbitrary caller/loader version tag persisted in on-disk cache manifests.
+    ///
+    /// Bump this whenever custom FTS extraction or loader transformation logic changes so
+    /// reopening a stale persisted cache fails fast with `OpenError::SchemaChanged`.
     pub loader_version: String,
 }
 
@@ -304,6 +332,8 @@ impl<R> Collection<'_, R> {
         indexed.chain(unindexed)
     }
 
+    /// Describe all logical indexes built for this collection: configured field indexes,
+    /// followed by whole-record FTS (when enabled) and custom named FTS indexes.
     pub fn indexes(&self) -> impl ExactSizeIterator<Item = &IndexInfo> {
         self.indexes.iter().map(|index| &index.info)
     }

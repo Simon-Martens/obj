@@ -36,18 +36,23 @@ impl FileDelivery {
     }
 }
 
-/// One page hit yielded by [`FileQuery`](crate::FileQuery).
+/// One structured page hit yielded by [`FileQuery`](crate::FileQuery) or
+/// [`IndexQuery`](crate::IndexQuery).
 ///
 /// `hit` borrows immutable catalog metadata for the collection lifetime `'a` so callers may
-/// collect `FileHit<'a>` values across the callback. `payload` borrows the exact `hit.range`
+/// retain `FileHit<'a>` across callback invocations. `payload` borrows the exact `hit.range`
 /// bytes when [`FileDelivery::Bytes`] or [`FileDelivery::BytesAndRecord`] is requested, and
 /// `record` borrows the decoded structured [`Record`] when [`FileDelivery::Record`] or
 /// [`FileDelivery::BytesAndRecord`] is requested.
 #[derive(Clone)]
 pub struct FileResult<'a, 'b> {
+    /// Highlight spans and matched-field evidence when requested via `FileQuery::evidence`.
     pub evidence: Option<crate::MatchEvidence>,
+    /// Record locator and file metadata.
     pub hit: FileHit<'a>,
+    /// Exact raw byte slice for `hit.range`, present for `Bytes` and `BytesAndRecord` delivery.
     pub payload: Option<&'b [u8]>,
+    /// Decoded structured record, present for `Record` and `BytesAndRecord` delivery.
     pub record: Option<&'b dyn Record>,
 }
 
@@ -61,25 +66,38 @@ impl fmt::Debug for FileResult<'_, '_> {
     }
 }
 
-/// One raw fallback match, with a diagnostic for whole-file failures.
+/// One raw fallback match yielded alongside structured hits, paired with the failure diagnostic
+/// when the record came from a malformed file.
 #[derive(Debug)]
 pub struct RawFallbackResult<'a, 'b> {
+    /// Record locator and file metadata (`hit.is_raw_fallback` is `true`).
     pub hit: FileHit<'a>,
+    /// Exact raw byte slice for `hit.range`, when byte delivery was requested.
     pub payload: Option<&'b [u8]>,
+    /// Error message explaining why structured parsing failed for this file, if any.
     pub error: Option<&'a str>,
+    /// Failure classification for this file, if any.
     pub failure_kind: Option<super::FailureKind>,
+    /// Match evidence over raw text when requested via [`RawQueryOptions::evidence`].
     pub evidence: Option<crate::MatchEvidence>,
 }
 
-/// Owned record metadata independent of snapshot borrows.
+/// Owned record locator independent of snapshot borrows.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OwnedFileHit {
+    /// `true` when this record was indexed as a raw-text fallback.
     pub is_raw_fallback: bool,
+    /// Monotonic logical ordinal within the queried snapshot.
     pub ordinal: u64,
+    /// Stable `(segment, slot)` handle within the segment layout.
     pub handle: super::RecordHandle,
+    /// Loader-assigned record identifier.
     pub id: String,
+    /// Source file path (or synthetic `<memory>/<id>` path).
     pub path: std::path::PathBuf,
+    /// Byte range `[start, end)` of this record within `path`.
     pub range: std::ops::Range<u64>,
+    /// Captured OS file metadata.
     pub version: super::FileVersion,
 }
 
@@ -101,9 +119,13 @@ impl From<&FileHit<'_>> for OwnedFileHit {
 /// and [`crate::IndexQuery::collect`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OwnedFileResult {
+    /// Owned record locator and file metadata.
     pub hit: OwnedFileHit,
+    /// Owned copy of raw record bytes, when byte delivery was requested.
     pub payload: Option<Vec<u8>>,
+    /// Materialized [`Value`](crate::Value), when record delivery was requested.
     pub record: Option<crate::Value>,
+    /// Match evidence, when requested.
     pub evidence: Option<crate::MatchEvidence>,
 }
 
@@ -123,10 +145,15 @@ impl OwnedFileResult {
 /// and [`crate::IndexQuery::collect`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OwnedRawFallbackResult {
+    /// Owned record locator and file metadata.
     pub hit: OwnedFileHit,
+    /// Owned copy of raw bytes, when byte delivery was requested.
     pub payload: Option<Vec<u8>>,
+    /// Error message from structured ingestion failure, if any.
     pub error: Option<String>,
+    /// Failure classification, if any.
     pub failure_kind: Option<super::FailureKind>,
+    /// Match evidence, when requested via [`RawQueryOptions::evidence`].
     pub evidence: Option<crate::MatchEvidence>,
 }
 
@@ -146,16 +173,23 @@ impl OwnedRawFallbackResult {
 /// Owned structured and raw result pages paired with the execution summary.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FilePage {
+    /// Counts, timings, and file I/O statistics for the query.
     pub summary: FileQuerySummary,
+    /// Delivered structured hits for the requested page.
     pub hits: Vec<OwnedFileResult>,
+    /// Delivered raw fallback hits (populated when [`RawQueryOptions`] is enabled).
     pub raw: Vec<OwnedRawFallbackResult>,
 }
 
-/// Independent pagination and evidence settings for raw fallback records.
+/// Independent pagination and evidence settings for raw fallback records alongside structured
+/// query results.
 #[derive(Clone, Debug, Default)]
 pub struct RawQueryOptions {
+    /// Number of matching raw fallback records to skip before emitting.
     pub offset: u64,
+    /// Maximum number of raw fallback records to emit (`None` emits all remaining).
     pub limit: Option<u64>,
+    /// Optional match-evidence extraction settings for raw fallback hits.
     pub evidence: Option<crate::EvidenceOptions>,
 }
 

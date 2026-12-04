@@ -8,22 +8,34 @@ use crate::{
 };
 use std::{fs::File, path::Path, sync::Arc};
 
-/// The reason a source did not contribute normal records.
+/// Classification of why a source file failed structured ingestion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailureKind {
+    /// Opening the file or reading its OS metadata failed.
     Open,
+    /// Reading bytes from the opened file handle failed.
     Read,
+    /// The loader failed to parse the file's contents.
     Parse,
+    /// A parsed record violated schema or model invariants (e.g. invalid number or depth limit).
     Schema,
+    /// The loader emitted an out-of-bounds or duplicate record byte range.
     InvalidRange,
 }
 
-/// Plain-text search covers valid spans of the original bytes; corrupt sequences separate spans.
+/// Diagnostic recorded for a source file that failed structured ingestion.
+///
+/// When the file was readable (`Parse`, `Schema`, or `InvalidRange`), plain-text fallback
+/// indexing covers valid UTF-8 spans of the original bytes (invalid byte sequences separate spans).
 #[derive(Debug, Clone)]
 pub struct FailedFile {
+    /// Path of the failed source file.
     pub path: Arc<Path>,
+    /// File version captured if the file was successfully opened before failing.
     pub version: Option<FileVersion>,
+    /// Stage at which ingestion failed.
     pub kind: FailureKind,
+    /// Human-readable error message from the OS or loader.
     pub message: Arc<str>,
     grams: Option<Arc<[Gram]>>,
 }
@@ -62,6 +74,8 @@ impl FailedFile {
         }
     }
 
+    /// Return `true` when this file was readable enough to support raw-text fallback search
+    /// (`Parse`, `InvalidRange`, or `Schema` failures with a captured [`FileVersion`]).
     pub fn searchable(&self) -> bool {
         self.version.is_some()
             && matches!(

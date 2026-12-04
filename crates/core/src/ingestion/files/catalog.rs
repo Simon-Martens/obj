@@ -8,19 +8,27 @@ use std::{
     time::SystemTime,
 };
 
-/// Metadata captured from the handle used to read this file.
+/// File metadata captured from the opened handle when a source was ingested.
+///
+/// Re-checked when reopening a file for candidate scanning or payload delivery; a mismatch
+/// produces [`Error::StaleSource`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileVersion {
+    /// File length in bytes.
     pub len: u64,
+    /// Last modification timestamp reported by the OS.
     pub modified: SystemTime,
-    /// Filesystem creation time, when available on the opened handle.
+    /// Filesystem creation time, when supported by the platform and filesystem.
     pub created: Option<SystemTime>,
 }
 
-/// Stable within a build, including snapshots acquired before completion.
+/// Stable physical coordinates `(segment, slot)` identifying one record within a build or
+/// snapshot lineage (survives incremental additions and tombstoning until compaction).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RecordHandle {
+    /// Zero-based index of the sealed segment containing this record.
     pub segment: usize,
+    /// Zero-based slot offset within `segment`.
     pub slot: u32,
 }
 
@@ -690,16 +698,25 @@ pub struct FileCatalog {
     pub(super) bases: OnceLock<Arc<FileOrder>>,
     pub(crate) tombstones: tombstones::Tombstones,
 }
-/// Metadata for a record; ordinal is monotonic in logical input order within this snapshot
-/// (dense when no records are deleted), and handle survives later snapshots.
+/// Metadata locator for one live record in a [`FileCatalog`].
+///
+/// `ordinal` is monotonic in logical input order within this snapshot (dense when no records are
+/// deleted), while `handle` remains stable across snapshots until compaction.
 #[derive(Debug, Clone)]
 pub struct FileHit<'a> {
+    /// `true` when this record was indexed as a raw-text fallback for a malformed file.
     pub is_raw_fallback: bool,
+    /// Monotonic logical ordinal within this snapshot.
     pub ordinal: u64,
+    /// Stable `(segment, slot)` handle within the current segment layout.
     pub handle: RecordHandle,
+    /// Loader-assigned record identifier (may repeat across records).
     pub id: &'a str,
+    /// Path to the backing file (or synthetic `<memory>/<id>` path for inline records).
     pub path: std::borrow::Cow<'a, Path>,
+    /// Exact byte range `[start, end)` of this record within `path`.
     pub range: Range<u64>,
+    /// File length and timestamps captured when the file was indexed.
     pub version: FileVersion,
 }
 impl FileCatalog {
@@ -738,6 +755,7 @@ impl FileCatalog {
         assert!(deleted <= physical);
         physical - deleted
     }
+    /// Return `true` when this snapshot contains zero live (non-deleted) records.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -825,6 +843,7 @@ impl FileCatalog {
             .as_deref()
             .filter(|_| self.sources.files.delta_len == 0)
     }
+    /// Look up the loader-assigned record ID for an exact `(path, range)` if live in this snapshot.
     pub fn record_id(&self, path: &Path, range: Range<u64>) -> Option<&str> {
         let file = self.lookup_path(path)?;
         let p = self.placement(file)?;
@@ -862,6 +881,8 @@ impl FileCatalog {
         assert!(hits.len() <= self.len());
         hits
     }
+    /// Resolve a stable [`RecordHandle`] into its [`FileHit`] metadata, or `None` if out of
+    /// bounds or tombstoned.
     pub fn resolve(&self, h: RecordHandle) -> Option<FileHit<'_>> {
         let range = self.sources.ranges.get(h.segment)?;
         if h.slot >= range.count() || self.tombstones.is_deleted(h) {

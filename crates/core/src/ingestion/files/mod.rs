@@ -46,47 +46,198 @@ use std::{
     sync::Arc,
 };
 
-/// One opened file with the metadata and bytes shared by all records it emits.
+/// One opened source file with its captured metadata and full byte slice.
+///
+/// Passed to [`FileLoader::records`] and [`FileLoader::inline_records`]. All records emitted
+/// from a single call share this `path`, `version`, and `bytes` buffer.
 #[derive(Clone, Copy)]
 pub struct FileInput<'a> {
+    /// Source file path (or synthetic `<memory>/<id>` path for inline records).
     pub path: &'a Path,
+    /// File length and timestamps captured from the opened file handle.
     pub version: FileVersion,
+    /// Full file contents lent from a reusable worker buffer (or memory mapping).
     pub bytes: &'a [u8],
 }
 
 pub use crate::query::file_filter::{ScanQuery, ScanResult};
 
-/// Callbacks can run concurrently. Each worker owns its reusable scratch.
+/// Format-specific ingestion, decoding, and candidate-scanning contract for [`FileCollection`].
+///
+/// Implement `FileLoader` to plug any on-disk file format (JSON, CSV, XML, Parquet, custom
+/// binary logs, etc.) into `obj-core`'s indexing, caching, refresh, compaction, and query engine.
+///
+/// # Concurrency & Zero-Allocation Design
+///
+/// - Callbacks may execute concurrently across worker threads/tasks. Each worker owns one
+///   reusable [`FileLoader::Scratch`] instance and passes `&mut Self::Scratch` into `records`,
+///   `inline_records`, `decode`, and `scan` so parsers can reuse arena/layout buffers across
+///   files without per-record heap allocation.
+/// - **Single read, single parse:** During indexing, [`FileLoader::records`] receives the already
+///   read `input.bytes` once and streams each record as `&dyn Record` (supporting both
+///   [`Record::read`] and [`Record::read_fts`] on the same parsed view). During candidate
+///   verification, [`FileLoader::scan`] receives the exact record byte slice once and evaluates
+///   all predicates and sort keys on the same parsed view.
+///
+/// # Minimal Implementation
+///
+/// Only four items are required: [`Self::Scratch`], [`Self::discover`], [`Self::records`], and
+/// [`Self::decode`]. The default [`Self::scan`] delegates directly to [`Self::decode`] and
+/// evaluates all structured predicates, whole-record FTS, and custom named FTS terms via
+/// [`ScanQuery::evaluate`]. Override [`Self::scan`] only when you want a specialized fast path
+/// (for example, raw-span substring matching) using [`ScanQuery::evaluate_with_text`] and
+/// [`crate::helpers::scan_fts`].
+///
+/// # Persistence & Custom FTS Hooks
+///
+/// - Override [`Self::schema_fingerprint`] if loader-level options (such as typed-field or
+///   relation mappings) alter emitted [`Event`](crate::Event) types so persisted caches detect
+///   schema drift on reopen.
+/// - Override [`Self::validate_custom_fts`] if custom FTS indexes require runtime extractors to
+///   be registered on the loader before building or reopening a cache.
+/// - Override [`Self::reconcile_reopen_settings`] if the loader carries its own
+///   [`Settings::loader_version`] override for [`FileIndex::open_with`].
+///
+/// # Example: Custom Loader with Named FTS and Fast Scan
+///
+/// ```no_run
+/// use obj_core::{
+///     BuildOptions, Error, Event, FileCollection, FileLoader, FtsSink, Query, Record, Settings,
+///     Visitor,
+///     helpers::{TextFinder, scan_fts, scan_str},
+///     ingestion::{Discovery, FileHit, FileInput, ScanQuery, ScanResult},
+/// };
+/// use std::ops::Range;
+/// use std::path::PathBuf;
+///
+/// struct KvLoader {
+///     files: Vec<PathBuf>,
+/// }
+///
+/// struct KvRecord<'a> {
+///     key: &'a str,
+///     value: &'a str,
+/// }
+///
+/// impl Record for KvRecord<'_> {
+///     fn read(&self, emit: &mut Visitor<'_>) -> Result<(), Error> {
+///         if emit(Event::Object)?.is_continue()
+///             && emit(Event::Field("key", &self.key))?.is_continue()
+///         {
+///             let _ = emit(Event::Field("value", &self.value))?;
+///         }
+///         Ok(())
+///     }
+///
+///     fn read_fts(&self, index: &str, sink: &mut FtsSink<'_>) -> Result<(), Error> {
+///         if index == "keys" {
+///             let _ = sink.emit(self.key)?;
+///         }
+///         Ok(())
+///     }
+/// }
+///
+/// fn parse_kv(bytes: &[u8]) -> Result<KvRecord<'_>, Error> {
+///     let text = std::str::from_utf8(bytes).map_err(|e| Error::Reader(e.to_string()))?;
+///     let (key, value) = text.split_once('=').unwrap_or((text, ""));
+///     Ok(KvRecord { key: key.trim(), value: value.trim() })
+/// }
+///
+/// impl FileLoader for KvLoader {
+///     type Scratch = ();
+///
+///     async fn discover(&self, sender: Discovery) -> Result<(), Error> {
+///         sender.ordered(self.files.clone().into_iter()).await
+///     }
+///
+///     async fn records(
+///         &self,
+///         input: FileInput<'_>,
+///         _scratch: &mut (),
+///         mut emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
+///     ) -> Result<(), Error> {
+///         let rec = parse_kv(input.bytes)?;
+///         emit(0..input.version.len, rec.key, &rec)
+///     }
+///
+///     fn decode(
+///         &self,
+///         _hit: FileHit<'_>,
+///         bytes: &[u8],
+///         _scratch: &mut (),
+///         emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
+///     ) -> Result<(), Error> {
+///         let rec = parse_kv(bytes)?;
+///         emit(&rec)
+///     }
+///
+///     async fn scan(
+///         &self,
+///         mut query: ScanQuery<'_>,
+///         bytes: &[u8],
+///         _scratch: &mut (),
+///     ) -> Result<ScanResult, Error> {
+///         let text = query.take_scratch().expect("scan worker scratch");
+///         let rec = parse_kv(bytes)?;
+///         query.evaluate_with_text(&rec, text, |index, finder: &TextFinder, buf| match index {
+///             None => Ok(scan_str(finder, rec.key, buf.fold_mut())
+///                 || scan_str(finder, rec.value, buf.fold_mut())),
+///             Some(name) => scan_fts(&rec, name, finder, buf),
+///         })
+///     }
+/// }
+/// ```
 pub trait FileLoader: Send + Sync + 'static {
-    /// Verify that this loader can populate and scan all declared custom FTS indexes
-    /// (for example, that closure-based loaders such as `JsonLoader` have extractors attached).
+    /// Verify that this loader can populate and scan every custom FTS index listed in
+    /// `fts_indexes`.
+    ///
+    /// Called eagerly before building, streaming to cache, or opening a persisted collection.
+    /// Closure-based loaders (such as `JsonLoader`) use this hook to fail fast with
+    /// [`Error::UnknownFtsIndex`] (or [`OpenError::SchemaChanged`] on reopen) when a declared
+    /// custom FTS index has no matching runtime extractor attached.
     fn validate_custom_fts(&self, _fts_indexes: &[String]) -> Result<(), Error> {
         Ok(())
     }
 
-    /// Apply any loader-carried settings overrides (such as `loader_version`) onto `settings`
-    /// when reopening a collection inside [`FileIndex::open_with`].
+    /// Apply loader-carried settings overrides (such as [`Settings::loader_version`]) onto
+    /// `settings` when reopening a collection inside [`FileIndex::open_with`].
     fn reconcile_reopen_settings(&self, _settings: &mut Settings) {}
 
-    /// Append stable loader schema bytes that affect indexed event types.
+    /// Append deterministic loader-schema bytes that affect indexed event types (for example,
+    /// typed-field or relation declarations) into `out`.
+    ///
+    /// Included in the persisted manifest schema hash so reopening a cache whose loader schema
+    /// changed fails fast with [`OpenError::SchemaChanged`].
     fn schema_fingerprint(&self, _out: &mut Vec<u8>) {}
 
-    /// Default base for metadata paths in standalone collections.
+    /// Optional default root directory used to format relative `@file.path` metadata in
+    /// standalone [`FileCollection`] snapshots.
     fn metadata_root(&self) -> Option<&std::path::Path> {
         None
     }
+
+    /// Per-worker reusable scratch space passed to `records`, `inline_records`, `decode`, and
+    /// `scan`. Use `()` if your loader needs no scratch buffers.
     type Scratch: Default + Send;
 
-    /// Discover sources in bounded batches. Generic loaders define input order by send order.
+    /// Discover source files and send them in bounded batches (at most 64 paths per batch)
+    /// through `sender`.
+    ///
+    /// When [`Self::path_order`] is `false`, discovery send order defines logical input order.
     fn discover(&self, sender: Discovery) -> impl Future<Output = Result<(), Error>> + Send;
 
-    /// Sort completed sources by path. Other loaders retain discovery order.
+    /// Return `true` to sort completed files deterministically by path for logical input order.
+    ///
+    /// When `false` (the default), logical input order follows discovery send order.
     fn path_order(&self) -> bool {
         false
     }
 
-    /// Discover and lend records directly from the opened bytes. Emit absolute file ranges in
-    /// ordinal order. Loader IDs may repeat within a file or across files.
+    /// Parse one opened file and lend each record directly from `input.bytes`.
+    ///
+    /// Call `emit(byte_range, record_id, record)` in logical ordinal order within the file.
+    /// `byte_range` must satisfy `range.start <= range.end <= input.version.len` and be unique
+    /// within the file; `record_id` may repeat within or across files.
     fn records(
         &self,
         input: FileInput<'_>,
@@ -94,14 +245,18 @@ pub trait FileLoader: Send + Sync + 'static {
         emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> impl Future<Output = Result<(), Error>> + Send;
 
-    /// Discover source files with their current `(len, modified, created)` metadata
-    /// without reading file contents. Defaults to calling `discover` + `std::fs::metadata`.
+    /// Discover source files together with their current [`FileVersion`] metadata without
+    /// reading file contents.
+    ///
+    /// Used by [`FileCollection::refresh`]. Defaults to running [`Self::discover`] followed by
+    /// parallel `std::fs::metadata` calls.
     fn discover_metadata(&self) -> impl Future<Output = Result<Vec<DiscoveredFile>, Error>> + Send {
         delta::default_discover_metadata(self)
     }
 
-    /// Parse an in-memory payload for `FileCollection::add(payload, id)`.
-    /// Defaults to calling `records` with a synthetic path derived from `id`.
+    /// Parse an in-memory payload for [`FileCollection::add`].
+    ///
+    /// Defaults to calling [`Self::records`] with a synthetic `<memory>/<id>` path.
     fn inline_records(
         &self,
         id: &str,
@@ -113,9 +268,10 @@ pub trait FileLoader: Send + Sync + 'static {
         self.records(input, scratch, emit)
     }
 
-    /// Decode one already-read record slice and lend it as a structured [`Record`].
-    /// Invoked during [`FileDelivery::Record`], [`FileDelivery::BytesAndRecord`], and
-    /// [`FileCollection::load_value`].
+    /// Decode one already-read record byte slice and lend it as a structured [`Record`].
+    ///
+    /// Invoked during [`FileDelivery::Record`], [`FileDelivery::BytesAndRecord`],
+    /// [`FileCollection::load_value`], and the default [`FileLoader::scan`] implementation.
     fn decode(
         &self,
         hit: FileHit<'_>,
@@ -124,9 +280,12 @@ pub trait FileLoader: Send + Sync + 'static {
         emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
     ) -> Result<(), Error>;
 
-    /// Decode the candidate once, then evaluate its predicates and ordering using the same record.
-    /// Defaults to delegating to [`FileLoader::decode`]; loaders may override for specialized
-    /// scans.
+    /// Verify a candidate record and extract any deferred sort keys from `bytes` in a single pass.
+    ///
+    /// The default implementation delegates to [`FileLoader::decode`] and calls
+    /// [`ScanQuery::evaluate`], which handles structured predicates, whole-record FTS, and custom
+    /// named FTS via [`Record::read_fts`]. Override this only to provide a faster text-matching
+    /// callback via [`ScanQuery::evaluate_with_text`].
     fn scan(
         &self,
         mut query: ScanQuery<'_>,
@@ -155,14 +314,17 @@ enum DiscoverySender {
     ),
 }
 
-/// Bounded source channel; a batch must contain at most 64 paths.
+/// Bounded channel passed to [`FileLoader::discover`] for streaming discovered file paths.
+///
+/// Each batch sent via [`Self::send`] or [`Self::blocking_send`] must contain at most 64 paths.
 pub struct Discovery {
     tx: DiscoverySender,
     pub(super) workers: usize,
 }
 
 impl Discovery {
-    /// Feed an already ordered iterator, giving even a small collection concurrent readers.
+    /// Stream an `ExactSizeIterator` of paths in worker-balanced batches (at most 64 paths each),
+    /// giving even small collections concurrent reader parallelism.
     pub async fn ordered(
         &self,
         files: impl ExactSizeIterator<Item = PathBuf> + Send,
@@ -175,6 +337,10 @@ impl Discovery {
         Ok(())
     }
 
+    /// Asynchronously enqueue a batch of at most 64 paths, applying backpressure when full.
+    ///
+    /// Returns [`Error::Reader`] if `paths.len() > 64`, or [`Error::Cancelled`] if the build was
+    /// cancelled.
     pub async fn send(&self, paths: Vec<PathBuf>) -> Result<(), Error> {
         self.check(&paths)?;
         match &self.tx {
@@ -186,6 +352,11 @@ impl Discovery {
         }
     }
 
+    /// Synchronously enqueue a batch of at most 64 paths from a dedicated OS thread or
+    /// `spawn_blocking` task.
+    ///
+    /// Returns [`Error::Reader`] if `paths.len() > 64`, or [`Error::Cancelled`] if the build was
+    /// cancelled.
     pub fn blocking_send(&self, paths: Vec<PathBuf>) -> Result<(), Error> {
         self.check(&paths)?;
         match &self.tx {
@@ -205,7 +376,11 @@ impl Discovery {
     }
 }
 
-/// Immutable search indexes, loader and file catalog for one collection.
+/// Immutable, `Arc`-backed file collection holding search indexes, catalog metadata, and its
+/// [`FileLoader`].
+///
+/// Cloning a `FileCollection` is an `O(1)` copy-on-write snapshot so concurrent queries can run
+/// against one snapshot while another clone is refreshed, compacted, or mutated.
 pub struct FileCollection<L> {
     pub(crate) name: Option<Arc<str>>,
     pub(crate) path_root: Option<Arc<std::path::Path>>,
@@ -239,22 +414,33 @@ impl<L> Clone for FileCollection<L> {
 }
 
 impl<L: FileLoader> FileCollection<L> {
-    /// Set the name exposed by `@record.collection` in this snapshot.
+    /// Set the collection name exposed by `@record.collection` in this snapshot.
     pub fn with_name(mut self, name: impl Into<Arc<str>>) -> Self {
         self.name = Some(name.into());
         self
     }
+
+    /// Return the collection name exposed by `@record.collection`, if configured.
     pub fn name(&self) -> Option<&str> {
         self.name.as_deref()
     }
+
+    /// Builder variant of [`Self::set_path_root`] overriding the base directory used for
+    /// relative `@file.path` metadata.
     pub fn with_path_root(mut self, root: impl AsRef<std::path::Path>) -> Self {
         self.set_path_root(root);
         self
     }
-    /// Override the loader's default base for relative metadata paths.
+
+    /// Override the loader's default base directory used to format relative `@file.path` metadata.
     pub fn set_path_root(&mut self, root: impl AsRef<Path>) {
         self.path_root = Some(relpath::metadata_root(root.as_ref()));
     }
+
+    /// Start an asynchronous [`LiveBuild`] session on the current Tokio runtime.
+    ///
+    /// Callers can subscribe to progress updates and query intermediate snapshots while ingestion
+    /// is still running, or await [`LiveBuild::finish`] for the completed collection.
     pub fn start(
         loader: L,
         settings: Settings,
@@ -263,10 +449,13 @@ impl<L: FileLoader> FileCollection<L> {
         LiveBuild::start(loader, settings, options, false)
     }
 
+    /// Build completion state recorded when this snapshot was captured.
     pub fn state(&self) -> &BuildState {
         &self.state
     }
 
+    /// Monotonic snapshot revision, incremented on segment publication, refresh, deletion, and
+    /// compaction.
     pub fn revision(&self) -> u64 {
         self.catalog.revision
     }
@@ -376,10 +565,15 @@ impl<L: FileLoader> FileCollection<L> {
         deleted
     }
 
+    /// Diagnostics for files that failed to open, read, parse, or emit valid records.
     pub fn failed_files(&self) -> &[FailedFile] {
         &self.failures
     }
 
+    /// Search readable failed files for literal substring `term` (with case sensitivity `case`).
+    ///
+    /// Uses raw fallback FTS postings when [`BuildOptions::index_failed_as_raw_text`] is enabled,
+    /// or per-file bigram pruning plus direct file verification otherwise.
     pub async fn search_failed(
         &self,
         term: &str,
@@ -464,6 +658,7 @@ impl<L: FileLoader> FileCollection<L> {
             .await
     }
 
+    /// Borrow the immutable [`FileCatalog`] for this snapshot (record counts, ID lookups, handles).
     pub fn catalog(&self) -> &FileCatalog {
         &self.catalog
     }
@@ -551,6 +746,8 @@ impl<L: FileLoader> FileCollection<L> {
         indexed.chain(unindexed)
     }
 
+    /// Describe all logical indexes built for this collection: configured field indexes,
+    /// followed by whole-record FTS (when enabled) and custom named FTS indexes.
     pub fn indexes(&self) -> impl ExactSizeIterator<Item = &crate::IndexInfo> {
         self.indexes.iter().map(|i| &i.info)
     }
