@@ -1840,3 +1840,45 @@ async fn staged_and_reopened_named_indexes_use_attached_extractors() {
         }
     }
 }
+
+#[tokio::test]
+async fn related_column_comparisons_retain_custom_text_truth_from_decoded_sources() {
+    let ws = Workspace::new("relation-custom-text");
+    ws.write("entries/a.json", r#"{"year":1843}"#);
+    for (id, name, year) in [
+        ("match", "Ada", 1843),
+        ("other", "Ada", 1842),
+        ("wrong", "Bea", 1843),
+    ] {
+        ws.write(
+            &format!("docs/{id}.json"),
+            &json!({
+                "entry": "a", "first": name, "last": "Lovelace", "year": year,
+            })
+            .to_string(),
+        );
+    }
+    let mut index = JsonIndex::new();
+    let entries = JsonLoader::new(ws.path("entries")).unwrap();
+    index
+        .build_collection("entries", entries, Settings::new(), Default::default())
+        .await
+        .unwrap();
+    let docs = author_extractor(JsonLoader::new(ws.path("docs")).unwrap())
+        .unwrap()
+        .with_relation(field("entry"), Some("entries"))
+        .unwrap();
+    let settings = docs.configured_settings().clone().field(field("entry"));
+    index
+        .build_collection("docs", docs, settings, Default::default())
+        .await
+        .unwrap();
+    for q in [
+        "year = entry.year && author:'Ada/Lovelace'",
+        "author:/^ada.lovelace$/i && year = entry.year",
+        "(year = entry.year || author:'nobody') && author:'Ada/Lovelace'",
+    ] {
+        let (ids, _) = relation_page(&index, "docs", Query::parse(q).unwrap()).await;
+        assert_eq!(ids, ["match"], "{q}");
+    }
+}

@@ -67,7 +67,7 @@ pub(crate) struct FileFilter {
     pub(super) compiled: Arc<[super::collation::CompiledSort]>,
     pub(crate) cancel: crate::CancelToken,
     pub query: Arc<Query<'static>>,
-    expr: super::plan::FilterExpr,
+    pub(super) expr: super::plan::FilterExpr,
     evidence: Vec<Vec<Evidence>>,
     pub(super) collection_excluded: bool,
     pub(super) metadata: super::metadata::Metadata,
@@ -187,6 +187,42 @@ impl FileFilter {
                 None => Ok(None),
             })
             .collect()
+    }
+
+    /// Remember verified leaves while the loader's borrowed record and extractors are available.
+    /// Partial evaluation short-circuits only on decisive truth, so resolving unknown columns
+    /// later cannot make an unvisited leaf necessary.
+    pub(super) fn column_inputs(
+        &self,
+        hit: &FileHit<'_>,
+        row: &dyn Record,
+        columns: &[bool],
+        truth: &mut [Option<bool>],
+        scratch: &mut super::TextScratch,
+    ) -> Result<Option<bool>, Error> {
+        let bindings = self.bindings()?;
+        assert_eq!(bindings.len(), columns.len());
+        assert_eq!(bindings.len(), truth.len());
+        self.expr.eval_partial(&mut |i| {
+            if columns[i] {
+                return Ok(None);
+            }
+            let handle = hit.handle;
+            let matched = if let Some(b) = self.evidence[handle.segment][i].truth(handle.slot) {
+                b
+            } else if let Some(Some(table)) = self.tables.get(i) {
+                table.matches(row, &mut scratch.fold)?
+            } else {
+                match &bindings[i] {
+                    BoundTerm::Predicate(p) if p.has_metadata() => {
+                        self.metadata.matches(p, hit, row, &mut scratch.fold)?
+                    }
+                    term => term.matches(row, scratch)?,
+                }
+            };
+            truth[i] = Some(matched);
+            Ok(Some(matched))
+        })
     }
 
     pub fn bounds(&self, s: usize, count: u32) -> (Slots, Slots) {
@@ -582,40 +618,6 @@ impl ScanQuery<'_> {
             None => self.matches_non_text(i, row, scratch),
         })
     }
-    pub(super) fn matches_non_columns(
-        &self,
-        row: &dyn Record,
-        is_column: &[bool],
-        scratch: &mut super::TextScratch,
-    ) -> Result<Option<bool>, Error> {
-        self.filter.expr.eval_partial(&mut |i| {
-            if is_column[i] {
-                Ok(None)
-            } else if let Some(b) = self.filter.evidence[self.segment][i].truth(self.slot) {
-                Ok(Some(b))
-            } else {
-                self.matches(i, row, scratch).map(Some)
-            }
-        })
-    }
-
-    pub(super) fn matches_with_columns(
-        &self,
-        row: &dyn Record,
-        columns: &[Option<bool>],
-        scratch: &mut super::TextScratch,
-    ) -> Result<bool, Error> {
-        self.filter.expr.matches(&mut |i| {
-            if let Some(b) =
-                columns[i].or_else(|| self.filter.evidence[self.segment][i].truth(self.slot))
-            {
-                Ok(b)
-            } else {
-                self.matches(i, row, scratch)
-            }
-        })
-    }
-
     fn matches(
         &self,
         i: usize,

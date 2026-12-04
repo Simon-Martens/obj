@@ -138,7 +138,7 @@ impl<'a, L: IndexLoader> TargetValueCache<'a, L> {
             }
             let col = self.index.collection_by_id(target).expect("loaded target");
             let (rows, scanned, opened) = col
-                .map_ordinals_parallel(ordinals, cancel, |n, _, row| {
+                .map_ordinals_parallel(ordinals, cancel, |n, _, row, _| {
                     Ok(Some((n, Value::from_record(row)?)))
                 })
                 .await?;
@@ -765,7 +765,7 @@ impl<L: IndexLoader> RelationPageContext<'_, L> {
         let meta_name = filter.metadata.name.clone();
         let meta_root = filter.metadata.root.clone();
         self.source
-            .map_ordinals_parallel(ordinals, &filter.cancel, move |n, hit, row| {
+            .map_ordinals_parallel(ordinals, &filter.cancel, move |n, hit, row, _| {
                 let meta = super::metadata::Metadata {
                     name: meta_name.clone(),
                     root: meta_root.clone(),
@@ -1236,7 +1236,7 @@ fn compare_pair(a: &Value, b: &Value, op: Comparison, scratch: &mut String) -> R
 /// Classification of one pending source ordinal after evaluating cheaper non-column terms.
 enum PendingOutcome {
     Certain(usize),
-    NeedsCompare(usize, Value),
+    NeedsCompare(usize, Value, Vec<Option<bool>>),
 }
 
 impl<L: IndexLoader> FileIndex<L> {
@@ -1314,10 +1314,6 @@ impl<L: IndexLoader> FileIndex<L> {
         cache: &mut TargetValueCache<'_, L>,
         cancel: &CancelToken,
     ) -> Result<(), Error> {
-        let bindings = filter.bindings()?;
-        let local_bindings = filter.local_bindings()?;
-        let mut truth = vec![None; bindings.len()];
-        let mut scratch = super::TextScratch::default();
         for outcome in outcomes {
             match outcome {
                 PendingOutcome::Certain(n) => {
@@ -1327,7 +1323,7 @@ impl<L: IndexLoader> FileIndex<L> {
                         deferred[h.segment].insert(h.slot);
                     }
                 }
-                PendingOutcome::NeedsCompare(n, row) => {
+                PendingOutcome::NeedsCompare(n, row, mut truth) => {
                     cancel.check()?;
                     let hit = col.catalog.hit(n);
                     for (i, term) in terms {
@@ -1339,17 +1335,9 @@ impl<L: IndexLoader> FileIndex<L> {
                         }
                     }
                     let handle = hit.handle;
-                    let scan = super::file_filter::ScanQuery {
-                        worker_text: None,
-                        filter,
-                        bindings: &bindings,
-                        local_bindings: &local_bindings,
-                        segment: handle.segment,
-                        slot: handle.slot,
-                        sort: super::file_filter::ScanSort::None,
-                        hit,
-                    };
-                    if scan.matches_with_columns(&row, &truth, &mut scratch)? {
+                    if filter.expr.matches(&mut |i| {
+                        Ok(truth[i].expect("column or previously evaluated leaf"))
+                    })? {
                         selected[handle.segment].insert(handle.slot);
                     }
                 }
@@ -1368,26 +1356,15 @@ async fn filter_pending_non_columns<L: IndexLoader>(
 ) -> Result<(Vec<PendingOutcome>, u64, u64), Error> {
     let is_column = Arc::new(is_column);
     let filter_ref = filter.clone();
-    col.map_ordinals_parallel(pending, cancel, move |n, hit, row| {
-        let bindings = filter_ref.bindings()?;
-        let local_bindings = filter_ref.local_bindings()?;
-        let mut scratch = super::TextScratch::default();
-        let scan = super::file_filter::ScanQuery {
-            worker_text: None,
-            filter: &filter_ref,
-            bindings: &bindings,
-            local_bindings: &local_bindings,
-            segment: hit.handle.segment,
-            slot: hit.handle.slot,
-            sort: super::file_filter::ScanSort::None,
-            hit: hit.clone(),
-        };
-        match scan.matches_non_columns(row, &is_column, &mut scratch)? {
+    col.map_ordinals_parallel(pending, cancel, move |n, hit, row, scratch| {
+        let mut truth = vec![None; is_column.len()];
+        match filter_ref.column_inputs(hit, row, &is_column, &mut truth, scratch)? {
             Some(false) => Ok(None),
             Some(true) => Ok(Some(PendingOutcome::Certain(n))),
             None => Ok(Some(PendingOutcome::NeedsCompare(
                 n,
                 Value::from_record(row)?,
+                truth,
             ))),
         }
     })

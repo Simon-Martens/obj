@@ -479,7 +479,12 @@ impl<L: FileLoader> FileCollection<L> {
     ) -> Result<(Vec<T>, u64, u64), Error>
     where
         T: Send + 'static,
-        F: Fn(usize, &FileHit<'_>, &dyn crate::Record) -> Result<Option<T>, Error>
+        F: Fn(
+                usize,
+                &FileHit<'_>,
+                &dyn crate::Record,
+                &mut crate::TextScratch,
+            ) -> Result<Option<T>, Error>
             + Send
             + Sync
             + 'static,
@@ -540,10 +545,16 @@ async fn map_ordinals_worker<L: FileLoader, T, F>(
     map: Arc<F>,
 ) -> Result<(Vec<T>, u64, u64), Error>
 where
-    F: Fn(usize, &FileHit<'_>, &dyn crate::Record) -> Result<Option<T>, Error>,
+    F: Fn(
+        usize,
+        &FileHit<'_>,
+        &dyn crate::Record,
+        &mut crate::TextScratch,
+    ) -> Result<Option<T>, Error>,
 {
     let mut reader = read::Reader::default();
     let mut scratch = L::Scratch::default();
+    let mut text = crate::TextScratch::default();
     let mut out = Vec::new();
     let mut scanned = 0u64;
     loop {
@@ -563,6 +574,7 @@ where
                         ordinal,
                         &hit,
                         &crate::helpers::RawTextRecord::fallback(bytes),
+                        &mut text,
                     )? {
                         out.push(item);
                     }
@@ -575,7 +587,7 @@ where
                             ));
                         }
                         emitted = true;
-                        if let Some(item) = map(ordinal, &hit, record)? {
+                        if let Some(item) = map(ordinal, &hit, record, &mut text)? {
                             out.push(item);
                         }
                         Ok(())
