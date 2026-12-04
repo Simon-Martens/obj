@@ -5,7 +5,7 @@ pub use cancel::{CancelSource, CancelToken};
 mod error;
 mod evidence;
 mod evidence_spans;
-mod execute;
+pub(crate) mod execute;
 pub use evidence::{EvidenceOptions, FieldMatch, MatchEvidence, MatchKind, MatchSpan};
 pub use execute::{CollectionPage, CollectionQuery};
 mod facet;

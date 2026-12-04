@@ -729,6 +729,94 @@ impl FileCatalog {
                 .raw_slots(handle.segment)
                 .is_some_and(|s| s.contains(handle.slot))
     }
+    /// True iff `handle` is neither tombstoned nor a raw fallback record.
+    pub(crate) fn is_live_structured(&self, handle: RecordHandle) -> bool {
+        !self.tombstones.is_deleted(handle) && !self.is_raw_fallback(handle)
+    }
+    /// Retain only physical ordinals that are live and structured (not tombstoned, not raw fallback).
+    pub(crate) fn retain_live_structured(&self, ordinals: &mut Vec<usize>) {
+        ordinals.retain(|&n| self.is_live_structured(self.sources.handle(n)));
+    }
+    /// Subtract tombstoned and raw fallback slots from `slots` for `segment`.
+    pub(crate) fn live_structured_slots(&self, segment: usize, slots: &mut crate::storage::Slots) {
+        let deleted = self.tombstones.segment(segment);
+        if !deleted.is_empty() {
+            slots.subtract(deleted);
+        }
+        if let Some(raw) = self.raw_slots(segment) {
+            slots.subtract(raw);
+        }
+    }
+    /// Return a mask of all live structured slots in `segment`, or `None` when every slot is live
+    /// and structured (preserving `SegmentScope::All` fast paths).
+    pub(crate) fn live_structured_mask(
+        &self,
+        segment: usize,
+        count: u32,
+    ) -> Option<crate::storage::Slots> {
+        let deleted = self.tombstones.segment(segment);
+        let raw = self.raw_slots(segment).filter(|r| !r.is_empty());
+        if deleted.is_empty() && raw.is_none() {
+            return None;
+        }
+        let mut live = crate::storage::Slots::all(count);
+        if !deleted.is_empty() {
+            live.subtract(deleted);
+        }
+        if let Some(raw) = raw {
+            live.subtract(raw);
+        }
+        Some(live)
+    }
+    /// Strip raw fallback slots from certain `SegmentHits`, optionally appending their physical
+    /// ordinals to `raw_out`, and return the number of raw hits stripped.
+    pub(crate) fn split_raw_segment_hits(
+        &self,
+        hits: &mut [crate::query::execute::SegmentHits],
+        mut raw_out: Option<&mut Vec<usize>>,
+    ) -> u64 {
+        if !self.has_raw_fallback() {
+            return 0;
+        }
+        let mut total = 0;
+        for (i, h) in hits.iter_mut().enumerate() {
+            if let Some(mask) = self.raw_slots(i) {
+                if let Some(rows) = raw_out.as_mut() {
+                    let matched = h.slots.intersected_with(mask);
+                    total += matched.len();
+                    rows.extend(matched.iter().map(|slot| h.segment.ordinal(slot)));
+                } else {
+                    total += h.slots.intersect_len(mask);
+                }
+                h.slots.subtract(mask);
+            }
+        }
+        total
+    }
+    /// Strip raw fallback hits from verified scan rows, optionally appending their physical
+    /// ordinals to `raw_out`, and return the number of raw hits stripped.
+    pub(crate) fn split_raw_verified(
+        &self,
+        verified: &mut Vec<super::scan::Verified>,
+        mut raw_out: Option<&mut Vec<usize>>,
+    ) -> u64 {
+        if !self.has_raw_fallback() {
+            return 0;
+        }
+        let mut total = 0;
+        verified.retain(|(ordinal, _)| {
+            if self.is_raw_fallback(self.sources.handle(*ordinal)) {
+                total += 1;
+                if let Some(rows) = raw_out.as_mut() {
+                    rows.push(*ordinal);
+                }
+                false
+            } else {
+                true
+            }
+        });
+        total
+    }
     pub(crate) fn raw_failure(&self, ordinal: usize) -> Option<&FailedFile> {
         let file = self.sources.row_loc(ordinal).file;
         self.sources.files.failure(file, self.source_revision)

@@ -2201,6 +2201,76 @@ fn file_query_builder_collect_count_raw_and_cancel() {
     });
 }
 
+#[test]
+fn catalog_visibility_helpers_partition_structured_raw_and_tombstones() {
+    runtime().block_on(async {
+        let folder = Folder::new();
+        let good = r#"{"id":"ok","title":"needle"}"#;
+        let broken = "{needle!!";
+        let mut loader = JsonLoader::default();
+        for (idx, body) in [good, broken, good].into_iter().enumerate() {
+            let path = folder.0.join(format!("row_{idx}.json"));
+            fs::write(&path, body).unwrap();
+            loader.locations.push((path, 0..body.len() as u64));
+        }
+        loader.recover_lines = true;
+        let mut col = FileCollection::build(loader, Settings::new(), workers(1))
+            .await
+            .unwrap();
+        let h0 = col.catalog().hit(0).handle;
+        let h1 = col.catalog().hit(1).handle;
+        let h2 = col.catalog().hit(2).handle;
+        let path0 = col.catalog().hit(0).path.into_owned();
+        // Remove the first structured file so all three states coexist:
+        // slot 0 = tombstoned structured, slot 1 = live raw fallback, slot 2 = live structured.
+        assert_eq!(col.remove_file(&path0), Some(1));
+
+        let catalog = col.catalog();
+        assert!(!catalog.is_live_structured(h0));
+        assert!(!catalog.is_live_structured(h1));
+        assert!(catalog.is_live_structured(h2));
+
+        let mut ordinals = vec![0, 1, 2];
+        catalog.retain_live_structured(&mut ordinals);
+        assert_eq!(ordinals, vec![2]);
+
+        let mut slots = crate::storage::Slots::all(3);
+        catalog.live_structured_slots(0, &mut slots);
+        assert_eq!(slots.iter().collect::<Vec<_>>(), vec![2]);
+
+        let mask = catalog.live_structured_mask(0, 3).unwrap();
+        assert_eq!(mask.iter().collect::<Vec<_>>(), vec![2]);
+
+        let mut hits = vec![crate::query::execute::SegmentHits {
+            segment: col.segments[0],
+            slots: {
+                let mut s = crate::storage::Slots::default();
+                s.insert(1);
+                s.insert(2);
+                s
+            },
+        }];
+        let mut raw_out = Vec::new();
+        assert_eq!(
+            catalog.split_raw_segment_hits(&mut hits, Some(&mut raw_out)),
+            1
+        );
+        assert_eq!(raw_out, vec![1]);
+        assert_eq!(hits[0].slots.iter().collect::<Vec<_>>(), vec![2]);
+
+        let mut verified: Vec<super::scan::Verified> =
+            vec![(1, Ok(Box::new([]))), (2, Ok(Box::new([])))];
+        let mut raw_verified = Vec::new();
+        assert_eq!(
+            catalog.split_raw_verified(&mut verified, Some(&mut raw_verified)),
+            1
+        );
+        assert_eq!(raw_verified, vec![1]);
+        assert_eq!(verified.len(), 1);
+        assert_eq!(verified[0].0, 2);
+    });
+}
+
 #[path = "custom_fts_scan.test.rs"]
 mod custom_fts_scan;
 

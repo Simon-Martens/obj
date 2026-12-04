@@ -463,6 +463,11 @@ impl<L: FileLoader> FileCollection<L> {
                 continue;
             };
             for (name, posting) in tags.directory().names().iter().zip(tags.postings()) {
+                debug_assert!(
+                    self.catalog
+                        .raw_slots(seg)
+                        .is_none_or(|raw| posting.intersect_len(raw) == 0)
+                );
                 let count = live(seg, posting);
                 if count > 0 {
                     *counts.entry(name.as_ref()).or_insert(0u64) += count;
@@ -553,7 +558,7 @@ impl<L: FileLoader> FileCollection<L> {
             }),
             cancel,
         )?;
-        self.select_live_ordinals_with_relations(filter, false, cancel)
+        self.select_live_ordinals_with_relations(filter, true, cancel)
             .await
     }
     pub(super) async fn select_live_ordinals_with_relations(
@@ -564,12 +569,8 @@ impl<L: FileLoader> FileCollection<L> {
     ) -> Result<(Vec<SegmentHits>, ScanOutput), Error> {
         let (mut hits, mut pending) = self.collect_segment_bounds(&filter)?;
         if structured_only && self.catalog.has_raw_fallback() {
-            self.partition_certain(&mut hits, None);
-            pending.retain(|ordinal| {
-                !self
-                    .catalog
-                    .is_raw_fallback(self.catalog.sources.handle(*ordinal))
-            });
+            self.catalog.split_raw_segment_hits(&mut hits, None);
+            self.catalog.retain_live_structured(&mut pending);
         }
         let scan = if pending.is_empty() {
             ScanOutput::default()
@@ -601,14 +602,7 @@ impl<L: FileLoader> FileCollection<L> {
             .segments
             .iter()
             .enumerate()
-            .map(|(i, seg)| {
-                let deleted = self.catalog.tombstones.segment(i);
-                (!deleted.is_empty()).then(|| {
-                    let mut live = crate::storage::Slots::all(seg.count());
-                    live.subtract(deleted);
-                    live
-                })
-            })
+            .map(|(i, seg)| self.catalog.live_structured_mask(i, seg.count()))
             .collect::<Vec<_>>();
         super::facet::enumerate_facets(
             field,
@@ -1023,11 +1017,9 @@ impl<L: FileLoader> FileCollection<L> {
         let (mut hits, mut pending) = self.collect_segment_bounds(&filter)?;
         let mut raw_hits = Vec::new();
         let collect_raw = raw.is_some_and(|options| options.limit != Some(0));
-        let has_raw = self.catalog.has_raw_fallback();
-        let mut raw_total = 0;
-        if has_raw {
-            raw_total = self.partition_certain(&mut hits, collect_raw.then_some(&mut raw_hits));
-        }
+        let mut raw_total = self
+            .catalog
+            .split_raw_segment_hits(&mut hits, collect_raw.then_some(&mut raw_hits));
         let certain: u64 = hits.iter().map(|hit| hit.slots.len()).sum();
         let query = &filter.query;
         let sort_plan = FileSortPlan::resolve(self, route, &query.sort, order);
@@ -1042,13 +1034,9 @@ impl<L: FileLoader> FileCollection<L> {
                 Default::default(),
             )
             .await?;
-        if has_raw {
-            self.partition_verified(
-                &mut scan,
-                &mut raw_total,
-                collect_raw.then_some(&mut raw_hits),
-            );
-        }
+        raw_total += self
+            .catalog
+            .split_raw_verified(&mut scan.verified, collect_raw.then_some(&mut raw_hits));
         let raw_page = match raw {
             Some(options) if !raw_hits.is_empty() => self.raw_page(raw_hits, &filter, options)?,
             _ => Vec::new(),
@@ -1060,49 +1048,6 @@ impl<L: FileLoader> FileCollection<L> {
         summary.raw_total = raw_total;
         summary.raw_emitted = raw_page.len() as u64;
         Ok((page, raw_page, scan, summary))
-    }
-
-    fn partition_verified(
-        &self,
-        scan: &mut ScanOutput,
-        raw_total: &mut u64,
-        mut raw_hits: Option<&mut Vec<usize>>,
-    ) {
-        scan.verified.retain(|(ordinal, _)| {
-            if self
-                .catalog
-                .is_raw_fallback(self.catalog.sources.handle(*ordinal))
-            {
-                *raw_total += 1;
-                if let Some(rows) = raw_hits.as_mut() {
-                    rows.push(*ordinal);
-                }
-                false
-            } else {
-                true
-            }
-        });
-    }
-
-    fn partition_certain(
-        &self,
-        hits: &mut [SegmentHits],
-        mut rows: Option<&mut Vec<usize>>,
-    ) -> u64 {
-        let mut total = 0;
-        for (i, h) in hits.iter_mut().enumerate() {
-            if let Some(mask) = self.catalog.raw_slots(i) {
-                if let Some(rows) = rows.as_mut() {
-                    let matched = h.slots.intersected_with(mask);
-                    total += matched.len();
-                    rows.extend(matched.iter().map(|slot| h.segment.ordinal(slot)));
-                } else {
-                    total += h.slots.intersect_len(mask);
-                }
-                h.slots.subtract(mask);
-            }
-        }
-        total
     }
 
     fn raw_page(

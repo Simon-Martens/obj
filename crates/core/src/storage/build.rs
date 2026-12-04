@@ -303,6 +303,7 @@ impl<'a> SegmentBuilder<'a> {
         tags: &[&str],
         out_ids: &mut Vec<u32>,
     ) -> Result<(), Error> {
+        debug_assert!(!record.is_raw_fallback() || tags.is_empty());
         let checkpoint = self.tags.checkpoint();
         self.tags.add_record(batch.count, tags, out_ids)?;
         let result = self.index_file_fields(batch, record, seen);

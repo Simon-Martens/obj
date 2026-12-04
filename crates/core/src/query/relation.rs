@@ -911,10 +911,7 @@ impl<L: IndexLoader> FileIndex<L> {
             for (seg_idx, &segment) in target.segments.iter().enumerate() {
                 cancel.check()?;
                 let mut slots = field.leaf_slots(seg_idx, cancel)?.unwrap_or_default();
-                slots.subtract(target.catalog.tombstones.segment(seg_idx));
-                if let Some(raw) = target.catalog.raw_slots(seg_idx) {
-                    slots.subtract(raw);
-                }
+                target.catalog.live_structured_slots(seg_idx, &mut slots);
                 hits.push(super::execute::SegmentHits { segment, slots });
             }
             return Ok((hits, 0, 0));

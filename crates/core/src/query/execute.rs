@@ -168,9 +168,9 @@ impl<'col, 'rec, 'q, R> CollectionQuery<'col, 'rec, 'q, R> {
 }
 
 /// The exact surviving slots of one segment, in its original coordinates.
-pub(super) struct SegmentHits {
-    pub(super) segment: SegmentRange,
-    pub(super) slots: Slots,
+pub(crate) struct SegmentHits {
+    pub(crate) segment: SegmentRange,
+    pub(crate) slots: Slots,
 }
 
 impl<'a, R> Collection<'a, R> {

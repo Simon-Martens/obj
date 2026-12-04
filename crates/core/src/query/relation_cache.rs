@@ -78,10 +78,7 @@ impl<'a, L: IndexLoader> TargetValueCache<'a, L> {
         }
         let col = self.index.collection_by_id(target)?;
         let mut rows = col.catalog.rows_for_id(id);
-        rows.retain(|n| {
-            let h = col.catalog.sources.handle(*n);
-            !col.catalog.is_raw_fallback(h) && !col.catalog.tombstones.is_deleted(h)
-        });
+        col.catalog.retain_live_structured(&mut rows);
         if rows.len() > 1 {
             rows.sort_unstable_by_key(|n| col.catalog.ordinal(*n));
         }
