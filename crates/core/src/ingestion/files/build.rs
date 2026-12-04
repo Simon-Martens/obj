@@ -58,8 +58,10 @@ pub(super) fn spill_worker_limit(
         0
     };
     let per_worker = base_bytes.saturating_add(fts_bytes).max(1);
+    // Direct FTS ingestion benefits from more parallelism when memory is available.
+    let budget_per_cpu = if auto_fts { 3 * MIB } else { MIB };
     let cpu_budget = (96 * MIB)
-        .saturating_add(cpus.saturating_mul(MIB))
+        .saturating_add(cpus.saturating_mul(budget_per_cpu))
         .min(256 * MIB);
     let budget = available_mem.map_or(cpu_budget, |avail| cpu_budget.min(avail / 8));
     (budget / per_worker).clamp(1, cpus)

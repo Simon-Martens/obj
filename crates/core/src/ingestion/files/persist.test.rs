@@ -2949,7 +2949,7 @@ fn dynamic_spill_worker_limit_scales_with_cpus_memory_and_settings() {
     );
     assert_eq!(
         super::build::spill_worker_limit(32, big_mem, true, defaults),
-        8
+        12
     );
     assert_eq!(
         super::build::spill_worker_limit(32, big_mem, false, defaults),
