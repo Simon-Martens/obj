@@ -533,7 +533,11 @@ impl<L: IndexLoader> FileIndex<L> {
         }
     }
 
-    fn relation_filters(&self, col: &FileCollection<L>, query: &Query) -> Result<bool, Error> {
+    pub(super) fn relation_filters(
+        &self,
+        col: &FileCollection<L>,
+        query: &Query,
+    ) -> Result<bool, Error> {
         let mut related = false;
         visit_leaves(&query.terms, 0, &mut |term| {
             let (left, right) = operands(term);

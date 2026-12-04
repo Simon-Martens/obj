@@ -11,6 +11,8 @@ pub use execute::{CollectionPage, CollectionQuery};
 mod facet;
 pub use facet::{FacetBucket, FacetOrder, FacetPage, FacetRequest, KnownField};
 mod merge;
+#[cfg(feature = "file-ingestion")]
+mod multi;
 mod pager;
 mod parser;
 #[cfg(feature = "file-ingestion")]
@@ -478,6 +480,8 @@ pub(crate) mod file_filter;
 mod files;
 #[cfg(feature = "file-ingestion")]
 pub use files::{FieldColumn, FileQuery};
+#[cfg(feature = "file-ingestion")]
+pub use multi::{MultiFileResult, MultiIndexQuery, MultiQuerySummary, MultiRawFallbackResult};
 #[cfg(feature = "file-ingestion")]
 pub use relation::IndexQuery;
 

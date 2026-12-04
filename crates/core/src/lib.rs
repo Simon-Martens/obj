@@ -99,4 +99,7 @@ pub use ingestion::{
     RelationEdge,
 };
 #[cfg(feature = "file-ingestion")]
-pub use query::{FieldColumn, FieldExtractor, FileQuery, IndexQuery};
+pub use query::{
+    FieldColumn, FieldExtractor, FileQuery, IndexQuery, MultiFileResult, MultiIndexQuery,
+    MultiQuerySummary, MultiRawFallbackResult,
+};

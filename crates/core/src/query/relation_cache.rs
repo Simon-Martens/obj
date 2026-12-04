@@ -443,7 +443,7 @@ impl<L: IndexLoader> RelationRanker<'_, L> {
 }
 
 /// First proper path prefix that can cross a relation on this collection.
-fn relation_prefix<L: crate::FileLoader>(
+pub(super) fn relation_prefix<L: crate::FileLoader>(
     col: &FileCollection<L>,
     path: &[PathStep],
 ) -> Option<usize> {
