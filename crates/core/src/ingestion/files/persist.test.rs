@@ -88,6 +88,30 @@ impl PersistJsonLoader {
     }
 }
 
+/// A parsed record with independent derived title and ID search spans.
+struct PersistRow<'a>(&'a Value);
+
+impl Record for PersistRow<'_> {
+    fn read(&self, emit: &mut crate::Visitor<'_>) -> Result<(), Error> {
+        self.0.read(emit)
+    }
+
+    fn read_fts(&self, index: &str, sink: &mut crate::FtsSink<'_>) -> Result<(), Error> {
+        match index {
+            "custom_norm" if self.0["title"] == "Normalized Word" => {
+                let _ = sink.emit("normalized_word")?;
+            }
+            "ids" => {
+                if let Some(id) = self.0["id"].as_str() {
+                    let _ = sink.emit(id)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
 /// Emit every non-empty JSONL record from `input` with exact byte ranges.
 fn emit_jsonl(
     input: FileInput<'_>,
@@ -108,13 +132,13 @@ fn emit_jsonl(
             .as_str()
             .or(fallback_id)
             .ok_or_else(|| Error::FileSchema("missing string id".into()))?;
-        emit(start..end, id, &value)?;
+        emit(start..end, id, &PersistRow(&value))?;
     }
     Ok(())
 }
 
 impl FileLoader for PersistJsonLoader {
-    type Scratch = String;
+    type Scratch = crate::TextScratch;
 
     async fn discover(&self, sender: Discovery) -> Result<(), Error> {
         let mut paths = Vec::new();
@@ -139,7 +163,7 @@ impl FileLoader for PersistJsonLoader {
     async fn records(
         &self,
         input: FileInput<'_>,
-        _: &mut String,
+        _: &mut crate::TextScratch,
         emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         if input.path.ends_with("reverse.jsonl") && input.bytes == b"01" {
@@ -170,7 +194,7 @@ impl FileLoader for PersistJsonLoader {
         &self,
         id: &str,
         input: FileInput<'_>,
-        _: &mut String,
+        _: &mut crate::TextScratch,
         emit: impl FnMut(Range<u64>, &str, &dyn Record) -> Result<(), Error> + Send,
     ) -> Result<(), Error> {
         emit_jsonl(input, Some(id), emit)
@@ -180,23 +204,23 @@ impl FileLoader for PersistJsonLoader {
         &self,
         _: FileHit<'_>,
         bytes: &[u8],
-        _: &mut String,
+        _: &mut crate::TextScratch,
         emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let value: Value =
             serde_json::from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
-        emit(&value)
+        emit(&PersistRow(&value))
     }
 
     async fn scan(
         &self,
         query: ScanQuery<'_>,
         bytes: &[u8],
-        scratch: &mut String,
+        scratch: &mut crate::TextScratch,
     ) -> Result<ScanResult, Error> {
         let value: Value =
             serde_json::from_slice(bytes).map_err(|e| Error::Reader(e.to_string()))?;
-        query.evaluate(&value, scratch)
+        query.evaluate(&PersistRow(&value), scratch)
     }
 }
 
@@ -284,6 +308,7 @@ pub(super) fn base_settings() -> Settings {
     Settings {
         fields: vec![field("group"), field("score")],
         auto_fts: true,
+        ..Default::default()
     }
 }
 
@@ -297,6 +322,7 @@ fn roundtrip_settings() -> Settings {
             field("empty_field"),
         ],
         auto_fts: true,
+        ..Default::default()
     }
 }
 
@@ -604,16 +630,19 @@ fn range_and_fts_queries() -> Vec<Query<'static>> {
             Literal::Bool(true),
         )]),
         query_of(vec![Term::Fts {
+            index: None,
             needle: "café".into(),
             case: CaseSensitivity::Insensitive,
         }]),
         query_of(vec![Term::Fts {
+            index: None,
             needle: "Needle".into(),
             case: CaseSensitivity::Sensitive,
         }]),
         query_of(vec![
             cmp_term("group", Comparison::Eq, Literal::String("alpha".into())),
             Term::Fts {
+                index: None,
                 needle: "日本語".into(),
                 case: CaseSensitivity::Sensitive,
             },
@@ -1122,6 +1151,7 @@ fn open_error_missing_incompatible_version_and_schema_changed() {
         let extra_fields = Settings {
             fields: vec![field("group"), field("score"), field("rank")],
             auto_fts: true,
+            ..Default::default()
         };
         let loaded =
             assert_open_err_then_rebuild_and_open(&data, &cache, extra_fields, strict, |e| {
@@ -1134,6 +1164,7 @@ fn open_error_missing_incompatible_version_and_schema_changed() {
         let no_fts = Settings {
             fields: vec![field("group"), field("score"), field("rank")],
             auto_fts: false,
+            ..Default::default()
         };
         let loaded_no_fts =
             assert_open_err_then_rebuild_and_open(&data, &cache, no_fts, strict, |e| {
@@ -1164,6 +1195,7 @@ fn same_field_count_schema_change_overwrites_segments_on_save() {
         let swapped = Settings {
             fields: vec![field("group"), field("rank")],
             auto_fts: true,
+            ..Default::default()
         };
         let loaded = assert_open_err_then_rebuild_and_open(&data, &cache, swapped, strict, |e| {
             assert_eq!(e, &OpenError::SchemaChanged);
@@ -1266,6 +1298,7 @@ fn zero_copy_mmap_verification_contrasts_in_memory_and_loaded_segments() {
     let settings = Settings {
         fields: vec![field("group"), field("score"), field("never_present")],
         auto_fts: true,
+        ..Default::default()
     };
     runtime().block_on(async {
         let in_mem = FileCollection::build(
@@ -1654,6 +1687,7 @@ fn open_without_mmap_loads_owned_buffers_with_full_parity() {
             Query::parse("score >= 20 && score <= 60").unwrap(),
             Query {
                 terms: vec![Term::Fts {
+                    index: None,
                     needle: "needle".into(),
                     case: CaseSensitivity::Sensitive,
                 }],
@@ -1805,6 +1839,7 @@ fn exact_scalars_survive_reopen_refresh_and_compaction() {
         expected: &[&str],
     ) {
         let query = query_of(vec![Term::Fts {
+            index: None,
             needle: needle.into(),
             case: CaseSensitivity::Sensitive,
         }]);
@@ -1925,6 +1960,7 @@ fn modifiers_survive_heap_and_mapped_reopen_refresh_and_compaction() {
     let settings = Settings {
         fields: vec!["id".parse().unwrap(), "rows.v".parse().unwrap()],
         auto_fts: false,
+        ..Default::default()
     };
     runtime().block_on(async {
         let mut col = FileCollection::build(
@@ -2115,6 +2151,7 @@ fn persisted_file_relations_survive_incremental_adds_tombstones_and_compaction()
         let settings = Settings {
             fields: vec!["a".parse().unwrap(), "z".parse().unwrap()],
             auto_fts: false,
+            ..Default::default()
         };
         let build = || RelationTestLoader(data.0.clone());
         let col = FileCollection::build(build(), settings.clone(), Default::default())
@@ -2194,6 +2231,7 @@ fn late_file_relation_on_declared_field_preserves_earlier_plain_string_membershi
         let settings = Settings {
             fields: vec!["ref".parse().unwrap()],
             auto_fts: false,
+            ..Default::default()
         };
         let mut col = FileCollection::build(
             RelationTestLoader(data.0.clone()),
@@ -2272,6 +2310,7 @@ fn forward_field_column_round_trips_through_save_mmap_delta_and_compact() {
         let settings = Settings {
             fields: vec![field("group"), field("id"), field("tag")],
             auto_fts: false,
+            ..Default::default()
         };
         let build = opts(1, Some(64));
         let mut col = FileCollection::build(PersistJsonLoader::new(&data), settings.clone(), build)
@@ -2327,6 +2366,7 @@ fn compact_forward_relations_with_different_segment_local_ids() {
         let settings = Settings {
             fields: vec![field("ref")],
             auto_fts: false,
+            ..Default::default()
         };
         let build = opts(1, Some(64));
         let loader = || RelationTestLoader(data.0.clone());
@@ -2380,6 +2420,7 @@ fn corrupt_forward_section_detected_with_checksum_verification() {
         let settings = Settings {
             fields: vec![field("v")],
             auto_fts: false,
+            ..Default::default()
         };
         let build = opts(1, Some(64));
         FileCollection::build(PersistJsonLoader::new(&data), settings.clone(), build)
@@ -2866,39 +2907,37 @@ fn dynamic_spill_worker_limit_scales_with_cpus_memory_and_settings() {
     const MIB: usize = 1024 * 1024;
     let defaults = (4096, 8 * MIB);
     let big_mem = Some(32 * 1024 * MIB);
+    assert_eq!(super::build::spill_worker_limit(1, big_mem, 1, defaults), 1);
+    assert_eq!(super::build::spill_worker_limit(4, big_mem, 1, defaults), 4);
     assert_eq!(
-        super::build::spill_worker_limit(1, big_mem, true, defaults),
-        1
-    );
-    assert_eq!(
-        super::build::spill_worker_limit(4, big_mem, true, defaults),
-        4
-    );
-    assert_eq!(
-        super::build::spill_worker_limit(32, big_mem, true, defaults),
+        super::build::spill_worker_limit(32, big_mem, 1, defaults),
         12
     );
     assert_eq!(
-        super::build::spill_worker_limit(32, big_mem, false, defaults),
+        super::build::spill_worker_limit(32, big_mem, 0, defaults),
         16
     );
     assert!(
-        super::build::spill_worker_limit(64, big_mem, true, defaults)
-            > super::build::spill_worker_limit(32, big_mem, true, defaults)
+        super::build::spill_worker_limit(64, big_mem, 1, defaults)
+            > super::build::spill_worker_limit(32, big_mem, 1, defaults)
+    );
+    assert_eq!(
+        super::build::spill_worker_limit(32, big_mem, 2, defaults),
+        8
     );
     // Tight container memory clamps concurrency automatically to avoid OOM.
     assert_eq!(
-        super::build::spill_worker_limit(32, Some(200 * MIB), true, defaults),
+        super::build::spill_worker_limit(32, Some(200 * MIB), 1, defaults),
         1
     );
     assert_eq!(
-        super::build::spill_worker_limit(32, Some(512 * MIB), true, defaults),
+        super::build::spill_worker_limit(32, Some(512 * MIB), 1, defaults),
         4
     );
     // Larger segment limits reduce concurrency proportionally to per-worker scratch cost.
     assert!(
-        super::build::spill_worker_limit(32, big_mem, true, (16384, 32 * MIB))
-            < super::build::spill_worker_limit(32, big_mem, true, defaults)
+        super::build::spill_worker_limit(32, big_mem, 1, (16384, 32 * MIB))
+            < super::build::spill_worker_limit(32, big_mem, 1, defaults)
     );
 }
 
@@ -3058,5 +3097,227 @@ async fn rollback_publishes_pending_segments_with_their_surviving_file_tail() {
                 .eq(expected.collect::<Vec<_>>().iter())
         );
         assert_eq!(col.failed_files().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn named_indexes_roundtrip_with_both_writers_and_backings() {
+    let data = TestDir::new("named-data");
+    let cache = TestDir::new("named-cache");
+    data.write(
+        "a.json",
+        br#"{"id":"a","year":1900,"body":"body_word","title":"Normalized Word"}"#,
+    );
+    data.write("b.json", b"malformed normalized_word");
+    data.write(
+        "c.json",
+        br#"{"id":"c","year":1901,"body":"body_word","title":"other"}"#,
+    );
+    let options = BuildOptions {
+        index_failed_as_raw_text: true,
+        ..opts(1, Some(64))
+    };
+    let settings = Settings::new()
+        .fts_index("custom_norm")
+        .fts_index("ids")
+        .loader_version("ü".repeat(300));
+    for streaming in [false, true] {
+        let loader = PersistJsonLoader::new(&data);
+        if streaming {
+            FileCollection::build_to_cache(
+                loader,
+                settings.clone(),
+                options,
+                &cache.0,
+                CacheOptions::default(),
+                &crate::CancelToken::none(),
+            )
+            .await
+            .unwrap();
+        } else {
+            FileCollection::build(loader, settings.clone(), options)
+                .await
+                .unwrap()
+                .save(&cache.0)
+                .unwrap();
+        }
+        for use_mmap in [false, true] {
+            let loader = PersistJsonLoader::new(&data);
+            let col = FileCollection::open(
+                loader,
+                settings.clone(),
+                options,
+                &cache.0,
+                CacheOptions {
+                    use_mmap,
+                    verify_segment_checksums: true,
+                },
+            )
+            .unwrap();
+            assert!(
+                col.indexes()
+                    .any(|i| i.target == crate::IndexTarget::Fts("ids".into()))
+            );
+            assert!(
+                col.catalog
+                    .sources
+                    .chunks
+                    .iter()
+                    .any(|s| s.indexes.raw_fallback.is_some())
+            );
+            let query = Query::parse(
+                r#"year >= 1800 && "body_word" && custom_norm:"normalized_word":i SORT BY year"#,
+            )
+            .unwrap();
+            let (hits, summary) = run_query(&col, query, FileDelivery::Locator).await;
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].id, "a");
+            assert_eq!(summary.raw_total, 0);
+        }
+    }
+}
+
+#[tokio::test]
+async fn persisted_named_index_order_and_loader_version_define_schema() {
+    let data = TestDir::new("named-schema-data");
+    let cache = TestDir::new("named-schema-cache");
+    data.write("a.json", br#"{"id":"a"}"#);
+    let loader = || PersistJsonLoader::new(&data);
+    let build = opts(1, Some(64));
+    let long = "缓存".repeat(120);
+    for version in ["", long.as_str()] {
+        let settings = Settings::new()
+            .fts_index("first")
+            .fts_index("second")
+            .loader_version(version);
+        FileCollection::build(loader(), settings.clone(), build)
+            .await
+            .unwrap()
+            .save(&cache.0)
+            .unwrap();
+        for names in [
+            vec!["second", "first"],
+            vec!["first"],
+            vec!["first", "renamed"],
+            vec!["first", "second", "third"],
+        ] {
+            let mut changed = settings.clone();
+            changed.fts_indexes = names.into_iter().map(str::to_owned).collect();
+            assert_eq!(
+                FileCollection::open(loader(), changed, build, &cache.0, Default::default()).err(),
+                Some(OpenError::SchemaChanged)
+            );
+        }
+        for different in ["", "1.2.3", long.as_str()] {
+            if different != version {
+                let changed = settings.clone().loader_version(different);
+                assert_eq!(
+                    FileCollection::open(loader(), changed, build, &cache.0, Default::default())
+                        .err(),
+                    Some(OpenError::SchemaChanged)
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn named_postings_survive_delta_and_tombstone_repack() {
+    let data = TestDir::new("named-repack-data");
+    let cache = TestDir::new("named-repack-cache");
+    let p = data.write("first.json", br#"{"id":"first","title":"Normalized Word"}"#);
+    data.write(
+        "second.json",
+        br#"{"id":"second","title":"Normalized Word"}"#,
+    );
+    data.write("other.json", br#"{"id":"other","title":"other"}"#);
+    let settings = Settings::new()
+        .auto_fts(false)
+        .fts_index("custom_norm")
+        .fts_index("ids");
+    let options = opts(1, Some(64));
+    let mut col = FileCollection::build_to_cache(
+        PersistJsonLoader::new(&data),
+        settings.clone(),
+        options,
+        &cache.0,
+        Default::default(),
+        &crate::CancelToken::none(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(col.delete_by_id("second"), 1);
+    fs::remove_file(&p).unwrap();
+    col.remove_file(&p).unwrap();
+    data.write("added.json", br#"{"id":"added","title":"Normalized Word"}"#);
+    col.refresh().await.unwrap();
+    let compacted = col
+        .compact(CompactPolicy {
+            min_deleted_ratio: 0.01,
+            max_small_segments: 0,
+        })
+        .await
+        .unwrap();
+    assert!(compacted.segments_rebuilt > 0);
+    col.save(&cache.0).unwrap();
+    let reopened = FileCollection::open(
+        PersistJsonLoader::new(&data),
+        settings,
+        options,
+        &cache.0,
+        Default::default(),
+    )
+    .unwrap();
+    for q in [r#"custom_norm:"normalized_word""#, r#"ids:/^added$/"#] {
+        let (hits, _) = run_query(&reopened, Query::parse(q).unwrap(), FileDelivery::Locator).await;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, "added");
+    }
+}
+
+#[tokio::test]
+async fn file_build_stream_and_open_validate_custom_index_declarations() {
+    let data = TestDir::new("invalid-fts-data");
+    let cache = TestDir::new("invalid-fts-cache");
+    let open = CacheOptions::default();
+    let options = BuildOptions::default();
+    let loader = || PersistJsonLoader::new(&data);
+    let cancel = crate::CancelToken::none();
+    let mut invalid: Vec<_> = ["", "1abc", "-abc", "a.b", "a:b", "a/b", "a b", "ü"]
+        .into_iter()
+        .map(|name| Settings::new().fts_index(name))
+        .collect();
+    invalid.push(Settings::new().fts_index("x".repeat(65)));
+    invalid.push(Settings {
+        fts_indexes: (0..=32).map(|i| format!("n{i}")).collect(),
+        ..Settings::default()
+    });
+    invalid.push(Settings {
+        fts_indexes: vec!["ok".into(), "ok".into()],
+        ..Settings::default()
+    });
+    for settings in invalid {
+        let build = FileCollection::build(loader(), settings.clone(), options)
+            .await
+            .err()
+            .unwrap();
+        assert!(matches!(
+            build,
+            Error::InvalidFtsIndex(_) | Error::DuplicateFtsIndex(_)
+        ));
+        let staged = FileCollection::build_to_cache(
+            loader(),
+            settings.clone(),
+            options,
+            &cache.0,
+            open,
+            &cancel,
+        )
+        .await
+        .err()
+        .unwrap();
+        assert_eq!(staged, build);
+        let reopened = FileCollection::open(loader(), settings, options, &cache.0, open).err();
+        assert_eq!(reopened, Some(OpenError::SchemaChanged));
     }
 }

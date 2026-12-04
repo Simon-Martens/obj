@@ -23,14 +23,14 @@ use super::{
 use crate::{BuildOptions, Error, Settings};
 
 const INDEX_MAGIC: &[u8; 8] = b"OBJIDX01";
-const INDEX_FORMAT_VERSION: u32 = 1;
+const INDEX_FORMAT_VERSION: u32 = 2;
 const INDEX_HEADER_BYTES: usize = 32;
 const INDEX_FLAG_PATH_ORDER: u8 = 1 << 0;
 const INDEX_FLAG_AUTO_FTS: u8 = 1 << 1;
 
 const _: () = {
     assert!(INDEX_HEADER_BYTES == 32);
-    assert!(INDEX_FORMAT_VERSION == 1);
+    assert!(INDEX_FORMAT_VERSION == 2);
     assert!(INDEX_FLAG_PATH_ORDER == 1);
     assert!(INDEX_FLAG_AUTO_FTS == 2);
 };
@@ -192,6 +192,8 @@ fn encode_index_entry_parts(
     }
     out.push(flags);
     encode_settings_fields(&entry.settings.fields, out)?;
+    super::persist_codec::encode_fts_indexes(&entry.settings.fts_indexes, out)?;
+    super::persist_codec::encode_str(&entry.settings.loader_version, out)?;
     let loader_meta = entry.loader_meta;
     push_u32(
         out,
@@ -255,6 +257,13 @@ fn decode_index_entry(cursor: &mut Cursor<'_>) -> Result<IndexEntryMeta, Error> 
     let path_order = (flags & INDEX_FLAG_PATH_ORDER) != 0;
     let auto_fts = (flags & INDEX_FLAG_AUTO_FTS) != 0;
     let fields = decode_settings_fields(cursor)?;
+    let settings = Settings {
+        fields,
+        auto_fts,
+        fts_indexes: super::persist_codec::decode_fts_indexes(cursor)?,
+        loader_version: cursor.read_str()?,
+    };
+    crate::collection::validate_settings(&settings)?;
     let meta_len = cursor.read_u32()? as usize;
     let loader_meta = cursor.read_bytes(meta_len)?.to_vec();
     assert!(!name.is_empty() && !subdir.is_empty());
@@ -263,7 +272,7 @@ fn decode_index_entry(cursor: &mut Cursor<'_>) -> Result<IndexEntryMeta, Error> 
         subdir,
         source_dir_rel,
         path_order,
-        settings: Settings { fields, auto_fts },
+        settings,
         loader_meta,
     })
 }
@@ -369,7 +378,8 @@ pub struct RelationEdge {
 }
 
 /// Pending metadata for one staged collection inside a [`FileIndexCacheBuilder`].
-struct StagedIndexEntry {
+struct StagedIndexEntry<L> {
+    loader: Arc<L>,
     name: String,
     subdir: String,
     source_dir: PathBuf,
@@ -394,11 +404,10 @@ pub struct FileIndexCacheBuilder<L: IndexLoader> {
     options: BuildOptions,
     cache_options: CacheOptions,
     cancel: crate::CancelToken,
-    entries: Vec<StagedIndexEntry>,
+    entries: Vec<StagedIndexEntry<L>>,
     seen_names: HashSet<String>,
     seen_subdirs_lower: HashSet<String>,
     finished: bool,
-    _loader: std::marker::PhantomData<L>,
 }
 
 impl<L: IndexLoader> FileIndex<L> {
@@ -432,7 +441,6 @@ impl<L: IndexLoader> FileIndex<L> {
             seen_names: HashSet::new(),
             seen_subdirs_lower: HashSet::new(),
             finished: false,
-            _loader: std::marker::PhantomData,
         })
     }
 }
@@ -473,8 +481,9 @@ impl<L: IndexLoader> FileIndexCacheBuilder<L> {
         let mut loader_meta = Vec::new();
         loader.encode_config(&mut loader_meta)?;
         self.acquire_writer()?;
+        let loader = Arc::new(loader);
         let staged = super::persist::stage_collection_to_cache(
-            Arc::new(loader),
+            loader.clone(),
             settings.clone(),
             self.options,
             &self.collections_dir.join(&subdir),
@@ -486,6 +495,7 @@ impl<L: IndexLoader> FileIndexCacheBuilder<L> {
         self.seen_names.insert(name.clone());
         self.seen_subdirs_lower.insert(lower);
         self.entries.push(StagedIndexEntry {
+            loader,
             name,
             subdir,
             source_dir,
@@ -516,8 +526,31 @@ impl<L: IndexLoader> FileIndexCacheBuilder<L> {
         let live = self.entries.iter().map(|e| e.subdir.clone()).collect();
         cleanup_orphan_subdirs(&self.collections_dir, &live)?;
         self.finished = true;
-        FileIndex::open(&self.index_dir, self.options, self.cache_options)
-            .map_err(|e| Error::Storage(e.to_string()))
+        let mut index = FileIndex {
+            root: Some(self.index_norm.clone().into()),
+            by_name: BTreeMap::new(),
+            entries: Vec::with_capacity(self.entries.len()),
+            revision: self.entries.len() as u64,
+        };
+        for entry in self.entries.drain(..) {
+            let collection = open_collection_with_base(
+                entry.loader,
+                &entry.settings,
+                self.options,
+                &self.collections_dir.join(entry.subdir),
+                &entry.source_dir,
+                true,
+                self.cache_options,
+            )
+            .map_err(|e| Error::Storage(e.to_string()))?;
+            let name: Arc<str> = entry.name.into();
+            let collection = collection
+                .with_name(name.clone())
+                .with_path_root(&self.index_norm);
+            let (_, previous) = index.insert_entry(name, collection);
+            assert!(previous.is_none());
+        }
+        Ok(index)
     }
 
     fn serialize_staged_index_manifest(&self) -> Result<Vec<u8>, Error> {
@@ -646,6 +679,16 @@ impl<L: IndexLoader> FileIndex<L> {
         options: BuildOptions,
         cache_options: CacheOptions,
     ) -> Result<Self, OpenError> {
+        Self::open_with(index_dir, options, cache_options, |_, loader, _| Ok(loader))
+    }
+
+    /// Reattach runtime extractors or set the expected loader version before mapping each collection.
+    pub fn open_with(
+        index_dir: impl AsRef<Path>,
+        options: BuildOptions,
+        cache_options: CacheOptions,
+        mut configure: impl FnMut(&str, L, &mut Settings) -> Result<L, Error>,
+    ) -> Result<Self, OpenError> {
         let dir = index_dir.as_ref();
         if dir.as_os_str().is_empty() {
             return Err(OpenError::MissingCache);
@@ -663,13 +706,16 @@ impl<L: IndexLoader> FileIndex<L> {
             let source_dir = resolve_relative_path(&index_norm, &entry.source_dir_rel);
             let loader = L::decode_config(source_dir.clone(), &entry.loader_meta)
                 .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
+            let mut settings = entry.settings;
+            let loader = configure(&entry.name, loader, &mut settings)
+                .map_err(|_| OpenError::SchemaChanged)?;
             if loader.path_order() != entry.path_order {
                 return Err(OpenError::SchemaChanged);
             }
             let col_dir = collections_dir.join(&entry.subdir);
             let col = open_collection_with_base(
                 Arc::new(loader),
-                &entry.settings,
+                &settings,
                 options,
                 &col_dir,
                 &source_dir,

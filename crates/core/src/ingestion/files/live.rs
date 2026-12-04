@@ -446,7 +446,8 @@ impl<L: FileLoader> LiveBuild<L> {
         options: BuildOptions,
         mapped: bool,
     ) -> Result<Self, Error> {
-        crate::collection::validate_fields(&settings.fields)?;
+        crate::collection::validate_settings(&settings)?;
+        loader.validate_custom_fts(&settings.fts_indexes)?;
         let segment_records = options.resolve_segment_records()?;
         let segment_bytes = options.resolve_segment_bytes()?;
         assert!(segment_records > 0);

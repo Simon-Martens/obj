@@ -37,10 +37,10 @@ const SEG_MAGIC: &[u8; 8] = b"OBJSEG01";
 const TOMB_MAGIC: &[u8; 8] = b"OBJTMB01";
 const MANIFEST_MAGIC: &[u8; 8] = b"OBJMNF01";
 const TOMB_FORMAT_VERSION: u32 = 1;
-const SEG_FORMAT_VERSION: u32 = 8;
+const SEG_FORMAT_VERSION: u32 = 9;
 const SEG_FLAG_HAS_RAW_FALLBACK: u32 = 1 << 1;
 const SEG_FLAG_HAS_RELATION_TARGETS: u32 = 1 << 2;
-const MANIFEST_FORMAT_VERSION: u32 = 12;
+const MANIFEST_FORMAT_VERSION: u32 = 13;
 const MANIFEST_FLAG_INDEX_FAILED_RAW: u32 = 1 << 3;
 /// Header flag bit indicating paths are relative to the collection's `source_dir` (set by `FileIndex`).
 const MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR: u32 = 1 << 2;
@@ -65,8 +65,8 @@ const _: () = {
     assert!(TOMB_HEADER_BYTES == 24);
     assert!(MANIFEST_HEADER_BYTES == 128);
     assert!(TOMB_FORMAT_VERSION == 1);
-    assert!(SEG_FORMAT_VERSION == 8);
-    assert!(MANIFEST_FORMAT_VERSION == 12);
+    assert!(SEG_FORMAT_VERSION == 9);
+    assert!(MANIFEST_FORMAT_VERSION == 13);
     assert!(MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR == 4);
 };
 
@@ -248,11 +248,17 @@ fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
     encode_segment_rows(&segment.rows, &mut body)?;
     let flags = encode_segment_flags(segment, has_fts, &mut body)?;
 
-    let text = segment.indexes.text_ref();
+    let custom_text = segment.indexes.custom_text_slice();
+    push_u32(&mut body, narrow(custom_text.len())?);
+    let text = segment
+        .indexes
+        .text_ref()
+        .into_iter()
+        .chain(custom_text.iter().map(Arc::as_ref));
     let presence: Vec<_> = fields.iter().map(encode_presence).collect();
     let field_dir_bytes =
         fields.len() * (2 + 5 * 4 + 8 * 2) + presence.iter().map(Vec::len).sum::<usize>();
-    let fts_dir_bytes = if has_fts { 3 * (4 * 2 + 8 * 2) } else { 0 };
+    let fts_dir_bytes = (usize::from(has_fts) + custom_text.len()) * 3 * (4 * 2 + 8 * 2);
     let mut blob_offset = (body.len() + field_dir_bytes + fts_dir_bytes) as u64;
 
     for (field, present) in fields.iter().zip(presence) {
@@ -275,7 +281,7 @@ fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
         push_u64(&mut body, blob_len);
         blob_offset += blob_len;
     }
-    if let Some(channels) = text {
+    for channels in text.clone() {
         write_fts_directory(channels, &mut blob_offset, &mut body);
     }
     let end =
@@ -285,7 +291,7 @@ fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
         let store = field.store_ref().as_flat();
         body.extend_from_slice(store.as_raw_bytes());
     }
-    if let Some(channels) = text {
+    for channels in text {
         body.extend_from_slice(channels.adjacent().as_raw_bytes());
         body.extend_from_slice(channels.skip_one().as_raw_bytes());
         body.extend_from_slice(channels.codepoints().as_raw_bytes());
@@ -375,12 +381,32 @@ impl SegmentBacking {
     }
 }
 
+/// Field and text directories in their persisted schema order.
+struct SegmentDirectories {
+    fields: Vec<FieldDirEntry>,
+    text: Option<[FtsDirEntry; 3]>,
+    custom: Vec<[FtsDirEntry; 3]>,
+}
+
+fn read_fts_directory(cursor: &mut Cursor<'_>) -> Result<[FtsDirEntry; 3], Error> {
+    let mut entry = || -> Result<FtsDirEntry, Error> {
+        Ok(FtsDirEntry {
+            key_count: cursor.read_u32()?,
+            dense_bytes: cursor.read_u32()?,
+            blob_offset: cursor.read_u64()?,
+            blob_len: cursor.read_u64()?,
+        })
+    };
+    Ok([entry()?, entry()?, entry()?])
+}
+
 fn read_segment_directories(
     cursor: &mut Cursor<'_>,
     record_count: u32,
     field_count: usize,
     has_fts: bool,
-) -> Result<(Vec<FieldDirEntry>, Option<[FtsDirEntry; 3]>), Error> {
+    custom_count: usize,
+) -> Result<SegmentDirectories, Error> {
     let mut field_dirs = Vec::with_capacity(field_count);
     for _ in 0..field_count {
         let flags = cursor.read_u8()?;
@@ -411,34 +437,27 @@ fn read_segment_directories(
             blob_len: cursor.read_u64()?,
         });
     }
-    let fts_dirs = if has_fts {
-        let mut channels = Vec::with_capacity(3);
-        for _ in 0..3 {
-            channels.push(FtsDirEntry {
-                key_count: cursor.read_u32()?,
-                dense_bytes: cursor.read_u32()?,
-                blob_offset: cursor.read_u64()?,
-                blob_len: cursor.read_u64()?,
-            });
-        }
-        Some(channels.try_into().ok().unwrap())
-    } else {
-        None
-    };
+    let text = has_fts.then(|| read_fts_directory(cursor)).transpose()?;
+    let custom = (0..custom_count)
+        .map(|_| read_fts_directory(cursor))
+        .collect::<Result<_, _>>()?;
     assert_eq!(field_dirs.len(), field_count);
-    Ok((field_dirs, fts_dirs))
+    Ok(SegmentDirectories {
+        fields: field_dirs,
+        text,
+        custom,
+    })
 }
 
 fn build_mapped_indexes(
     backing: &SegmentBacking,
     record_count: u32,
-    field_dirs: Vec<FieldDirEntry>,
-    fts_dirs: Option<[FtsDirEntry; 3]>,
+    dirs: SegmentDirectories,
     targets: Arc<crate::storage::relations::RelationTargets>,
     verify_keys: bool,
 ) -> Result<SegmentIndexes, Error> {
-    let mut fields = Vec::with_capacity(field_dirs.len());
-    for entry in field_dirs {
+    let mut fields = Vec::with_capacity(dirs.fields.len());
+    for entry in dirs.fields {
         if entry.flags > 127 {
             return Err(Error::Storage("invalid persisted field flags".into()));
         }
@@ -465,43 +484,45 @@ fn build_mapped_indexes(
             record_count,
         ));
     }
-    let text = match fts_dirs {
-        Some([adj, skip, cp]) => {
-            let expected_dense = record_count.div_ceil(64) as usize * 8;
-            if adj.dense_bytes as usize != expected_dense
-                || skip.dense_bytes as usize != expected_dense
-                || cp.dense_bytes as usize != expected_dense
-            {
-                return Err(Error::Storage("persisted FTS dense_bytes mismatch".into()));
-            }
-            let adjacent = Packed::from_bytes(
-                backing.slice_range(adj.blob_offset, adj.blob_len)?,
-                adj.key_count,
-                adj.dense_bytes as usize,
-            )?;
-            let skip_one = Packed::from_bytes(
-                backing.slice_range(skip.blob_offset, skip.blob_len)?,
-                skip.key_count,
-                skip.dense_bytes as usize,
-            )?;
-            let codepoints = Packed::from_bytes(
-                backing.slice_range(cp.blob_offset, cp.blob_len)?,
-                cp.key_count,
-                expected_dense,
-            )?;
-            Some(Arc::new(BigramIndex::from_packed(
-                adjacent, skip_one, codepoints,
-            )))
-        }
-        None => None,
-    };
+    let load = |dirs| load_bigram_index(backing, dirs, record_count);
+    let text = dirs.text.map(load).transpose()?;
+    let custom = dirs
+        .custom
+        .into_iter()
+        .map(load)
+        .collect::<Result<_, _>>()?;
     for field in &mut fields {
         field.relation_targets = targets.clone();
     }
-    let mut indexes = SegmentIndexes::from_persisted(record_count, fields, text);
+    let mut indexes = SegmentIndexes::from_persisted(record_count, fields, text, custom);
     indexes.relation_targets = targets;
     assert_eq!(indexes.count, record_count);
     Ok(indexes)
+}
+
+fn load_bigram_index(
+    backing: &SegmentBacking,
+    [adjacent, skip, codepoints]: [FtsDirEntry; 3],
+    record_count: u32,
+) -> Result<Arc<BigramIndex>, Error> {
+    let expected_dense = record_count.div_ceil(64) as usize * 8;
+    let load = |entry: FtsDirEntry| {
+        if entry.dense_bytes as usize != expected_dense {
+            return Err(Error::Storage("persisted FTS dense_bytes mismatch".into()));
+        }
+        Ok((
+            backing.slice_range(entry.blob_offset, entry.blob_len)?,
+            entry.key_count,
+        ))
+    };
+    let (adjacent, adjacent_keys) = load(adjacent)?;
+    let (skip, skip_keys) = load(skip)?;
+    let (codepoints, codepoint_keys) = load(codepoints)?;
+    Ok(Arc::new(BigramIndex::from_packed(
+        Packed::from_bytes(adjacent, adjacent_keys, expected_dense)?,
+        Packed::from_bytes(skip, skip_keys, expected_dense)?,
+        Packed::from_bytes(codepoints, codepoint_keys, expected_dense)?,
+    )))
 }
 
 fn load_segment_backing(path: &Path, use_mmap: bool) -> Result<SegmentBacking, Error> {
@@ -614,13 +635,21 @@ fn open_mapped_segment(
         None
     };
     let targets = read_segment_targets(&mut cursor, flags)?;
-    let (field_dirs, fts_dirs) =
-        read_segment_directories(&mut cursor, record_count, field_count as usize, has_fts)?;
+    let custom_count = cursor.read_u32()? as usize;
+    if custom_count != settings.fts_indexes.len() {
+        return Err(Error::Storage("segment custom FTS count mismatch".into()));
+    }
+    let dirs = read_segment_directories(
+        &mut cursor,
+        record_count,
+        field_count as usize,
+        has_fts,
+        custom_count,
+    )?;
     let mut indexes = build_mapped_indexes(
         &backing,
         record_count,
-        field_dirs,
-        fts_dirs,
+        dirs,
         Arc::new(targets),
         cache_options.verify_segment_checksums,
     )?;
@@ -1146,6 +1175,7 @@ impl ManifestSchema {
 }
 
 fn serialize_manifest(
+    loader_version: &str,
     schema: ManifestSchema,
     catalog: &FileCatalog,
     failures: &[FailedFile],
@@ -1163,6 +1193,7 @@ fn serialize_manifest(
     encode_failed_files_with_lookup(failures, base_norm, |p| catalog.lookup_path(p), &mut meta)?;
     super::persist_codec::encode_settings_fields(&catalog.seen_paths, &mut meta)?;
     super::persist_codec::encode_seen_relations(&catalog.seen_relations, &mut meta)?;
+    super::persist_codec::encode_str(loader_version, &mut meta)?;
     let writer = CatalogWriter::build(catalog, base_norm)?;
     assemble_manifest_bytes(
         ManifestHeaderInputs {
@@ -1376,6 +1407,7 @@ fn meta_end(header: &[u8]) -> Option<usize> {
 }
 
 fn parse_manifest(
+    expected_version: &str,
     schema: ManifestSchema,
     path: &Path,
     base_norm: &Path,
@@ -1417,6 +1449,9 @@ fn parse_manifest(
     let seen_relations = super::persist_codec::decode_seen_relations(&mut cursor)
         .map_err(corrupt)?
         .into();
+    if cursor.read_str().map_err(corrupt)? != expected_version {
+        return Err(OpenError::SchemaChanged);
+    }
     if cursor.remaining() != 0 {
         return Err(OpenError::CorruptCache("trailing manifest metadata".into()));
     }
@@ -1700,6 +1735,7 @@ fn detect_spilled_duplicate_ids(
 
 /// Build state required to write a staged manifest after the workers have stopped.
 struct SpilledManifestInputs<'a> {
+    loader_version: &'a str,
     header: ManifestHeaderInputs,
     base_norm: &'a Path,
     state: super::live::State,
@@ -1715,6 +1751,7 @@ impl StagedCollectionCache {
         inputs: SpilledManifestInputs<'_>,
     ) -> Result<(), Error> {
         let SpilledManifestInputs {
+            loader_version,
             header,
             base_norm,
             state,
@@ -1751,6 +1788,7 @@ impl StagedCollectionCache {
         drop(routes_paths);
         super::persist_codec::encode_settings_fields(&seen.to_paths(), &mut meta)?;
         super::persist_codec::encode_seen_relations(&seen.to_relations(), &mut meta)?;
+        super::persist_codec::encode_str(loader_version, &mut meta)?;
         let mut writer = CatalogWriter {
             files: Vec::with_capacity(state.files.len() * FILE_ENTRY_BYTES),
             path_index: Vec::with_capacity(state.files.len()),
@@ -2009,7 +2047,8 @@ pub(super) async fn stage_collection_to_cache<L: FileLoader>(
     if cache_dir.as_os_str().is_empty() {
         return Err(Error::Storage("empty cache directory".into()));
     }
-    crate::collection::validate_fields(&settings.fields)?;
+    crate::collection::validate_settings(&settings)?;
+    loader.validate_custom_fts(&settings.fts_indexes)?;
     let limits = (
         options.resolve_segment_records()?,
         options.resolve_segment_bytes()?,
@@ -2084,6 +2123,7 @@ fn finish_staged_collection(
     StagedCollectionCache::write_staged_manifest(
         &staged.sink,
         SpilledManifestInputs {
+            loader_version: &publisher.settings.loader_version,
             header,
             base_norm,
             state,
@@ -2140,8 +2180,10 @@ pub(super) fn open_collection_with_base<L: FileLoader>(
     relative_to_source_dir: bool,
     cache_options: CacheOptions,
 ) -> Result<FileCollection<L>, OpenError> {
-    crate::collection::validate_fields(&settings.fields)
-        .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
+    crate::collection::validate_settings(settings).map_err(|_| OpenError::SchemaChanged)?;
+    loader
+        .validate_custom_fts(&settings.fts_indexes)
+        .map_err(|_| OpenError::SchemaChanged)?;
     options
         .resolve_segment_records()
         .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
@@ -2151,6 +2193,7 @@ pub(super) fn open_collection_with_base<L: FileLoader>(
     let base_norm = normalize_absolute(base_dir).map_err(|e| OpenError::Io(e.to_string()))?;
     let path_order = loader.path_order();
     let manifest = parse_manifest(
+        &settings.loader_version,
         ManifestSchema::new(
             loader.as_ref(),
             settings,
@@ -2206,6 +2249,7 @@ impl<L: FileLoader> FileCollection<L> {
         let tomb_bytes = serialize_tombstones(&self.catalog.tombstones)?;
         write_atomic(&cache_dir.join("tombstones.bin"), &tomb_bytes)?;
         let manifest_bytes = serialize_manifest(
+            &self.settings.loader_version,
             ManifestSchema::new(
                 self.loader(),
                 &self.settings,
