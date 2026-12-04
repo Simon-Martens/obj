@@ -86,7 +86,9 @@ impl<'a> FileSortPlan<'a> {
             SortRoute::InputOrder => Self::InputOrder,
             SortRoute::Indexed { index } => Self::Indexed {
                 index,
-                forward: collection.resolve_forward_sorts(sorts),
+                forward: (collection.segments.len() >= SMALL_INDEXED_MIN_SEGMENTS)
+                    .then(|| collection.resolve_forward_sorts(sorts))
+                    .flatten(),
             },
             SortRoute::IndexedPrefix { index } => Self::IndexedPrefix { index },
             SortRoute::Metadata => Self::InMemoryKeys(
@@ -1318,6 +1320,7 @@ impl<L: FileLoader> FileCollection<L> {
         scan: &mut ScanOutput,
     ) -> Result<(u64, Vec<usize>), Error> {
         filter.cancel.check()?;
+        debug_assert!(deferred.is_empty() || sort_plan.needs_scan_sort());
         self.include_verified_hits(&mut hits, scan, &filter.cancel)?;
         if let FileSortPlan::RelationOrder(order) = sort_plan {
             return order.page(&filter, &hits, scan).await;
@@ -1340,9 +1343,7 @@ impl<L: FileLoader> FileCollection<L> {
             FileSortPlan::Indexed {
                 forward: Some(sources),
                 ..
-            } if total as usize <= SMALL_INDEXED_SORT_MAX
-                && self.segments.len() >= SMALL_INDEXED_MIN_SEGMENTS =>
-            {
+            } if total as usize <= SMALL_INDEXED_SORT_MAX => {
                 self.in_memory_sort_page(&filter, &hits, sources, window)?
             }
             FileSortPlan::InMemoryKeys(sources) => {
