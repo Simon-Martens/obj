@@ -1105,3 +1105,11 @@ The integration worktree is retained for the merge decision. All work was commit
 - Unified `#tag` / `#"..."` formatting across TUI autocomplete, scope labels, preview/detail headers, and the Collections & Tags picker, and formatted/clipped picker tag rows with `fmt_count_u64` and `clip_width`.
 - Added tests for `?=i` / `:lower` per-tag `MatchEvidence`, mixed-segment file failure rollback with tags (both strict and raw-fallback modes), and CLI `--tag` validation.
 - Re-verified with `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (63 CLI, 395 core, 56 loader, 4 doctests), `cargo test -p obj-core --no-default-features` (192 tests, 2 doctests), and `cargo run --release -p obj-loader-json --example musenalm` (158,935 records; `entries`: 15,377).
+
+### Single-collection Musenalm & per-folder rules (`fb98b33aa9`)
+
+- Added `FolderRule` (`path`, `tags`, `sub_records`) and dotted sub-record path extraction (`field: "a.b"`) to `JsonLoader`, bumping `JsonLoader` config encoding to v5 and hashing folder rules in `schema_fingerprint`.
+- Added per-folder `folders: { "<subdir>": { "tags": [...], "sub_records": [...] } }` configuration to `obj.json` (`crates/cli/src/config.rs`).
+- Streamlined the TUI `Ctrl+O` scope picker to show a clean `Tags` picker (without redundant collection rows) when a workspace has a single tagged collection.
+- Collapsed `examples/musenalm/obj.json` and `crates/loader-json/examples/musenalm.rs` into one single `musenalm` collection over `data/` (`recursive: true`) with folder rules for `agents`, `contents`, `entries` (emitting root `#entry` preserving `items.*` plus `#entry_item` and `#entry_agent` sub-records), `items`, `pages`, `places`, and `series`.
+- Re-verified with `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (65 CLI, 395 core, 57 loader, 4 doctests), and `cargo run --release -p obj-loader-json --example musenalm` (158,935 records in one collection; `#entry && items.basis = true`: 3,910; `#entry_item && basis = true`: 4,177).
