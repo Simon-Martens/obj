@@ -21,6 +21,7 @@ pub(crate) struct SegmentIndexes {
     pub(crate) relation_targets: std::sync::Arc<super::relations::RelationTargets>,
     pub(super) fields: Vec<FieldSegment>,
     text: Option<std::sync::Arc<BigramIndex>>,
+    custom_text: Vec<std::sync::Arc<BigramIndex>>,
     pub(crate) count: u32,
     pub(super) field_ns: u128,
     pub(super) fts_ns: u128,
@@ -37,16 +38,22 @@ impl SegmentIndexes {
         self.text.as_deref()
     }
 
+    pub(crate) fn custom_text_slice(&self) -> &[std::sync::Arc<BigramIndex>] {
+        &self.custom_text
+    }
+
     pub(crate) fn from_persisted(
         count: u32,
         fields: Vec<FieldSegment>,
         text: Option<std::sync::Arc<BigramIndex>>,
+        custom_text: Vec<std::sync::Arc<BigramIndex>>,
     ) -> Self {
         assert!(count > 0);
         Self {
             raw_fallback: None,
             relation_targets: Default::default(),
             fields,
+            custom_text,
             text,
             count,
             seen: Default::default(),
@@ -62,6 +69,9 @@ pub(crate) struct SegmentBuilder<'a> {
     routes: super::walk::Routes<'a>,
     field_builders: Vec<FlatFieldBuilder>,
     text: Option<BigramBuilder>,
+    custom_text: Vec<BigramBuilder>,
+    fts_names: &'a [String],
+    fts_scratch: String,
 }
 
 /// Snapshot of open-segment builder state for per-file rollback.
@@ -72,6 +82,7 @@ pub(crate) struct SegmentCheckpoint {
     had_raw_fallback: bool,
     fields: Vec<super::field::FieldSegmentCheckpoint>,
     flat: Vec<super::flat::FlatFieldCheckpoint>,
+    custom_bigrams: Vec<super::bigram::BigramCheckpoint>,
     bigram: Option<super::bigram::BigramCheckpoint>,
 }
 
@@ -83,6 +94,13 @@ impl<'a> SegmentBuilder<'a> {
         Self {
             routes: super::walk::Routes::new(settings),
             field_builders,
+            custom_text: settings
+                .fts_indexes
+                .iter()
+                .map(|_| BigramBuilder::new())
+                .collect(),
+            fts_names: &settings.fts_indexes,
+            fts_scratch: String::new(),
             text: settings.auto_fts.then(BigramBuilder::new),
         }
     }
@@ -103,6 +121,9 @@ impl<'a> SegmentBuilder<'a> {
 
     pub(crate) fn start(&mut self) -> SegmentIndexes {
         for builder in &mut self.field_builders {
+            builder.reset();
+        }
+        for builder in &mut self.custom_text {
             builder.reset();
         }
         if let Some(text) = &mut self.text {
@@ -131,12 +152,40 @@ impl<'a> SegmentBuilder<'a> {
                 .map(|_| FieldSegment::new())
                 .collect(),
             count: 0,
+            custom_text: Vec::new(),
             text: None,
             seen: Default::default(),
             field_ns: 0,
             fts_ns: 0,
             finalization_ns: 0,
         }
+    }
+
+    fn feed_custom_fts(
+        &mut self,
+        batch: &mut SegmentIndexes,
+        slot: u32,
+        record: &dyn crate::Record,
+        measure: bool,
+    ) -> Result<(), Error> {
+        assert_eq!(self.fts_names.len(), self.custom_text.len());
+        if self.custom_text.is_empty() {
+            return Ok(());
+        }
+        let start = measure.then(Instant::now);
+        for (name, builder) in self.fts_names.iter().zip(self.custom_text.iter_mut()) {
+            let mut emit = |span: &str| {
+                builder.add_span(slot, span);
+                Ok(std::ops::ControlFlow::Continue(()))
+            };
+            let mut sink = crate::FtsSink::new(&mut self.fts_scratch, &mut emit);
+            record.read_fts(name, &mut sink)?;
+            builder.finish_record(slot);
+        }
+        if let Some(start) = start {
+            batch.fts_ns += start.elapsed().as_nanos();
+        }
+        Ok(())
     }
 
     pub(crate) fn add(
@@ -147,6 +196,7 @@ impl<'a> SegmentBuilder<'a> {
     ) -> Result<(), Error> {
         assert!(batch.count < u32::MAX);
         assert!(batch.text.is_none());
+        assert!(batch.custom_text.is_empty());
         let before = batch.count;
         let mut seen = std::mem::take(&mut batch.seen);
         let result = self.routes.add(
@@ -159,6 +209,7 @@ impl<'a> SegmentBuilder<'a> {
         );
         batch.seen = seen;
         result?;
+        self.feed_custom_fts(batch, before, record, measure)?;
         batch.count += 1;
         assert_eq!(batch.count, before + 1);
         assert_eq!(batch.fields.len(), self.field_builders.len());
@@ -176,6 +227,11 @@ impl<'a> SegmentBuilder<'a> {
                 .field_builders
                 .iter()
                 .map(FlatFieldBuilder::checkpoint)
+                .collect(),
+            custom_bigrams: self
+                .custom_text
+                .iter()
+                .map(BigramBuilder::checkpoint)
                 .collect(),
             bigram: self.text.as_ref().map(BigramBuilder::checkpoint),
         }
@@ -198,6 +254,10 @@ impl<'a> SegmentBuilder<'a> {
         for (fb, fcp) in self.field_builders.iter_mut().zip(cp.flat) {
             fb.rollback(fcp);
         }
+        assert_eq!(self.custom_text.len(), cp.custom_bigrams.len());
+        for (builder, checkpoint) in self.custom_text.iter_mut().zip(cp.custom_bigrams) {
+            builder.rollback(checkpoint);
+        }
         if let (Some(text), Some(bcp)) = (&mut self.text, cp.bigram) {
             text.rollback(bcp);
         }
@@ -211,6 +271,7 @@ impl<'a> SegmentBuilder<'a> {
     ) -> Result<(), Error> {
         assert!(batch.count < u32::MAX);
         assert!(batch.text.is_none());
+        assert!(batch.custom_text.is_empty());
         let slot = batch.count;
         if record.is_raw_fallback() {
             std::sync::Arc::get_mut(
@@ -229,6 +290,9 @@ impl<'a> SegmentBuilder<'a> {
                 })?;
                 text.finish_record(slot);
             }
+            for builder in &mut self.custom_text {
+                builder.finish_record(slot);
+            }
             batch.count += 1;
             return Ok(());
         }
@@ -240,6 +304,7 @@ impl<'a> SegmentBuilder<'a> {
             record,
             false,
         )?;
+        self.feed_custom_fts(batch, slot, record, false)?;
         batch.count += 1;
         Ok(())
     }
@@ -304,6 +369,7 @@ impl<'a> SegmentBuilder<'a> {
     ) -> SegmentIndexes {
         assert_eq!(batch.fields.len(), self.field_builders.len());
         assert!(batch.text.is_none());
+        assert!(batch.custom_text.is_empty());
         let started = measure.then(Instant::now);
         debug_assert!(batch.relation_targets.is_empty() || batch.count > 0);
         for field in &mut batch.fields {
@@ -315,6 +381,12 @@ impl<'a> SegmentBuilder<'a> {
         for field in &mut batch.fields {
             field.finish_order();
         }
+        batch.custom_text = self
+            .custom_text
+            .iter_mut()
+            .map(|builder| std::sync::Arc::new(builder.finish(batch.count)))
+            .collect();
+        assert_eq!(batch.custom_text.len(), self.custom_text.len());
         batch.finalization_ns = started.map_or(0, |start| start.elapsed().as_nanos());
         assert_eq!(batch.text.is_some(), has_text);
         assert_eq!(self.staging_bytes(), 0);
@@ -340,6 +412,11 @@ impl SegmentIndexes {
         } else {
             0
         }));
+        let mut custom_texts: Vec<_> = settings
+            .fts_indexes
+            .into_iter()
+            .map(|name| (name, TextIndex(Vec::with_capacity(segments.len()))))
+            .collect();
         let mut count = 0;
         for segment in segments {
             assert_eq!(fields.len(), segment.fields.len());
@@ -349,6 +426,10 @@ impl SegmentIndexes {
             assert_eq!(settings.auto_fts, segment.text.is_some());
             if let Some(store) = segment.text {
                 text.0.push(store);
+            }
+            assert_eq!(custom_texts.len(), segment.custom_text.len());
+            for ((_, backend), store) in custom_texts.iter_mut().zip(segment.custom_text) {
+                backend.0.push(store);
             }
             count += u64::from(segment.count);
             if let Some(report) = report.as_deref_mut() {
@@ -364,6 +445,11 @@ impl SegmentIndexes {
         if settings.auto_fts {
             indexes.push(text.seal(count));
         }
+        indexes.extend(
+            custom_texts
+                .into_iter()
+                .map(|(name, backend)| backend.seal_target(crate::IndexTarget::Fts(name), count)),
+        );
         indexes
     }
 }

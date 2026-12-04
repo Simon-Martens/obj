@@ -292,7 +292,7 @@ impl<R> Collection<'_, R> {
                 let targets = i.field_index()?.relation_targets();
                 (!targets.is_empty()).then_some((path, targets))
             }
-            crate::IndexTarget::WholeRecord => None,
+            crate::IndexTarget::WholeRecord | crate::IndexTarget::Fts(_) => None,
         });
         let unindexed = self.seen_relations.iter().filter_map(|(path, targets)| {
             let is_indexed = self

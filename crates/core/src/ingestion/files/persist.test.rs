@@ -2883,39 +2883,37 @@ fn dynamic_spill_worker_limit_scales_with_cpus_memory_and_settings() {
     const MIB: usize = 1024 * 1024;
     let defaults = (4096, 8 * MIB);
     let big_mem = Some(32 * 1024 * MIB);
+    assert_eq!(super::build::spill_worker_limit(1, big_mem, 1, defaults), 1);
+    assert_eq!(super::build::spill_worker_limit(4, big_mem, 1, defaults), 4);
     assert_eq!(
-        super::build::spill_worker_limit(1, big_mem, true, defaults),
-        1
-    );
-    assert_eq!(
-        super::build::spill_worker_limit(4, big_mem, true, defaults),
-        4
-    );
-    assert_eq!(
-        super::build::spill_worker_limit(32, big_mem, true, defaults),
+        super::build::spill_worker_limit(32, big_mem, 1, defaults),
         12
     );
     assert_eq!(
-        super::build::spill_worker_limit(32, big_mem, false, defaults),
+        super::build::spill_worker_limit(32, big_mem, 0, defaults),
         16
     );
     assert!(
-        super::build::spill_worker_limit(64, big_mem, true, defaults)
-            > super::build::spill_worker_limit(32, big_mem, true, defaults)
+        super::build::spill_worker_limit(64, big_mem, 1, defaults)
+            > super::build::spill_worker_limit(32, big_mem, 1, defaults)
+    );
+    assert_eq!(
+        super::build::spill_worker_limit(32, big_mem, 2, defaults),
+        8
     );
     // Tight container memory clamps concurrency automatically to avoid OOM.
     assert_eq!(
-        super::build::spill_worker_limit(32, Some(200 * MIB), true, defaults),
+        super::build::spill_worker_limit(32, Some(200 * MIB), 1, defaults),
         1
     );
     assert_eq!(
-        super::build::spill_worker_limit(32, Some(512 * MIB), true, defaults),
+        super::build::spill_worker_limit(32, Some(512 * MIB), 1, defaults),
         4
     );
     // Larger segment limits reduce concurrency proportionally to per-worker scratch cost.
     assert!(
-        super::build::spill_worker_limit(32, big_mem, true, (16384, 32 * MIB))
-            < super::build::spill_worker_limit(32, big_mem, true, defaults)
+        super::build::spill_worker_limit(32, big_mem, 1, (16384, 32 * MIB))
+            < super::build::spill_worker_limit(32, big_mem, 1, defaults)
     );
 }
 

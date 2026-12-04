@@ -1998,6 +1998,7 @@ pub use crate::runner::format_field_path;
 pub fn format_index_target(target: &IndexTarget) -> String {
     match target {
         IndexTarget::Field(path) => format!("field: {}", format_field_path(path)),
+        IndexTarget::Fts(name) => format!("custom FTS: {name} (bigrams)"),
         IndexTarget::WholeRecord => "whole-record FTS (bigrams)".into(),
     }
 }
