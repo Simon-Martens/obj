@@ -1412,14 +1412,18 @@ fn modal_block<'a>(title: &'a str, theme: &Theme) -> Block<'a> {
 fn draw_collections_overlay(frame: &mut Frame<'_>, app: &App, theme: &Theme, area: Rect) {
     use super::app::ScopePickerItem::*;
     let items = app.scope_picker_items();
+    let has_collections = items
+        .iter()
+        .any(|item| matches!(item, AllCollections | Collection(_)));
     let has_tags = items.contains(&AllTags);
-    let height = (items.len() + usize::from(has_tags) + 2).min(24) as u16;
+    let has_divider = has_collections && has_tags;
+    let height = (items.len() + usize::from(has_divider) + 2).min(24) as u16;
     let rect = centered_modal(area, 70, height);
     frame.render_widget(Clear, rect);
-    let title = if has_tags {
-        "Collections & Tags · Enter select · Space toggle tag · Esc close"
-    } else {
-        "Collections · Enter select · Esc close"
+    let title = match (has_collections, has_tags) {
+        (true, true) => "Collections & Tags · Enter select · Space toggle tag · Esc close",
+        (false, true) => "Tags · Enter select · Space toggle tag · Esc close",
+        _ => "Collections · Enter select · Esc close",
     };
     let block = modal_block(title, theme);
     let inner = block.inner(rect);
@@ -1427,7 +1431,7 @@ fn draw_collections_overlay(frame: &mut Frame<'_>, app: &App, theme: &Theme, are
     let mut lines = Vec::new();
     let mut selected_line = 0;
     for (i, item) in items.iter().enumerate() {
-        if *item == AllTags {
+        if has_divider && *item == AllTags {
             lines.push(Line::styled("  ── Tags ──", Style::new().fg(theme.faint)));
         }
         let selected = i == app.collection_picker;

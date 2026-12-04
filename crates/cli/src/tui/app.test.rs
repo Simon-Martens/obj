@@ -818,3 +818,68 @@ fn picker_tags_drive_pages_exports_completion_and_scrolling() {
     key(&mut app, KeyCode::Enter);
     assert!(app.selected_tags.is_empty());
 }
+
+#[test]
+fn single_collection_with_folder_tags_opens_tags_only_picker() {
+    use super::super::snapshot::{buffer_to_plain_text, render_buffer};
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let temp = TempDir::new("single-folder-tags");
+    fs::create_dir_all(temp.0.join("data/entries")).unwrap();
+    fs::create_dir_all(temp.0.join("data/agents")).unwrap();
+    fs::write(
+        temp.0.join("data/entries/e1.json"),
+        r#"{"items":[{"source_id":"it1","basis":true}]}"#,
+    )
+    .unwrap();
+    fs::write(temp.0.join("data/agents/a1.json"), r#"{"name":"Goethe"}"#).unwrap();
+    let config = serde_json::json!({
+        "collections": {
+            "musenalm": {
+                "path": "data",
+                "recursive": true,
+                "folders": {
+                    "agents": { "tags": ["agent"] },
+                    "entries": {
+                        "tags": ["entry"],
+                        "sub_records": [
+                            { "field": "items", "id_field": "source_id", "tags": ["entry_item"] }
+                        ]
+                    }
+                }
+            }
+        }
+    });
+    fs::write(temp.0.join("obj.json"), config.to_string()).unwrap();
+    let args = Arguments::try_parse_from(["obj", "--no-cache", "--tui"]).unwrap();
+    let cfg = WorkspaceConfig::resolve(&args, &temp.0).unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let ws = rt
+        .block_on(OpenedWorkspace::open_or_build(cfg, false, false, false))
+        .unwrap();
+    let mut app = App::from_opened(ws, rt.handle().clone(), false);
+    super::super::handle_key(
+        &mut app,
+        KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL),
+    );
+    assert_eq!(app.overlay, Some(Overlay::Collections));
+    assert_eq!(app.collection_picker, 0);
+    let items = app.scope_picker_items();
+    assert_eq!(items[0], ScopePickerItem::AllTags);
+    assert_eq!(items.len(), 4);
+    let text = buffer_to_plain_text(&render_buffer(&mut app, 80, 18));
+    assert!(text.contains("Tags · Enter select"));
+    assert!(!text.contains("All collections"));
+    assert!(text.contains("#entry_item"));
+    app.collection_picker = items
+        .iter()
+        .position(|i| matches!(i, ScopePickerItem::Tag { name, .. } if name == "entry_item"))
+        .unwrap();
+    super::super::handle_key(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    app.execute_query_blocking();
+    assert_eq!(app.total, 1);
+    assert_eq!(app.hits[0].id, "it1");
+}

@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 
 use crate::JsonLoader;
 
-const JSON_LOADER_CONFIG_VERSION: u8 = 4;
+const JSON_LOADER_CONFIG_VERSION: u8 = 5;
 
 const _: () = {
-    assert!(JSON_LOADER_CONFIG_VERSION == 4);
+    assert!(JSON_LOADER_CONFIG_VERSION == 5);
 };
 
 /// Multi-collection persistent index backed by [`JsonLoader`] collections.
@@ -38,6 +38,7 @@ impl IndexLoader for JsonLoader {
         append_types(&self.field_types, out);
         append_relations(&self.relations, out);
         append_tags_and_sub_records(&self.root_tags, &self.sub_records, out);
+        append_folder_rules(&self.folder_rules, out);
         assert!(out.len() >= 14);
         Ok(())
     }
@@ -70,24 +71,8 @@ impl IndexLoader for JsonLoader {
         let types = decode_types(&mut bytes)?;
         let relations = decode_relations(&mut bytes)?;
         let tags = decode_tags(&mut bytes)?;
-        let rule_count = read_len(&mut bytes)?;
-        if rule_count > crate::SUB_RECORDS_MAX {
-            return Err(config_error());
-        }
-        let mut rules = Vec::new();
-        for _ in 0..rule_count {
-            let field = decode_string(&mut bytes)?;
-            let id_field = match read_array(&mut bytes)? {
-                [0] => None,
-                [1] => Some(decode_string(&mut bytes)?),
-                _ => return Err(config_error()),
-            };
-            rules.push(crate::SubRecordRule {
-                field,
-                id_field,
-                tags: decode_tags(&mut bytes)?,
-            });
-        }
+        let rules = decode_sub_records(&mut bytes)?;
+        let folder_rules = decode_folder_rules(&mut bytes)?;
         if !bytes.is_empty() {
             return Err(Error::Storage("trailing bytes in JsonLoader config".into()));
         }
@@ -97,7 +82,8 @@ impl IndexLoader for JsonLoader {
             .field_types(types)?
             .relations(relations)?
             .tags(tags)?
-            .sub_records(rules)?;
+            .sub_records(rules)?
+            .folder_rules(folder_rules)?;
         assert_eq!(loader.extensions.len(), count);
         Ok(loader)
     }
@@ -113,12 +99,7 @@ fn append_tags(tags: &[String], out: &mut Vec<u8>) {
         append_string(name, out);
     }
 }
-pub(super) fn append_tags_and_sub_records(
-    tags: &[String],
-    rules: &[crate::SubRecordRule],
-    out: &mut Vec<u8>,
-) {
-    append_tags(tags, out);
+fn append_sub_records(rules: &[crate::SubRecordRule], out: &mut Vec<u8>) {
     out.extend_from_slice(&(rules.len() as u64).to_le_bytes());
     for rule in rules {
         append_string(&rule.field, out);
@@ -127,6 +108,22 @@ pub(super) fn append_tags_and_sub_records(
             append_string(key, out);
         }
         append_tags(&rule.tags, out);
+    }
+}
+pub(super) fn append_tags_and_sub_records(
+    tags: &[String],
+    rules: &[crate::SubRecordRule],
+    out: &mut Vec<u8>,
+) {
+    append_tags(tags, out);
+    append_sub_records(rules, out);
+}
+pub(super) fn append_folder_rules(rules: &[crate::FolderRule], out: &mut Vec<u8>) {
+    out.extend_from_slice(&(rules.len() as u64).to_le_bytes());
+    for rule in rules {
+        append_string(&rule.path, out);
+        append_tags(&rule.tags, out);
+        append_sub_records(&rule.sub_records, out);
     }
 }
 fn decode_string(bytes: &mut &[u8]) -> Result<String, Error> {
@@ -139,6 +136,45 @@ fn decode_tags(bytes: &mut &[u8]) -> Result<Vec<String>, Error> {
         return Err(config_error());
     }
     (0..count).map(|_| decode_string(bytes)).collect()
+}
+fn decode_sub_records(bytes: &mut &[u8]) -> Result<Vec<crate::SubRecordRule>, Error> {
+    let rule_count = read_len(bytes)?;
+    if rule_count > crate::SUB_RECORDS_MAX {
+        return Err(config_error());
+    }
+    let mut rules = Vec::with_capacity(rule_count);
+    for _ in 0..rule_count {
+        let field = decode_string(bytes)?;
+        let id_field = match read_array(bytes)? {
+            [0] => None,
+            [1] => Some(decode_string(bytes)?),
+            _ => return Err(config_error()),
+        };
+        rules.push(crate::SubRecordRule {
+            field,
+            id_field,
+            tags: decode_tags(bytes)?,
+        });
+    }
+    Ok(rules)
+}
+fn decode_folder_rules(bytes: &mut &[u8]) -> Result<Vec<crate::FolderRule>, Error> {
+    let count = read_len(bytes)?;
+    if count > crate::FOLDER_RULES_MAX {
+        return Err(config_error());
+    }
+    let mut rules = Vec::with_capacity(count);
+    for _ in 0..count {
+        let path = decode_string(bytes)?;
+        let tags = decode_tags(bytes)?;
+        let sub_records = decode_sub_records(bytes)?;
+        rules.push(crate::FolderRule {
+            path,
+            tags,
+            sub_records,
+        });
+    }
+    Ok(rules)
 }
 
 /// Shared deterministic encoding for config v4 and the per-collection schema fingerprint.

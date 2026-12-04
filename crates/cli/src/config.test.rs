@@ -208,18 +208,23 @@ fn config_rejects_conflicting_types_and_ignores_absent_relation_names() {
 }
 
 #[test]
-fn musenalm_entries_configures_tagged_children() {
+fn musenalm_uses_single_tagged_collection_with_folder_rules() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/musenalm");
     let args = Arguments::try_parse_from(["obj", "--tui"]).unwrap();
     let cfg = WorkspaceConfig::resolve(&args, &root).unwrap();
-    let entries = cfg
-        .collections
+    assert_eq!(cfg.collections.len(), 1);
+    let musenalm = &cfg.collections[0];
+    assert_eq!(musenalm.name, "musenalm");
+    assert!(musenalm.recursive);
+    assert_eq!(musenalm.folder_rules.len(), 7);
+    let entries = musenalm
+        .folder_rules
         .iter()
-        .find(|c| c.name == "entries")
+        .find(|r| r.path == "entries")
         .unwrap();
     assert_eq!(entries.tags, ["entry"]);
     assert_eq!(entries.sub_records.len(), 2);
     assert_eq!(entries.sub_records[0].tags, ["entry_item"]);
     assert_eq!(entries.sub_records[1].tags, ["entry_agent"]);
-    entries.make_loader().unwrap();
+    musenalm.make_loader().unwrap();
 }

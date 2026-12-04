@@ -55,7 +55,7 @@ impl Default for BuildConfigFile {
     }
 }
 
-/// One declarative sub-record rule inside a collection block of `obj.json`.
+/// One declarative sub-record rule inside a collection or folder block of `obj.json`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SubRecordConfigFile {
@@ -66,6 +66,16 @@ struct SubRecordConfigFile {
     tags: Vec<String>,
 }
 
+/// Per-subdirectory tags and sub-record rules inside a collection block of `obj.json`.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FolderConfigFile {
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default)]
+    sub_records: Vec<SubRecordConfigFile>,
+}
+
 /// One collection entry inside `obj.json`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -74,6 +84,8 @@ struct CollectionConfigFile {
     tags: Vec<String>,
     #[serde(default)]
     sub_records: Vec<SubRecordConfigFile>,
+    #[serde(default)]
+    folders: BTreeMap<String, FolderConfigFile>,
     #[serde(default)]
     field_types: BTreeMap<String, obj_core::FieldType>,
     #[serde(default)]
@@ -106,6 +118,7 @@ fn default_true() -> bool {
 pub struct CollectionSpec {
     pub tags: Vec<String>,
     pub sub_records: Vec<obj_loader_json::SubRecordRule>,
+    pub folder_rules: Vec<obj_loader_json::FolderRule>,
     pub default_collation: Option<obj_core::SortCollation>,
     pub name: String,
     pub path: PathBuf,
@@ -137,6 +150,13 @@ impl CollectionSpec {
         } else {
             loader
                 .sub_records(self.sub_records.clone())
+                .map_err(|e| e.to_string())?
+        };
+        let loader = if self.folder_rules.is_empty() {
+            loader
+        } else {
+            loader
+                .folder_rules(self.folder_rules.clone())
                 .map_err(|e| e.to_string())?
         };
         loader
@@ -218,13 +238,14 @@ fn collection_from_config(
         path: dir,
         default_collation: default_collation(args, configured)?,
         tags: entry.tags,
-        sub_records: entry
-            .sub_records
+        sub_records: convert_sub_records(entry.sub_records),
+        folder_rules: entry
+            .folders
             .into_iter()
-            .map(|r| obj_loader_json::SubRecordRule {
-                field: r.field,
-                id_field: r.id_field,
-                tags: r.tags,
+            .map(|(path, folder)| obj_loader_json::FolderRule {
+                path,
+                tags: folder.tags,
+                sub_records: convert_sub_records(folder.sub_records),
             })
             .collect(),
         recursive: entry.recursive,
@@ -239,6 +260,17 @@ fn collection_from_config(
         field_labels: entry.fields,
         columns: entry.columns,
     })
+}
+
+fn convert_sub_records(rules: Vec<SubRecordConfigFile>) -> Vec<obj_loader_json::SubRecordRule> {
+    rules
+        .into_iter()
+        .map(|r| obj_loader_json::SubRecordRule {
+            field: r.field,
+            id_field: r.id_field,
+            tags: r.tags,
+        })
+        .collect()
 }
 
 fn adhoc_collection(
@@ -265,6 +297,7 @@ fn adhoc_collection(
         default_collation: collation,
         tags: Vec::new(),
         sub_records: Vec::new(),
+        folder_rules: Vec::new(),
         recursive: args.recursive,
         extensions: extensions.to_vec(),
         field_types: Default::default(),

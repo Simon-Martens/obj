@@ -1,71 +1,104 @@
-//! Load all Musenalm collections and verify the projections of entry sub-records.
+//! Load the entire Musenalm dataset into a single tagged collection using per-folder rules.
 #[path = "musenalm/fixture.rs"]
 mod fixture;
-use obj_core::{BuildOptions, Query};
-use obj_loader_json::JsonLoader;
+use obj_core::{BuildOptions, Query, Settings};
+use obj_loader_json::{FolderRule, JsonLoader, SubRecordRule};
 use std::error::Error;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let runtime = tokio::runtime::Builder::new_multi_thread().build()?;
-    let mut total = 0;
-    for (name, path, mut settings) in fixture::schemas()? {
+    let mut settings = Settings {
+        auto_fts: true,
+        ..Default::default()
+    };
+    let mut folder_rules = Vec::new();
+    for (name, _, schema) in fixture::schemas()? {
+        for field in schema.fields {
+            if !settings.fields.contains(&field) {
+                settings.fields.push(field);
+            }
+        }
         let tag = match name.as_str() {
             "entries" => "entry",
             "series" => "series",
-            name => name.strip_suffix('s').unwrap(),
+            other => other.strip_suffix('s').unwrap(),
+        }
+        .to_owned();
+        let sub_records = if name == "entries" {
+            vec![
+                SubRecordRule {
+                    field: "items".into(),
+                    id_field: Some("source_id".into()),
+                    tags: vec!["entry_item".into()],
+                },
+                SubRecordRule {
+                    field: "agents".into(),
+                    id_field: Some("source_id".into()),
+                    tags: vec!["entry_agent".into()],
+                },
+            ]
+        } else {
+            Vec::new()
         };
-        let mut loader = JsonLoader::new(path)?.tags([tag])?;
-        if name == "entries" {
-            loader = loader
-                .sub_record_with_id("items", "source_id", ["entry_item"])?
-                .sub_record_with_id("agents", "source_id", ["entry_agent"])?;
-            for name in [
-                "owner",
-                "condition",
-                "location",
-                "identifier",
-                "basis",
-                "public",
-                "type",
-                "agent",
-            ] {
-                let path = name.parse()?;
-                if !settings.fields.contains(&path) {
-                    settings.fields.push(path);
-                }
-            }
-        }
-        let collection =
-            runtime.block_on(loader.settings(settings).build(BuildOptions::default()))?;
-        let count = collection.catalog().len();
-        println!(
-            "{name}: {count} records, {} indexes, {:?}",
-            collection.indexes().len(),
-            collection.tag_counts_sync()
-        );
-        if name == "entries" {
-            let mut counts = Vec::new();
-            for filter in [
-                "",
-                "#entry",
-                "#entry_item",
-                "#entry_agent",
-                "#entry_item && basis = true",
-            ] {
-                let query = if filter.is_empty() {
-                    Query::default()
-                } else {
-                    Query::parse(filter)?
-                };
-                let hits = runtime.block_on(collection.query(query).count())?;
-                println!("{filter:?}: {hits}");
-                counts.push(hits);
-            }
-            assert_eq!(counts[0], count as u64);
-            assert_eq!(counts[1..4].iter().sum::<u64>(), count as u64);
-        }
-        total += count;
+        folder_rules.push(FolderRule {
+            path: name,
+            tags: vec![tag],
+            sub_records,
+        });
     }
-    println!("Total: {total} records");
+    for name in [
+        "owner",
+        "condition",
+        "location",
+        "identifier",
+        "basis",
+        "public",
+        "type",
+        "agent",
+        "media",
+    ] {
+        let path = name.parse()?;
+        if !settings.fields.contains(&path) {
+            settings.fields.push(path);
+        }
+    }
+    let loader = JsonLoader::new(fixture::root().join("data"))?
+        .recursive(true)
+        .folder_rules(folder_rules)?
+        .settings(settings);
+    let collection = runtime.block_on(loader.build(BuildOptions::default()))?;
+    let total = collection.catalog().len();
+    println!(
+        "musenalm: {total} records, {} indexes, {:?}",
+        collection.indexes().len(),
+        collection.tag_counts_sync()
+    );
+    let mut tag_sum = 0u64;
+    for filter in [
+        "",
+        "#agent",
+        "#content",
+        "#entry",
+        "#entry_item",
+        "#entry_agent",
+        "#item",
+        "#page",
+        "#place",
+        "#series",
+        "#entry && items.basis = true",
+        "#entry_item && basis = true",
+    ] {
+        let query = if filter.is_empty() {
+            Query::default()
+        } else {
+            Query::parse(filter)?
+        };
+        let hits = runtime.block_on(collection.query(query).count())?;
+        println!("{filter:?}: {hits}");
+        if filter.starts_with('#') && !filter.contains("&&") {
+            tag_sum += hits;
+        }
+    }
+    assert_eq!(tag_sum, total as u64);
     Ok(())
 }

@@ -37,15 +37,27 @@ type CustomFtsExtractor =
 
 type Extractors = BTreeMap<String, Arc<CustomFtsExtractor>>;
 
-/// Maximum number of declarative sub-record extraction rules on one `JsonLoader`.
+/// Maximum number of declarative sub-record extraction rules on one `JsonLoader` or folder rule.
 pub const SUB_RECORDS_MAX: usize = 32;
 
-/// Declarative rule emitting elements of a top-level JSON array or object field as tagged records.
+/// Maximum number of per-folder tag/sub-record rules on one `JsonLoader`.
+pub const FOLDER_RULES_MAX: usize = 64;
+
+/// Declarative rule emitting elements of a JSON array or object field (top-level or dotted path)
+/// as tagged records.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SubRecordRule {
     pub field: String,
     pub id_field: Option<String>,
     pub tags: Vec<String>,
+}
+
+/// Per-subdirectory tags and sub-record extraction rules relative to `JsonLoader`'s root directory.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FolderRule {
+    pub path: String,
+    pub tags: Vec<String>,
+    pub sub_records: Vec<SubRecordRule>,
 }
 
 /// Each matching file supplies a root record, followed by any configured sub-records.
@@ -55,6 +67,7 @@ pub struct SubRecordRule {
 pub struct JsonLoader {
     root_tags: Vec<String>,
     sub_records: Vec<SubRecordRule>,
+    folder_rules: Vec<FolderRule>,
     custom_fts: Option<Arc<Extractors>>,
     loader_version_set: bool,
     settings: Settings,
@@ -110,17 +123,70 @@ impl JsonLoader {
         mut self,
         rules: impl IntoIterator<Item = SubRecordRule>,
     ) -> Result<Self, Error> {
-        for mut rule in rules {
-            if self.sub_records.len() >= SUB_RECORDS_MAX
-                || rule.field.is_empty()
-                || rule.id_field.as_deref() == Some("")
-            {
+        for rule in rules {
+            if self.sub_records.len() >= SUB_RECORDS_MAX {
                 return Err(Error::FileSchema("invalid sub-record rule".into()));
             }
-            rule.tags = validated_tags(rule.tags)?;
-            self.sub_records.push(rule);
+            self.sub_records.push(validated_sub_record(rule)?);
         }
         Ok(self)
+    }
+
+    /// Attach root tags to every file discovered under the relative subdirectory `path`.
+    pub fn folder_tags<I, S>(self, path: impl Into<String>, tags: I) -> Result<Self, Error>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.folder_rule(FolderRule {
+            path: path.into(),
+            tags: tags.into_iter().map(Into::into).collect(),
+            sub_records: Vec::new(),
+        })
+    }
+
+    /// Append one per-subdirectory tag and sub-record rule.
+    pub fn folder_rule(self, rule: FolderRule) -> Result<Self, Error> {
+        self.folder_rules([rule])
+    }
+
+    /// Append per-subdirectory tag and sub-record rules in evaluation order.
+    pub fn folder_rules(
+        mut self,
+        rules: impl IntoIterator<Item = FolderRule>,
+    ) -> Result<Self, Error> {
+        for mut rule in rules {
+            if self.folder_rules.len() >= FOLDER_RULES_MAX {
+                return Err(Error::FileSchema("too many folder rules".into()));
+            }
+            rule.path = normalize_folder_path(&rule.path)?;
+            if self
+                .folder_rules
+                .iter()
+                .any(|existing| existing.path == rule.path)
+            {
+                return Err(Error::FileSchema(format!(
+                    "duplicate folder rule for {:?}",
+                    rule.path
+                )));
+            }
+            rule.tags = validated_tags(rule.tags)?;
+            if rule.sub_records.len() > SUB_RECORDS_MAX {
+                return Err(Error::FileSchema("invalid sub-record rule".into()));
+            }
+            rule.sub_records = rule
+                .sub_records
+                .into_iter()
+                .map(validated_sub_record)
+                .collect::<Result<Vec<_>, _>>()?;
+            self.folder_rules.push(rule);
+        }
+        Ok(self)
+    }
+
+    /// Return the normalized per-folder rules configured on this loader.
+    pub fn configured_folder_rules(&self) -> &[FolderRule] {
+        &self.folder_rules
     }
 
     /// Set the loader version string persisted in the index manifest for cache invalidation.
@@ -165,58 +231,86 @@ impl JsonLoader {
         &self,
         input: FileInput<'_>,
         id: &str,
+        folder: Option<&str>,
         row: &record::SonicRecord<'_>,
         emit: &mut impl FnMut(std::ops::Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        if self.root_tags.is_empty() && self.sub_records.is_empty() {
+        if self.root_tags.is_empty() && self.sub_records.is_empty() && self.folder_rules.is_empty()
+        {
             return emit(0..input.version.len, id, &[], &self.wrapped(row));
         }
-        let tags = self
-            .root_tags
-            .iter()
-            .map(String::as_str)
-            .collect::<Vec<_>>();
+        let mut tags: Vec<&str> = self.root_tags.iter().map(String::as_str).collect();
+        let mut matched_folders = Vec::new();
+        if let Some(dir) = folder {
+            for rule in &self.folder_rules {
+                if folder_matches(dir, &rule.path) {
+                    for tag in &rule.tags {
+                        if !tags.contains(&tag.as_str()) {
+                            tags.push(tag.as_str());
+                        }
+                    }
+                    matched_folders.push(rule);
+                }
+            }
+        }
         emit(0..input.version.len, id, &tags, &self.wrapped(row))?;
         if !row.is_object() {
             return Ok(());
         }
-        for rule in &self.sub_records {
-            let Some(raw) = row.field_raw(&rule.field) else {
-                continue;
-            };
-            let tags = rule.tags.iter().map(String::as_str).collect::<Vec<_>>();
-            let mut child = |value: &sonic_rs::LazyValue<'_>, index: Option<usize>| {
-                let raw = value.as_raw_str();
-                // LazyValue borrows the exact JSON token from the opened input, including quotes.
-                let start = (raw.as_ptr() as usize - input.bytes.as_ptr() as usize) as u64;
-                let end = start + raw.len() as u64;
-                assert!(start <= end);
-                assert!(end <= input.version.len);
-                let child_id = rule
-                    .id_field
-                    .as_deref()
-                    .and_then(|key| extract_sub_id(raw, key))
-                    .unwrap_or_else(|| match index {
-                        Some(i) => format!("{id}#{}[{i}]", rule.field),
-                        None => format!("{id}#{}", rule.field),
-                    });
-                emit(
-                    start..end,
-                    &child_id,
-                    &tags,
-                    &self.wrapped(&row.child_node(raw, Some(value))),
-                )
-            };
-            if raw.starts_with('[') {
-                for (i, elem) in sonic_rs::to_array_iter(raw).enumerate() {
-                    child(&elem.map_err(|e| record::invalid(input.path, e))?, Some(i))?;
-                }
-            } else if raw.starts_with('{') {
-                child(
-                    &sonic_rs::from_str(raw).map_err(|e| record::invalid(input.path, e))?,
-                    None,
-                )?;
+        let rules = self.sub_records.iter().chain(
+            matched_folders
+                .into_iter()
+                .flat_map(|r| r.sub_records.iter()),
+        );
+        for rule in rules {
+            self.emit_sub_record_rule(input, id, row, rule, emit)?;
+        }
+        Ok(())
+    }
+
+    fn emit_sub_record_rule(
+        &self,
+        input: FileInput<'_>,
+        id: &str,
+        row: &record::SonicRecord<'_>,
+        rule: &SubRecordRule,
+        emit: &mut impl FnMut(std::ops::Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let Some(raw) = resolve_sub_record_raw(row, &rule.field) else {
+            return Ok(());
+        };
+        let tags = rule.tags.iter().map(String::as_str).collect::<Vec<_>>();
+        let mut child = |value: &sonic_rs::LazyValue<'_>, index: Option<usize>| {
+            let raw = value.as_raw_str();
+            // LazyValue borrows the exact JSON token from the opened input, including quotes.
+            let start = (raw.as_ptr() as usize - input.bytes.as_ptr() as usize) as u64;
+            let end = start + raw.len() as u64;
+            assert!(start <= end);
+            assert!(end <= input.version.len);
+            let child_id = rule
+                .id_field
+                .as_deref()
+                .and_then(|key| extract_sub_id(raw, key))
+                .unwrap_or_else(|| match index {
+                    Some(i) => format!("{id}#{}[{i}]", rule.field),
+                    None => format!("{id}#{}", rule.field),
+                });
+            emit(
+                start..end,
+                &child_id,
+                &tags,
+                &self.wrapped(&row.child_node(raw, Some(value))),
+            )
+        };
+        if raw.starts_with('[') {
+            for (i, elem) in sonic_rs::to_array_iter(raw).enumerate() {
+                child(&elem.map_err(|e| record::invalid(input.path, e))?, Some(i))?;
             }
+        } else if raw.starts_with('{') {
+            child(
+                &sonic_rs::from_str(raw).map_err(|e| record::invalid(input.path, e))?,
+                None,
+            )?;
         }
         Ok(())
     }
@@ -364,6 +458,7 @@ impl JsonLoader {
             directory,
             root_tags: Vec::new(),
             sub_records: Vec::new(),
+            folder_rules: Vec::new(),
             field_types: BTreeMap::new(),
             relations: BTreeMap::new(),
             types: None,
@@ -621,6 +716,79 @@ fn extract_sub_id(raw: &str, key: &str) -> Option<String> {
     value.is_number().then(|| value.as_raw_str().to_owned())
 }
 
+fn validated_sub_record(mut rule: SubRecordRule) -> Result<SubRecordRule, Error> {
+    if rule.field.is_empty()
+        || rule.field.split('.').any(str::is_empty)
+        || rule.id_field.as_deref() == Some("")
+    {
+        return Err(Error::FileSchema("invalid sub-record rule".into()));
+    }
+    rule.tags = validated_tags(rule.tags)?;
+    Ok(rule)
+}
+
+fn normalize_folder_path(raw: &str) -> Result<String, Error> {
+    if raw.is_empty() || raw.contains('\0') || Path::new(raw).is_absolute() {
+        return Err(Error::FileSchema(format!(
+            "invalid folder rule path {raw:?}"
+        )));
+    }
+    let normalized = raw.replace('\\', "/");
+    let mut parts = Vec::new();
+    for comp in Path::new(&normalized).components() {
+        match comp {
+            Component::Normal(part) => {
+                let text = part.to_str().ok_or_else(|| {
+                    Error::FileSchema(format!("invalid folder rule path {raw:?}"))
+                })?;
+                parts.push(text);
+            }
+            Component::CurDir => {}
+            _ => {
+                return Err(Error::FileSchema(format!(
+                    "invalid folder rule path {raw:?}"
+                )));
+            }
+        }
+    }
+    if parts.is_empty() {
+        return Err(Error::FileSchema(format!(
+            "invalid folder rule path {raw:?}"
+        )));
+    }
+    Ok(parts.join("/"))
+}
+
+fn folder_matches(dir: &str, prefix: &str) -> bool {
+    dir == prefix
+        || dir
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn folder_from_id(id: &str) -> Option<Cow<'_, str>> {
+    let (dir, _) = id.rsplit_once(['/', '\\'])?;
+    if cfg!(windows) && dir.contains('\\') {
+        Some(Cow::Owned(dir.replace('\\', "/")))
+    } else {
+        Some(Cow::Borrowed(dir))
+    }
+}
+
+fn resolve_sub_record_raw<'a>(row: &record::SonicRecord<'a>, path: &str) -> Option<&'a str> {
+    let mut parts = path.split('.');
+    let first = parts.next()?;
+    let mut raw = row.field_raw(first)?;
+    for segment in parts {
+        let next = sonic_rs::get_from_str(raw, &[segment]).ok()?;
+        let slice = next.as_raw_str();
+        let offset = slice.as_ptr() as usize - raw.as_ptr() as usize;
+        assert!(offset + slice.len() <= raw.len());
+        raw = &raw[offset..offset + slice.len()];
+    }
+    Some(raw)
+}
+
 fn validated_tags<I, S>(tags: I) -> Result<Vec<String>, Error>
 where
     I: IntoIterator<Item = S>,
@@ -662,6 +830,7 @@ impl FileLoader for JsonLoader {
         index::append_types(&self.field_types, out);
         index::append_relations(&self.relations, out);
         index::append_tags_and_sub_records(&self.root_tags, &self.sub_records, out);
+        index::append_folder_rules(&self.folder_rules, out);
     }
 
     fn metadata_root(&self) -> Option<&std::path::Path> {
@@ -729,7 +898,10 @@ impl FileLoader for JsonLoader {
             self.types.as_deref(),
         )?;
         let id = self.id(input.path)?;
-        self.emit_records(input, id.as_ref(), &row, &mut emit)
+        let folder = (!self.folder_rules.is_empty())
+            .then(|| folder_from_id(id.as_ref()))
+            .flatten();
+        self.emit_records(input, id.as_ref(), folder.as_deref(), &row, &mut emit)
     }
 
     async fn inline_records(
@@ -746,7 +918,7 @@ impl FileLoader for JsonLoader {
             &mut scratch.layout,
             self.types.as_deref(),
         )?;
-        self.emit_records(input, id, &row, &mut emit)
+        self.emit_records(input, id, None, &row, &mut emit)
     }
 
     fn decode(

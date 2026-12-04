@@ -628,7 +628,7 @@ fn loader_fts_and_decode_share_canonical_domain_strings() {
 }
 
 #[test]
-fn json_loader_config_v4_round_trips_literal_steps_and_detects_truncation() {
+fn json_loader_config_v5_round_trips_literal_steps_and_detects_truncation() {
     use obj_core::{IndexLoader, PathStep};
     let dir = Directory::new();
     let path = FieldPath(vec![
@@ -644,7 +644,7 @@ fn json_loader_config_v4_round_trips_literal_steps_and_detects_truncation() {
         .unwrap();
     let mut encoded = Vec::new();
     loader.encode_config(&mut encoded).unwrap();
-    assert_eq!(encoded[0], 4);
+    assert_eq!(encoded[0], 5);
     let opened = JsonLoader::decode_config(dir.0.clone(), &encoded).unwrap();
     assert_eq!(
         opened.configured_field_types(),
@@ -758,7 +758,7 @@ fn configured_projections_preserve_source_slices_ids_and_config() {
         .unwrap();
     let mut config = Vec::new();
     loader.encode_config(&mut config).unwrap();
-    assert_eq!(config[0], 4);
+    assert_eq!(config[0], 5);
     let reopened = JsonLoader::decode_config(dir.0.clone(), &config).unwrap();
     let mut fingerprint = Vec::new();
     reopened.schema_fingerprint(&mut fingerprint);
@@ -861,5 +861,124 @@ async fn compaction_preserves_caller_supplied_inline_projection() {
     assert_eq!(
         ids(&col, Query::parse("#custom && x = 17").unwrap()).await,
         ["projection"]
+    );
+}
+
+#[tokio::test]
+async fn folder_rules_and_nested_sub_record_paths_round_trip() {
+    use obj_core::IndexLoader;
+    let dir = Directory::new();
+    dir.write("top.json", r#"{"kind":"top"}"#);
+    dir.write("agents/a1.json", r#"{"name":"Goethe"}"#);
+    dir.write(
+        "entries/e1.json",
+        r#"{"items":[{"source_id":"it1","basis":true}],"nested":{"notes":[{"id":"n1","v":7}]}}"#,
+    );
+    dir.write(
+        "entries/special/e2.json",
+        r#"{"items":[{"source_id":"it2","basis":false}]}"#,
+    );
+    dir.write("entries_other/o1.json", r#"{"items":[{"basis":true}]}"#);
+    let loader = dir
+        .loader()
+        .recursive(true)
+        .tags(["all"])
+        .unwrap()
+        .folder_tags("agents", ["agent"])
+        .unwrap()
+        .folder_rule(FolderRule {
+            path: "./entries/".into(),
+            tags: vec!["entry".into(), "all".into()],
+            sub_records: vec![
+                SubRecordRule {
+                    field: "items".into(),
+                    id_field: Some("source_id".into()),
+                    tags: vec!["entry_item".into()],
+                },
+                SubRecordRule {
+                    field: "nested.notes".into(),
+                    id_field: Some("id".into()),
+                    tags: vec!["note".into()],
+                },
+            ],
+        })
+        .unwrap()
+        .folder_tags("entries/special", ["special"])
+        .unwrap();
+    assert_eq!(loader.configured_folder_rules()[1].path, "entries");
+    for bad in ["", ".", "/abs", "../escape", "entries/../agents"] {
+        assert!(dir.loader().folder_tags(bad, ["x"]).is_err(), "{bad:?}");
+    }
+    assert!(
+        dir.loader()
+            .folder_tags("entries", ["a"])
+            .unwrap()
+            .folder_tags("./entries/", ["b"])
+            .is_err()
+    );
+    for bad in ["", ".a", "a.", "a..b"] {
+        assert!(dir.loader().sub_record(bad, ["x"]).is_err(), "{bad:?}");
+    }
+    let mut encoded = Vec::new();
+    loader.encode_config(&mut encoded).unwrap();
+    assert_eq!(encoded[0], 5);
+    let reopened = JsonLoader::decode_config(dir.0.clone(), &encoded).unwrap();
+    assert_eq!(
+        reopened.configured_folder_rules(),
+        loader.configured_folder_rules()
+    );
+    let mut fp_with_folders = Vec::new();
+    reopened.schema_fingerprint(&mut fp_with_folders);
+    let mut fp_without = Vec::new();
+    dir.loader()
+        .recursive(true)
+        .tags(["all"])
+        .unwrap()
+        .schema_fingerprint(&mut fp_without);
+    assert_ne!(fp_with_folders, fp_without);
+    let col = reopened.build(Default::default()).await.unwrap();
+    assert_eq!(
+        ids(&col, Query::parse("#agent").unwrap()).await,
+        ["agents/a1"]
+    );
+    assert_eq!(
+        ids(&col, Query::parse("#entry").unwrap()).await,
+        ["entries/e1", "entries/special/e2"]
+    );
+    assert_eq!(
+        ids(&col, Query::parse("#special").unwrap()).await,
+        ["entries/special/e2"]
+    );
+    assert_eq!(
+        ids(&col, Query::parse("#entry && items.basis = true").unwrap()).await,
+        ["entries/e1"]
+    );
+    assert_eq!(
+        ids(&col, Query::parse("#entry_item && basis = true").unwrap()).await,
+        ["it1"]
+    );
+    assert_eq!(
+        ids(&col, Query::parse("#entry_item").unwrap()).await,
+        ["it1", "it2"]
+    );
+    assert_eq!(
+        ids(&col, Query::parse("#note && v = 7").unwrap()).await,
+        ["n1"]
+    );
+    col.query(Query::parse("#note").unwrap())
+        .delivery(FileDelivery::BytesAndRecord)
+        .for_each(|res| {
+            assert_eq!(res.payload.unwrap(), br#"{"id":"n1","v":7}"#);
+            assert!(res.record.is_some());
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        ids(
+            &col,
+            Query::parse("#all && !(#agent) && !(#entry)").unwrap()
+        )
+        .await,
+        ["entries_other/o1", "top"]
     );
 }

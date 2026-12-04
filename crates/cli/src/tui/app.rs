@@ -1392,9 +1392,17 @@ impl App {
             .any(|col| !col.tag_counts_sync().is_empty())
     }
     pub fn scope_picker_items(&self) -> Vec<ScopePickerItem> {
+        let tags = self.available_tags();
+        if self.slots.len() <= 1 && !tags.is_empty() {
+            let mut items = vec![ScopePickerItem::AllTags];
+            items.extend(
+                tags.into_iter()
+                    .map(|(name, count)| ScopePickerItem::Tag { name, count }),
+            );
+            return items;
+        }
         let mut items = vec![ScopePickerItem::AllCollections];
         items.extend((0..self.slots.len()).map(ScopePickerItem::Collection));
-        let tags = self.available_tags();
         if !tags.is_empty() {
             items.push(ScopePickerItem::AllTags);
             items.extend(

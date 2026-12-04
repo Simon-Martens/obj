@@ -1108,3 +1108,58 @@ fn repeated_tag_flags_filter_exports_and_changed_rules_invalidate_cache() {
         }
     }
 }
+
+#[test]
+fn folder_tag_rules_filter_single_collection_and_invalidate_cache() {
+    let dir = TempDir::new("folder-tags-cache");
+    fs::create_dir_all(dir.0.join("data/entries")).unwrap();
+    fs::create_dir_all(dir.0.join("data/agents")).unwrap();
+    fs::write(
+        dir.0.join("data/entries/e1.json"),
+        r#"{"items":[{"source_id":"it1","basis":true}]}"#,
+    )
+    .unwrap();
+    fs::write(dir.0.join("data/agents/a1.json"), r#"{"name":"Goethe"}"#).unwrap();
+    let config = r#"{"cache":"cache","collections":{"all":{"path":"data","recursive":true,"folders":{"agents":{"tags":["agent"]},"entries":{"tags":["entry"],"sub_records":[{"field":"items","id_field":"source_id","tags":["entry_item"]}]}}}}}"#;
+    fs::write(dir.0.join("obj.json"), config).unwrap();
+    let mut out = Vec::new();
+    assert_eq!(
+        run_export(
+            &dir.0,
+            &[
+                "--format",
+                "json",
+                "--envelope",
+                "#entry && items.basis = true",
+            ],
+            &mut out,
+        ),
+        crate::ExitCode::Success
+    );
+    let entry_rows: Vec<serde_json::Value> = serde_json::from_slice(&out).unwrap();
+    assert_eq!(entry_rows.len(), 1);
+    assert_eq!(entry_rows[0]["tags"], serde_json::json!(["entry"]));
+
+    for expected in [1, 0] {
+        let mut out = Vec::new();
+        assert_eq!(
+            run_export(
+                &dir.0,
+                &["--format", "json", "--envelope", "--tag", "entry_item"],
+                &mut out,
+            ),
+            crate::ExitCode::Success
+        );
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&out).unwrap();
+        assert_eq!(rows.len(), expected);
+        if expected == 1 {
+            assert_eq!(rows[0]["id"], "it1");
+            assert_eq!(rows[0]["data"]["basis"], true);
+            fs::write(
+                dir.0.join("obj.json"),
+                config.replace("\"entry_item\"", "\"renamed_item\""),
+            )
+            .unwrap();
+        }
+    }
+}

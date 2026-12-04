@@ -194,9 +194,19 @@ pub fn handle_key(app: &mut App, key: KeyEvent) {
             return;
         }
         KeyCode::Char('o') if ctrl => {
-            app.collection_picker = match app.scope {
-                Scope::All => 0,
-                Scope::Single(i) => i + 1,
+            let has_collections = app.scope_picker_items().iter().any(|item| {
+                matches!(
+                    item,
+                    app::ScopePickerItem::AllCollections | app::ScopePickerItem::Collection(_)
+                )
+            });
+            app.collection_picker = if has_collections {
+                match app.scope {
+                    Scope::All => 0,
+                    Scope::Single(i) => i + 1,
+                }
+            } else {
+                0
             };
             app.overlay = Some(Overlay::Collections);
             return;
