@@ -785,8 +785,13 @@ fn draw_preview_pane(frame: &mut Frame<'_>, app: &mut App, theme: &Theme, area: 
         ),
     ]);
     if !hit.tags.is_empty() {
+        let formatted: Vec<_> = hit
+            .tags
+            .iter()
+            .map(|tag| super::autocomplete::format_tag_token(tag))
+            .collect();
         title.spans.push(Span::styled(
-            format!(" · #{}", hit.tags.join(" #")),
+            format!(" · {}", formatted.join(" ")),
             Style::new().fg(theme.green),
         ));
     }
@@ -1273,8 +1278,13 @@ fn draw_detail_header(
         Span::styled(mode_pill, Style::new().fg(theme.accent).bg(theme.badge_bg)),
     ]);
     if !hit.tags.is_empty() {
+        let formatted: Vec<_> = hit
+            .tags
+            .iter()
+            .map(|tag| super::autocomplete::format_tag_token(tag))
+            .collect();
         title.spans.push(Span::styled(
-            format!(" · #{}", hit.tags.join(" #")),
+            format!(" · {}", formatted.join(" ")),
             Style::new().fg(theme.green),
         ));
     }
@@ -1476,12 +1486,14 @@ fn draw_collections_overlay(frame: &mut Frame<'_>, app: &App, theme: &Theme, are
             ),
             Tag { name, count } => (
                 format!(
-                    "[{}] #{name}   {count} rec",
+                    "[{}] {:<32} {} rec",
                     if app.selected_tags.contains(name) {
                         "x"
                     } else {
                         " "
-                    }
+                    },
+                    clip_width(&super::autocomplete::format_tag_token(name), 32),
+                    fmt_count_u64(*count),
                 ),
                 theme.green,
             ),
@@ -2044,6 +2056,10 @@ fn pad_clip(text: &str, width: usize) -> String {
 }
 
 fn fmt_count(n: usize) -> String {
+    fmt_count_u64(n as u64)
+}
+
+fn fmt_count_u64(n: u64) -> String {
     let s = n.to_string();
     let bytes = s.as_bytes();
     let mut out = String::with_capacity(s.len() + s.len() / 3);

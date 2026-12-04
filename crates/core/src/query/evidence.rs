@@ -366,7 +366,7 @@ impl Collector {
             && let Some(field) = p.left_meta
         {
             if field == crate::MetadataField::RecordTags
-                && p.modifier.is_none()
+                && matches!(p.modifier, None | Some(crate::Modifier::Lower))
                 && let Some(value) = p.literal()
                 && !matches!(value, super::term::BoundValue::Container(_))
             {

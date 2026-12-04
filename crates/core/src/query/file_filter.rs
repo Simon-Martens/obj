@@ -546,7 +546,7 @@ fn catalog_predicate_slots<L: crate::FileLoader>(
     }
     if predicate.left_meta == Some(crate::MetadataField::RecordTags)
         && predicate.right_meta.is_none()
-        && predicate.modifier.is_none()
+        && matches!(predicate.modifier, None | Some(crate::Modifier::Lower))
         && let Some(value) = predicate.literal()
         && let Some(mut slots) = eval_record_tag_predicate(
             predicate,

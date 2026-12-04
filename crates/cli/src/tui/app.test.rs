@@ -772,7 +772,10 @@ fn picker_tags_drive_pages_exports_completion_and_scrolling() {
     key(&mut app, KeyCode::Esc);
     app.execute_query_blocking();
     assert_eq!(app.total, 1);
-    assert!(app.scope_label().ends_with("#entry_item #quoted tag"));
+    assert!(
+        app.scope_label()
+            .ends_with("#entry_item #\"quoted tag\"")
+    );
     let ExportJob::AllMatches { query, .. } = app.export_job(ExportScope::AllMatches).unwrap()
     else {
         panic!()
@@ -782,6 +785,9 @@ fn picker_tags_drive_pages_exports_completion_and_scrolling() {
     for width in [72, 120] {
         let text = buffer_to_plain_text(&render_buffer(&mut app, width, 25));
         assert!(text.contains("#entry_item"), "{text}");
+        if width == 120 {
+            assert!(text.contains("#\"quoted tag\""), "{text}");
+        }
     }
     app.view = View::Records;
     for (prefix, name, insert) in [

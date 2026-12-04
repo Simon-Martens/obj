@@ -147,3 +147,20 @@ fn rejects_output_with_tui() {
             .is_err()
     );
 }
+
+#[test]
+fn validates_tag_flags_and_allows_tag_only_queries() {
+    let ok = Arguments::try_parse_from(["obj", "--tag", "items", "--tag", "rare"]).unwrap();
+    ok.validate().unwrap();
+    assert_eq!(ok.tags, ["items", "rare"]);
+    let too_long = "x".repeat(obj_core::TAG_BYTES_MAX + 1);
+    for bad in ["", "a\nb", too_long.as_str()] {
+        assert!(
+            Arguments::try_parse_from(["obj", "--tag", bad])
+                .unwrap()
+                .validate()
+                .is_err(),
+            "{bad:?}"
+        );
+    }
+}

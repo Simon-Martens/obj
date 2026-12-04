@@ -1460,8 +1460,8 @@ impl App {
         if !self.selected_tags.is_empty() {
             label.push_str(" ·");
             for tag in &self.selected_tags {
-                label.push_str(" #");
-                label.push_str(tag);
+                label.push(' ');
+                label.push_str(&super::autocomplete::format_tag_token(tag));
             }
         }
         label

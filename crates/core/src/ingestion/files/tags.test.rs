@@ -169,6 +169,7 @@ fn metadata_evidence_facets_and_invalid_predicates() {
                     matched.target,
                     crate::Target::Metadata(crate::MetadataField::RecordTags)
                 );
+                assert_eq!(matched.value.as_deref(), Some("rare"));
                 let mut out = Vec::new();
                 crate::write_file_result_json(None, &result, &mut out, &Default::default())
                     .unwrap();
@@ -180,6 +181,27 @@ fn metadata_evidence_facets_and_invalid_predicates() {
             })
             .await
             .unwrap();
+        for filter in ["@record.tags ?=i \"ITEMS\"", "@record.tags:lower ?= \"items\""] {
+            let mut ids = Vec::new();
+            let summary = col
+                .query(Query::parse(filter).unwrap())
+                .evidence(Default::default())
+                .for_each(|result| {
+                    ids.push(result.hit.id.to_owned());
+                    let matches = &result.evidence.as_ref().unwrap().matches;
+                    assert_eq!(matches.len(), 1, "{filter}");
+                    assert_eq!(
+                        matches[0].target,
+                        crate::Target::Metadata(crate::MetadataField::RecordTags)
+                    );
+                    assert_eq!(matches[0].value.as_deref(), Some("items"), "{filter}");
+                })
+                .await
+                .unwrap();
+            assert_eq!(ids, ["item", "other"], "{filter}");
+            assert_eq!(summary.candidates_scanned, 0, "{filter}");
+            assert_eq!(summary.scan_files_opened, 0, "{filter}");
+        }
         for invalid in ["#", "#\"\""] {
             assert!(Query::parse(invalid).is_err());
         }
@@ -307,6 +329,101 @@ fn indexed_tag_membership_agrees_with_unindexed_array_predicates() {
                 .for_each(|h| expected.push(names[h.ordinal as usize]))
                 .unwrap();
             check(&collection, file, &expected).await;
+        }
+    });
+}
+
+#[test]
+fn mixed_segment_file_failure_rolls_back_tags_and_preserves_valid_files() {
+    struct HalfFailingTaggedLoader(Vec<PathBuf>);
+    impl FileLoader for HalfFailingTaggedLoader {
+        type Scratch = ();
+        async fn discover(&self, sender: Discovery) -> Result<(), Error> {
+            sender.ordered(self.0.clone().into_iter()).await
+        }
+        async fn records(
+            &self,
+            input: FileInput<'_>,
+            _: &mut (),
+            mut emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error> + Send,
+        ) -> Result<(), Error> {
+            let range = 0..input.version.len;
+            if input.path.file_name().is_some_and(|n| n == "good.json") {
+                emit(range, "ok", &["good"], &true)
+            } else {
+                emit(range, "doomed", &["poison", "good"], &true)?;
+                Err(Error::InvalidRecordRange)
+            }
+        }
+        fn decode(
+            &self,
+            _: FileHit<'_>,
+            _: &[u8],
+            _: &mut (),
+            emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
+        ) -> Result<(), Error> {
+            emit(&true)
+        }
+    }
+    let dir = Folder::new();
+    let cache = Folder::new();
+    let good = dir.0.join("good.json");
+    let bad = dir.0.join("bad.json");
+    fs::write(&good, "true").unwrap();
+    fs::write(&bad, "true").unwrap();
+    runtime().block_on(async {
+        for fallback in [false, true] {
+            let mut opts = workers(1);
+            opts.index_failed_as_raw_text = fallback;
+            let col = FileCollection::build(
+                HalfFailingTaggedLoader(vec![good.clone(), bad.clone()]),
+                Settings::default(),
+                opts,
+            )
+            .await
+            .unwrap();
+            assert_eq!(col.failed_files().len(), 1);
+            assert_eq!(col.catalog().len(), if fallback { 2 } else { 1 });
+            assert_eq!(col.tag_counts_sync(), [("good".to_owned(), 1)]);
+            let subdir = cache.0.join(if fallback { "raw" } else { "strict" });
+            col.save(&subdir).unwrap();
+            for use_mmap in [false, true] {
+                let reopened = FileCollection::open(
+                    HalfFailingTaggedLoader(vec![good.clone(), bad.clone()]),
+                    Settings::default(),
+                    opts,
+                    &subdir,
+                    CacheOptions {
+                        use_mmap,
+                        verify_segment_checksums: true,
+                    },
+                )
+                .unwrap();
+                assert_eq!(reopened.tag_counts_sync(), [("good".to_owned(), 1)]);
+                let mut ids = Vec::new();
+                reopened
+                    .query(Query::parse("#good").unwrap())
+                    .for_each(|r| ids.push(r.hit.id.to_owned()))
+                    .await
+                    .unwrap();
+                assert_eq!(ids, ["ok"]);
+                assert_eq!(
+                    reopened
+                        .query(Query::parse("#poison").unwrap())
+                        .count()
+                        .await
+                        .unwrap(),
+                    0
+                );
+                if fallback {
+                    let summary = reopened
+                        .query(Query::parse("@record.raw = true && @record.tags = []").unwrap())
+                        .for_each(|_| {})
+                        .await
+                        .unwrap();
+                    assert_eq!((summary.total, summary.raw_total), (0, 1));
+                }
+            }
         }
     });
 }

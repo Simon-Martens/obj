@@ -620,11 +620,12 @@ fn slice_segment_rows(
 ) -> Result<FlatBytes, Error> {
     let id_len = u64::from(cursor.read_u32()?);
     let mut len = 4 + id_len + u64::from(count) * 24;
-    cursor.read_bytes(usize::try_from(len - 4).map_err(|_| Error::InvalidRecordRange)?)?;
+    let invalid = || Error::Storage("segment row catalog overflow".into());
+    cursor.read_bytes(usize::try_from(len - 4).map_err(|_| invalid())?)?;
     if has_tags {
         let refs = cursor.read_u32()?;
         let extra = (u64::from(count) + 1 + u64::from(refs)) * 4;
-        cursor.read_bytes(usize::try_from(extra).map_err(|_| Error::InvalidRecordRange)?)?;
+        cursor.read_bytes(usize::try_from(extra).map_err(|_| invalid())?)?;
         len += 4 + extra;
     }
     backing.slice_range(SEG_HEADER_BYTES as u64, len)

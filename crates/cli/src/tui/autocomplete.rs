@@ -273,17 +273,7 @@ impl AutocompleteState {
                     .filter(|(tag, _)| tag.case_fold().collect::<String>().starts_with(&prefix))
                     .take(12)
                     .map(|(tag, count)| {
-                        let quote = tag
-                            .chars()
-                            .any(|ch| ch.is_whitespace() || "()&|=<>~!?,'\"#".contains(ch));
-                        let insert = format!(
-                            "#{}",
-                            if quote {
-                                quoted_value(&tag, false)
-                            } else {
-                                tag
-                            }
-                        );
+                        let insert = format_tag_token(&tag);
                         Item {
                             display: insert.clone(),
                             insert,
@@ -663,6 +653,18 @@ fn value_targets(
                 }
             }
         }
+    }
+}
+
+/// Format a record tag in query `#tag` / `#"..."` syntax.
+pub(super) fn format_tag_token(tag: &str) -> String {
+    let quote = tag
+        .chars()
+        .any(|ch| ch.is_whitespace() || "()&|=<>~!?,'\"#".contains(ch));
+    if quote {
+        format!("#{}", quoted_value(tag, false))
+    } else {
+        format!("#{tag}")
     }
 }
 
