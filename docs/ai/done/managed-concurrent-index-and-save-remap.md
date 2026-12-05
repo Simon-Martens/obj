@@ -829,3 +829,16 @@ The shared snapshot accessor clones one Arc. Writer-side value clones still use 
 collection and index clone implementations, whose metadata copying can scale with snapshot
 size. Segment identity comparison reads the stored header and length. Full payload checksum
 verification remains controlled by the existing cache option. All requested checks passed.
+
+### Review follow-up (`3104a93383`)
+
+- Preserved `disk_identity` and `mmap`-backed `MappedRows` for clean reused segments in
+  `append_clean_segments` (`compact.rs`) when file IDs are unchanged, keeping the O(1) header
+  reuse fast path on post-compaction `save()`.
+- Changed empty save paths in `FileCollection::save`, `FileIndex::save`, `SharedFileCollection`,
+  `SharedFileIndex`, and write guards to return `Err(Error::Storage(_))` instead of panicking,
+  documented Windows `use_mmap` re-save caveats and `SharedFileIndex::build_collection` locking,
+  promoted cheap control-plane `debug_assert!`s to `assert!`, and fixed vertical spacing.
+- Added multi-segment `compact() -> save()` identity/timestamp reuse coverage in `persist.test.rs`
+  plus wrapper/error/empty-path tests in `shared.test.rs`.
+- Re-validated: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test -p obj-core --no-default-features` (243 unit + 2 doctests), and `cargo test --workspace --all-features` (75 CLI, 479 core, 74 JSON loader unit + 6 doctests) all passed.
