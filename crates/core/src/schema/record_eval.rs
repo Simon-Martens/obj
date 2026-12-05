@@ -35,7 +35,7 @@ impl Collector {
             short,
         })
     }
-    fn push(&mut self, path: &Path, kind: ViolationKind, value: Option<&str>) {
+    pub(super) fn push(&mut self, path: &Path, kind: ViolationKind, value: Option<&str>) {
         self.result.valid = false;
         if self.result.violations.len() == self.limit {
             self.result.truncated = true;
@@ -49,7 +49,7 @@ impl Collector {
             });
         }
     }
-    fn done(&self) -> bool {
+    pub(super) fn done(&self) -> bool {
         self.result.truncated || (self.short && !self.result.valid)
     }
 }
@@ -73,7 +73,7 @@ pub(super) struct Validator<'a> {
 
 /// Object presence and array state belong to a single container instance.
 #[derive(Default)]
-struct Frame {
+pub(super) struct Frame {
     seen: BTreeSet<usize>,
     array: bool,
     object: bool,
@@ -191,7 +191,7 @@ impl Validator<'_> {
 }
 
 impl Frame {
-    fn duplicate(
+    pub(super) fn duplicate(
         &mut self,
         array: &dyn Record,
         child: &dyn Record,

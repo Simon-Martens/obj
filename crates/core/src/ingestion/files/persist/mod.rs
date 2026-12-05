@@ -337,6 +337,7 @@ fn assemble_opened_collection<L: FileLoader>(
         state: BuildState::Complete,
         failures: manifest.failures,
         catalog: Arc::new(FileCatalog {
+            seen_paths_complete: false,
             seen_paths: manifest.seen_paths,
             seen_relations: manifest.seen_relations,
             has_duplicate_ids: manifest.files.base().unwrap().has_duplicate_ids(),

@@ -22,6 +22,24 @@ pub enum OutputFormat {
     Ids,
 }
 
+/// How a schema participates in result selection.
+#[derive(Clone, Copy, Debug, Default, clap::ValueEnum)]
+pub enum CliSchemaMode {
+    #[default]
+    Annotate,
+    ValidOnly,
+    InvalidOnly,
+}
+impl From<CliSchemaMode> for obj_core::SchemaMode {
+    fn from(mode: CliSchemaMode) -> Self {
+        match mode {
+            CliSchemaMode::Annotate => Self::Annotate,
+            CliSchemaMode::ValidOnly => Self::ValidOnly,
+            CliSchemaMode::InvalidOnly => Self::InvalidOnly,
+        }
+    }
+}
+
 /// Command-line interface for querying and exploring JSON collections with `obj`.
 #[derive(Clone, Debug, Default, Parser)]
 #[command(
@@ -30,6 +48,24 @@ pub enum OutputFormat {
     about = "Index, query, and interactively explore JSON document collections"
 )]
 pub struct Arguments {
+    /// Load a runtime validation schema.
+    #[arg(long, value_name = "FILE")]
+    pub schema: Option<PathBuf>,
+    /// Annotate or filter hits by schema validity.
+    #[arg(long, value_enum)]
+    pub schema_mode: Option<CliSchemaMode>,
+    /// Check local file and directory existence.
+    #[arg(long)]
+    pub check_fs: bool,
+    /// Require exact native scalar tags.
+    #[arg(long)]
+    pub strict_schema_tags: bool,
+    /// Reject validation rules requiring record scans.
+    #[arg(long)]
+    pub no_schema_scan: bool,
+    /// Print validation summaries for the selected collections.
+    #[arg(long,conflicts_with_all=["tui","facets","fields","query_file","output"])]
+    pub validate: bool,
     /// Require each of the supplied record tags.
     #[arg(long = "tag")]
     pub tags: Vec<String>,
@@ -253,8 +289,28 @@ impl Arguments {
     }
 
     /// Validate mutually exclusive modes and required inputs before opening collections.
+    pub(crate) fn schema_requested(&self) -> bool {
+        self.validate
+            || self.schema.is_some()
+            || self.schema_mode.is_some()
+            || self.check_fs
+            || self.strict_schema_tags
+            || self.no_schema_scan
+    }
     pub fn validate(&self) -> Result<(), String> {
         self.validate_export()?;
+        if self.validate
+            && (self.tui
+                || self.fields
+                || self.facets.is_some()
+                || self.query_file.is_some()
+                || self.output.is_some())
+        {
+            return Err(
+                "--validate conflicts with --tui, --fields, --facets, --query-file, and --output"
+                    .into(),
+            );
+        }
         if let Some(tag) = self.tags.iter().find(|tag| !obj_core::is_valid_tag(tag)) {
             return Err(format!("invalid record tag {tag:?}"));
         }
@@ -287,6 +343,7 @@ impl Arguments {
             parse_sort_flags(spec)?;
         }
         if !self.tui
+            && !self.schema_requested()
             && !self.fields
             && self.facets.is_none()
             && self.sort.is_none()

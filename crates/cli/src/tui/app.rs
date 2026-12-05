@@ -1718,6 +1718,7 @@ impl App {
         });
         let end = version.len;
         let mut hit = OwnedHit {
+            validation: None,
             tags: Vec::new(),
             evidence: None,
             collection: row.collection,

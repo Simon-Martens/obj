@@ -155,6 +155,43 @@ impl<'idx, L: IndexLoader> MultiIndexQuery<'idx, '_, L> {
         self
     }
 
+    /// Attach a compiled schema to the query.
+    pub fn schema(self, schema: Arc<crate::CompiledSchema>, options: crate::SchemaOptions) -> Self {
+        self.schema_opt(Some((schema, options)))
+    }
+    /// Set or clear runtime validation.
+    pub fn schema_opt(
+        mut self,
+        schema: Option<(Arc<crate::CompiledSchema>, crate::SchemaOptions)>,
+    ) -> Self {
+        self.config.schemas = None;
+        self.config.schema =
+            schema.map(|(schema, options)| super::request::SchemaRequest { schema, options });
+        self
+    }
+    /// Apply the named schemas to their respective collections.
+    pub fn schemas(
+        mut self,
+        schemas: std::collections::BTreeMap<String, Arc<crate::CompiledSchema>>,
+        options: crate::SchemaOptions,
+    ) -> Self {
+        self.config.schema = None;
+        self.config.schemas = Some(Arc::new(
+            schemas
+                .into_iter()
+                .map(|(name, schema)| {
+                    (
+                        name,
+                        super::request::SchemaRequest {
+                            schema,
+                            options: options.clone(),
+                        },
+                    )
+                })
+                .collect(),
+        ));
+        self
+    }
     /// Select which payloads to deliver.
     pub fn delivery(mut self, delivery: FileDelivery) -> Self {
         self.config.set_delivery(delivery);
@@ -264,8 +301,16 @@ async fn execute_many<'idx, L: IndexLoader, E>(
             has_relations,
         });
     }
+    for target in &targets {
+        if let Some(req) = config.schema_for(target.name) {
+            target.col.schema_execution(req, Some(index))?;
+        }
+    }
     if let [only] = targets.as_slice() {
         let name = only.name;
+        if let Some(map) = config.schemas.take() {
+            config.schema = map.get(name).cloned();
+        }
         let summary = pipeline::execute_indexed(
             index,
             name,
@@ -315,6 +360,11 @@ async fn execute_unsorted<'idx, L: IndexLoader, E>(
         config.cancel.check()?;
         let before = started.elapsed().as_nanos();
         let sub_cfg = FileQueryConfig {
+            schema: config
+                .schemas
+                .as_ref()
+                .map_or_else(|| config.schema.clone(), |m| m.get(target.name).cloned()),
+            schemas: None,
             query: Arc::new(remaining_query.clone()),
             delivery: config.delivery,
             evidence: config.evidence,
@@ -363,6 +413,7 @@ async fn execute_unsorted<'idx, L: IndexLoader, E>(
 
 /// Borrowed catalog hit retained during global sorted merge before final delivery.
 struct LightHit<'idx> {
+    validation: Option<crate::ValidationResult>,
     collection: usize,
     hit: FileHit<'idx>,
     evidence: Option<MatchEvidence>,
@@ -522,7 +573,12 @@ async fn execute_sorted<'idx, L: IndexLoader, E>(
         let meta = col.metadata_context();
         let mut pending_hops: Vec<PendingHop> = Vec::new();
         let mut scratch = Vec::new();
+        let schema = config.schema_for(target.name);
         let sub_cfg = FileQueryConfig {
+            schema: schema
+                .filter(|r| r.options.mode != crate::SchemaMode::Annotate)
+                .cloned(),
+            schemas: None,
             query: sub_query.clone(),
             delivery: sub_delivery,
             evidence: sub_evidence,
@@ -562,6 +618,7 @@ async fn execute_sorted<'idx, L: IndexLoader, E>(
                         collection: ci,
                         hit: res.hit,
                         evidence: res.evidence,
+                        validation: res.validation,
                         error: None,
                         kind: None,
                     },
@@ -578,6 +635,7 @@ async fn execute_sorted<'idx, L: IndexLoader, E>(
                         collection: ci,
                         hit: res.hit,
                         evidence: res.evidence,
+                        validation: None,
                         error: res.error,
                         kind: res.failure_kind,
                     },
@@ -643,23 +701,65 @@ async fn execute_sorted<'idx, L: IndexLoader, E>(
     )
     .await?;
 
+    let mut annotations = Vec::new();
+    if config.schemas.is_some() || config.schema.is_some() {
+        for (ci, target) in targets.iter().enumerate() {
+            let req = config
+                .schema_for(target.name)
+                .filter(|r| r.options.mode == crate::SchemaMode::Annotate);
+            let mut execution = None;
+            if let Some(req) = req
+                && struct_page.iter().any(|e| e.collection == ci)
+            {
+                let ex = index
+                    .prepare_annotation(target.name, req, query, &config.cancel)
+                    .await?;
+                summary.scan_files_opened += ex.summary.files_opened;
+                summary.candidates_scanned += ex.summary.candidates_scanned;
+                execution = Some(ex);
+            }
+            annotations.push(execution);
+        }
+    }
     for entry in struct_page {
         config.cancel.check()?;
         let target = &targets[entry.collection];
         let name = target.name;
+        let mut annotation = annotations
+            .get_mut(entry.collection)
+            .and_then(Option::as_mut);
+        let delivery = super::pipeline::schema_delivery(config.delivery, annotation.as_deref());
         let (bytes, opened) = deliver_single_hit(
             target.col,
             entry.hit,
             entry.evidence,
-            config.delivery,
-            |result| {
+            entry.validation,
+            delivery,
+            |mut result| {
+                if let Some(ex) = annotation.as_mut() {
+                    result.validation = Some(ex.inspect(
+                        result.hit.handle.segment,
+                        result.hit.handle.slot,
+                        result.record,
+                        false,
+                        false,
+                    )?);
+                    if !config.delivery.needs_record() {
+                        result.record = None;
+                    }
+                }
                 emit(MultiFileResult {
                     collection: name,
                     result,
                 })
+                .map_err(ExecuteError::Callback)
             },
         )
-        .await?;
+        .await
+        .map_err(|e| match e {
+            ExecuteError::Query(e) => ExecuteError::Query(e),
+            ExecuteError::Callback(e) => e,
+        })?;
         summary.payload_bytes_read += bytes;
         summary.delivery_files_opened += u64::from(opened);
         summary.emitted += 1;
@@ -885,11 +985,13 @@ async fn deliver_single_hit<'a, L: FileLoader, E>(
     col: &'a FileCollection<L>,
     hit: FileHit<'a>,
     mut evidence: Option<MatchEvidence>,
+    mut validation: Option<crate::ValidationResult>,
     delivery: FileDelivery,
     mut emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
 ) -> Result<(u64, bool), ExecuteError<E>> {
     if !delivery.needs_bytes() {
         emit(FileResult {
+            validation: validation.take(),
             hit,
             evidence,
             payload: None,
@@ -902,6 +1004,7 @@ async fn deliver_single_hit<'a, L: FileLoader, E>(
     let payload = delivery.exposes_bytes().then_some(bytes.as_slice());
     if !delivery.needs_record() {
         emit(FileResult {
+            validation: validation.take(),
             hit,
             evidence,
             payload,
@@ -923,6 +1026,7 @@ async fn deliver_single_hit<'a, L: FileLoader, E>(
             }
             emitted = true;
             match emit(FileResult {
+                validation: validation.take(),
                 hit: hit.clone(),
                 evidence: evidence.take(),
                 payload,

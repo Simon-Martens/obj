@@ -56,6 +56,7 @@ fn snippets_and_detail_rows_use_the_same_engine_ranges() {
             parts
         );
         let hit = OwnedHit {
+            validation: None,
             tags: Vec::new(),
             collection: "docs".into(),
             id: "1".into(),

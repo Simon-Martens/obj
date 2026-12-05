@@ -1,3 +1,9 @@
+mod report;
+mod routes;
+mod scan_rule;
+mod unique;
+pub(crate) use report::Execution;
+pub(crate) use routes::Coverage;
 mod index_eval;
 mod plan;
 mod record_eval;
@@ -438,3 +444,6 @@ impl Default for ValidationResult {
 #[cfg(test)]
 #[path = "schema.test.rs"]
 mod tests;
+
+#[cfg(feature = "file-ingestion")]
+pub(crate) use scalar::RelationLookup;

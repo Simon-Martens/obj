@@ -684,6 +684,7 @@ impl Sources {
 /// Immutable record view at one published revision.
 #[derive(Clone)]
 pub struct FileCatalog {
+    pub(crate) seen_paths_complete: bool,
     pub(super) has_duplicate_ids: bool,
     pub(crate) seen_paths: Arc<[crate::Path]>,
     pub(crate) seen_relations: Arc<[(crate::Path, Vec<String>)]>,

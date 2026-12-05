@@ -45,6 +45,7 @@ impl FileDelivery {
 /// [`FileDelivery::BytesAndRecord`] is requested.
 #[derive(Clone)]
 pub struct FileResult<'a, 'b> {
+    pub validation: Option<crate::ValidationResult>,
     pub evidence: Option<crate::MatchEvidence>,
     pub hit: FileHit<'a>,
     pub payload: Option<&'b [u8]>,
@@ -103,6 +104,7 @@ impl From<&FileHit<'_>> for OwnedFileHit {
 /// and [`crate::IndexQuery::collect`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OwnedFileResult {
+    pub validation: Option<crate::ValidationResult>,
     pub hit: OwnedFileHit,
     pub payload: Option<Vec<u8>>,
     pub record: Option<crate::Value>,
@@ -115,6 +117,7 @@ impl OwnedFileResult {
         Ok(Self {
             hit: OwnedFileHit::from(&result.hit),
             payload: result.payload.map(<[u8]>::to_vec),
+            validation: result.validation,
             record: result.record.map(crate::Value::from_record).transpose()?,
             evidence: result.evidence,
         })

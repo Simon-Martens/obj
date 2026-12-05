@@ -45,6 +45,7 @@ fn sample_result() -> ExecutedQuery {
         raw_total: 0,
         raw_emitted: 0,
         hits: vec![OwnedHit {
+            validation: None,
             tags: Vec::new(),
             evidence: None,
             collection: "people".into(),

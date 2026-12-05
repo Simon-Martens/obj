@@ -57,6 +57,39 @@ pub(super) fn dictionary(
     Ok(failed)
 }
 
+/// Type-only checks classify one representative per wire tag. All keys of a tag are contiguous.
+pub(super) fn type_bitmap(
+    segment: &FieldSegment,
+    scope: &Slots,
+    node: &Node,
+    options: &SchemaOptions,
+    cancel: &CancelToken,
+) -> Result<Slots, Error> {
+    let store = segment.store.as_flat();
+    if scope.is_empty() || homogeneous_passes(store, node, options) {
+        return Ok(Slots::default());
+    }
+    let mut invalid = Slots::default();
+    let mut fs = FsStatCache::default();
+    let mut start = 0;
+    while start < store.len() as usize {
+        cancel.check()?;
+        let key = store.key_slice(start);
+        let tag = key[0];
+        let end = store.partition_point(|k| k[0] <= tag);
+        debug_assert!(end > start);
+        if key_failure(key, segment, node, options, &mut fs, None)?.is_some() {
+            for i in start..end {
+                cancel.check_stride(i)?;
+                let slots = flat::decode_slots(store.posting_slice(i));
+                invalid.union(&slots.intersected_with(scope));
+            }
+        }
+        start = end;
+    }
+    Ok(invalid)
+}
+
 fn homogeneous_passes(store: &flat::FlatFieldStore, node: &Node, options: &SchemaOptions) -> bool {
     use flat::*;
     let Some(low) = store.first_key_tag() else {
@@ -85,7 +118,7 @@ fn homogeneous_passes(store: &flat::FlatFieldStore, node: &Node, options: &Schem
     }
 }
 
-fn key_failure(
+pub(super) fn key_failure(
     key: &[u8],
     segment: &FieldSegment,
     node: &Node,
@@ -110,17 +143,6 @@ fn key_failure(
     };
     if let Some(shape) = shape {
         let failure = check_event(shape, node, options, fs, relations)?;
-        if failure.is_none()
-            && options.check_values
-            && decoded == ScalarKey::EmptyArray
-            && node.field.array.as_ref().and_then(|a| a.min_items) == Some(1)
-        {
-            return Ok(Some(ViolationKind::ArrayLengthOutOfRange {
-                actual_len: 0,
-                min: Some(1),
-                max: None,
-            }));
-        }
         return Ok(failure);
     }
     let mut failure = None;

@@ -284,6 +284,7 @@ fn single_hit_envelope_writers_reject_non_whitespace_indent() {
         relations: RelationJsonMode::Object,
     };
     let file_res = crate::FileResult {
+        validation: None,
         hit: hit.clone(),
         payload: None,
         record: Some(&crate::Value::Null),

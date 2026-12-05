@@ -90,6 +90,8 @@ impl Serialize for NdjsonData<'_> {
 /// Wire representation of one NDJSON `hit` event streamed directly without intermediate `JsonValue`.
 #[derive(Serialize)]
 struct NdjsonHit<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    validation: Option<&'a obj_core::ValidationResult>,
     protocol_version: u32,
     sequence: u64,
     #[serde(rename = "type")]
@@ -490,6 +492,7 @@ impl<W: Write> OutputWriter<W> {
             &hit.collection,
             &hit.file_hit(),
             hit.evidence.as_ref(),
+            hit.validation.as_ref(),
             hit.payload.as_deref(),
             data,
         )
@@ -509,6 +512,7 @@ impl<W: Write> OutputWriter<W> {
             collection,
             &res.hit,
             res.evidence.as_ref(),
+            res.validation.as_ref(),
             res.payload,
             res.serializable_record().map(NdjsonData::Record),
         )
@@ -522,6 +526,7 @@ impl<W: Write> OutputWriter<W> {
         collection: &str,
         hit: &obj_core::ingestion::FileHit<'_>,
         evidence: Option<&obj_core::MatchEvidence>,
+        validation: Option<&obj_core::ValidationResult>,
         payload: Option<&[u8]>,
         data: Option<NdjsonData<'_>>,
     ) -> io::Result<()> {
@@ -537,6 +542,7 @@ impl<W: Write> OutputWriter<W> {
             None
         };
         let event = NdjsonHit {
+            validation,
             protocol_version: PROTOCOL_VERSION,
             sequence: self.sequence,
             kind: "hit",
@@ -570,6 +576,7 @@ impl<W: Write> OutputWriter<W> {
         self.sequence += 1;
         let event = NdjsonRawHit {
             hit: NdjsonHit {
+                validation: None,
                 protocol_version: PROTOCOL_VERSION,
                 sequence: self.sequence,
                 kind: "raw_hit",
@@ -623,6 +630,7 @@ impl<W: Write> OutputWriter<W> {
         let mut stream = obj_core::JsonStreamWriter::new(&mut self.writer, format, self.relations);
         for hit in &result.hits {
             let item = obj_core::FileResult {
+                validation: hit.validation.clone(),
                 hit: hit.file_hit(),
                 record: hit.value.as_ref().map(|r| r as &dyn obj_core::Record),
                 payload: hit.payload.as_deref(),
@@ -692,6 +700,10 @@ impl<W: Write> OutputWriter<W> {
         for (name, _) in &parsed_cols {
             write!(self.writer, "  {:<20}", truncate(name, 20))?;
         }
+        let validated = result.hits.iter().any(|h| h.validation.is_some());
+        if validated {
+            write!(self.writer, "  {:<7}", "VALID")?;
+        }
         writeln!(self.writer, "  SUMMARY")?;
         for hit in &result.hits {
             if show_col {
@@ -706,6 +718,20 @@ impl<W: Write> OutputWriter<W> {
                     .map(compact_scalar)
                     .unwrap_or_default();
                 write!(self.writer, "  {:<20}", truncate(&cell, 20))?;
+            }
+            if validated {
+                let status = hit
+                    .validation
+                    .as_ref()
+                    .map(|v| {
+                        if v.valid {
+                            "ok".into()
+                        } else {
+                            format!("{} err", v.violations.len())
+                        }
+                    })
+                    .unwrap_or_default();
+                write!(self.writer, "  {status:<7}")?;
             }
             let summary = hit
                 .value
@@ -727,6 +753,16 @@ impl<W: Write> OutputWriter<W> {
                 )?;
             } else {
                 writeln!(self.writer, "  {}", truncate(&summary, 60))?;
+            }
+            if let Some(v) = &hit.validation {
+                for violation in &v.violations {
+                    writeln!(
+                        self.writer,
+                        "  ! {}  {}",
+                        violation.path,
+                        serde_json::to_value(&violation.kind)?
+                    )?;
+                }
             }
         }
         writeln!(
@@ -974,20 +1010,21 @@ impl<W: Write> OutputWriter<W> {
         query_id: u64,
         query_text: &str,
     ) -> Result<crate::runner::StreamQuerySummary, crate::runner::StreamError<io::Error>> {
-        use crate::runner::{StreamError, stream_on_index_with_options};
+        use crate::runner::{StreamError, stream_with_schemas};
         let names = names.iter().map(String::as_str).collect::<Vec<_>>();
         if self.format == OutputFormat::Ndjson {
             use std::cell::RefCell;
             let out = RefCell::new(&mut *self);
             let mut pos = 0;
             let mut raw_pos = 0;
-            let summary = stream_on_index_with_options(
+            let summary = stream_with_schemas(
                 &ws.index,
                 &names,
                 query,
                 delivery,
                 evidence,
                 cancel,
+                ws.validation.as_ref(),
                 |col, r| {
                     let i = pos;
                     pos += 1;
@@ -1011,13 +1048,14 @@ impl<W: Write> OutputWriter<W> {
             || evidence.structured().is_some()
             || delivery == obj_core::FileDelivery::Locator;
         let mut stream = obj_core::JsonStreamWriter::new(&mut self.writer, format, self.relations);
-        let summary = stream_on_index_with_options(
+        let summary = stream_with_schemas(
             &ws.index,
             &names,
             query,
             delivery,
             evidence,
             cancel,
+            ws.validation.as_ref(),
             |col, r| stream.write_file_result(Some(col), &r, meta),
             |_, _| Ok(()),
         )

@@ -285,6 +285,7 @@ async fn write_selected(
                 .ok_or_else(|| failed("standalone file could not be parsed as structured JSON"))?;
             if meta {
                 let r = obj_core::FileResult {
+                    validation: None,
                     hit: hit.file_hit(),
                     record: Some(val),
                     payload: None,

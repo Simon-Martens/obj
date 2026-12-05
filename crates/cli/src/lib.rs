@@ -5,6 +5,7 @@ pub mod config;
 mod export_io;
 pub mod output;
 pub mod runner;
+mod schema;
 #[cfg(feature = "tui")]
 pub mod tui;
 
@@ -87,6 +88,18 @@ async fn run_pipeline<W: Write>(
         Ok(run) => run,
         Err(code) => return code,
     };
+    if args.validate {
+        return schema::summarize(&ws, args, cancel, writer)
+            .await
+            .unwrap_or_else(|e| {
+                eprintln!("obj: {e}");
+                if cancel.is_cancelled() {
+                    ExitCode::Cancelled
+                } else {
+                    ExitCode::Operation
+                }
+            });
+    }
     if args.diagnostic {
         report_startup(&ws, &selected);
     }
@@ -96,7 +109,7 @@ async fn run_pipeline<W: Write>(
             format: args.format,
             diagnostic: args.diagnostic,
             pretty: args.pretty,
-            envelope: args.envelope,
+            envelope: args.envelope || ws.validation.is_some(),
             relations: args.relation_json_mode(),
         },
     );
@@ -147,11 +160,19 @@ async fn prepare(
         eprintln!("obj: {err}");
         ExitCode::Operation
     };
-    let config = WorkspaceConfig::resolve(args, cwd).map_err(argument)?;
+    let config = WorkspaceConfig::resolve(args, cwd).map_err(|e| {
+        if args.validate {
+            operation(e)
+        } else {
+            argument(e)
+        }
+    })?;
     let selected = config.selected_names(&args.collection).map_err(argument)?;
     let sort = args.parsed_sort().map_err(argument)?;
     let source = QueryLineSource::open(args).map_err(operation)?;
-    let ws = OpenedWorkspace::open_or_build_cancellable(
+    let validation =
+        schema::ActiveSchemas::resolve(args, cwd, &config, &selected).map_err(operation)?;
+    let mut ws = OpenedWorkspace::open_or_build_cancellable(
         config,
         args.refresh,
         args.rebuild,
@@ -163,6 +184,7 @@ async fn prepare(
         runner::RunError::Cancelled => ExitCode::Cancelled,
         runner::RunError::Failed(msg) => operation(msg),
     })?;
+    ws.validation = validation;
     Ok((ws, selected, sort, source))
 }
 

@@ -735,6 +735,7 @@ impl<L: FileLoader> FileCollection<L> {
         assert_eq!(segments_after, segments_reused + segments_rebuilt);
         self.failures = state.failures;
         self.catalog = Arc::new(FileCatalog {
+            seen_paths_complete: self.catalog.seen_paths_complete,
             seen_paths: self.catalog.seen_paths.clone(),
             seen_relations: self.catalog.seen_relations.clone(),
             sources: super::catalog::Sources::new(state.files, state.chunks, state.ranges, false),

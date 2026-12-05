@@ -88,13 +88,26 @@ pub(super) mod enum_values {
     use crate::Value;
     use serde::{Deserialize, Deserializer, Serializer, ser::SerializeSeq};
 
+    /// Serde's arbitrary-precision JSON number representation preserves decimal enum keys.
+    #[derive(serde::Serialize)]
+    #[serde(rename = "$serde_json::private::Number")]
+    struct ExactNumber<'a> {
+        #[serde(rename = "$serde_json::private::Number")]
+        token: &'a str,
+    }
+
     pub fn serialize<S: Serializer>(values: &Option<Vec<Value>>, s: S) -> Result<S::Ok, S::Error> {
         let Some(values) = values else {
             return s.serialize_none();
         };
         let mut seq = s.serialize_seq(Some(values.len()))?;
         for value in values {
-            seq.serialize_element(&value.as_serializable())?;
+            if let Value::Number(token) = value {
+                crate::model::NumberKey::parse(token).map_err(serde::ser::Error::custom)?;
+                seq.serialize_element(&ExactNumber { token })?;
+            } else {
+                seq.serialize_element(&value.as_serializable())?;
+            }
         }
         seq.end()
     }

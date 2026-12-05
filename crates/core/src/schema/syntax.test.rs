@@ -61,3 +61,23 @@ fn file_and_directory_checks_share_metadata() {
     );
     assert_eq!(fs.stats_performed, 3);
 }
+
+#[test]
+fn syntax_limits_and_repeated_metadata_probes() {
+    assert!(validate_url(&format!("urn:{}", "a".repeat(4093))).is_err());
+    assert!(validate_url("https://example.org:443/p?q=1#fragment").is_ok());
+    assert!(validate_email(&format!("{}@example.org", "x".repeat(65))).is_err());
+    assert!(validate_email(&format!("x@{}.org", "x".repeat(250))).is_err());
+    assert!(validate_path_syntax("a\nb", true).is_err());
+    assert!(validate_path_syntax("..", false).is_err());
+    let mut fs = FsStatCache::new(Some(PathBuf::from(env!("CARGO_MANIFEST_DIR"))));
+    for _ in 0..100 {
+        assert_eq!(fs.check("src", true), None);
+    }
+    assert_eq!(fs.stats_performed, 1);
+    assert!(matches!(
+        fs.check("src", false),
+        Some(ViolationKind::PathWrongKind { .. })
+    ));
+    assert_eq!(fs.stats_performed, 1);
+}

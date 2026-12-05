@@ -384,6 +384,20 @@ impl<'idx, L: IndexLoader> IndexQuery<'idx, '_, L> {
         self
     }
 
+    /// Attach a compiled schema to the query.
+    pub fn schema(self, schema: Arc<crate::CompiledSchema>, options: crate::SchemaOptions) -> Self {
+        self.schema_opt(Some((schema, options)))
+    }
+    /// Set or clear runtime validation.
+    pub fn schema_opt(
+        mut self,
+        schema: Option<(Arc<crate::CompiledSchema>, crate::SchemaOptions)>,
+    ) -> Self {
+        self.config.schemas = None;
+        self.config.schema =
+            schema.map(|(schema, options)| super::request::SchemaRequest { schema, options });
+        self
+    }
     /// Select which payloads to deliver.
     pub fn delivery(mut self, delivery: FileDelivery) -> Self {
         self.config.set_delivery(delivery);

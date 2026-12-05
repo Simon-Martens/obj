@@ -563,6 +563,7 @@ fn append_ingested_delta(
         &catalog.seen_relations,
     );
     seen.merge(&delta.seen);
+    catalog.seen_paths_complete &= seen.is_complete();
     catalog.seen_paths = seen.to_paths().into();
     catalog.seen_relations = seen.to_relations().into();
     let base_file_id = catalog.sources.files.len();
@@ -1008,6 +1009,7 @@ impl<L: FileLoader> FileCollection<L> {
             &catalog.seen_relations,
         );
         seen.merge(&delta.seen);
+        catalog.seen_paths_complete &= seen.is_complete();
         catalog.seen_paths = seen.to_paths().into();
         catalog.seen_relations = seen.to_relations().into();
         let base_physical = catalog.physical_len();

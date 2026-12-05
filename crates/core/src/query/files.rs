@@ -222,6 +222,20 @@ impl<'col, L: FileLoader> FileQuery<'col, L> {
         self
     }
 
+    /// Attach a compiled schema to the query.
+    pub fn schema(self, schema: Arc<crate::CompiledSchema>, options: crate::SchemaOptions) -> Self {
+        self.schema_opt(Some((schema, options)))
+    }
+    /// Set or clear runtime validation.
+    pub fn schema_opt(
+        mut self,
+        schema: Option<(Arc<crate::CompiledSchema>, crate::SchemaOptions)>,
+    ) -> Self {
+        self.config.schemas = None;
+        self.config.schema =
+            schema.map(|(schema, options)| super::request::SchemaRequest { schema, options });
+        self
+    }
     /// Select which payloads to deliver.
     pub fn delivery(mut self, delivery: FileDelivery) -> Self {
         self.config.set_delivery(delivery);
@@ -908,8 +922,34 @@ impl<L: FileLoader> FileCollection<L> {
         delivery: FileDelivery,
         raw: Option<&crate::RawQueryOptions>,
         relation_sort: bool,
+        selection: Option<super::file_schema::Selection>,
     ) -> Result<ScannedSelection<'_>, Error> {
-        let (mut hits, mut pending) = self.collect_segment_bounds(&filter)?;
+        let (mut scanned, mut opened) = (0, 0);
+        let (mut hits, mut pending) = if let Some(sel) = selection {
+            scanned = sel.scanned;
+            opened = sel.opened;
+            if raw.is_some() && self.catalog.has_raw_fallback() {
+                let (mut all, mut pending) = self.collect_segment_bounds(&filter)?;
+                for h in &mut all {
+                    let s = h.segment.index() as usize;
+                    h.slots.subtract(
+                        &self
+                            .catalog
+                            .live_structured_mask(s, h.segment.count())
+                            .unwrap_or_else(|| crate::storage::Slots::all(h.segment.count())),
+                    );
+                    if let Some(kept) = sel.hits.get(s) {
+                        h.slots.union(&kept.slots);
+                    }
+                }
+                pending.retain(|i| self.catalog.hit(*i).is_raw_fallback);
+                (all, pending)
+            } else {
+                (sel.hits, Vec::new())
+            }
+        } else {
+            self.collect_segment_bounds(&filter)?
+        };
         let mut raw_hits = Vec::new();
         let collect_raw = raw.is_some_and(|options| options.limit != Some(0));
         let mut raw_total = self
@@ -929,6 +969,8 @@ impl<L: FileLoader> FileCollection<L> {
                 Default::default(),
             )
             .await?;
+        scan.files_opened += opened;
+        scan.candidates_scanned += scanned;
         raw_total += self
             .catalog
             .split_raw_verified(&mut scan.verified, collect_raw.then_some(&mut raw_hits));
@@ -984,7 +1026,7 @@ impl<L: FileLoader> FileCollection<L> {
         Ok(page.into_iter().map(|(_, _, i)| i).collect())
     }
 
-    async fn deliver_page<'a, E>(
+    pub(super) async fn deliver_page<'a, E>(
         &'a self,
         cancel: &crate::CancelToken,
         page: &[usize],
@@ -1008,6 +1050,7 @@ impl<L: FileLoader> FileCollection<L> {
                 let hit = self.catalog.hit(ordinal);
 
                 emit(FileResult {
+                    validation: None,
                     evidence: None,
                     hit,
                     payload: None,
@@ -1023,6 +1066,7 @@ impl<L: FileLoader> FileCollection<L> {
                     let hit = self.catalog.hit(ordinal);
 
                     emit(FileResult {
+                        validation: None,
                         evidence: None,
                         hit,
                         payload: Some(bytes),
@@ -1055,6 +1099,7 @@ impl<L: FileLoader> FileCollection<L> {
                 if hit.is_raw_fallback {
                     let record = crate::helpers::RawTextRecord::fallback(bytes);
                     return emit(FileResult {
+                        validation: None,
                         hit,
                         payload: expose_bytes.then_some(bytes),
                         record: Some(&record),
@@ -1077,6 +1122,7 @@ impl<L: FileLoader> FileCollection<L> {
                             emitted = true;
 
                             match emit(FileResult {
+                                validation: None,
                                 evidence: None,
                                 hit: hit.clone(),
                                 payload: expose_bytes.then_some(bytes),

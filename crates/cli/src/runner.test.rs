@@ -1213,3 +1213,58 @@ fn filename_id_mode_supports_relation_filtering_across_tagged_folders() {
         assert_eq!(rows[0]["id"], expected_id, "{query}");
     }
 }
+
+#[test]
+fn schema_cli_summary_filtering_and_output_formats() {
+    let dir = TempDir::new("schema_cli");
+    fs::create_dir(dir.0.join("docs")).unwrap();
+    fs::write(dir.0.join("docs/good.json"), r#"{"n":1}"#).unwrap();
+    fs::write(dir.0.join("docs/bad.json"), r#"{"n":"x"}"#).unwrap();
+    fs::write(
+        dir.0.join("definition.json"),
+        r#"{"type":"object","fields":{"n":{"type":"integer"}}}"#,
+    )
+    .unwrap();
+    let config = dir.0.join("obj.json");
+    fs::write(&config,r#"{"collections":{"docs":{"path":"docs","fields":["n"],"schema_file":"definition.json"}}}"#).unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let run = |flags: &[&str]| {
+        let mut argv = vec!["obj", "--config", config.to_str().unwrap()];
+        argv.extend(flags);
+        let args = Arguments::try_parse_from(argv).unwrap();
+        let mut out = Vec::new();
+        let code = rt.block_on(crate::run_cli(&args, &dir.0, &mut out));
+        (code as u8, String::from_utf8(out).unwrap())
+    };
+    let (code, summary) = run(&["--validate", "--no-schema-scan", "--format", "json"]);
+    assert_eq!(code, 2);
+    let summary: serde_json::Value = serde_json::from_str(&summary).unwrap();
+    assert_eq!(summary[0]["invalid"], 1);
+    assert_eq!(summary[0]["files_opened"], 0);
+    assert_eq!(run(&["--validate", "n = 1"]).0, 0);
+    for format in ["ndjson", "json", "compact", "table", "ids"] {
+        let (code, output) = run(&["--schema-mode", "invalid-only", "--format", format]);
+        assert_eq!(code, 0, "{output}");
+        if format == "table" {
+            assert!(output.contains("VALID") && output.contains("1 err"));
+        } else if format == "ids" {
+            assert!(output.starts_with("docs\tbad\t"));
+        } else {
+            assert!(output.contains("\"valid\":false"), "{output}");
+        }
+    }
+    let (_, plain) = run(&["n = 1", "--format", "json"]);
+    assert!(!plain.contains("validation"));
+    let (_, annotated) = run(&[
+        "--schema",
+        "definition.json",
+        "--check-fs",
+        "--strict-schema-tags",
+        "--format",
+        "json",
+    ]);
+    assert!(annotated.contains("\"validation\""));
+}

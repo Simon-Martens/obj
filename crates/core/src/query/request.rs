@@ -6,10 +6,19 @@ use crate::{
     OwnedFileResult, OwnedRawFallbackResult, Query, RawQueryOptions,
 };
 
+/// A compiled schema and its execution options for one request.
+#[derive(Clone)]
+pub(crate) struct SchemaRequest {
+    pub schema: Arc<crate::CompiledSchema>,
+    pub options: crate::SchemaOptions,
+}
+
 /// Request-scoped options shared by [`crate::FileQuery`], [`crate::IndexQuery`], and multi-collection
 /// query builders.
 #[derive(Clone)]
 pub(crate) struct FileQueryConfig {
+    pub schema: Option<SchemaRequest>,
+    pub schemas: Option<Arc<std::collections::BTreeMap<String, SchemaRequest>>>,
     pub(crate) query: Arc<Query<'static>>,
     pub(crate) delivery: FileDelivery,
     pub(crate) evidence: Option<EvidenceOptions>,
@@ -18,8 +27,17 @@ pub(crate) struct FileQueryConfig {
 }
 
 impl FileQueryConfig {
+    pub(crate) fn schema_for(&self, name: &str) -> Option<&SchemaRequest> {
+        match &self.schemas {
+            Some(map) => map.get(name),
+            None => self.schema.as_ref(),
+        }
+    }
+
     pub(crate) fn new(query: impl Into<Arc<Query<'static>>>) -> Self {
         Self {
+            schema: None,
+            schemas: None,
             query: query.into(),
             delivery: FileDelivery::Locator,
             evidence: None,
@@ -54,6 +72,19 @@ impl FileQueryConfig {
 
     /// Rewrite options for a count-only execution (`Locator`, `limit = 0`, no evidence, no raw).
     pub(crate) fn into_count_only(mut self) -> Self {
+        if self
+            .schema
+            .as_ref()
+            .is_some_and(|r| r.options.mode == crate::SchemaMode::Annotate)
+        {
+            self.schema = None;
+        }
+        if self.schemas.as_ref().is_some_and(|m| {
+            m.values()
+                .all(|r| r.options.mode == crate::SchemaMode::Annotate)
+        }) {
+            self.schemas = None;
+        }
         self.delivery = FileDelivery::Locator;
         self.set_limit(Some(0));
         self.evidence = None;

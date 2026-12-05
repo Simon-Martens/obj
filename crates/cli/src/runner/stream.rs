@@ -50,6 +50,24 @@ pub async fn stream_on_index_with_options<E>(
     delivery: FileDelivery,
     evidence: SectionEvidence,
     cancel: &obj_core::CancelToken,
+    structured: impl FnMut(&str, FileResult<'_, '_>) -> Result<(), E>,
+    raw: impl FnMut(&str, RawFallbackResult<'_, '_>) -> Result<(), E>,
+) -> Result<StreamQuerySummary, StreamError<E>> {
+    stream_with_schemas(
+        index, names, query, delivery, evidence, cancel, None, structured, raw,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn stream_with_schemas<E>(
+    index: &JsonIndex,
+    names: &[&str],
+    query: &Query<'static>,
+    delivery: FileDelivery,
+    evidence: SectionEvidence,
+    cancel: &obj_core::CancelToken,
+    schemas: Option<&crate::schema::ActiveSchemas>,
     mut structured: impl FnMut(&str, FileResult<'_, '_>) -> Result<(), E>,
     mut raw: impl FnMut(&str, RawFallbackResult<'_, '_>) -> Result<(), E>,
 ) -> Result<StreamQuerySummary, StreamError<E>> {
@@ -64,8 +82,13 @@ pub async fn stream_on_index_with_options<E>(
         limit: query.limit,
         evidence: evidence.raw(),
     };
-    let summary = index
-        .query_many(names, Arc::new(query.clone()))
+    let run = index.query_many(names, Arc::new(query.clone()));
+    let run = if let Some(active) = schemas {
+        run.schemas(active.schemas.clone(), active.options.clone())
+    } else {
+        run
+    };
+    let summary = run
         .delivery(delivery)
         .evidence_opt(evidence.structured())
         .raw(raw_opts)
@@ -101,6 +124,7 @@ pub(crate) async fn deliver_winner<E>(
 ) -> Result<(u64, bool), StreamError<E>> {
     if delivery == FileDelivery::Locator {
         emit(FileResult {
+            validation: None,
             hit,
             evidence,
             payload: None,
@@ -117,6 +141,7 @@ pub(crate) async fn deliver_winner<E>(
         .then_some(bytes.as_slice());
     if delivery == FileDelivery::Bytes {
         emit(FileResult {
+            validation: None,
             hit,
             evidence,
             payload,
@@ -136,6 +161,7 @@ pub(crate) async fn deliver_winner<E>(
                 }
                 emitted = true;
                 if let Err(e) = emit(FileResult {
+                    validation: None,
                     hit: hit.clone(),
                     evidence: evidence.take(),
                     payload,

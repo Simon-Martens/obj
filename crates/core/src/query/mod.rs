@@ -442,6 +442,7 @@ impl<'a> Query<'a> {
 /// A result borrowing the original record for its input lifetime.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Hit<'a, R> {
+    pub validation: Option<crate::ValidationResult>,
     pub ordinal: u64,
     pub record: &'a R,
     pub evidence: Option<MatchEvidence>,
@@ -497,3 +498,6 @@ impl std::fmt::Display for Target {
         }
     }
 }
+
+#[cfg(feature = "file-ingestion")]
+mod file_schema;

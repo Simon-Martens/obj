@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// Query-time relation resolution uses names because wire target identifiers are segment-local.
-pub(super) trait RelationLookup {
+pub(crate) trait RelationLookup: Sync {
     fn target_exists(&self, collection: &str, id: &str) -> bool;
 }
 
@@ -59,7 +59,51 @@ fn check_type(
     if matches!(event, E::Null) {
         return Ok((ty != &S::Null).then_some(ViolationKind::NullNotAllowed));
     }
-    let strict = options.strict_scalar_tags;
+    if !type_matches(ty, event, options.strict_scalar_tags)? {
+        return Ok(Some(ViolationKind::WrongType {
+            expected: type_name(ty).into(),
+            actual: actual_type(event),
+        }));
+    }
+    if !options.check_values {
+        return Ok(None);
+    }
+    if let (S::Relation { target }, E::Relation { collection, id }) = (ty, event) {
+        if let Some(expected) = target
+            && expected != collection
+        {
+            return Ok(Some(ViolationKind::WrongRelationTarget {
+                expected: expected.clone(),
+                actual: collection.into(),
+            }));
+        }
+        if options.check_relations && relations.is_some_and(|r| !r.target_exists(collection, id)) {
+            return Ok(Some(ViolationKind::DanglingRelation {
+                collection: collection.into(),
+                id: id.into(),
+            }));
+        }
+    }
+    let Some(s) = event.text_span() else {
+        return Ok(None);
+    };
+    if let Err(reason) = syntax_for(ty, s) {
+        return Ok(Some(ViolationKind::InvalidFormat {
+            expected: type_name(ty).into(),
+            reason: reason.into(),
+        }));
+    }
+    let exists = policy.map_or(options.check_filesystem, |p| p == PathCheck::Exists);
+    Ok(if exists && matches!(ty, S::File | S::Directory) {
+        fs.check(s, ty == &S::Directory)
+    } else {
+        None
+    })
+}
+
+fn type_matches(ty: &SchemaType, event: Event<'_>, strict: bool) -> Result<bool, Error> {
+    use Event as E;
+    use SchemaType as S;
     let native = matches!(
         (ty, event),
         (S::Any, _)
@@ -103,46 +147,7 @@ fn check_type(
     } else {
         false
     };
-    if !native && !permissive && !integer {
-        return Ok(Some(ViolationKind::WrongType {
-            expected: type_name(ty).into(),
-            actual: actual_type(event),
-        }));
-    }
-    if !options.check_values {
-        return Ok(None);
-    }
-    if let (S::Relation { target }, E::Relation { collection, id }) = (ty, event) {
-        if let Some(expected) = target
-            && expected != collection
-        {
-            return Ok(Some(ViolationKind::WrongRelationTarget {
-                expected: expected.clone(),
-                actual: collection.into(),
-            }));
-        }
-        if options.check_relations && relations.is_some_and(|r| !r.target_exists(collection, id)) {
-            return Ok(Some(ViolationKind::DanglingRelation {
-                collection: collection.into(),
-                id: id.into(),
-            }));
-        }
-    }
-    let Some(s) = event.text_span() else {
-        return Ok(None);
-    };
-    if let Err(reason) = syntax_for(ty, s) {
-        return Ok(Some(ViolationKind::InvalidFormat {
-            expected: type_name(ty).into(),
-            reason: reason.into(),
-        }));
-    }
-    let exists = policy.map_or(options.check_filesystem, |p| p == PathCheck::Exists);
-    Ok(if exists && matches!(ty, S::File | S::Directory) {
-        fs.check(s, ty == &S::Directory)
-    } else {
-        None
-    })
+    Ok(native || permissive || integer)
 }
 
 fn syntax_for(ty: &SchemaType, s: &str) -> Result<(), &'static str> {

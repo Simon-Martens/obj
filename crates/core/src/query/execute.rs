@@ -24,6 +24,7 @@ pub struct CollectionPage<'a, R> {
 pub struct CollectionQuery<'col, 'rec, 'q, R> {
     collection: &'col Collection<'rec, R>,
     query: std::borrow::Cow<'q, Query<'q>>,
+    schema: Option<(&'q crate::CompiledSchema, crate::SchemaOptions)>,
     evidence: Option<crate::EvidenceOptions>,
     cancel: crate::CancelToken,
 }
@@ -34,6 +35,7 @@ impl<'rec, R> Collection<'rec, R> {
         CollectionQuery {
             collection: self,
             query: std::borrow::Cow::Borrowed(query),
+            schema: None,
             evidence: None,
             cancel: crate::CancelToken::none(),
         }
@@ -47,6 +49,7 @@ impl<'rec, R> Collection<'rec, R> {
         Ok(CollectionQuery {
             collection: self,
             query: std::borrow::Cow::Owned(Query::parse(input)?),
+            schema: None,
             evidence: None,
             cancel: crate::CancelToken::none(),
         })
@@ -69,6 +72,16 @@ impl<'col, 'rec, 'q, R> CollectionQuery<'col, 'rec, 'q, R> {
     /// Set or clear the page limit.
     pub fn limit_opt(mut self, limit: Option<u64>) -> Self {
         self.query.to_mut().limit = limit;
+        self
+    }
+
+    /// Attach a runtime schema before ranking or to the delivered page.
+    pub fn schema(
+        mut self,
+        schema: &'q crate::CompiledSchema,
+        options: crate::SchemaOptions,
+    ) -> Self {
+        self.schema = Some((schema, options));
         self
     }
 
@@ -96,6 +109,17 @@ impl<'col, 'rec, 'q, R> CollectionQuery<'col, 'rec, 'q, R> {
         emit: impl FnMut(Hit<'rec, R>) -> Result<(), E>,
     ) -> Result<QuerySummary, ExecuteError<E>> {
         let query = self.query.as_ref();
+        if let Some((schema, options)) = self.schema {
+            return self.collection.execute_schema(
+                query,
+                schema,
+                &options,
+                self.evidence,
+                None,
+                &self.cancel,
+                emit,
+            );
+        }
         match self.evidence {
             Some(options) => {
                 self.collection
@@ -144,6 +168,27 @@ impl<'col, 'rec, 'q, R> CollectionQuery<'col, 'rec, 'q, R> {
             self.evidence.is_none(),
             "diagnostics cannot be combined with evidence"
         );
+        if let Some((schema, options)) = self.schema {
+            let start = Instant::now();
+            let query = self.query.as_ref();
+            let explanation = self.collection.explain(query)?;
+            let mut trace = Trace::new(explanation.terms.len());
+            let mut emit = emit;
+            let mut first = None;
+            let summary = self.collection.execute_schema(
+                query,
+                schema,
+                &options,
+                None,
+                Some(&mut trace),
+                &self.cancel,
+                |hit| {
+                    first.get_or_insert_with(|| start.elapsed().as_nanos());
+                    emit(hit)
+                },
+            )?;
+            return Ok(trace.finish(explanation, summary, first, start.elapsed().as_nanos()));
+        }
         self.collection
             .execute_with_diagnostics_inner(self.query.as_ref(), &self.cancel, emit)
     }
@@ -264,6 +309,16 @@ impl<'a, R> Collection<'a, R> {
         cancel.check()?;
         let matches = self.select(cancel, plan, trace)?;
         cancel.check()?;
+        self.rank_matches(cancel, query, plan, matches, emit)
+    }
+    fn rank_matches<E>(
+        &self,
+        cancel: &crate::CancelToken,
+        query: &Query,
+        plan: &Plan<'_>,
+        matches: Vec<SegmentHits>,
+        emit: impl FnMut(Hit<'a, R>) -> Result<(), E>,
+    ) -> Result<QuerySummary, ExecuteError<E>> {
         let total: u64 = matches.iter().map(|hits| hits.slots.len()).sum();
         let bounds = super::pager::page_bounds(total, query.offset, query.limit);
         let page = bounds.start as u64..bounds.end() as u64;
@@ -472,6 +527,7 @@ impl<'a, R> Collection<'a, R> {
             }
             debug_assert!(ordinal < self.records.rows.len());
             emit(Hit {
+                validation: None,
                 ordinal: ordinal as u64,
                 record: &self.records.rows[ordinal],
                 evidence: None,
@@ -564,3 +620,6 @@ impl<R> SegmentEval<'_, '_, '_, R> {
         Ok(hits.slots)
     }
 }
+
+#[path = "resident_schema.rs"]
+mod resident_schema;

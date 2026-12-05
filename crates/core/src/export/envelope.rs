@@ -65,10 +65,17 @@ impl<W: Write> Object<'_, W> {
                 .map_or(0, |t| t.as_millis()),
         )
     }
-    fn finish(mut self, evidence: Option<&MatchEvidence>) -> Result<(), JsonExportError> {
+    fn finish(
+        mut self,
+        evidence: Option<&MatchEvidence>,
+        validation: Option<&crate::ValidationResult>,
+    ) -> Result<(), JsonExportError> {
         if let Some(ev) = evidence {
             self.field("matches", &ev.matches)?;
             self.field("matches_truncated", &ev.truncated)?;
+        }
+        if let Some(v) = validation {
+            self.field("validation", v)?;
         }
         self.line(self.level)?;
         self.writer.write_all(b"}")?;
@@ -94,7 +101,7 @@ pub(super) fn file_result_at(
     } else if let Some(bytes) = result.payload {
         obj.field("raw", &String::from_utf8_lossy(bytes))?;
     }
-    obj.finish(result.evidence.as_ref())
+    obj.finish(result.evidence.as_ref(), result.validation.as_ref())
 }
 pub(super) fn raw_result_at(
     collection: Option<&str>,
@@ -128,7 +135,7 @@ pub(super) fn raw_result_at(
             },
         )?;
     }
-    obj.finish(result.evidence.as_ref())
+    obj.finish(result.evidence.as_ref(), None)
 }
 /// Write one structured file hit including its available metadata and evidence.
 pub fn write_file_result_json(

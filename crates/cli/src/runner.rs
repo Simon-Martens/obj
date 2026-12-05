@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Instant;
 #[cfg(feature = "tui")]
 pub(crate) use stream::deliver_winner;
+pub(crate) use stream::stream_with_schemas;
 pub use stream::{StreamError, StreamQuerySummary, stream_on_index_with_options};
 
 use obj_core::diagnostics::Explanation;
@@ -45,6 +46,7 @@ impl StartupMode {
 /// Owned search hit collected from one `FileQuery` call.
 #[derive(Clone, Debug)]
 pub struct OwnedHit {
+    pub validation: Option<obj_core::ValidationResult>,
     pub tags: Vec<String>,
     pub evidence: Option<obj_core::MatchEvidence>,
     pub collection: String,
@@ -100,6 +102,7 @@ impl OwnedHit {
             .transpose()
             .map_err(|e| e.to_string())?;
         Ok(Self {
+            validation: res.validation,
             tags: res.hit.tags.to_vec(),
             evidence: res.evidence,
             collection: name.to_owned(),
@@ -186,7 +189,8 @@ impl QueryLineSource {
                 first_line: true,
             });
         }
-        let direct = if args.sort.is_some()
+        let direct = if args.schema_requested()
+            || args.sort.is_some()
             || args.facets.is_some()
             || !args.tags.is_empty()
             || args.query.is_some()
@@ -353,6 +357,7 @@ pub(crate) fn apply_default_collation(
 
 /// Opened or built multi-collection workspace with startup and lifecycle telemetry.
 pub struct OpenedWorkspace {
+    pub(crate) validation: Option<crate::schema::ActiveSchemas>,
     pub config: WorkspaceConfig,
     pub index: JsonIndex,
     pub startup_mode: StartupMode,
@@ -468,6 +473,7 @@ impl OpenedWorkspace {
         }
 
         Ok(Self {
+            validation: None,
             config,
             index,
             startup_mode,
@@ -530,13 +536,14 @@ impl WorkspaceQuery<'_, '_, '_> {
     /// Execute against the selected collections.
     pub async fn run(self) -> Result<ExecutedQuery, RunError> {
         let names = self.selected.iter().map(String::as_str).collect::<Vec<_>>();
-        execute_on_index_with_options(
+        execute_with_schemas(
             &self.workspace.index,
             &names,
             self.query,
             self.delivery,
             self.evidence,
             &self.cancel,
+            self.workspace.validation.as_ref(),
         )
         .await
     }
@@ -725,6 +732,18 @@ pub(crate) async fn execute_on_index_with_options(
     evidence: SectionEvidence,
     cancel: &obj_core::CancelToken,
 ) -> Result<ExecutedQuery, RunError> {
+    execute_with_schemas(index, names, query, delivery, evidence, cancel, None).await
+}
+
+pub(crate) async fn execute_with_schemas(
+    index: &JsonIndex,
+    names: &[&str],
+    query: &Query<'static>,
+    delivery: FileDelivery,
+    evidence: SectionEvidence,
+    cancel: &obj_core::CancelToken,
+    schemas: Option<&crate::schema::ActiveSchemas>,
+) -> Result<ExecutedQuery, RunError> {
     check_query(cancel)?;
     assert!(!names.is_empty());
     let mut explanations = Vec::with_capacity(names.len());
@@ -745,8 +764,13 @@ pub(crate) async fn execute_on_index_with_options(
     };
     let mut hits = Vec::new();
     let mut raw_hits = Vec::new();
-    let summary = index
-        .query_many(names, Arc::new(query.clone()))
+    let run = index.query_many(names, Arc::new(query.clone()));
+    let run = if let Some(active) = schemas {
+        run.schemas(active.schemas.clone(), active.options.clone())
+    } else {
+        run
+    };
+    let summary = run
         .delivery(delivery)
         .evidence_opt(evidence.structured())
         .raw(raw)

@@ -1122,3 +1122,110 @@ async fn wildcard_index_relation_and_typed_field_normalize_settings_paths() {
         assert_eq!(summary.scan_files_opened, 0, "{filter}");
     }
 }
+
+#[tokio::test]
+async fn schema_integrity_and_filtered_pages_follow_live_rows() {
+    use obj_core::{Schema, SchemaMode, SchemaOptions, UniquenessScope, ValidationRoute};
+    let dir = Directory::new();
+    dir.write("people/p.json", "{}");
+    dir.write("docs/a.json", r#"{"code":"x","author":"p","n":1}"#);
+    dir.write("docs/b.json", r#"{"code":"x","author":"p","n":2}"#);
+    dir.write("docs/c.json", r#"{"code":"y","author":"p","n":3}"#);
+    let mut index = JsonIndex::new();
+    JsonLoader::new(dir.0.join("people"))
+        .unwrap()
+        .build_into(&mut index, "people", Default::default())
+        .await
+        .unwrap();
+    JsonLoader::new(dir.0.join("docs"))
+        .unwrap()
+        .index_relation("author", "people")
+        .unwrap()
+        .index_field("code")
+        .unwrap()
+        .index_field("n")
+        .unwrap()
+        .build_into(&mut index, "docs", Default::default())
+        .await
+        .unwrap();
+    let schema = Arc::new(
+        serde_json::from_str::<Schema>(
+            r#"{"type":"object","fields":{
+       "code":{"type":"string","unique":true},"author":{"type":{"relation":{"target":"people"}}}
+    }}"#,
+        )
+        .unwrap()
+        .compile()
+        .unwrap(),
+    );
+    let opts = SchemaOptions {
+        mode: SchemaMode::InvalidOnly,
+        allow_scan: false,
+        ..Default::default()
+    };
+    let query = Query::parse("n >= 2 SORT BY n DESC").unwrap();
+    let page = index
+        .query("docs", query.clone())
+        .schema(schema.clone(), opts.clone())
+        .limit(1)
+        .collect()
+        .await
+        .unwrap();
+    assert_eq!(page.hits[0].hit.id, "b");
+    assert_eq!(
+        (
+            page.summary.total,
+            page.summary.delivery_files_opened,
+            page.summary.scan_files_opened
+        ),
+        (1, 0, 0)
+    );
+    assert!(matches!(
+        page.hits[0].validation.as_ref().unwrap().violations[0].kind,
+        obj_core::ViolationKind::DuplicateValue { occurrences: 2 }
+    ));
+    let count = index
+        .query("docs", query)
+        .schema(
+            schema.clone(),
+            SchemaOptions {
+                uniqueness_scope: UniquenessScope::QueryScope,
+                ..opts.clone()
+            },
+        )
+        .count()
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+    index.collection_mut("docs").unwrap().delete_by_id("a");
+    let cancel = obj_core::CancelToken::none();
+    let good = index
+        .validate("docs", schema.clone(), opts.clone(), None, &cancel)
+        .await
+        .unwrap();
+    assert_eq!((good.valid, good.files_opened), (2, 0));
+    index.collection_mut("people").unwrap().delete_by_id("p");
+    let bad = index
+        .validate("docs", schema.clone(), opts.clone(), None, &cancel)
+        .await
+        .unwrap();
+    assert_eq!((bad.invalid, bad.candidates_scanned), (2, 0));
+    assert!(
+        bad.by_rule
+            .iter()
+            .any(|r| r.route == ValidationRoute::IndexRelation && r.violating_records == 2)
+    );
+    let schemas = [("docs".into(), schema)].into_iter().collect();
+    let sorted = index
+        .query_many(&["docs", "people"], Query::parse("SORT BY n DESC").unwrap())
+        .schemas(schemas, opts)
+        .offset(1)
+        .limit(1)
+        .for_each(|r| {
+            assert_eq!(r.result.hit.id, "b");
+            assert!(!r.result.validation.unwrap().valid);
+        })
+        .await
+        .unwrap();
+    assert_eq!(sorted.total, 2);
+}

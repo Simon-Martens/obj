@@ -40,7 +40,7 @@ const _: () = {
 
 const NUMBER_HEADER_BYTES: usize = 1 + 1 + size_of::<i64>();
 
-const POSTING_ONE: u8 = 0;
+pub(crate) const POSTING_ONE: u8 = 0;
 const POSTING_SPARSE: u8 = 1;
 const POSTING_DENSE: u8 = 2;
 
@@ -1073,7 +1073,7 @@ impl FlatFieldStore {
             .map(|i| self.key_slice(i as usize)[0])
     }
 
-    fn key_slice(&self, index: usize) -> &[u8] {
+    pub(crate) fn key_slice(&self, index: usize) -> &[u8] {
         assert!(index < self.count as usize);
         let buf = self.bytes.as_slice();
         let start = if index == 0 {
@@ -1086,7 +1086,7 @@ impl FlatFieldStore {
         &buf[self.key_data_start + start..self.key_data_start + end]
     }
 
-    fn posting_slice(&self, index: usize) -> &[u8] {
+    pub(crate) fn posting_slice(&self, index: usize) -> &[u8] {
         assert!(index < self.count as usize);
         let buf = self.bytes.as_slice();
         let start = if index == 0 {
@@ -1102,7 +1102,7 @@ impl FlatFieldStore {
         &buf[self.posting_data_start + start..self.posting_data_start + end]
     }
 
-    fn partition_point(&self, mut pred: impl FnMut(&[u8]) -> bool) -> usize {
+    pub(crate) fn partition_point(&self, mut pred: impl FnMut(&[u8]) -> bool) -> usize {
         let count = self.count as usize;
         let mut lo = 0usize;
         let mut hi = count;
@@ -1148,6 +1148,11 @@ impl FlatFieldStore {
     pub(crate) fn get(&self, target: &ScalarKey) -> Option<Slots> {
         let index = self.find_key(|key| cmp_encoded_to_key(key, target))?;
         Some(self.posting(index))
+    }
+
+    pub(crate) fn contains_key_slot(&self, key: &ScalarKey, slot: u32) -> bool {
+        self.find_key(|bytes| cmp_encoded_to_key(bytes, key))
+            .is_some_and(|index| slots_contains(self.posting_slice(index), slot))
     }
 
     /// Probe with a reusable encoded key shared across relation IDs and segments.
