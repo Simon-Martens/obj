@@ -3556,3 +3556,37 @@ async fn persisted_forks_restore_segments_with_changed_header_or_length() {
     assert_eq!(reopened.catalog().metadata("prior").len(), 1);
     assert!(reopened.catalog().metadata("later").is_empty());
 }
+
+#[tokio::test]
+async fn compact_preserves_clean_segment_identity_and_reuses_file_on_save() {
+    let data = TestDir::new("compact-identity");
+    let cache = TestDir::new("compact-cache");
+    let docs = write_numbered_docs(&data, 128);
+    let mut col = build_for_remap(&data).await;
+    assert!(matches!(col.save(""), Err(Error::Storage(_))));
+    col.save(&cache.0).unwrap();
+    assert_eq!(col.segments.len(), 2);
+    let clean_path = cache.path("seg_00000001.idx");
+    let clean_stamp = file_stamp(&clean_path);
+    let clean_identity = col.catalog.sources.chunks[0].disk_identity;
+    assert!(clean_identity.is_some());
+    for (path, _) in &docs[64..96] {
+        assert_eq!(col.remove_file(path), Some(1));
+    }
+    let summary = col.compact(CompactPolicy::default()).await.unwrap();
+    assert_eq!((summary.segments_reused, summary.segments_rebuilt), (1, 1));
+    assert_eq!(col.catalog.sources.chunks[0].disk_identity, clean_identity);
+    assert!(
+        col.catalog.sources.chunks[0]
+            .indexes
+            .text_ref()
+            .unwrap()
+            .is_mapped()
+    );
+    assert!(col.catalog.sources.chunks[1].disk_identity.is_none());
+    col.save(&cache.0).unwrap();
+    assert_eq!(file_stamp(&clean_path), clean_stamp);
+    assert_segment_backing(&col, true);
+    let opened = reopen_for_remap(&data, &cache, CacheOptions::default());
+    assert_query_parity(&col, &opened, Query::default()).await;
+}

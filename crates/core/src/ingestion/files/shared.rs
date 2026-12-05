@@ -26,8 +26,8 @@ fn publish_snapshot<T>(
     permit: &OwnedMutexGuard<()>,
     working: T,
 ) {
-    debug_assert!(Arc::ptr_eq(gate, OwnedMutexGuard::mutex(permit)));
-    debug_assert!(gate.try_lock().is_err());
+    assert!(Arc::ptr_eq(gate, OwnedMutexGuard::mutex(permit)));
+    assert!(gate.try_lock().is_err());
     let next = Arc::new(working);
     let previous = std::mem::replace(&mut *slot.write().unwrap(), next);
     drop(previous);
@@ -155,6 +155,7 @@ impl<L: IndexLoader> DerefMut for FileIndexWriteGuard<L> {
         &mut self.working
     }
 }
+
 impl<L> FileCollection<L> {
     /// Wrap this snapshot in a shared single-writer handle.
     pub fn into_shared(self) -> SharedFileCollection<L> {
@@ -212,7 +213,9 @@ impl<L: FileLoader> FileCollectionWriteGuard<L> {
     /// waits for the detached disk operation to release its permits.
     pub async fn save(&mut self, cache_dir: impl AsRef<Path>) -> Result<(), Error> {
         let dir = cache_dir.as_ref().to_path_buf();
-        assert!(!dir.as_os_str().is_empty());
+        if dir.as_os_str().is_empty() {
+            return Err(Error::Storage("empty cache directory".into()));
+        }
         // A cancelled await leaves the blocking job running. Keep both permits with the job.
         let save_permit = Arc::clone(&self.save_gate).lock_owned().await;
         let gate_hold = Arc::clone(&self._gate);
@@ -224,7 +227,7 @@ impl<L: FileLoader> FileCollectionWriteGuard<L> {
         })
         .await
         .map_err(|e| Error::Storage(e.to_string()))??;
-        debug_assert_eq!(self.working.revision(), saved.revision());
+        assert_eq!(self.working.revision(), saved.revision());
         self.working = saved;
         Ok(())
     }
@@ -272,8 +275,8 @@ impl<L: FileLoader> SharedFileCollection<L> {
         let gate = Arc::clone(&self.inner.write_gate).lock_owned().await;
         let snapshot = self.snapshot();
         let working = (*snapshot).clone();
-        debug_assert_eq!(working.revision(), snapshot.revision());
-        debug_assert!(self.is_busy());
+        assert_eq!(working.revision(), snapshot.revision());
+        assert!(self.is_busy());
         FileCollectionWriteGuard {
             inner: Arc::clone(&self.inner),
             _gate: Arc::new(gate),
@@ -285,14 +288,16 @@ impl<L: FileLoader> SharedFileCollection<L> {
     /// Persist and publish under the gate, even if the awaiting caller is cancelled.
     pub async fn save(&self, cache_dir: impl AsRef<Path>) -> Result<(), Error> {
         let dir = cache_dir.as_ref().to_path_buf();
-        assert!(!dir.as_os_str().is_empty());
+        if dir.as_os_str().is_empty() {
+            return Err(Error::Storage("empty cache directory".into()));
+        }
         let gate = Arc::clone(&self.inner.write_gate).lock_owned().await;
         let inner = Arc::clone(&self.inner);
         tokio::task::spawn_blocking(move || {
             let published = Arc::clone(&inner.snapshot.read().unwrap());
             let mut working = (*published).clone();
             drop(published);
-            debug_assert!(inner.write_gate.try_lock().is_err());
+            assert!(inner.write_gate.try_lock().is_err());
             working.save(&dir)?;
             publish_snapshot(&inner.snapshot, &inner.write_gate, &gate, working);
             Ok::<_, Error>(())
@@ -301,7 +306,7 @@ impl<L: FileLoader> SharedFileCollection<L> {
         .map_err(|e| Error::Storage(e.to_string()))?
     }
 
-    /// Refresh under the writer gate.
+    /// Refresh from disk under the writer gate and publish on success (rolls back on error).
     pub async fn refresh(&self) -> Result<RefreshSummary, Error> {
         let mut guard = self.write().await;
         let summary = guard.refresh().await?;
@@ -309,7 +314,7 @@ impl<L: FileLoader> SharedFileCollection<L> {
         Ok(summary)
     }
 
-    /// Compact under the writer gate.
+    /// Compact segments under the writer gate and publish on success (rolls back on error).
     pub async fn compact(&self, policy: CompactPolicy) -> Result<CompactSummary, Error> {
         let mut guard = self.write().await;
         let summary = guard.compact(policy).await?;
@@ -317,7 +322,7 @@ impl<L: FileLoader> SharedFileCollection<L> {
         Ok(summary)
     }
 
-    /// Apply changes under the writer gate.
+    /// Apply file additions, updates, and removals atomically under the writer gate.
     pub async fn apply_changes(&self, mutation: FileMutation) -> Result<RefreshSummary, Error> {
         let mut guard = self.write().await;
         let summary = guard.apply_changes(mutation).await?;
@@ -325,7 +330,7 @@ impl<L: FileLoader> SharedFileCollection<L> {
         Ok(summary)
     }
 
-    /// Add file under the writer gate.
+    /// Index a new (or updated) disk file under the writer gate and publish on success.
     pub async fn add_file(&self, path: impl Into<PathBuf>) -> Result<RefreshSummary, Error> {
         let mut guard = self.write().await;
         let summary = guard.add_file(path).await?;
@@ -333,7 +338,7 @@ impl<L: FileLoader> SharedFileCollection<L> {
         Ok(summary)
     }
 
-    /// Update file under the writer gate.
+    /// Re-index an existing disk file under the writer gate and publish on success.
     pub async fn update_file(&self, path: impl Into<PathBuf>) -> Result<RefreshSummary, Error> {
         let mut guard = self.write().await;
         let summary = guard.update_file(path).await?;
@@ -341,7 +346,7 @@ impl<L: FileLoader> SharedFileCollection<L> {
         Ok(summary)
     }
 
-    /// Add under the writer gate.
+    /// Index an in-memory payload under the writer gate and publish on success.
     pub async fn add(
         &self,
         payload: impl Into<Vec<u8>>,
@@ -353,7 +358,8 @@ impl<L: FileLoader> SharedFileCollection<L> {
         Ok(handles)
     }
 
-    /// Add record under the writer gate.
+    /// Index one `Sync` in-memory [`Record`] under the writer gate and publish on success.
+    /// Callers with `!Sync` records can call [`FileCollection::add_record`] via [`Self::write`].
     pub async fn add_record(
         &self,
         id: impl Into<Arc<str>>,
@@ -367,7 +373,7 @@ impl<L: FileLoader> SharedFileCollection<L> {
         Ok(handle)
     }
 
-    /// Delete handle under the writer gate.
+    /// Tombstone one record handle under the writer gate; skips publishing if already deleted.
     pub async fn delete_handle(&self, handle: RecordHandle) -> bool {
         let mut guard = self.write().await;
         let deleted = guard.delete_handle(handle);
@@ -377,7 +383,7 @@ impl<L: FileLoader> SharedFileCollection<L> {
         deleted
     }
 
-    /// Delete by id under the writer gate.
+    /// Tombstone all live records matching `id` under the writer gate; skips publishing on 0 hits.
     pub async fn delete_by_id(&self, id: &str) -> u64 {
         let mut guard = self.write().await;
         let deleted = guard.delete_by_id(id);
@@ -387,7 +393,7 @@ impl<L: FileLoader> SharedFileCollection<L> {
         deleted
     }
 
-    /// Remove file under the writer gate.
+    /// Logically remove one file under the writer gate; skips publishing if `path` is not active.
     pub async fn remove_file(&self, path: impl AsRef<Path>) -> Option<u64> {
         let mut guard = self.write().await;
         let deleted = guard.remove_file(path);
@@ -397,7 +403,7 @@ impl<L: FileLoader> SharedFileCollection<L> {
         deleted
     }
 
-    /// Set path root under the writer gate.
+    /// Override the relative metadata root under the writer gate and publish.
     pub async fn set_path_root(&self, root: impl AsRef<Path>) {
         let mut guard = self.write().await;
         guard.set_path_root(root);
@@ -462,7 +468,9 @@ impl<L: IndexLoader> FileIndexWriteGuard<L> {
     /// waits for the detached disk operation to release its permits.
     pub async fn save(&mut self, index_dir: impl AsRef<Path>) -> Result<(), Error> {
         let dir = index_dir.as_ref().to_path_buf();
-        assert!(!dir.as_os_str().is_empty());
+        if dir.as_os_str().is_empty() {
+            return Err(Error::Storage("empty index directory".into()));
+        }
         // A cancelled await leaves the blocking job running. Keep both permits with the job.
         let save_permit = Arc::clone(&self.save_gate).lock_owned().await;
         let gate_hold = Arc::clone(&self._gate);
@@ -474,7 +482,7 @@ impl<L: IndexLoader> FileIndexWriteGuard<L> {
         })
         .await
         .map_err(|e| Error::Storage(e.to_string()))??;
-        debug_assert_eq!(self.working.revision(), saved.revision());
+        assert_eq!(self.working.revision(), saved.revision());
         self.working = saved;
         Ok(())
     }
@@ -505,8 +513,8 @@ impl<L: IndexLoader> SharedFileIndex<L> {
         let gate = Arc::clone(&self.inner.write_gate).lock_owned().await;
         let snapshot = self.snapshot();
         let working = (*snapshot).clone();
-        debug_assert_eq!(working.revision(), snapshot.revision());
-        debug_assert!(self.is_busy());
+        assert_eq!(working.revision(), snapshot.revision());
+        assert!(self.is_busy());
         FileIndexWriteGuard {
             inner: Arc::clone(&self.inner),
             _gate: Arc::new(gate),
@@ -518,14 +526,16 @@ impl<L: IndexLoader> SharedFileIndex<L> {
     /// Persist and publish under the gate, even if the awaiting caller is cancelled.
     pub async fn save(&self, index_dir: impl AsRef<Path>) -> Result<(), Error> {
         let dir = index_dir.as_ref().to_path_buf();
-        assert!(!dir.as_os_str().is_empty());
+        if dir.as_os_str().is_empty() {
+            return Err(Error::Storage("empty index directory".into()));
+        }
         let gate = Arc::clone(&self.inner.write_gate).lock_owned().await;
         let inner = Arc::clone(&self.inner);
         tokio::task::spawn_blocking(move || {
             let published = Arc::clone(&inner.snapshot.read().unwrap());
             let mut working = (*published).clone();
             drop(published);
-            debug_assert!(inner.write_gate.try_lock().is_err());
+            assert!(inner.write_gate.try_lock().is_err());
             working.save(&dir)?;
             publish_snapshot(&inner.snapshot, &inner.write_gate, &gate, working);
             Ok::<_, Error>(())
@@ -534,7 +544,8 @@ impl<L: IndexLoader> SharedFileIndex<L> {
         .map_err(|e| Error::Storage(e.to_string()))?
     }
 
-    /// Refresh collection under the writer gate.
+    /// Refresh one named collection under the writer gate.
+    /// Returns [`Error::InvalidPredicate`] if `name` is not loaded; rolls back on error.
     pub async fn refresh_collection(&self, name: &str) -> Result<RefreshSummary, Error> {
         let mut guard = self.write().await;
         let col = guard
@@ -545,7 +556,8 @@ impl<L: IndexLoader> SharedFileIndex<L> {
         Ok(summary)
     }
 
-    /// Refresh all under the writer gate.
+    /// Refresh every collection in sorted name order under one writer gate; rolls back all
+    /// collections atomically if any refresh fails.
     pub async fn refresh_all(&self) -> Result<Vec<(String, RefreshSummary)>, Error> {
         let mut guard = self.write().await;
         let names: Vec<_> = guard
@@ -565,7 +577,8 @@ impl<L: IndexLoader> SharedFileIndex<L> {
         Ok(summaries)
     }
 
-    /// Compact collection under the writer gate.
+    /// Compact one named collection under the writer gate.
+    /// Returns [`Error::InvalidPredicate`] if `name` is not loaded; rolls back on error.
     pub async fn compact_collection(
         &self,
         name: &str,
@@ -580,7 +593,8 @@ impl<L: IndexLoader> SharedFileIndex<L> {
         Ok(summary)
     }
 
-    /// Compact all under the writer gate.
+    /// Compact every collection in sorted name order under one writer gate; rolls back all
+    /// collections atomically if any compaction fails.
     pub async fn compact_all(
         &self,
         policy: CompactPolicy,
@@ -603,7 +617,9 @@ impl<L: IndexLoader> SharedFileIndex<L> {
         Ok(summaries)
     }
 
-    /// Build collection under the writer gate.
+    /// Build and insert a named collection while holding the writer gate across ingestion.
+    /// To build without blocking edits to other collections, call [`FileCollection::build`]
+    /// first and publish it with [`Self::insert_collection`].
     pub async fn build_collection(
         &self,
         name: impl Into<String>,
@@ -619,7 +635,7 @@ impl<L: IndexLoader> SharedFileIndex<L> {
         Ok(())
     }
 
-    /// Insert collection under the writer gate.
+    /// Insert or replace a pre-built collection under the writer gate and publish.
     pub async fn insert_collection(
         &self,
         name: impl Into<String>,
@@ -631,7 +647,7 @@ impl<L: IndexLoader> SharedFileIndex<L> {
         prev
     }
 
-    /// Remove collection under the writer gate.
+    /// Remove a named collection under the writer gate; skips publishing if `name` is absent.
     pub async fn remove_collection(&self, name: &str) -> Option<FileCollection<L>> {
         let mut guard = self.write().await;
         let prev = guard.remove_collection(name);
@@ -641,7 +657,7 @@ impl<L: IndexLoader> SharedFileIndex<L> {
         prev
     }
 
-    /// Set path root under the writer gate.
+    /// Update the workspace path root on all collections under the writer gate and publish.
     pub async fn set_path_root(&self, root: impl AsRef<Path>) {
         let mut guard = self.write().await;
         guard.set_path_root(root);

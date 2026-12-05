@@ -326,20 +326,24 @@ fn append_clean_segments(
                 state.files.push(src);
             }
         }
-        // Preserve existing `disk_id` only when every row's file ID is unchanged so saved `.idx`
-        // files remain exact; assign a fresh `disk_id` if file IDs shifted.
+        // Preserve existing `disk_id` and `disk_identity` when every row's file ID is unchanged
+        // so clean segments stay mapped and save() reuses their `.idx` files without re-encoding.
         let file_ids_unchanged = (0..old_segment.indexes.count).all(|slot| {
             let file = old_segment.rows.loc(slot).file;
             file_map[&file] == file
         });
-        let disk_id = if file_ids_unchanged && old_segment.disk_id > 0 {
-            old_segment.disk_id
+        let remapped = if file_ids_unchanged && old_segment.disk_id > 0 {
+            Arc::new(Segment {
+                disk_identity: old_segment.disk_identity,
+                disk_id: old_segment.disk_id,
+                rows: old_segment.rows.clone(),
+                indexes: old_segment.indexes.clone(),
+            })
         } else {
-            let id = state.next_segment_id;
+            let disk_id = state.next_segment_id;
             state.next_segment_id += 1;
-            id
+            clone_segment_with_file_map(old_segment, disk_id, |id| file_map[&id])?
         };
-        let remapped = clone_segment_with_file_map(old_segment, disk_id, |id| file_map[&id])?;
         for (physical, slot) in (segment_base..).zip(0..remapped.indexes.count) {
             state.routes.index_id(remapped.rows.id(slot), physical);
         }

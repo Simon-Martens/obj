@@ -504,14 +504,18 @@ impl<L: FileLoader> FileCollection<L> {
 
     /// Persist any unsaved sealed segments, tombstones, and manifest into `cache_dir` with full
     /// `fsync` durability. Creates `cache_dir` if absent; existing immutable segments for the
-    /// same collection lineage are reused without rewriting.
+    /// same collection lineage are reused without rewriting when their header and length match.
     ///
     /// When `cache_options().use_mmap` is `true` (the default), replaces the live in-memory
     /// segments and catalog with zero-copy `mmap` views of the saved cache before releasing the
-    /// cache directory lock, freeing heap delta and catalog memory.
+    /// cache directory lock, freeing heap delta and catalog memory. On Windows, re-saving into
+    /// a directory whose `manifest.bin` is currently memory-mapped requires `use_mmap: false` or
+    /// dropping mapped snapshots first.
     pub fn save(&mut self, cache_dir: impl AsRef<Path>) -> Result<(), Error> {
         let dir = cache_dir.as_ref();
-        assert!(!dir.as_os_str().is_empty());
+        if dir.as_os_str().is_empty() {
+            return Err(Error::Storage("empty cache directory".into()));
+        }
         fs::create_dir_all(dir)?;
         let _writer = super::persist_codec::cache_writer(dir)?;
         let saved_at = self.write_cache_files(dir, dir, false)?;
@@ -582,7 +586,7 @@ fn matches_existing_segment(
     expected_header: &[u8; SEG_HEADER_BYTES],
 ) -> bool {
     assert!(expected_len >= SEG_HEADER_BYTES as u64);
-    debug_assert_eq!(&expected_header[..8], SEG_MAGIC);
+    assert_eq!(&expected_header[..8], SEG_MAGIC);
     let Ok(mut file) = File::open(path) else {
         return false;
     };

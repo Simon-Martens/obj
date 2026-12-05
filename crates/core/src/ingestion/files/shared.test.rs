@@ -294,6 +294,7 @@ async fn write_guard_compound_maintenance_publish_commit_and_rollback() {
     pending(delete.as_mut()).await;
     guard.compact(CompactPolicy::default()).await.unwrap();
     guard.save(&cache.0).await.unwrap();
+    assert_segment_backing(&guard, true);
     guard.commit();
     assert_eq!(delete.await, 1);
     assert!(!shared.is_busy());
@@ -479,4 +480,119 @@ async fn saving_after_guard_rollback_preserves_the_next_writers_records() {
     )
     .unwrap();
     assert_eq!(ids(&opened.snapshot()).await, expected);
+}
+
+#[tokio::test]
+async fn shared_collection_wrappers_and_empty_save_error() {
+    let data = TestDir::new("shared-col-wrappers");
+    let cache = TestDir::new("shared-col-cache");
+    data.write("first.txt", b"first");
+    let second = data.write("second.txt", b"second");
+    let shared = SharedFileCollection::build_to_cache(
+        GatedLoader::new(data.0.clone()),
+        base_settings(),
+        opts(1, Some(64)),
+        &cache.0,
+        CacheOptions::default(),
+        &crate::CancelToken::none(),
+    )
+    .await
+    .unwrap();
+    assert_segment_backing(&shared.snapshot(), true);
+    assert!(matches!(shared.save("").await, Err(Error::Storage(_))));
+    let mut guard = shared.write().await;
+    assert!(matches!(guard.save("").await, Err(Error::Storage(_))));
+    drop(guard);
+    let writer = shared.clone();
+    let handle = tokio::spawn(async move {
+        let rec = serde_json::json!({"group": "inline"});
+        writer
+            .add_record("inline", b"inline".to_vec(), &[], &rec)
+            .await
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(shared.delete_handle(handle).await);
+    let before = shared.snapshot();
+    assert!(!shared.delete_handle(handle).await);
+    assert!(Arc::ptr_eq(&before, &shared.snapshot()));
+    std::fs::write(&second, b"edited").unwrap();
+    assert_eq!(shared.update_file(&second).await.unwrap().files_updated, 1);
+    let added = data.write("extra.other", b"extra");
+    shared
+        .apply_changes(FileMutation {
+            added: vec![added],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(shared.remove_file(&second).await, Some(1));
+    let before = shared.snapshot();
+    assert_eq!(shared.remove_file(&second).await, None);
+    assert!(Arc::ptr_eq(&before, &shared.snapshot()));
+    shared.set_path_root(&data.0).await;
+    assert_eq!(
+        shared.snapshot().path_root.as_deref(),
+        Some(data.0.as_path())
+    );
+    assert_eq!(ids(&shared.snapshot()).await, ["extra", "first"]);
+}
+
+#[tokio::test]
+async fn shared_index_wrappers_missing_collection_and_empty_save_error() {
+    let data = TestDir::new("shared-idx-wrappers");
+    let cache = TestDir::new("shared-idx-cache");
+    data.write("first.txt", b"first");
+    let shared = FileIndex::<GatedLoader>::new().into_shared();
+    assert!(matches!(shared.save("").await, Err(Error::Storage(_))));
+    let mut guard = shared.write().await;
+    assert!(matches!(guard.save("").await, Err(Error::Storage(_))));
+    drop(guard);
+    shared
+        .build_collection(
+            "docs",
+            GatedLoader::new(data.0.clone()),
+            base_settings(),
+            opts(1, Some(64)),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        shared.refresh_collection("missing").await,
+        Err(Error::InvalidPredicate(_))
+    ));
+    assert!(matches!(
+        shared
+            .compact_collection("missing", CompactPolicy::default())
+            .await,
+        Err(Error::InvalidPredicate(_))
+    ));
+    data.write("second.txt", b"second");
+    assert_eq!(
+        shared.refresh_collection("docs").await.unwrap().files_added,
+        1
+    );
+    let _ = shared
+        .compact_collection("docs", CompactPolicy::default())
+        .await
+        .unwrap();
+    shared.set_path_root(&data.0).await;
+    shared.save(&cache.0).await.unwrap();
+    let reopened = SharedFileIndex::<GatedLoader>::open_with(
+        &cache.0,
+        opts(1, Some(64)),
+        CacheOptions::default(),
+        |_, loader, _| Ok(loader),
+    )
+    .unwrap();
+    assert_eq!(
+        ids(reopened.snapshot().collection("docs").unwrap()).await,
+        ["first", "second"]
+    );
+    let before = reopened.snapshot();
+    assert!(reopened.remove_collection("missing").await.is_none());
+    assert!(Arc::ptr_eq(&before, &reopened.snapshot()));
+    assert!(reopened.remove_collection("docs").await.is_some());
+    assert!(reopened.snapshot().is_empty());
 }

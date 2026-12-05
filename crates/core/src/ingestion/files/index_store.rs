@@ -734,10 +734,13 @@ impl<L: IndexLoader> FileIndex<L> {
     /// Persist all collections and the top-level `index.bin` into `index_dir` with relative paths
     /// and full `fsync` durability. Creates `index_dir` if absent and removes orphaned collection
     /// subdirectories after committing `index.bin`. Collections using mmap switch to their
-    /// saved backing together, after every reopen succeeds.
+    /// saved backing together, after every reopen succeeds. On Windows, re-saving into a directory
+    /// with active memory-mapped manifests requires `use_mmap: false` or dropping mapped views.
     pub fn save(&mut self, index_dir: impl AsRef<Path>) -> Result<(), Error> {
         let dir = index_dir.as_ref();
-        assert!(!dir.as_os_str().is_empty());
+        if dir.as_os_str().is_empty() {
+            return Err(Error::Storage("empty index directory".into()));
+        }
         let collections_dir = dir.join("collections");
         fs::create_dir_all(dir)?;
         let _writer = super::persist_codec::cache_writer(dir)?;
