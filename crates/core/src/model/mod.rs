@@ -15,7 +15,6 @@ pub(crate) mod record;
 pub use literal::{IndexedFieldValue, Literal, SerializableValue, Value, extract_field};
 pub use record::{DomainText, Event, FtsSink, Record, Visitor};
 
-#[cfg(any(feature = "file-ingestion", test))]
 use crate::Error;
 
 pub(crate) use number::COEFFICIENT_DIGITS_MAX;
@@ -69,7 +68,6 @@ impl ScalarKey {
         }
     }
 }
-#[cfg(any(feature = "file-ingestion", test))]
 impl ScalarKey {
     pub(crate) fn from_value(value: &dyn Record) -> Result<Self, Error> {
         Self::from_record_key(value, false)

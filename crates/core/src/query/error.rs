@@ -8,6 +8,13 @@ pub enum Error {
     Reader(String),
     /// A loader-reported validation failure scoped to the current source.
     FileSchema(String),
+    /// The schema contains invalid or incompatible constraints.
+    InvalidSchema(String),
+    /// A rule requires record access when scanning is disabled.
+    SchemaRequiresScan {
+        path: Path,
+        reason: &'static str,
+    },
     InvalidTag(String),
     TooManyTags,
     InvalidRecordRange,
@@ -56,6 +63,13 @@ impl fmt::Display for Error {
             Self::InvalidPredicate(message) => formatter.write_str(message),
             Self::StaleSource(path) => {
                 write!(formatter, "indexed file changed: {}", path.display())
+            }
+            Self::InvalidSchema(message) => write!(formatter, "invalid schema: {message}"),
+            Self::SchemaRequiresScan { path, reason } => {
+                write!(
+                    formatter,
+                    "schema validation at {path} requires scanning: {reason}"
+                )
             }
             Self::InvalidTag(tag) => write!(formatter, "invalid record tag {tag:?}"),
             Self::TooManyTags => formatter.write_str("record or segment tag limit exceeded"),

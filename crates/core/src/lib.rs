@@ -62,6 +62,8 @@ mod index;
 pub mod ingestion;
 mod model;
 mod query;
+mod schema;
+pub use schema::*;
 mod segmentation;
 mod storage;
 
