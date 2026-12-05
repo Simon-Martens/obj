@@ -1441,3 +1441,53 @@ fn extension_schema_cli_scan_policy_and_diagnostics() {
         crate::ExitCode::Success
     );
 }
+
+#[test]
+fn temporal_bounds_cli_reports_utc_preview_without_schema_scans() {
+    let dir = TempDir::new("temporal_schema");
+    fs::create_dir(dir.0.join("docs")).unwrap();
+    fs::write(
+        dir.0.join("docs/good.json"),
+        r#"{"t":"2024-01-01T05:30:00+05:30"}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.0.join("docs/bad.json"),
+        r#"{"t":"2023-12-31T16:59:59-07:00"}"#,
+    )
+    .unwrap();
+    let config = dir.0.join("obj.json");
+    fs::write(&config,r#"{"collections":{"docs":{"path":"docs","fields":["t"],"field_types":{"t":"datetime"},"schema":{"type":"object","fields":{"t":{"type":"datetime","temporal":{"min":"2024-01-01T00:00:00Z"}}}}}}}"#).unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let run = |flags: &[&str]| {
+        let mut args = vec![
+            "obj",
+            "--config",
+            config.to_str().unwrap(),
+            "--no-schema-scan",
+            "--format",
+            "json",
+        ];
+        args.extend(flags);
+        let args = Arguments::try_parse_from(args).unwrap();
+        let mut out = Vec::new();
+        let code = rt.block_on(crate::run_cli(&args, &dir.0, &mut out));
+        (code, String::from_utf8(out).unwrap())
+    };
+    let (code, out) = run(&["--validate"]);
+    assert_eq!(code, crate::ExitCode::VALIDATION_FAILED, "{out}");
+    let summary: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(summary[0]["files_opened"], 0);
+    assert_eq!(summary[0]["invalid"], 1);
+    let (code, out) = run(&["--schema-mode", "invalid-only"]);
+    assert_eq!(code, crate::ExitCode::Success);
+    assert!(
+        out.contains("temporal_out_of_range")
+            && out.contains("Min 2024-01-01T00:00:00Z")
+            && out.contains("2023-12-31T23:59:59Z"),
+        "{out}"
+    );
+}

@@ -197,6 +197,9 @@ fn randomized_multisegment_schema_parity() {
         Collection::build_segmented(&rows, Settings::new().field(Path::field("v")), 64).unwrap();
     let scanned = Collection::build_segmented(&rows, Settings::new(), 64).unwrap();
     let kinds = [
+        json!({"type":"date","temporal":{"min":"2024-01-01"}}),
+        json!({"type":"time","temporal":{"max":"15:30"}}),
+        json!({"type":"datetime","temporal":{"exclusive_min":"2024-01-01T00:00:00Z"}}),
         json!({"type":"number","number":{"multiple_of":"0.05"}}),
         json!({"type":"array","contains":{"type":"string"}}),
         json!({"type":"string","content":{"media_type":"application/json"}}),
@@ -1276,5 +1279,210 @@ fn nested_unique_preserves_strict_scalar_tags_and_contains_boundary() {
         let hit = result.hits[0].validation.as_ref().unwrap();
         assert_eq!(hit.valid, strict);
         assert_eq!(hit.violations.len(), if strict { 0 } else { 2 });
+    }
+}
+
+#[test]
+fn temporal_schema_compilation_and_round_trip() {
+    use serde_json::json;
+    let compile = |root| serde_json::from_value::<Schema>(root).unwrap().compile();
+    for ty in [
+        json!("string"),
+        json!("integer"),
+        json!("number"),
+        json!("any"),
+        json!("object"),
+        json!("array"),
+        json!({"one_of":["date","datetime"]}),
+        json!({"one_of":["date","time"]}),
+    ] {
+        assert!(
+            matches!(compile(json!({"type":ty,"temporal":{}})), Err(crate::Error::InvalidSchema(s)) if s=="temporal constraints require exactly one temporal type (date, time, or datetime)")
+        );
+    }
+    for (ty, s) in [
+        ("date", "2024-02-30"),
+        ("time", "25:00:00"),
+        ("datetime", "not-a-datetime"),
+        ("date", "2024-01-01T00:00:00Z"),
+        ("time", "2024-01-01"),
+        ("datetime", "@now"),
+    ] {
+        assert!(
+            matches!(compile(json!({"type":ty,"temporal":{"min":s}})),Err(crate::Error::InvalidSchema(reason)) if reason==format!("invalid temporal bound {s:?}"))
+        );
+    }
+    for (ty, bounds) in [
+        ("date", json!({"min":"2024-05-01","max":"2024-04-30"})),
+        (
+            "date",
+            json!({"min":"2024-05-01","exclusive_max":"2024-05-01"}),
+        ),
+        ("time", json!({"exclusive_min":"12:00:00","max":"12:00:00"})),
+        (
+            "datetime",
+            json!({"min":"2024-01-01T02:00:00+02:00","exclusive_max":"2024-01-01T00:00:00Z"}),
+        ),
+    ] {
+        assert!(
+            matches!(compile(json!({"type":ty,"temporal":bounds})), Err(crate::Error::InvalidSchema(s)) if s=="contradictory temporal bounds")
+        );
+    }
+    for (ty, s) in [
+        (json!("date"), "2024-05-01"),
+        (json!("time"), "12:00:00"),
+        (json!("datetime"), "2024-01-01T00:00:00Z"),
+        (json!({"one_of":["date","integer"]}), "2024-01-01"),
+        (
+            json!({"one_of":["datetime","null"]}),
+            "2024-01-01T02:00:00+02:00",
+        ),
+    ] {
+        for bounds in [json!({}), json!({"min":s,"max":s})] {
+            let schema =
+                serde_json::from_value::<Schema>(json!({"type":ty,"temporal":bounds})).unwrap();
+            schema.compile().unwrap();
+            let wire = serde_json::to_value(&schema).unwrap();
+            assert_eq!(wire["temporal"], bounds);
+            assert_eq!(schema, serde_json::from_value(wire).unwrap());
+        }
+    }
+}
+
+#[test]
+fn temporal_bounds_index_scan_parity_and_canonical_previews() {
+    use crate::{Collection, DateKey, DatetimeKey, Path, Query, Settings, TimeKey, Value};
+    use serde_json::json;
+    for (ty, tokens, min, max, canonical) in [
+        (
+            "date",
+            ["2024-02-28", "2024-02-29", "2024-03-01", "2024-03-02"],
+            "2024-02-29",
+            "2024-03-02",
+            "2024-03-02",
+        ),
+        (
+            "time",
+            ["11:59", "12:00", "12:00:00.000000001", "12:00:00.000000002"],
+            "12:00",
+            "12:00:00.000000002",
+            "12:00:00.000000002",
+        ),
+        (
+            "datetime",
+            [
+                "2023-12-31T16:59:59-07:00",
+                "2024-01-01T05:30:00+05:30",
+                "2023-12-31T17:00:01-07:00",
+                "2024-01-01T05:30:02+05:30",
+            ],
+            "2024-01-01T00:00:00Z",
+            "2024-01-01T00:00:02Z",
+            "2024-01-01T00:00:02Z",
+        ),
+    ] {
+        let schema=serde_json::from_value::<Schema>(json!({"type":"object","fields":{"v":{"type":ty,"required":true,"temporal":{"min":min,"exclusive_max":max}}}})).unwrap().compile().unwrap();
+        let mut permissive = None;
+        for typed in [true, false] {
+            let mut rows = tokens
+                .iter()
+                .map(|&s| {
+                    let v = match (typed, ty) {
+                        (false, _) => Value::from(s),
+                        (true, "date") => Value::Date(DateKey::parse(s).unwrap()),
+                        (true, "time") => Value::Time(TimeKey::parse(s).unwrap()),
+                        _ => Value::Datetime(DatetimeKey::parse(s).unwrap()),
+                    };
+                    Value::Object([("v".into(), v)].into())
+                })
+                .collect::<Vec<_>>();
+            rows.push(Value::Object(Default::default()));
+            let indexed =
+                Collection::build_segmented(&rows, Settings::new().field(Path::field("v")), 2)
+                    .unwrap();
+            let scanned = Collection::build_segmented(&rows, Settings::new(), 2).unwrap();
+            for (strict, check, bytes) in [
+                (false, true, 256),
+                (true, true, 256),
+                (false, false, 0),
+                (true, false, 256),
+                (false, true, 5),
+            ] {
+                let opts = SchemaOptions {
+                    check_values: check,
+                    strict_scalar_tags: strict,
+                    max_value_bytes: bytes,
+                    ..Default::default()
+                };
+                let options = SchemaOptions {
+                    allow_scan: false,
+                    ..opts.clone()
+                };
+                let a = indexed.validate(&schema, &options, None).unwrap();
+                let b = scanned.validate(&schema, &opts, None).unwrap();
+                assert_eq!(
+                    (a.checked, a.valid, a.invalid),
+                    (b.checked, b.valid, b.invalid)
+                );
+                assert_eq!(a.candidates_scanned, 0);
+                assert_eq!(
+                    a.invalid,
+                    if !typed && strict {
+                        5
+                    } else if check {
+                        3
+                    } else {
+                        1
+                    }
+                );
+                if check {
+                    assert!(
+                        a.by_rule
+                            .iter()
+                            .any(|r| r.route == ValidationRoute::IndexDictionary)
+                    );
+                }
+                for (ra, rb) in a.by_rule.iter().zip(&b.by_rule) {
+                    assert_eq!(
+                        (&ra.path, ra.violating_records),
+                        (&rb.path, rb.violating_records)
+                    );
+                }
+                let q = Query::default();
+                let page = indexed
+                    .query(&q)
+                    .schema(&schema, options)
+                    .collect()
+                    .unwrap();
+                let reference = scanned.query(&q).schema(&schema, opts).collect().unwrap();
+                let results = page
+                    .hits
+                    .iter()
+                    .map(|h| h.validation.clone().unwrap())
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    results,
+                    reference
+                        .hits
+                        .iter()
+                        .map(|h| h.validation.clone().unwrap())
+                        .collect::<Vec<_>>()
+                );
+                if !strict && check && bytes == 256 {
+                    let v = &results[3].violations[0];
+                    assert_eq!(v.actual_value.as_deref(), Some(canonical));
+                    assert_eq!(
+                        v.kind,
+                        ViolationKind::TemporalOutOfRange {
+                            constraint: format!("ExclusiveMax {canonical}")
+                        }
+                    );
+                    if let Some(first) = &permissive {
+                        assert_eq!(first, &results);
+                    }
+                    permissive = Some(results);
+                }
+            }
+        }
     }
 }

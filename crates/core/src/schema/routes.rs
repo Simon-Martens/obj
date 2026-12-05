@@ -208,6 +208,7 @@ impl<'a> Coverage<'a> {
             || o.check_values
                 && (!n.enumeration.is_empty()
                     || !n.bounds.is_empty()
+                    || !n.temporal_bounds.is_empty()
                     || n.multiple_of.is_some()
                     || n.field.content.is_some()
                     || n.field.string.is_some()

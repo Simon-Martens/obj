@@ -1618,3 +1618,70 @@ async fn extension_rules_use_file_indexes_and_count_direct_elements() {
         );
     }
 }
+
+#[tokio::test]
+async fn temporal_bounds_validate_typed_and_text_indexes_without_opening_files() {
+    use obj_core::{Schema, SchemaOptions, ValidationRoute};
+    let dir = Directory::new();
+    dir.write("a.json",r#"{"published":"2024-02-29","opens":"12:00:00.000000001","updated":"2024-03-01T05:30:00+05:30"}"#);
+    dir.write(
+        "b.json",
+        r#"{"published":"2024-02-28","opens":"11:59:59","updated":"2024-02-29T16:59:59-07:00"}"#,
+    );
+    let schema = Arc::new(
+        serde_json::from_str::<Schema>(
+            r#"{"type":"object","fields":{
+        "published":{"type":"date","temporal":{"min":"2024-02-29"}},
+        "opens":{"type":"time","temporal":{"exclusive_min":"12:00:00"}},
+        "updated":{"type":"datetime","temporal":{"min":"2024-03-01T00:00:00Z"}}
+    }}"#,
+        )
+        .unwrap()
+        .compile()
+        .unwrap(),
+    );
+    for typed in [true, false] {
+        let mut loader = dir.loader();
+        for (key, ty) in [
+            ("published", FieldType::Date),
+            ("opens", FieldType::Time),
+            ("updated", FieldType::Datetime),
+        ] {
+            loader = if typed {
+                loader.index_typed_field(key, ty)
+            } else {
+                loader.index_field(key)
+            }
+            .unwrap();
+        }
+        let col = loader.build(Default::default()).await.unwrap();
+        let summary = col
+            .validate(
+                schema.clone(),
+                SchemaOptions {
+                    allow_scan: false,
+                    ..Default::default()
+                },
+                None,
+                &obj_core::CancelToken::none(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                summary.valid,
+                summary.invalid,
+                summary.candidates_scanned,
+                summary.files_opened
+            ),
+            (1, 1, 0, 0)
+        );
+        assert_eq!(summary.by_rule.len(), 3);
+        assert!(
+            summary
+                .by_rule
+                .iter()
+                .all(|r| r.route == ValidationRoute::IndexDictionary && r.violating_records == 1)
+        );
+    }
+}

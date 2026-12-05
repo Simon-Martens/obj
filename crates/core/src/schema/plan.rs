@@ -23,6 +23,7 @@ pub(super) struct Node {
     pub contains: Option<usize>,
     pub content_schema: Option<usize>,
     pub multiple_of: Option<NumberKey>,
+    pub temporal_bounds: Vec<(Bound, TemporalKey)>,
     pub bounds: Vec<(Bound, NumberKey)>,
     pub regex: Option<regex::Regex>,
     pub enumeration: BTreeSet<EnumKey>,
@@ -67,7 +68,7 @@ pub(super) enum Bound {
 }
 
 impl Bound {
-    pub(super) fn accepts(self, actual: &NumberKey, bound: &NumberKey) -> bool {
+    pub(super) fn accepts<T: Ord>(self, actual: &T, bound: &T) -> bool {
         match self {
             Self::Min => actual >= bound,
             Self::ExclusiveMin => actual > bound,
@@ -179,6 +180,7 @@ fn make_node(field: &FieldSchema, path: Path, steps: &[ExtractStep]) -> Result<N
             path_check: field.path_check,
             ..FieldSchema::default()
         },
+        temporal_bounds: temporal_bounds(field)?,
         bounds,
         regex,
         enumeration,
@@ -319,18 +321,97 @@ fn number_bounds(number: Option<&NumberConstraint>) -> Result<Vec<(Bound, Number
             bounds.push((kind, bound));
         }
     }
-    for (lower, l) in &bounds {
+    consistent_bounds(&bounds, "contradictory number bounds")?;
+    Ok(bounds)
+}
+
+fn consistent_bounds<T: Ord>(bounds: &[(Bound, T)], message: &str) -> Result<(), Error> {
+    for (lower, l) in bounds {
         if !matches!(lower, Bound::Min | Bound::ExclusiveMin) {
             continue;
         }
-        for (upper, u) in &bounds {
+        for (upper, u) in bounds {
             if matches!(upper, Bound::Max | Bound::ExclusiveMax)
                 && (l > u || (l == u && (*lower != Bound::Min || *upper != Bound::Max)))
             {
-                return Err(invalid("contradictory number bounds"));
+                return Err(invalid(message));
             }
         }
     }
+    Ok(())
+}
+
+/// A temporal endpoint in its native comparison domain. Datetimes are UTC instants.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub(super) enum TemporalKey {
+    Date(crate::DateKey),
+    Time(crate::TimeKey),
+    Datetime(crate::DatetimeKey),
+}
+
+impl std::fmt::Display for TemporalKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Date(d) => d.fmt(f),
+            Self::Time(t) => t.fmt(f),
+            Self::Datetime(dt) => dt.fmt(f),
+        }
+    }
+}
+
+impl TemporalKey {
+    pub(super) fn observe(self, event: crate::Event<'_>) -> Option<Self> {
+        use crate::Event;
+        match (self, event) {
+            (Self::Date(_), Event::Date(v)) => Some(Self::Date(v)),
+            (Self::Time(_), Event::Time(v)) => Some(Self::Time(v)),
+            (Self::Datetime(_), Event::Datetime(v)) => Some(Self::Datetime(v)),
+            (Self::Date(_), Event::Text(s)) => crate::DateKey::parse(s).map(Self::Date),
+            (Self::Time(_), Event::Text(s)) => crate::TimeKey::parse(s).map(Self::Time),
+            (Self::Datetime(_), Event::Text(s)) => crate::DatetimeKey::parse(s).map(Self::Datetime),
+            _ => None,
+        }
+    }
+}
+
+fn temporal_bounds(field: &FieldSchema) -> Result<Vec<(Bound, TemporalKey)>, Error> {
+    let Some(c) = &field.temporal else {
+        return Ok(Vec::new());
+    };
+    let types = match &field.kind {
+        SchemaType::OneOf(types) => types.as_slice(),
+        ty => std::slice::from_ref(ty),
+    };
+    let mut temporal = types.iter().filter(|ty| {
+        matches!(
+            ty,
+            SchemaType::Date | SchemaType::Time | SchemaType::Datetime
+        )
+    });
+    let (Some(ty), None) = (temporal.next(), temporal.next()) else {
+        return Err(invalid(
+            "temporal constraints require exactly one temporal type (date, time, or datetime)",
+        ));
+    };
+    let mut bounds = Vec::new();
+    for (bound, token) in [
+        (Bound::Min, &c.min),
+        (Bound::Max, &c.max),
+        (Bound::ExclusiveMin, &c.exclusive_min),
+        (Bound::ExclusiveMax, &c.exclusive_max),
+    ] {
+        if let Some(s) = token {
+            let key = match ty {
+                SchemaType::Date => crate::DateKey::parse(s).map(TemporalKey::Date),
+                SchemaType::Time => crate::TimeKey::parse(s).map(TemporalKey::Time),
+                SchemaType::Datetime => crate::DatetimeKey::parse(s).map(TemporalKey::Datetime),
+                _ => unreachable!("filtered temporal kind"),
+            }
+            .ok_or_else(|| Error::InvalidSchema(format!("invalid temporal bound {s:?}")))?;
+            bounds.push((bound, key));
+        }
+    }
+    consistent_bounds(&bounds, "contradictory temporal bounds")?;
     Ok(bounds)
 }
 

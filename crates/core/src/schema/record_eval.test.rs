@@ -222,3 +222,48 @@ fn raw_content_size_ceiling_and_numeric_previews() {
     );
     assert_eq!(result.violations[0].actual_value.as_deref(), Some("0.31"));
 }
+
+#[test]
+fn temporal_union_checks_only_applicable_values_and_accepts_inclusive_max() {
+    let schema = json!({"type":{"one_of":["date","integer"]},"temporal":{"exclusive_min":"2024-02-29","max":"2024-03-01"}});
+    for (input, valid) in [
+        (json!(7), true),
+        (json!("2024-03-01"), true),
+        (json!("2024-02-29"), false),
+        (json!("2024-03-02"), false),
+        (json!("invalid"), false),
+    ] {
+        let result = validate(schema.clone(), input.clone(), Default::default());
+        assert_eq!(result.valid, valid);
+        if input == json!("2024-02-29") {
+            assert_eq!(
+                result.violations[0].kind,
+                ViolationKind::TemporalOutOfRange {
+                    constraint: "ExclusiveMin 2024-02-29".into()
+                }
+            );
+        }
+    }
+    for (ty, limit, observed) in [
+        ("time", "12:00:00.000000001", "12:00:00.000000001"),
+        (
+            "datetime",
+            "2024-01-01T00:00:00Z",
+            "2023-12-31T17:00:00-07:00",
+        ),
+    ] {
+        for (bound, valid) in [
+            ("min", true),
+            ("max", true),
+            ("exclusive_min", false),
+            ("exclusive_max", false),
+        ] {
+            let result = validate(
+                json!({"type":ty,"temporal":{(bound):limit}}),
+                json!(observed),
+                Default::default(),
+            );
+            assert_eq!(result.valid, valid);
+        }
+    }
+}

@@ -91,6 +91,9 @@ fn homogeneous_passes(store: &flat::FlatFieldStore, node: &Node, options: &Schem
     let Some(low) = store.first_key_tag() else {
         return true;
     };
+    if options.check_values && !node.temporal_bounds.is_empty() {
+        return temporal_endpoints_pass(store, node);
+    }
     let high = store.last_key_tag().unwrap();
     if options.check_values
         && (!node.enumeration.is_empty()
@@ -114,6 +117,33 @@ fn homogeneous_passes(store: &flat::FlatFieldStore, node: &Node, options: &Schem
         SchemaType::Object => low >= TAG_EMPTY_OBJECT && high <= TAG_NON_EMPTY_OBJECT,
         _ => false,
     }
+}
+
+/// A homogeneous typed segment is ordered by the same keys as the compiled interval.
+fn temporal_endpoints_pass(store: &flat::FlatFieldStore, node: &Node) -> bool {
+    use plan::TemporalKey;
+    if !node.enumeration.is_empty() || node.field.string.is_some() || node.field.content.is_some() {
+        return false;
+    }
+    let tag = match node.temporal_bounds[0].1 {
+        TemporalKey::Date(_) => flat::TAG_DATE,
+        TemporalKey::Time(_) => flat::TAG_TIME,
+        TemporalKey::Datetime(_) => flat::TAG_DATETIME,
+    };
+    if store.first_key_tag() != Some(tag) || store.last_key_tag() != Some(tag) {
+        return false;
+    }
+    [0, store.len() as usize - 1].into_iter().all(|index| {
+        let key = match flat::decode_key(store.key_slice(index)) {
+            ScalarKey::Date(d) => TemporalKey::Date(d),
+            ScalarKey::Time(t) => TemporalKey::Time(t),
+            ScalarKey::Datetime(dt) => TemporalKey::Datetime(dt),
+            _ => unreachable!("homogeneous typed temporal dictionary"),
+        };
+        node.temporal_bounds
+            .iter()
+            .all(|(bound, limit)| bound.accepts(&key, limit))
+    })
 }
 
 fn key_fails(

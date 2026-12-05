@@ -1,5 +1,5 @@
 use super::{
-    plan::{EnumKey, Node},
+    plan::{EnumKey, Node, TemporalKey},
     syntax::*,
     *,
 };
@@ -14,9 +14,10 @@ pub(crate) trait RelationLookup: Sync {
 }
 
 /// Both record and index adapters send their observed value through the same checks.
-pub(super) fn check_event(
+fn check_event(
     event: Event<'_>,
     node: &Node,
+    temporal: Option<TemporalKey>,
     options: &SchemaOptions,
     fs: &mut FsStatCache,
     relations: Option<&dyn RelationLookup>,
@@ -31,13 +32,21 @@ pub(super) fn check_event(
     };
     let mut failure = None;
     for ty in types {
-        if let Some(error) = check_type(ty, event, options, fs, node.field.path_check, relations)? {
+        if let Some(error) = check_type(
+            ty,
+            event,
+            options,
+            fs,
+            node.field.path_check,
+            relations,
+            (!node.temporal_bounds.is_empty()).then_some(temporal.is_some()),
+        )? {
             if failure.is_none() || !matches!(error, ViolationKind::WrongType { .. }) {
                 failure = Some(error);
             }
         } else {
             return if options.check_values {
-                value_constraints(event, node, options)
+                value_constraints(event, node, options, temporal)
             } else {
                 Ok(None)
             };
@@ -55,14 +64,21 @@ impl record_eval::Validator<'_> {
         out: &mut record_eval::Collector,
     ) -> Result<(), Error> {
         let n = &self.schema.nodes[id];
-        if let Some(kind) = check_event(e, n, self.options, self.fs, self.relations)? {
+        let temporal = n
+            .temporal_bounds
+            .first()
+            .filter(|_| self.options.check_values)
+            .and_then(|(_, key)| key.observe(e));
+        if let Some(kind) = check_event(e, n, temporal, self.options, self.fs, self.relations)? {
             // Index keys retain the normalized decimal only. Use its spelling on both routes.
-            let number = if let Event::Number(token) = e {
+            let preview = if matches!(kind, ViolationKind::TemporalOutOfRange { .. }) {
+                temporal.map(|t| t.to_string())
+            } else if let Event::Number(token) = e {
                 Some(NumberKey::parse(token)?.to_decimal_string())
             } else {
                 None
             };
-            out.push(path, kind, number.as_deref().or_else(|| e.text_span()));
+            out.push(path, kind, preview.as_deref().or_else(|| e.text_span()));
         } else if self.options.check_values
             && !matches!(e, Event::Relation { .. })
             && let (Some(c), Some(s)) = (&n.field.content, e.string_text())
@@ -80,6 +96,7 @@ fn check_type(
     fs: &mut FsStatCache,
     policy: Option<PathCheck>,
     relations: Option<&dyn RelationLookup>,
+    temporal_syntax: Option<bool>,
 ) -> Result<Option<ViolationKind>, Error> {
     use Event as E;
     use SchemaType as S;
@@ -114,7 +131,7 @@ fn check_type(
     let Some(s) = event.text_span() else {
         return Ok(None);
     };
-    if let Err(reason) = syntax_for(ty, s) {
+    if let Err(reason) = syntax_for(ty, s, temporal_syntax) {
         return Ok(Some(ViolationKind::InvalidFormat {
             expected: type_name(ty).into(),
             reason: reason.into(),
@@ -177,12 +194,19 @@ fn type_matches(ty: &SchemaType, event: Event<'_>, strict: bool) -> Result<bool,
     Ok(native || permissive || integer)
 }
 
-fn syntax_for(ty: &SchemaType, s: &str) -> Result<(), &'static str> {
+fn syntax_for(ty: &SchemaType, s: &str, temporal_syntax: Option<bool>) -> Result<(), &'static str> {
     use SchemaType::*;
     match ty {
         Url => validate_url(s),
         Email => validate_email(s),
         File | Directory => validate_path_syntax(s, ty == &Directory),
+        Date | Time | Datetime if let Some(valid) = temporal_syntax => {
+            if valid {
+                Ok(())
+            } else {
+                Err("invalid syntax")
+            }
+        }
         Date if crate::DateKey::parse(s).is_none() => Err("invalid syntax"),
         Time if crate::TimeKey::parse(s).is_none() => Err("invalid syntax"),
         Datetime if crate::DatetimeKey::parse(s).is_none() => Err("invalid syntax"),
@@ -195,6 +219,7 @@ fn value_constraints(
     e: Event<'_>,
     n: &Node,
     opts: &SchemaOptions,
+    temporal: Option<TemporalKey>,
 ) -> Result<Option<ViolationKind>, Error> {
     if !n.enumeration.is_empty() {
         let permissive = !opts.strict_scalar_tags
@@ -222,6 +247,16 @@ fn value_constraints(
                 divisor: divisor.to_decimal_string(),
             }));
         }
+    }
+    if let Some(actual) = temporal
+        && let Some((bound, limit)) = n
+            .temporal_bounds
+            .iter()
+            .find(|(b, l)| !b.accepts(&actual, l))
+    {
+        return Ok(Some(ViolationKind::TemporalOutOfRange {
+            constraint: format!("{bound:?} {limit}"),
+        }));
     }
     if let (Some(s), Some(c)) = (e.string_text(), &n.field.string) {
         let len = s.chars().count() as u64;

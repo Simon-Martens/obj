@@ -124,6 +124,24 @@ pub struct NumberConstraint {
     pub multiple_of: Option<String>,
 }
 
+/// Optional inclusive and exclusive range bounds for `Date`, `Time`, and `Datetime` fields.
+///
+/// Bound strings are parsed on [`Schema::compile`] using [`crate::DateKey::parse`],
+/// [`crate::TimeKey::parse`], or [`crate::DatetimeKey::parse`] matching the node's temporal type.
+/// `Datetime` bounds with non-UTC offsets (e.g. `+02:00`) are normalized to exact UTC instants.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TemporalConstraint {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclusive_min: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclusive_max: Option<String>,
+}
+
 /// Optional string length and regex constraints (char count = `str::chars().count()`).
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -225,6 +243,9 @@ pub struct FieldSchema {
     /// Numeric bounds (valid only when `kind` allows numbers).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub number: Option<NumberConstraint>,
+    /// Exact bounds for the single temporal alternative at this node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temporal: Option<TemporalConstraint>,
     /// String length/regex constraints (valid only when `kind` allows string-like scalars).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub string: Option<StringConstraint>,
@@ -360,6 +381,9 @@ pub enum ViolationKind {
         reason: String,
     },
     NotInEnum,
+    TemporalOutOfRange {
+        constraint: String,
+    },
     NumberOutOfRange {
         constraint: String,
     },
@@ -496,6 +520,7 @@ impl Default for FieldSchema {
             additional_fields: true,
             enum_values: None,
             number: None,
+            temporal: None,
             string: None,
             array: None,
             items: None,
