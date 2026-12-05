@@ -175,7 +175,7 @@ impl FsStatCache {
         if let Some(shared) = &self.shared {
             let mut shared = shared.lock().expect("stat cache poisoned");
             let status = shared.lookup(value);
-            if shared.entries.len() < FS_STAT_CACHE_MAX && self.entries.len() < FS_STAT_CACHE_MAX {
+            if shared.entries.contains_key(value) && self.entries.len() < FS_STAT_CACHE_MAX {
                 self.entries.insert(value.into(), status.clone());
             }
             return status;

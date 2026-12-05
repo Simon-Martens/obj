@@ -2030,3 +2030,133 @@ async fn indexed_invalidity_prunes_pending_filter_before_a_file_open() {
         (1, 1, 0)
     );
 }
+
+#[tokio::test]
+async fn annotate_unique_scan_reports_exact_io_counts() {
+    use obj_core::{Schema, SchemaMode, SchemaOptions, UniquenessScope};
+
+    let dir = Directory::new();
+    for i in 0..16 {
+        let code = if i < 2 { "dup" } else { "ok" };
+        let tag = if i % 2 == 0 { "keep" } else { "skip" };
+        dir.write(
+            &format!("{i:02}.json"),
+            &serde_json::json!({"code": if i < 2 { code.into() } else { format!("{code}-{i}") }, "tag": tag})
+                .to_string(),
+        );
+    }
+    let unindexed = dir
+        .loader()
+        .auto_fts(false)
+        .build(Default::default())
+        .await
+        .unwrap();
+    let indexed = dir
+        .loader()
+        .auto_fts(false)
+        .index_field("code")
+        .unwrap()
+        .build(Default::default())
+        .await
+        .unwrap();
+    let schema = Arc::new(
+        serde_json::from_value::<Schema>(serde_json::json!({
+            "type": "object",
+            "fields": { "code": { "type": "string", "unique": true } }
+        }))
+        .unwrap()
+        .compile()
+        .unwrap(),
+    );
+
+    let full = unindexed
+        .query(Query::default())
+        .schema(
+            schema.clone(),
+            SchemaOptions {
+                mode: SchemaMode::Annotate,
+                ..Default::default()
+            },
+        )
+        .delivery(FileDelivery::Record)
+        .collect()
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            full.summary.total,
+            full.summary.candidates_scanned,
+            full.summary.scan_files_opened,
+            full.summary.delivery_files_opened
+        ),
+        (16, 16, 16, 0)
+    );
+    assert_eq!(
+        full.hits
+            .iter()
+            .filter(|h| !h.validation.as_ref().unwrap().valid)
+            .count(),
+        2
+    );
+
+    let scoped = unindexed
+        .query(Query::parse(r#"tag = "keep""#).unwrap())
+        .schema(
+            schema.clone(),
+            SchemaOptions {
+                mode: SchemaMode::Annotate,
+                uniqueness_scope: UniquenessScope::QueryScope,
+                ..Default::default()
+            },
+        )
+        .delivery(FileDelivery::Record)
+        .collect()
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            scoped.summary.total,
+            scoped.summary.candidates_scanned,
+            scoped.summary.scan_files_opened,
+            scoped.summary.delivery_files_opened
+        ),
+        (8, 16, 16, 0)
+    );
+    assert!(
+        scoped
+            .hits
+            .iter()
+            .all(|h| h.validation.as_ref().unwrap().valid)
+    );
+
+    let indexed_filtered = indexed
+        .query(Query::parse(r#"tag = "keep""#).unwrap())
+        .schema(
+            schema,
+            SchemaOptions {
+                mode: SchemaMode::Annotate,
+                ..Default::default()
+            },
+        )
+        .delivery(FileDelivery::Record)
+        .collect()
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            indexed_filtered.summary.total,
+            indexed_filtered.summary.candidates_scanned,
+            indexed_filtered.summary.scan_files_opened,
+            indexed_filtered.summary.delivery_files_opened
+        ),
+        (8, 16, 16, 0)
+    );
+    assert_eq!(
+        indexed_filtered
+            .hits
+            .iter()
+            .filter(|h| !h.validation.as_ref().unwrap().valid)
+            .count(),
+        1
+    );
+}

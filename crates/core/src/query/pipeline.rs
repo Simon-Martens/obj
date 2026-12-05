@@ -256,18 +256,12 @@ pub(super) fn schema_delivery(
 async fn deliver<'a, L: FileLoader, E>(
     col: &'a FileCollection<L>,
     stage: &DeliveryStage<'_>,
-    mut selection: super::files::SelectedPages,
+    selection: super::files::SelectedPages,
     validation: Option<crate::schema::Execution<'_>>,
     delivery: FileDelivery,
     emit: impl for<'b> FnMut(FileResult<'a, 'b>) -> Result<(), E>,
     mut emit_raw: impl for<'b> FnMut(RawFallbackResult<'a, 'b>) -> Result<(), E>,
 ) -> Result<FileQuerySummary, ExecuteError<E>> {
-    if let Some(ex) = validation.as_ref()
-        && ex.options.mode == crate::SchemaMode::Annotate
-    {
-        selection.3.candidates_scanned += ex.summary.candidates_scanned;
-        selection.3.scan_files_opened += ex.summary.files_opened;
-    }
     if let Some(mut ex) = validation {
         let mut emit = emit;
         return col
