@@ -126,3 +126,96 @@ fn single_segment(
     }
     Ok(counts)
 }
+
+/// Process each distinct string once per segment. Only postings in the selected scope contribute.
+fn visit_hosts(
+    seg: &crate::storage::field::FieldSegment,
+    scope: &Slots,
+    cancel: &CancelToken,
+    mut emit: impl FnMut(&crate::Literal<'_>, &Slots) -> Result<(), Error>,
+) -> Result<(), Error> {
+    use flat::*;
+    if scope.is_empty() {
+        return Ok(());
+    }
+    debug_assert!(!seg.has_terminal_array);
+    let store = seg.store.as_flat();
+    for i in 0..store.len() as usize {
+        cancel.check_stride(i)?;
+        let key = store.key_slice(i);
+        if !matches!(
+            key[0],
+            TAG_STRING | TAG_ID | TAG_URL | TAG_EMAIL | TAG_FILE | TAG_DIRECTORY
+        ) {
+            continue;
+        }
+        let direct = decode_slots(store.posting_slice(i)).intersected_with(scope);
+        if !direct.is_empty() {
+            let text = std::str::from_utf8(&key[1..]).expect("string dictionary key is UTF-8");
+            emit(&crate::Literal::String(text.into()), &direct)?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn content_duplicates(
+    field: &FieldIndex,
+    scope: &[Slots],
+    steps: &[super::plan::ExtractStep],
+    strict: bool,
+    cancel: &CancelToken,
+) -> Result<Counts, Error> {
+    let mut counts = Counts::default();
+    for (seg, scope) in field.segments().iter().zip(scope) {
+        visit_hosts(seg, scope, cancel, |host, direct| {
+            let _ = super::extract::visit(
+                host,
+                steps,
+                strict,
+                &mut crate::Path::root(),
+                &mut |_, key| {
+                    *counts.0.entry(key).or_default() += direct.len();
+                    std::ops::ControlFlow::Continue(())
+                },
+            )?;
+            Ok(())
+        })?;
+    }
+    counts.0.retain(|_, n| *n > 1);
+    Ok(counts)
+}
+
+pub(super) fn content_duplicate_slots(
+    seg: &crate::storage::field::FieldSegment,
+    scope: &Slots,
+    steps: &[super::plan::ExtractStep],
+    counts: &Counts,
+    strict: bool,
+    cancel: &CancelToken,
+) -> Result<Slots, Error> {
+    use std::ops::ControlFlow::{Break, Continue};
+    let mut bad = Slots::default();
+    if counts.0.is_empty() {
+        return Ok(bad);
+    }
+    visit_hosts(seg, scope, cancel, |host, direct| {
+        let collision = super::extract::visit(
+            host,
+            steps,
+            strict,
+            &mut crate::Path::root(),
+            &mut |_, key| {
+                if counts.0.contains_key(&key) {
+                    Break(())
+                } else {
+                    Continue(())
+                }
+            },
+        )?;
+        if collision.is_break() {
+            bad.union(direct);
+        }
+        Ok(())
+    })?;
+    Ok(bad)
+}

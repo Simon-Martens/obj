@@ -1,7 +1,6 @@
 use super::{
     plan::Node,
-    scalar::{RelationLookup, check_event},
-    syntax::FsStatCache,
+    record_eval::{Collector, Validator},
     *,
 };
 use crate::{
@@ -29,10 +28,8 @@ pub(super) fn missing(segment: &FieldSegment, scope: &Slots) -> Slots {
 pub(super) fn dictionary(
     segment: &FieldSegment,
     scope: &Slots,
-    node: &Node,
-    options: &SchemaOptions,
-    fs: &mut FsStatCache,
-    relations: Option<&dyn RelationLookup>,
+    v: &mut Validator<'_>,
+    id: usize,
     cancel: &CancelToken,
 ) -> Result<Slots, Error> {
     let mut failed = Slots::default();
@@ -40,7 +37,7 @@ pub(super) fn dictionary(
     if scope.is_empty() || store.len() == 0 {
         return Ok(failed);
     }
-    if !segment.has_terminal_array && homogeneous_passes(store, node, options) {
+    if !segment.has_terminal_array && homogeneous_passes(store, &v.schema.nodes[id], v.options) {
         return Ok(failed);
     }
     for (index, (key, posting)) in store.raw_range((Unbounded, Unbounded)).enumerate() {
@@ -50,7 +47,7 @@ pub(super) fn dictionary(
         if direct.is_empty() {
             continue;
         }
-        if key_failure(key, segment, node, options, fs, relations)?.is_some() {
+        if key_fails(key, segment, v, id)? {
             failed.union(&direct);
         }
     }
@@ -61,16 +58,15 @@ pub(super) fn dictionary(
 pub(super) fn type_bitmap(
     segment: &FieldSegment,
     scope: &Slots,
-    node: &Node,
-    options: &SchemaOptions,
+    v: &mut Validator<'_>,
+    id: usize,
     cancel: &CancelToken,
 ) -> Result<Slots, Error> {
     let store = segment.store.as_flat();
-    if scope.is_empty() || homogeneous_passes(store, node, options) {
+    if scope.is_empty() || homogeneous_passes(store, &v.schema.nodes[id], v.options) {
         return Ok(Slots::default());
     }
     let mut invalid = Slots::default();
-    let mut fs = FsStatCache::default();
     let mut start = 0;
     while start < store.len() as usize {
         cancel.check()?;
@@ -78,7 +74,7 @@ pub(super) fn type_bitmap(
         let tag = key[0];
         let end = store.partition_point(|k| k[0] <= tag);
         debug_assert!(end > start);
-        if key_failure(key, segment, node, options, &mut fs, None)?.is_some() {
+        if key_fails(key, segment, v, id)? {
             for i in start..end {
                 cancel.check_stride(i)?;
                 let slots = flat::decode_slots(store.posting_slice(i));
@@ -99,6 +95,8 @@ fn homogeneous_passes(store: &flat::FlatFieldStore, node: &Node, options: &Schem
     if options.check_values
         && (!node.enumeration.is_empty()
             || !node.bounds.is_empty()
+            || node.multiple_of.is_some()
+            || node.field.content.is_some()
             || node.field.string.is_some()
             || node.field.array.is_some())
     {
@@ -118,39 +116,52 @@ fn homogeneous_passes(store: &flat::FlatFieldStore, node: &Node, options: &Schem
     }
 }
 
-pub(super) fn key_failure(
+fn key_fails(
     key: &[u8],
     segment: &FieldSegment,
-    node: &Node,
-    options: &SchemaOptions,
-    fs: &mut FsStatCache,
-    relations: Option<&dyn RelationLookup>,
-) -> Result<Option<ViolationKind>, Error> {
-    if node.field.kind == SchemaType::Integer
-        && key[0] == flat::TAG_NUMBER
-        && !flat::encoded_number_is_integer(key)
+    v: &mut Validator<'_>,
+    id: usize,
+) -> Result<bool, Error> {
+    let n = &v.schema.nodes[id];
+    // Both integer classification and divisibility can read the normalized dictionary key.
+    if key[0] == flat::TAG_NUMBER
+        && matches!(n.field.kind, SchemaType::Number | SchemaType::Integer)
     {
-        return Ok(Some(ViolationKind::WrongType {
-            expected: "integer".into(),
-            actual: ActualType::Number,
-        }));
+        if n.field.kind == SchemaType::Integer && !flat::encoded_number_is_integer(key) {
+            return Ok(true);
+        }
+        if n.enumeration.is_empty() && n.bounds.is_empty() {
+            return Ok(v.options.check_values
+                && n.multiple_of
+                    .as_ref()
+                    .is_some_and(|divisor| !flat::encoded_number_is_multiple_of(key, divisor)));
+        }
     }
-    let decoded = flat::decode_key(key);
+    let mut probe = Collector::new(v.options, true)?;
+    check_key_into(&flat::decode_key(key), segment, v, id, &mut probe)?;
+    Ok(!probe.result.valid)
+}
+
+pub(super) fn check_key_into(
+    decoded: &ScalarKey,
+    segment: &FieldSegment,
+    v: &mut Validator<'_>,
+    id: usize,
+    out: &mut Collector,
+) -> Result<(), Error> {
+    let path = &mut v.schema.nodes[id].path.clone();
     let shape = match decoded {
         ScalarKey::NonEmptyObject | ScalarKey::EmptyObject => Some(Event::Object),
         ScalarKey::NonEmptyArray | ScalarKey::EmptyArray => Some(Event::Array),
         _ => None,
     };
     if let Some(shape) = shape {
-        let failure = check_event(shape, node, options, fs, relations)?;
-        return Ok(failure);
+        return v.check_event_into(shape, id, path, out);
     }
-    let mut failure = None;
-    scalar_key_to_value(&decoded, &segment.relation_targets).read(&mut |e| {
-        failure = check_event(e, node, options, fs, relations)?;
+    scalar_key_to_value(decoded, &segment.relation_targets).read(&mut |e| {
+        v.check_event_into(e, id, path, out)?;
         Ok(Break(()))
-    })?;
-    Ok(failure)
+    })
 }
 
 #[cfg(test)]

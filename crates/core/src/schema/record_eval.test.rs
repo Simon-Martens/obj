@@ -172,3 +172,53 @@ fn check_values_false_keeps_structural_and_type_checks() {
             .any(|k| matches!(k, ViolationKind::MissingRequired))
     );
 }
+
+#[test]
+fn items_unique_and_contains_fail_independently_inside_content() {
+    let schema = json!({"type":"string","content":{"media_type":"application/json","schema":{
+        "type":"object","fields":{"v":{"type":"array","array":{"max_contains":1,"unique_items":true},
+        "items":{"type":"integer"},"contains":{"type":"string"}}}
+    }}});
+    let result = validate(
+        schema,
+        json!(r#"{"v":["a",["a"],"a"]}"#),
+        Default::default(),
+    );
+    assert_eq!(result.violations.len(), 5);
+    assert_eq!(
+        result.violations.last().unwrap().kind,
+        ViolationKind::ArrayContainsOutOfRange {
+            matched_items: 2,
+            min: 1,
+            max: Some(1)
+        }
+    );
+    assert_eq!(result.violations.last().unwrap().path, Path::field("v"));
+}
+
+#[test]
+fn raw_content_size_ceiling_and_numeric_previews() {
+    let too_large = "x".repeat(SCHEMA_CONTENT_BYTES_MAX + 1);
+    let result = validate(
+        json!({"content":{"media_type":"text/plain"}}),
+        json!(too_large),
+        SchemaOptions {
+            max_value_bytes: 4,
+            ..Default::default()
+        },
+    );
+    assert_eq!(result.violations[0].actual_value.as_deref(), Some("x..."));
+    assert_eq!(
+        result.violations[0].kind,
+        ViolationKind::InvalidContentMediaType {
+            media_type: ContentMediaType::TextPlain,
+            reason: "decoded content exceeds maximum size".into()
+        }
+    );
+    let result = validate(
+        json!({"content":{"media_type":"application/json","schema":{"type":"number","number":{"multiple_of":"1"}}}}),
+        json!("0.3100"),
+        Default::default(),
+    );
+    assert_eq!(result.violations[0].actual_value.as_deref(), Some("0.31"));
+}

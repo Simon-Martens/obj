@@ -5,7 +5,7 @@ use std::{
 
 use super::{
     plan::{EnumKey, Node},
-    scalar::{RelationLookup, check_event, scalar_key},
+    scalar::{RelationLookup, scalar_key},
     syntax::FsStatCache,
     *,
 };
@@ -78,6 +78,7 @@ pub(super) struct Frame {
     array: bool,
     object: bool,
     len: u64,
+    matched: u64,
     keys: BTreeSet<EnumKey>,
     containers: Vec<Value>,
 }
@@ -112,9 +113,9 @@ impl Validator<'_> {
                 }
                 Event::Field(..) | Event::Element(_) => {}
                 v => {
-                    if let Some(kind) = check_event(v, node, self.options, self.fs, self.relations)?
-                    {
-                        out.push(path, kind, v.text_span());
+                    let before = out.result.violations.len();
+                    self.check_event_into(v, id, path, out)?;
+                    if out.result.violations.len() != before || out.done() {
                         return Ok(Break(()));
                     }
                     frame.array = matches!(v, Event::Array) && node.field.kind == SchemaType::Array;
@@ -156,8 +157,27 @@ impl Validator<'_> {
         {
             self.visit(child, item, path, out)?;
         }
+        if self.options.check_values && !out.done() && node.contains_bounds().is_some() {
+            frame.matched += u64::from(self.contains_match(child, node, path)?);
+        }
         path.0.pop();
         Ok(())
+    }
+
+    pub(super) fn contains_match(
+        &mut self,
+        child: &dyn Record,
+        node: &Node,
+        path: &mut Path,
+    ) -> Result<bool, Error> {
+        let mut probe = Collector::new(self.options, true)?;
+        self.visit(
+            child,
+            node.contains.expect("compiled contains"),
+            path,
+            &mut probe,
+        )?;
+        Ok(probe.result.valid)
     }
 
     fn finish(&self, node: &Node, frame: &Frame, path: &Path, out: &mut Collector) {
@@ -187,6 +207,25 @@ impl Validator<'_> {
                 None,
             );
         }
+        if self.options.check_values && frame.array && !out.done() {
+            finish_contains(node, frame.matched, path, out);
+        }
+    }
+}
+
+pub(super) fn finish_contains(node: &Node, matched: u64, path: &Path, out: &mut Collector) {
+    if let Some((min, max)) = node.contains_bounds()
+        && (matched < min || max.is_some_and(|m| matched > m))
+    {
+        out.push(
+            path,
+            ViolationKind::ArrayContainsOutOfRange {
+                matched_items: matched,
+                min,
+                max,
+            },
+            None,
+        );
     }
 }
 

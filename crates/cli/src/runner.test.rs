@@ -1357,3 +1357,87 @@ fn schema_cli_pretty_table_ndjson_and_error_paths() {
     assert_eq!(code, crate::ExitCode::Success);
     assert!(valid_only.starts_with("docs\tgood\t"));
 }
+
+#[test]
+fn extension_schema_cli_scan_policy_and_diagnostics() {
+    use serde_json::json;
+    let dir = TempDir::new("schema_extensions_cli");
+    fs::create_dir(dir.0.join("docs")).unwrap();
+    let config = dir.0.join("obj.json");
+    fs::write(
+        &config,
+        r#"{"collections":{"docs":{"path":"docs","fields":["n","payload","tags"]}}}"#,
+    )
+    .unwrap();
+    for (id, doc) in [
+        (
+            "good",
+            json!({"n":0.3,"payload":"eyJzdWIiOjF9","tags":["x"]}),
+        ),
+        ("bad", json!({"n":0.31,"payload":"e30","tags":[]})),
+        ("encoding", json!({"payload":"!"})),
+        ("media", json!({"payload":"_w"})),
+    ] {
+        fs::write(dir.0.join(format!("docs/{id}.json")), doc.to_string()).unwrap();
+    }
+    let mut schema = json!({"type":"object","fields":{
+        "n":{"type":"number","number":{"multiple_of":"0.1"}},
+        "payload":{"type":"string","content":{"encoding":"base64url","media_type":"application/json","schema":{"type":"object","fields":{"sub":{"required":true}}}}}
+    }});
+    let path = dir.0.join("schema.json");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let run = |flags: &[&str]| {
+        let mut argv = vec![
+            "obj",
+            "--config",
+            config.to_str().unwrap(),
+            "--schema",
+            path.to_str().unwrap(),
+        ];
+        argv.extend(flags);
+        let args = Arguments::try_parse_from(argv).unwrap();
+        let mut out = Vec::new();
+        let code = rt.block_on(crate::run_cli(&args, &dir.0, &mut out));
+        (code, String::from_utf8(out).unwrap())
+    };
+    fs::write(&path, schema.to_string()).unwrap();
+    let (code, out) = run(&["--validate", "--no-schema-scan", "--format", "json"]);
+    assert_eq!(code, crate::ExitCode::VALIDATION_FAILED);
+    let summary: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(summary[0]["files_opened"], 0);
+    assert_eq!(
+        run(&["--validate", "--no-schema-scan", "n = 0.3"]).0,
+        crate::ExitCode::Success
+    );
+    schema["fields"]["tags"] = json!({"type":"array","contains":{"type":"string"}});
+    fs::write(&path, schema.to_string()).unwrap();
+    assert_eq!(
+        run(&["--validate", "--no-schema-scan"]).0,
+        crate::ExitCode::Operation
+    );
+    for format in ["table", "json", "ndjson"] {
+        let (code, out) = run(&["--validate", "--format", format]);
+        assert_eq!(code, crate::ExitCode::VALIDATION_FAILED, "{out}");
+        assert!(out.contains("tags"), "{out}");
+        let (code, out) = run(&["--schema-mode", "invalid-only", "--format", format]);
+        assert_eq!(code, crate::ExitCode::Success);
+        for diagnostic in [
+            "number_not_multiple_of",
+            "array_contains_out_of_range",
+            "invalid_content_encoding",
+            "invalid_content_media_type",
+            "payload.sub",
+        ] {
+            assert!(out.contains(diagnostic), "{diagnostic} in {out}");
+        }
+    }
+    schema["fields"]["tags"]["array"] = json!({"min_contains":0});
+    fs::write(&path, schema.to_string()).unwrap();
+    assert_eq!(
+        run(&["--validate", "--no-schema-scan", "n = 0.3"]).0,
+        crate::ExitCode::Success
+    );
+}

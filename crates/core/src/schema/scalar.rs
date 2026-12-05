@@ -46,6 +46,33 @@ pub(super) fn check_event(
     Ok(failure)
 }
 
+impl record_eval::Validator<'_> {
+    pub(super) fn check_event_into(
+        &mut self,
+        e: Event<'_>,
+        id: usize,
+        path: &mut crate::Path,
+        out: &mut record_eval::Collector,
+    ) -> Result<(), Error> {
+        let n = &self.schema.nodes[id];
+        if let Some(kind) = check_event(e, n, self.options, self.fs, self.relations)? {
+            // Index keys retain the normalized decimal only. Use its spelling on both routes.
+            let number = if let Event::Number(token) = e {
+                Some(NumberKey::parse(token)?.to_decimal_string())
+            } else {
+                None
+            };
+            out.push(path, kind, number.as_deref().or_else(|| e.text_span()));
+        } else if self.options.check_values
+            && !matches!(e, Event::Relation { .. })
+            && let (Some(c), Some(s)) = (&n.field.content, e.string_text())
+        {
+            content::check_content(self, n, c, s, path, out)?;
+        }
+        Ok(())
+    }
+}
+
 fn check_type(
     ty: &SchemaType,
     event: Event<'_>,
@@ -178,7 +205,7 @@ fn value_constraints(
         }
     }
     if let Event::Number(token) = e
-        && !n.bounds.is_empty()
+        && (!n.bounds.is_empty() || n.multiple_of.is_some())
     {
         let number = NumberKey::parse(token)?;
         for (bound, value) in &n.bounds {
@@ -187,6 +214,13 @@ fn value_constraints(
                     constraint: format!("{bound:?} {}", value.to_decimal_string()),
                 }));
             }
+        }
+        if let Some(divisor) = &n.multiple_of
+            && !number.is_multiple_of(divisor)
+        {
+            return Ok(Some(ViolationKind::NumberNotMultipleOf {
+                divisor: divisor.to_decimal_string(),
+            }));
         }
     }
     if let (Some(s), Some(c)) = (e.string_text(), &n.field.string) {

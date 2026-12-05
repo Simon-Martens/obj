@@ -22,10 +22,13 @@ fn dictionary_intersects_direct_postings_with_query_scope() {
     let failed = dictionary(
         seg,
         &scope,
-        &schema.nodes[0],
-        &SchemaOptions::default(),
-        &mut FsStatCache::default(),
-        None,
+        &mut Validator {
+            schema: &schema,
+            options: &SchemaOptions::default(),
+            fs: &mut syntax::FsStatCache::default(),
+            relations: None,
+        },
+        0,
         &cancel,
     )
     .unwrap();

@@ -15,13 +15,39 @@ pub struct CompiledSchema {
 #[derive(Clone, Debug)]
 pub(super) struct Node {
     pub path: Path,
+    pub extract_steps: Vec<ExtractStep>,
+    pub direct: bool,
     pub field: FieldSchema,
     pub children: BTreeMap<String, usize>,
     pub item: Option<usize>,
+    pub contains: Option<usize>,
+    pub content_schema: Option<usize>,
+    pub multiple_of: Option<NumberKey>,
     pub bounds: Vec<(Bound, NumberKey)>,
     pub regex: Option<regex::Regex>,
     pub enumeration: BTreeSet<EnumKey>,
     pub strings: BTreeSet<String>,
+}
+
+/// Unlike a diagnostic path, an extraction path also crosses decoded content boundaries.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum ExtractStep {
+    Key(String),
+    Each,
+    Content {
+        encoding: Option<ContentEncoding>,
+        media_type: ContentMediaType,
+    },
+}
+
+impl Node {
+    pub(super) fn contains_bounds(&self) -> Option<(u64, Option<u64>)> {
+        self.contains?;
+        let a = self.field.array.as_ref();
+        let min = a.and_then(|a| a.min_contains).unwrap_or(1);
+        let max = a.and_then(|a| a.max_contains);
+        (min != 0 || max.is_some()).then_some((min, max))
+    }
 }
 
 /// Relation dictionary IDs are segment-local, so schema keys use the target name.
@@ -59,64 +85,155 @@ impl Schema {
     /// Check all constraints and precompile numeric bounds, enumerations and regular expressions.
     pub fn compile(&self) -> Result<CompiledSchema, Error> {
         let mut compiled = CompiledSchema { nodes: Vec::new() };
-        compiled.add(&self.root, Path::root(), false)?;
+        compiled.add(&self.root, Path::root(), &mut Vec::new(), false, 0)?;
         Ok(compiled)
     }
 }
 
 impl CompiledSchema {
-    fn add(&mut self, field: &FieldSchema, path: Path, inside_items: bool) -> Result<usize, Error> {
-        if path.0.len() > SCHEMA_DEPTH_MAX || self.nodes.len() >= SCHEMA_RULES_MAX {
+    fn add(
+        &mut self,
+        field: &FieldSchema,
+        path: Path,
+        steps: &mut Vec<ExtractStep>,
+        in_contains: bool,
+        content_depth: usize,
+    ) -> Result<usize, Error> {
+        if steps.len() > SCHEMA_DEPTH_MAX || self.nodes.len() >= SCHEMA_RULES_MAX {
             return Err(invalid("schema exceeds depth or node count limit"));
         }
-        check_node(field, inside_items)?;
+        check_node(field, in_contains)?;
+        check_content(field, content_depth)?;
         let index = self.nodes.len();
-        let bounds = number_bounds(field.number.as_ref())?;
-        let regex = field
-            .string
-            .as_ref()
-            .and_then(|s| s.pattern.as_deref())
-            .map(|pattern| {
-                regex::RegexBuilder::new(pattern)
-                    .size_limit(1 << 20)
-                    .build()
-            })
-            .transpose()
-            .map_err(|error| Error::InvalidSchema(error.to_string()))?;
-        let (enumeration, strings) = enum_keys(field.enum_values.as_deref())?;
-        self.nodes.push(Node {
-            path: path.clone(),
-            field: FieldSchema {
-                kind: field.kind.clone(),
-                required: field.required,
-                nullable: field.nullable,
-                unique: field.unique,
-                string: field.string.clone(),
-                array: field.array.clone(),
-                additional_fields: field.additional_fields,
-                path_check: field.path_check,
-                ..FieldSchema::default()
-            },
-            bounds,
-            regex,
-            enumeration,
-            strings,
-            children: BTreeMap::new(),
-            item: None,
-        });
+        self.nodes.push(make_node(field, path.clone(), steps)?);
         for (key, child) in &field.fields {
-            let child = self.add(child, path.clone().key(key), inside_items)?;
+            steps.push(ExtractStep::Key(key.clone()));
+            let child = self.add(
+                child,
+                path.clone().key(key),
+                steps,
+                in_contains,
+                content_depth,
+            )?;
+            steps.pop();
             self.nodes[index].children.insert(key.clone(), child);
         }
         if let Some(item) = &field.items {
-            let child = self.add(item, path.each(), true)?;
-            self.nodes[index].item = Some(child);
+            steps.push(ExtractStep::Each);
+            self.nodes[index].item =
+                Some(self.add(item, path.clone().each(), steps, in_contains, content_depth)?);
+            steps.pop();
+        }
+        if let Some(child) = &field.contains {
+            steps.push(ExtractStep::Each);
+            self.nodes[index].contains =
+                Some(self.add(child, path.clone().each(), steps, true, content_depth)?);
+            steps.pop();
+        }
+        if let Some(c) = &field.content
+            && let Some(child) = &c.schema
+        {
+            steps.push(ExtractStep::Content {
+                encoding: c.encoding,
+                media_type: c.media_type.expect("compiled JSON content"),
+            });
+            self.nodes[index].content_schema =
+                Some(self.add(child, path, steps, in_contains, content_depth + 1)?);
+            steps.pop();
         }
         Ok(index)
     }
 }
 
-fn check_node(field: &FieldSchema, inside_items: bool) -> Result<(), Error> {
+fn make_node(field: &FieldSchema, path: Path, steps: &[ExtractStep]) -> Result<Node, Error> {
+    let bounds = number_bounds(field.number.as_ref())?;
+    let regex = field
+        .string
+        .as_ref()
+        .and_then(|s| s.pattern.as_deref())
+        .map(|pattern| {
+            regex::RegexBuilder::new(pattern)
+                .size_limit(1 << 20)
+                .build()
+        })
+        .transpose()
+        .map_err(|error| Error::InvalidSchema(error.to_string()))?;
+    let (enumeration, strings) = enum_keys(field.enum_values.as_deref())?;
+    Ok(Node {
+        path,
+        direct: steps.iter().all(|s| matches!(s, ExtractStep::Key(_))),
+        extract_steps: steps.to_vec(),
+        field: FieldSchema {
+            kind: field.kind.clone(),
+            required: field.required,
+            nullable: field.nullable,
+            unique: field.unique,
+            content: field.content.as_ref().map(|c| ContentConstraint {
+                encoding: c.encoding,
+                media_type: c.media_type,
+                schema: None,
+            }),
+            string: field.string.clone(),
+            array: field.array.clone(),
+            additional_fields: field.additional_fields,
+            path_check: field.path_check,
+            ..FieldSchema::default()
+        },
+        bounds,
+        regex,
+        enumeration,
+        strings,
+        children: BTreeMap::new(),
+        item: None,
+        contains: None,
+        content_schema: None,
+        multiple_of: divisor(field)?,
+    })
+}
+
+fn divisor(field: &FieldSchema) -> Result<Option<NumberKey>, Error> {
+    let Some(token) = field.number.as_ref().and_then(|n| n.multiple_of.as_deref()) else {
+        return Ok(None);
+    };
+    let key = NumberKey::parse(token).map_err(|e| invalid(&e.to_string()))?;
+    if key.parts().0 || key.parts().2.is_empty() {
+        return Err(invalid("multiple_of must be positive"));
+    }
+    Ok(Some(key))
+}
+
+fn check_content(field: &FieldSchema, depth: usize) -> Result<(), Error> {
+    use SchemaType::*;
+    let Some(c) = &field.content else {
+        return Ok(());
+    };
+    let types = match &field.kind {
+        OneOf(types) => types.as_slice(),
+        ty => std::slice::from_ref(ty),
+    };
+    if !types
+        .iter()
+        .any(|t| matches!(t, String | Id | Url | Email | File | Directory | Any))
+    {
+        return Err(invalid("content constraint requires a string-like type"));
+    }
+    if c.schema.is_none() && c.encoding.is_none() && c.media_type.is_none() {
+        return Err(invalid("empty content constraint"));
+    }
+    if c.schema.is_some() {
+        if c.media_type != Some(ContentMediaType::ApplicationJson) {
+            return Err(invalid(
+                "content.schema requires media_type application/json",
+            ));
+        }
+        if depth >= SCHEMA_CONTENT_DEPTH_MAX {
+            return Err(invalid("content.schema exceeds maximum nesting depth"));
+        }
+    }
+    Ok(())
+}
+
+fn check_node(field: &FieldSchema, in_contains: bool) -> Result<(), Error> {
     use SchemaType::*;
     let kind = &field.kind;
     let types = match kind {
@@ -158,19 +275,25 @@ fn check_node(field: &FieldSchema, inside_items: bool) -> Result<(), Error> {
     if (!field.fields.is_empty() || !field.additional_fields) && kind != &Object {
         return Err(invalid("object constraints require an object"));
     }
-    if (field.array.is_some() || field.items.is_some()) && kind != &Array {
+    if (field.array.is_some() || field.items.is_some() || field.contains.is_some())
+        && kind != &Array
+    {
         return Err(invalid("array constraints require an array"));
     }
-    if field
-        .array
-        .as_ref()
-        .is_some_and(|a| exceeds(a.min_items, a.max_items))
-    {
-        return Err(invalid("inverted array length bounds"));
+    if let Some(a) = &field.array {
+        if exceeds(a.min_items, a.max_items) {
+            return Err(invalid("inverted array length bounds"));
+        }
+        if exceeds(a.min_contains, a.max_contains) {
+            return Err(invalid("inverted contains bounds"));
+        }
+        if field.contains.is_none() && (a.min_contains.is_some() || a.max_contains.is_some()) {
+            return Err(invalid("min_contains and max_contains require contains"));
+        }
     }
-    if inside_items && field.unique {
+    if in_contains && field.unique {
         return Err(invalid(
-            "unique constraint is not supported inside array items; use array.unique_items instead",
+            "unique constraint is not supported inside contains",
         ));
     }
     Ok(())

@@ -9,6 +9,7 @@ pub use temporal::{
 };
 mod literal;
 pub(crate) use literal::serialize_number;
+mod decimal_div;
 mod number;
 mod path;
 pub(crate) mod record;

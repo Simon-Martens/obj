@@ -63,7 +63,7 @@ fn invalid_schemas_fail_before_execution() {
         r#"{"type":"string","string":{"pattern":"("}}"#,
         r#"{"type":{"one_of":["string","string"]}}"#,
         r#"{"type":"object","additional_fields":true,"items":{}}"#,
-        r#"{"type":"array","items":{"type":"number","unique":true}}"#,
+        r#"{"type":"array","contains":{"type":"number","unique":true}}"#,
         r#"{"type":{"relation":{"target":""}}}"#,
     ] {
         let schema: Schema = serde_json::from_str(s).unwrap();
@@ -197,6 +197,9 @@ fn randomized_multisegment_schema_parity() {
         Collection::build_segmented(&rows, Settings::new().field(Path::field("v")), 64).unwrap();
     let scanned = Collection::build_segmented(&rows, Settings::new(), 64).unwrap();
     let kinds = [
+        json!({"type":"number","number":{"multiple_of":"0.05"}}),
+        json!({"type":"array","contains":{"type":"string"}}),
+        json!({"type":"string","content":{"media_type":"application/json"}}),
         json!({"type":"integer"}),
         json!({"type":"number","number":{"min":"1.1"}}),
         json!({"type":"email"}),
@@ -240,7 +243,10 @@ fn randomized_multisegment_schema_parity() {
                 .schema(&schema, opts.clone())
                 .collect()
                 .unwrap();
-            page.hits.iter().map(|h| h.ordinal).collect::<Vec<_>>()
+            page.hits
+                .iter()
+                .map(|h| (h.ordinal, h.validation.clone()))
+                .collect::<Vec<_>>()
         };
         assert_eq!(
             ordinals(&indexed),
@@ -795,4 +801,480 @@ fn schema_options_bounds_and_check_values_false() {
     // Row 0 passes (string accepted for email when check_values=false, 5 is integer).
     // Row 1 fails (1.5 is not integer). Row 2 fails (missing required email).
     assert_eq!((summary.checked, summary.valid, summary.invalid), (3, 1, 2));
+}
+
+#[test]
+fn extension_compile_rules_and_wire_formats() {
+    use serde_json::json;
+    let compile = |j| serde_json::from_value::<Schema>(j).unwrap().compile();
+    for token in ["0", "-5", "abc"] {
+        assert!(compile(json!({"type":"number","number":{"multiple_of":token}})).is_err());
+    }
+    for field in [
+        json!({"type":"string","contains":{}}),
+        json!({"type":"array","array":{"min_contains":0}}),
+        json!({"type":"array","array":{"max_contains":1}}),
+        json!({"type":"array","contains":{},"array":{"min_contains":2,"max_contains":1}}),
+        json!({"type":"array","contains":{"unique":true}}),
+        json!({"type":"string","content":{}}),
+        json!({"type":"string","content":{"schema":{}}}),
+        json!({"type":"string","content":{"media_type":"text/plain","schema":{}}}),
+    ] {
+        assert!(compile(field.clone()).is_err(), "{field}");
+    }
+    for ty in ["integer", "object", "array"] {
+        assert!(compile(json!({"type":ty,"content":{"encoding":"hex"}})).is_err());
+    }
+    let mut field = json!({});
+    for _ in 0..SCHEMA_CONTENT_DEPTH_MAX {
+        field = json!({"content":{"media_type":"application/json","schema":field}});
+        assert!(compile(field.clone()).is_ok());
+    }
+    assert!(compile(json!({"content":{"media_type":"application/json","schema":field}})).is_err());
+    for (enc, media) in [
+        ("base64", "text/plain"),
+        ("base64url", "application/json"),
+        ("hex", "application/octet-stream"),
+    ] {
+        let schema:Schema=serde_json::from_value(json!({"type":"object","fields":{
+            "n":{"number":{"multiple_of":"0.01"}},
+            "tags":{"type":"array","array":{"min_contains":0,"max_contains":1},"contains":{"enum":["a"]}},
+            "s":{"content":{"encoding":enc,"media_type":media,"schema":if media=="application/json" {Some(json!({"type":"integer","unique":true}))}else{None}}}
+        }})).unwrap();
+        schema.compile().unwrap();
+        assert_eq!(
+            schema,
+            serde_json::from_value(serde_json::to_value(&schema).unwrap()).unwrap()
+        );
+    }
+}
+
+/// Compare complete annotations and rule failure counts, including when report limits apply.
+fn extension_parity(
+    rows: &[serde_json::Value],
+    field: serde_json::Value,
+    opts: SchemaOptions,
+    scan: bool,
+) -> Vec<ValidationResult> {
+    use crate::{Collection, Path, Query, Settings};
+    use serde_json::json;
+    let schema = serde_json::from_value::<Schema>(json!({"type":"object","fields":{"v":field}}))
+        .unwrap()
+        .compile()
+        .unwrap();
+    let mut observations = Vec::new();
+    for indexed in [true, false] {
+        let settings = if indexed {
+            Settings::new().field(Path::field("v"))
+        } else {
+            Settings::new()
+        };
+        let col = Collection::build_segmented(rows, settings, 2).unwrap();
+        let options = SchemaOptions {
+            allow_scan: !indexed || scan,
+            ..opts.clone()
+        };
+        let summary = col.validate(&schema, &options, None).unwrap();
+        if indexed && !scan {
+            assert_eq!(summary.candidates_scanned, 0);
+            if opts.check_values
+                && (schema.nodes[1].multiple_of.is_some()
+                    || schema.nodes[1].field.content.is_some())
+            {
+                assert!(
+                    summary
+                        .by_rule
+                        .iter()
+                        .any(|r| r.route == ValidationRoute::IndexDictionary)
+                );
+            }
+        }
+        let page = col
+            .query(&Query::default())
+            .schema(&schema, options)
+            .collect()
+            .unwrap();
+        let details = page
+            .hits
+            .into_iter()
+            .map(|h| h.validation.unwrap())
+            .collect::<Vec<_>>();
+        let counts = summary
+            .by_rule
+            .iter()
+            .map(|r| r.violating_records)
+            .collect::<Vec<_>>();
+        observations.push((
+            summary.checked,
+            summary.valid,
+            summary.invalid,
+            counts,
+            details,
+        ));
+    }
+    assert_eq!(observations[0], observations[1]);
+    observations.pop().unwrap().4
+}
+
+#[test]
+fn multiple_of_and_contains_parity() {
+    use serde_json::json;
+    let rows = [
+        json!({"v":0.3}),
+        json!({"v":0.31}),
+        json!({"v":-1}),
+        json!({}),
+    ];
+    let field = json!({"type":"number","number":{"multiple_of":"0.10"}});
+    let hits = extension_parity(&rows, field.clone(), Default::default(), false);
+    assert_eq!(
+        hits[1].violations[0].kind,
+        ViolationKind::NumberNotMultipleOf {
+            divisor: "0.1".into()
+        }
+    );
+    let skip = SchemaOptions {
+        check_values: false,
+        ..Default::default()
+    };
+    assert!(
+        extension_parity(&rows, field, skip.clone(), false)
+            .iter()
+            .all(|h| h.valid)
+    );
+    let rows = [
+        json!({"v":[]}),
+        json!({"v":[["a"]]}),
+        json!({"v":["a"]}),
+        json!({"v":["a","a"]}),
+        json!({"v":["a","a","a","a"]}),
+    ];
+    for (min, max) in [
+        (None, None),
+        (Some(0), Some(0)),
+        (Some(0), Some(2)),
+        (Some(2), Some(3)),
+        (Some(0), None),
+    ] {
+        let field = json!({"type":"array","contains":{"type":"string"},"array":{"min_contains":min,"max_contains":max}});
+        let hits = extension_parity(
+            &rows,
+            field.clone(),
+            Default::default(),
+            min != Some(0) || max.is_some(),
+        );
+        for (h, matches) in hits.iter().zip([0, 0, 1, 2, 4]) {
+            let min = min.unwrap_or(1);
+            assert_eq!(h.valid, matches >= min && max.is_none_or(|m| matches <= m));
+            if !h.valid {
+                assert_eq!(
+                    h.violations[0].kind,
+                    ViolationKind::ArrayContainsOutOfRange {
+                        matched_items: matches,
+                        min,
+                        max
+                    }
+                );
+            }
+        }
+        assert!(
+            extension_parity(&rows, field, skip.clone(), false)
+                .iter()
+                .all(|h| h.valid)
+        );
+    }
+    let field = json!({"type":"array","array":{"unique_items":true},"items":{"type":"integer"},"contains":{"type":"object","fields":{"a":{"required":true}}}});
+    let rows = [json!({"v":[{"a":1},{"a":1}]}), json!({"v":[{},{}]})];
+    let hits = extension_parity(&rows, field, Default::default(), true);
+    assert_eq!(hits[0].violations.len(), 3);
+    assert_eq!(hits[1].violations.len(), 4);
+}
+
+#[test]
+fn embedded_content_parity_paths_and_limits() {
+    use serde_json::json;
+    let inner = json!({"type":"object","additional_fields":false,"fields":{
+        "sub":{"required":true},"file":{"type":"file","path_check":"exists"},
+        "nested":{"type":"string","content":{"media_type":"application/json","schema":{"type":"array","items":{"type":"integer"}}}}
+    }});
+    let field = json!({"type":{"one_of":["string","integer"]},"content":{"media_type":"application/json","schema":inner}});
+    let rows = [
+        json!({"v":r#"{"extra":1,"file":"absent-file-231744","nested":"[\"abcdef\"]"}"#}),
+        json!({"v":9}),
+        json!({"v":"{}"}),
+        json!({"v":"["}),
+    ];
+    let hits = extension_parity(&rows, field.clone(), Default::default(), false);
+    let paths = hits[0]
+        .violations
+        .iter()
+        .map(|v| v.path.to_string())
+        .collect::<Vec<_>>();
+    for path in ["v.extra", "v.file", "v.nested[0]", "v.sub"] {
+        assert!(paths.iter().any(|s| s == path), "{paths:?}");
+    }
+    let hits = extension_parity(
+        &rows,
+        field.clone(),
+        SchemaOptions {
+            max_violations_per_record: 1,
+            max_value_bytes: 3,
+            ..Default::default()
+        },
+        false,
+    );
+    assert!(hits[0].truncated);
+    assert!(
+        extension_parity(
+            &rows,
+            field,
+            SchemaOptions {
+                check_values: false,
+                ..Default::default()
+            },
+            false
+        )
+        .iter()
+        .all(|h| h.valid)
+    );
+    for (encoding, token) in [("base64", "e30="), ("base64url", "e30"), ("hex", "7B7D")] {
+        let field =
+            json!({"content":{"encoding":encoding,"media_type":"application/json","schema":inner}});
+        let rows = [json!({"v":token}), json!({"v":"!"})];
+        let hits = extension_parity(&rows, field, Default::default(), false);
+        assert_eq!(hits[0].violations[0].path.to_string(), "v.sub");
+        assert!(matches!(
+            hits[1].violations[0].kind,
+            ViolationKind::InvalidContentEncoding { .. }
+        ));
+    }
+    for (encoding, token) in [("base64", "/w=="), ("hex", "ff")] {
+        for (media, valid) in [("text/plain", false), ("application/octet-stream", true)] {
+            let field = json!({"content":{"encoding":encoding,"media_type":media}});
+            assert_eq!(
+                extension_parity(&[json!({"v":token})], field, Default::default(), false)[0].valid,
+                valid
+            );
+        }
+    }
+}
+
+#[test]
+fn nested_unique_counts_each_scalar_occurrence_in_scope() {
+    use crate::{Collection, Path, Query, Settings};
+    use serde_json::json;
+    let field = json!({"type":"array","items":{"type":"object","fields":{
+        "email":{"type":"string","unique":true,"nullable":true},
+        "groups":{"type":"array","items":{"type":"object","fields":{"id":{"type":"number","unique":true}}}}
+    }}});
+    let rows = [
+        json!({"keep":true,"v":[{"email":"a","groups":[{"id":1},{"id":1.0}]},{"email":"a"},{"email":"b"}]}),
+        json!({"keep":false,"v":[{"email":"b","groups":[{"id":1}]},{"email":null},{}]}),
+    ];
+    let hits = extension_parity(&rows, field.clone(), Default::default(), true);
+    let details = |v: &ValidationResult| {
+        v.violations
+            .iter()
+            .map(|f| {
+                let ViolationKind::DuplicateValue { occurrences } = f.kind else {
+                    panic!("{:?}", f.kind)
+                };
+                (
+                    f.path.to_string(),
+                    f.actual_value.clone().unwrap(),
+                    occurrences,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = details(&hits[0]);
+    for (path, value, count) in [
+        ("v[0].email", "a", 2),
+        ("v[1].email", "a", 2),
+        ("v[2].email", "b", 2),
+        ("v[0].groups[0].id", "1", 3),
+        ("v[0].groups[1].id", "1", 3),
+    ] {
+        assert!(first.contains(&(path.into(), value.into(), count)));
+    }
+    assert_eq!(first.len(), 5);
+    assert_eq!(hits[1].violations.len(), 2);
+    let col = Collection::build(&rows, Settings::new().field(Path::field("v"))).unwrap();
+    let schema = serde_json::from_value::<Schema>(json!({"type":"object","fields":{"v":field}}))
+        .unwrap()
+        .compile()
+        .unwrap();
+    let q = Query::parse("keep = true").unwrap();
+    for (scope, expected) in [
+        (UniquenessScope::Collection, 5),
+        (UniquenessScope::QueryScope, 4),
+    ] {
+        let opts = SchemaOptions {
+            uniqueness_scope: scope,
+            ..Default::default()
+        };
+        let result = col
+            .query(&q)
+            .schema(&schema, opts.clone())
+            .collect()
+            .unwrap();
+        assert_eq!(
+            result.hits[0].validation.as_ref().unwrap().violations.len(),
+            expected
+        );
+        let summary = col.validate(&schema, &opts, Some(&q)).unwrap();
+        assert_eq!(
+            summary
+                .by_rule
+                .iter()
+                .filter(|r| r.violating_records == 1)
+                .count(),
+            2
+        );
+    }
+    let scalar = json!({"type":"array","items":{"unique":true,"nullable":true}});
+    let hits = extension_parity(
+        &[json!({"v":[1,1.0,null,{},[]]})],
+        scalar,
+        Default::default(),
+        true,
+    );
+    assert_eq!(hits[0].violations.len(), 2);
+}
+
+#[test]
+fn embedded_unique_uses_weighted_host_postings_and_concrete_paths() {
+    use crate::{Collection, Path, Query, Settings};
+    use serde_json::json;
+    let inner = json!({"type":"object","fields":{
+        "jti":{"unique":true},
+        "items":{"type":"array","items":{"type":"object","fields":{"id":{"unique":true}}}},
+        "nested":{"content":{"media_type":"application/json","schema":{"unique":true}}}
+    }});
+    let payload = r#"{"jti":"a","items":[{"id":2},{"id":2.0}],"nested":"3"}"#;
+    let field = json!({"content":{"media_type":"application/json","schema":inner}});
+    let rows = [
+        json!({"v":payload,"keep":true}),
+        json!({"v":payload,"keep":false}),
+        json!({"v":"{"}),
+        json!({"v":{"jti":"a"}}),
+        json!({"v":r#"{"jti":"a"}"#}),
+    ];
+    let hits = extension_parity(&rows, field.clone(), Default::default(), false);
+    for h in &hits[..2] {
+        assert_eq!(h.violations.len(), 4);
+        for (path, count) in [
+            ("v.jti", 3),
+            ("v.items[0].id", 4),
+            ("v.items[1].id", 4),
+            ("v.nested", 2),
+        ] {
+            assert!(h.violations.iter().any(|f| f.path.to_string() == path
+                && f.kind == ViolationKind::DuplicateValue { occurrences: count }));
+        }
+    }
+    let schema = serde_json::from_value::<Schema>(json!({"type":"object","fields":{"v":field}}))
+        .unwrap()
+        .compile()
+        .unwrap();
+    let query = Query::parse("keep = true").unwrap();
+    for indexed in [true, false] {
+        let settings = if indexed {
+            Settings::new().field(Path::field("v"))
+        } else {
+            Settings::new()
+        };
+        let col = Collection::build_segmented(&rows, settings, 2).unwrap();
+        let opts = SchemaOptions {
+            allow_scan: !indexed,
+            uniqueness_scope: UniquenessScope::QueryScope,
+            ..Default::default()
+        };
+        let summary = col.validate(&schema, &opts, Some(&query)).unwrap();
+        assert_eq!(summary.invalid, 1);
+        assert!(
+            summary
+                .by_rule
+                .iter()
+                .any(|r| r.path.to_string() == "v.items[*].id"
+                    && r.violating_records == 1
+                    && r.route
+                        == if indexed {
+                            ValidationRoute::IndexUniqueness
+                        } else {
+                            ValidationRoute::RecordScan
+                        }),
+            "{summary:?}"
+        );
+        let result = col.query(&query).schema(&schema, opts).collect().unwrap();
+        let violations = &result.hits[0].validation.as_ref().unwrap().violations;
+        assert_eq!(violations.len(), 2);
+        assert!(
+            violations
+                .iter()
+                .all(|v| v.kind == ViolationKind::DuplicateValue { occurrences: 2 })
+        );
+    }
+    let encoded = json!({"content":{"encoding":"base64url","media_type":"application/json","schema":{"unique":true}}});
+    let hits = extension_parity(
+        &[
+            json!({"v":"MQ"}),
+            json!({"v":"MS4w"}),
+            json!({"v":"!"}),
+            json!({"v":"_w"}),
+        ],
+        encoded,
+        Default::default(),
+        false,
+    );
+    assert!(matches!(
+        hits[0].violations[0].kind,
+        ViolationKind::DuplicateValue { occurrences: 2 }
+    ));
+    assert!(matches!(
+        hits[2].violations[0].kind,
+        ViolationKind::InvalidContentEncoding { .. }
+    ));
+    assert!(matches!(
+        hits[3].violations[0].kind,
+        ViolationKind::InvalidContentMediaType { .. }
+    ));
+}
+
+#[test]
+fn nested_unique_preserves_strict_scalar_tags_and_contains_boundary() {
+    use crate::{Collection, Query, Settings, Value};
+    use serde_json::json;
+    let compile = |root| serde_json::from_value::<Schema>(root).unwrap().compile();
+    for field in [
+        json!({"type":"array","items":{"unique":true}}),
+        json!({"type":"string","content":{"media_type":"application/json","schema":{"unique":true}}}),
+    ] {
+        assert!(compile(json!({"type":"array","contains":field})).is_err());
+    }
+    let schema =
+        compile(json!({"type":"object","fields":{"v":{"type":"array","items":{"unique":true}}}}))
+            .unwrap();
+    let rows = [Value::Object(
+        [(
+            "v".into(),
+            Value::Array(vec![Value::Id("a".into()), Value::String("a".into())]),
+        )]
+        .into(),
+    )];
+    let col = Collection::build(&rows, Settings::new()).unwrap();
+    for strict in [true, false] {
+        let options = SchemaOptions {
+            strict_scalar_tags: strict,
+            ..Default::default()
+        };
+        let result = col
+            .query(&Query::default())
+            .schema(&schema, options)
+            .collect()
+            .unwrap();
+        let hit = result.hits[0].validation.as_ref().unwrap();
+        assert_eq!(hit.valid, strict);
+        assert_eq!(hit.violations.len(), if strict { 0 } else { 2 });
+    }
 }

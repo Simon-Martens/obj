@@ -78,15 +78,17 @@ impl<'a> Execution<'a> {
     }
     pub fn count_record(&mut self, record: &dyn Record) -> Result<(), Error> {
         for (i, r) in self.rules.iter().enumerate() {
-            if r.check == Check::Unique
-                && r.route == ValidationRoute::RecordScan
-                && let Some(key) = scan_rule::key_at(
+            if r.check == Check::Unique && r.route == ValidationRoute::RecordScan {
+                let _ = extract::visit(
                     record,
-                    &self.schema.nodes[r.node].path,
+                    &self.schema.nodes[r.node].extract_steps,
                     self.options.strict_scalar_tags,
-                )?
-            {
-                *self.counts[i].0.entry(key).or_default() += 1;
+                    &mut crate::Path::root(),
+                    &mut |_, key| {
+                        *self.counts[i].0.entry(key).or_default() += 1;
+                        std::ops::ControlFlow::Continue(())
+                    },
+                )?;
             }
         }
         Ok(())
@@ -101,8 +103,9 @@ impl<'a> Execution<'a> {
         for (i, r) in self.rules.iter().enumerate() {
             cancel.check()?;
             if r.route == ValidationRoute::IndexUniqueness {
-                self.counts[i] = unique::duplicates(
-                    r.field.unwrap(),
+                self.counts[i] = indexed_counts(
+                    r,
+                    &self.schema.nodes[r.node],
                     unique_scope,
                     self.options.strict_scalar_tags,
                     cancel,
@@ -115,27 +118,29 @@ impl<'a> Execution<'a> {
             {
                 for (s, scope) in scope.iter().enumerate() {
                     let seg = &r.field.unwrap().segments()[s];
+                    let mut v = Validator {
+                        schema: self.schema,
+                        options: self.options,
+                        fs: &mut self.fs,
+                        relations: self.relations,
+                    };
                     let bad = match r.check {
                         Check::Required => index_eval::missing(seg, &parent_scope(r, s, scope)),
                         Check::Array => empty_arrays(seg, scope, &self.schema.nodes[r.node]),
                         Check::Value if r.route == ValidationRoute::IndexBitmap => {
-                            index_eval::type_bitmap(
+                            index_eval::type_bitmap(seg, scope, &mut v, r.node, cancel)?
+                        }
+                        Check::Value => index_eval::dictionary(seg, scope, &mut v, r.node, cancel)?,
+                        Check::Unique if let Some(prefix) = r.content_host_len => {
+                            unique::content_duplicate_slots(
                                 seg,
                                 scope,
-                                &self.schema.nodes[r.node],
-                                self.options,
+                                &self.schema.nodes[r.node].extract_steps[prefix..],
+                                &self.counts[i],
+                                self.options.strict_scalar_tags,
                                 cancel,
                             )?
                         }
-                        Check::Value => index_eval::dictionary(
-                            seg,
-                            scope,
-                            &self.schema.nodes[r.node],
-                            self.options,
-                            &mut self.fs,
-                            self.relations,
-                            cancel,
-                        )?,
                         Check::Unique => duplicate_slots(
                             seg,
                             scope,
@@ -171,30 +176,57 @@ impl<'a> Execution<'a> {
     ) -> Result<(), Error> {
         let r = &self.rules[i];
         let n = &self.schema.nodes[r.node];
-        let key = if r.route == ValidationRoute::RecordScan {
-            scan_rule::key_at(
-                record.ok_or(Error::InvalidRecordRange)?,
-                &n.path,
-                self.options.strict_scalar_tags,
-            )?
-        } else {
-            forward_key(
-                &r.field.unwrap().segments()[s],
-                slot,
-                self.options.strict_scalar_tags,
-            )
+        let strict = self.options.strict_scalar_tags;
+        let mut emit = |path: &crate::Path, key: plan::EnumKey| {
+            if let Some(&occurrences) = self.counts[i].0.get(&key).filter(|n| **n > 1) {
+                let value = duplicate_actual_value(&key);
+                local.push(
+                    path,
+                    ViolationKind::DuplicateValue { occurrences },
+                    value.as_deref(),
+                );
+            }
+            if local.done() {
+                std::ops::ControlFlow::Break(())
+            } else {
+                std::ops::ControlFlow::Continue(())
+            }
         };
-        if let Some(key) = key.as_ref()
-            && let Some(count) = self.counts[i].0.get(key).filter(|n| **n > 1)
-        {
-            let value = duplicate_actual_value(key);
-            local.push(
-                &n.path,
-                ViolationKind::DuplicateValue {
-                    occurrences: *count,
-                },
-                value.as_deref(),
-            );
+        if r.route == ValidationRoute::RecordScan {
+            let _ = extract::visit(
+                record.ok_or(Error::InvalidRecordRange)?,
+                &n.extract_steps,
+                strict,
+                &mut crate::Path::root(),
+                &mut emit,
+            )?;
+        } else {
+            let seg = &r.field.unwrap().segments()[s];
+            if let Some(prefix) = r.content_host_len {
+                let mut keys = Vec::new();
+                seg.store.as_flat().forward_keys(slot, &mut keys);
+                if let Some(
+                    ScalarKey::String(text)
+                    | ScalarKey::Id(text)
+                    | ScalarKey::Email(text)
+                    | ScalarKey::Url(text)
+                    | ScalarKey::File(text)
+                    | ScalarKey::Directory(text),
+                ) = keys.pop()
+                {
+                    let host = crate::Value::String(text.into());
+                    let mut path = crate::Path(n.path.0[..prefix].to_vec());
+                    let _ = extract::visit(
+                        &host,
+                        &n.extract_steps[prefix..],
+                        strict,
+                        &mut path,
+                        &mut emit,
+                    )?;
+                }
+            } else if let Some(key) = forward_key(seg, slot, strict) {
+                let _ = emit(&n.path, key);
+            }
         }
         Ok(())
     }
@@ -213,34 +245,26 @@ impl<'a> Execution<'a> {
             {
                 continue;
             }
-            let n = &self.schema.nodes[r.node];
             let mut local = Collector::new(self.options, short)?;
             if r.check == Check::Unique {
                 self.report_duplicate(i, s, slot, record, &mut local)?;
-            } else if r.route == ValidationRoute::RecordScan {
+            } else {
                 let mut v = Validator {
                     schema: self.schema,
                     options: self.options,
                     fs: &mut self.fs,
                     relations: self.relations,
                 };
-                scan_rule::scan(
-                    &mut v,
-                    r,
-                    record.ok_or(Error::InvalidRecordRange)?,
-                    &mut local,
-                )?;
-            } else {
-                indexed_report(
-                    r,
-                    s,
-                    slot,
-                    n,
-                    self.options,
-                    &mut self.fs,
-                    self.relations,
-                    &mut local,
-                )?;
+                if r.route == ValidationRoute::RecordScan {
+                    scan_rule::scan(
+                        &mut v,
+                        r,
+                        record.ok_or(Error::InvalidRecordRange)?,
+                        &mut local,
+                    )?;
+                } else {
+                    indexed_report(r, s, slot, &mut v, &mut local)?;
+                }
             }
             if !local.result.valid {
                 if summary {
@@ -289,6 +313,20 @@ fn empty_arrays(seg: &FieldSegment, scope: &Slots, n: &plan::Node) -> Slots {
         slots.intersect(scope);
     }
     slots
+}
+fn indexed_counts(
+    r: &Rule<'_>,
+    n: &plan::Node,
+    scope: &[Slots],
+    strict: bool,
+    cancel: &CancelToken,
+) -> Result<Counts, Error> {
+    let field = r.field.unwrap();
+    if let Some(prefix) = r.content_host_len {
+        unique::content_duplicates(field, scope, &n.extract_steps[prefix..], strict, cancel)
+    } else {
+        unique::duplicates(field, scope, strict, cancel)
+    }
 }
 fn duplicate_slots(
     seg: &FieldSegment,
@@ -342,18 +380,15 @@ fn duplicate_actual_value(key: &plan::EnumKey) -> Option<String> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn indexed_report(
     r: &Rule<'_>,
     s: usize,
     slot: u32,
-    n: &plan::Node,
-    options: &SchemaOptions,
-    fs: &mut FsStatCache,
-    relations: Option<&dyn RelationLookup>,
+    v: &mut Validator<'_>,
     out: &mut Collector,
 ) -> Result<(), Error> {
     let seg = &r.field.unwrap().segments()[s];
+    let n = &v.schema.nodes[r.node];
     if r.check == Check::Required {
         report_missing_required(r, seg, s, slot, n, out);
         return Ok(());
@@ -379,7 +414,7 @@ fn indexed_report(
                 );
             }
         } else {
-            report_indexed_value(&k, seg, n, options, fs, relations, out)?;
+            index_eval::check_key_into(&k, seg, v, r.node, out)?;
         }
     }
     Ok(())
@@ -405,33 +440,6 @@ fn report_missing_required(
     if missing && parent_is_object {
         out.push(&n.path, ViolationKind::MissingRequired, None);
     }
-}
-
-fn report_indexed_value(
-    k: &ScalarKey,
-    seg: &FieldSegment,
-    n: &plan::Node,
-    options: &SchemaOptions,
-    fs: &mut FsStatCache,
-    relations: Option<&dyn RelationLookup>,
-    out: &mut Collector,
-) -> Result<(), Error> {
-    let mut bytes = Vec::new();
-    flat::encode_key(k, &mut bytes);
-    let Some(kind) = index_eval::key_failure(&bytes, seg, n, options, fs, relations)? else {
-        return Ok(());
-    };
-    let val = (!k.is_container())
-        .then(|| crate::storage::field::scalar_key_to_value(k, &seg.relation_targets));
-    out.push(
-        &n.path,
-        kind,
-        val.as_ref().and_then(|v| match v {
-            crate::Value::Number(n) => Some(n.as_ref()),
-            v => v.scalar_text(),
-        }),
-    );
-    Ok(())
 }
 
 impl Execution<'_> {

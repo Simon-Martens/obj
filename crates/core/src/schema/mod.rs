@@ -1,3 +1,6 @@
+mod content;
+mod content_json;
+mod extract;
 mod report;
 mod routes;
 mod scan_rule;
@@ -12,6 +15,10 @@ pub use plan::CompiledSchema;
 mod syntax;
 mod wire;
 use wire::{enum_values, path_string};
+/// Maximum UTF-8 / binary payload bytes decoded by a single `content` constraint (1 MiB).
+pub const SCHEMA_CONTENT_BYTES_MAX: usize = 1024 * 1024;
+/// Maximum nesting depth of recursive `content.schema` constraints inside one compiled [`Schema`].
+pub const SCHEMA_CONTENT_DEPTH_MAX: usize = 4;
 /// Maximum nesting depth of a [`Schema`] tree.
 pub const SCHEMA_DEPTH_MAX: usize = 32;
 /// Maximum total field/element nodes inside one compiled [`Schema`].
@@ -32,6 +39,8 @@ pub(crate) const FS_STAT_CACHE_MAX: usize = 65_536;
 pub(crate) const SYNTAX_VALUE_BYTES_MAX: usize = 4096;
 
 const _: () = {
+    assert!(SCHEMA_CONTENT_BYTES_MAX > 0);
+    assert!(SCHEMA_CONTENT_DEPTH_MAX > 0 && SCHEMA_CONTENT_DEPTH_MAX <= SCHEMA_DEPTH_MAX);
     assert!(SCHEMA_DEPTH_MAX > 0 && SCHEMA_DEPTH_MAX <= 64);
     assert!(SCHEMA_RULES_MAX > 0);
     assert!(SCHEMA_ENUM_VALUES_MAX > 0);
@@ -110,6 +119,9 @@ pub struct NumberConstraint {
     pub max: Option<String>,
     pub exclusive_min: Option<String>,
     pub exclusive_max: Option<String>,
+    /// Exact positive decimal divisor (e.g. `"0.01"`, `"5"`, `"2.5"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multiple_of: Option<String>,
 }
 
 /// Optional string length and regex constraints (char count = `str::chars().count()`).
@@ -130,6 +142,52 @@ pub struct ArrayConstraint {
     pub max_items: Option<u64>,
     /// Require all elements within a single array instance to be distinct.
     pub unique_items: bool,
+    /// Minimum elements matching `FieldSchema::contains` (defaults to `1` when `contains` is set;
+    /// `Some(0)` is valid).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_contains: Option<u64>,
+    /// Maximum elements matching `FieldSchema::contains` (`None` = unbounded).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_contains: Option<u64>,
+}
+
+/// String-to-bytes transport encoding validated and decoded by [`ContentConstraint`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContentEncoding {
+    /// Strict RFC 4648 §4 standard base64 (`+`, `/`, canonical `=` padding).
+    Base64,
+    /// Strict RFC 4648 §5 URL-safe base64 (`-`, `_`, optional canonical `=` padding).
+    Base64url,
+    /// Even-length ASCII hexadecimal (`0-9`, `a-f`, `A-F`).
+    Hex,
+}
+
+/// Media type validated against the decoded bytes of a string field.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum ContentMediaType {
+    /// Strict RFC 8259 UTF-8 JSON document (single root value, no trailing tokens).
+    #[serde(rename = "application/json")]
+    ApplicationJson,
+    /// Valid UTF-8 byte sequence.
+    #[serde(rename = "text/plain")]
+    TextPlain,
+    /// Arbitrary byte sequence (useful with `encoding` to validate binary payloads).
+    #[serde(rename = "application/octet-stream")]
+    ApplicationOctetStream,
+}
+
+/// Embedded content decoding, media-type validation, and recursive JSON schema validation.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ContentConstraint {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<ContentEncoding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_type: Option<ContentMediaType>,
+    /// Validate the parsed JSON value. Requires the `application/json` media type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<Box<FieldSchema>>,
 }
 
 /// Per-field override for `File` and `Directory` validation depth.
@@ -173,6 +231,12 @@ pub struct FieldSchema {
     /// Array length / uniqueness constraints (valid only when `kind == SchemaType::Array`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub array: Option<ArrayConstraint>,
+    /// Optional embedded content encoding / media type / JSON sub-schema for string-like scalars.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<ContentConstraint>,
+    /// Match direct array elements against this schema for `contains`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contains: Option<Box<FieldSchema>>,
     /// Element schema when `kind == SchemaType::Array`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub items: Option<Box<FieldSchema>>,
@@ -335,6 +399,22 @@ pub enum ViolationKind {
         expected: String,
         actual: String,
     },
+    NumberNotMultipleOf {
+        divisor: String,
+    },
+    ArrayContainsOutOfRange {
+        matched_items: u64,
+        min: u64,
+        max: Option<u64>,
+    },
+    InvalidContentEncoding {
+        encoding: ContentEncoding,
+        reason: String,
+    },
+    InvalidContentMediaType {
+        media_type: ContentMediaType,
+        reason: String,
+    },
 }
 
 /// One concrete schema violation on a record.
@@ -419,6 +499,8 @@ impl Default for FieldSchema {
             string: None,
             array: None,
             items: None,
+            contains: None,
+            content: None,
             fields: Default::default(),
             path_check: None,
         }

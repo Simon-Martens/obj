@@ -39,6 +39,25 @@ impl fmt::Display for NumberError {
 impl Error for NumberError {}
 
 impl NumberKey {
+    /// Test exact divisibility by a strictly positive decimal, without expanding its exponent.
+    pub fn is_multiple_of(&self, divisor: &Self) -> bool {
+        divisor.divides_coefficient(self.exponent, &self.coefficient)
+    }
+
+    /// The flat dictionary can borrow the normalized coefficient directly from its key.
+    pub(crate) fn divides_coefficient(&self, exponent: i64, digits: &str) -> bool {
+        assert!(
+            !self.negative && !self.coefficient.is_empty(),
+            "multiple_of divisor must be strictly positive"
+        );
+        if digits.is_empty() {
+            return true;
+        }
+        let delta = i128::from(exponent) - i128::from(self.exponent);
+        // A normalized coefficient has no trailing zero to cancel a negative scale.
+        delta >= 0 && super::decimal_div::divisible(digits, &self.coefficient, delta as u128)
+    }
+
     /// Whether this normalized decimal is a whole number, including zero.
     pub fn is_integer(&self) -> bool {
         debug_assert!(!self.coefficient.ends_with('0'));

@@ -1,8 +1,6 @@
 use super::{
-    plan::EnumKey,
     record_eval::{Collector, Validator},
     routes::{Check, Rule},
-    scalar::scalar_key,
     *,
 };
 use crate::{Error, Event, Path, PathStep, Record};
@@ -32,29 +30,6 @@ pub(super) fn at(
     })
 }
 
-pub(super) fn key_at(
-    record: &dyn Record,
-    path: &Path,
-    strict: bool,
-) -> Result<Option<EnumKey>, Error> {
-    let mut key = None;
-    at(record, &path.0, &mut |v| {
-        v.read(&mut |e| {
-            let observed = if matches!(e, Event::Null) {
-                None
-            } else {
-                scalar_key(e)?
-            };
-            key = match observed {
-                Some(EnumKey::Scalar(k)) if !strict => Some(EnumKey::Scalar(k.into_sort_key())),
-                other => other,
-            };
-            Ok(Break(()))
-        })
-    })?;
-    Ok(key)
-}
-
 pub(super) fn scan(
     v: &mut Validator<'_>,
     r: &Rule<'_>,
@@ -67,16 +42,16 @@ pub(super) fn scan(
         return required(record, path, out);
     }
     at(record, &path.0, &mut |value| {
+        if r.check == Check::Contains {
+            return scan_contains(v, n, value, path, out);
+        }
         let mut len = 0u32;
         let mut array = false;
         let mut items = super::record_eval::Frame::default();
         value.read(&mut |e| {
             match (r.check, e) {
                 (Check::Value, e) => {
-                    if let Some(k) = super::scalar::check_event(e, n, v.options, v.fs, v.relations)?
-                    {
-                        out.push(path, k, e.text_span());
-                    }
+                    v.check_event_into(e, r.node, &mut path.clone(), out)?;
                     return Ok(Break(()));
                 }
                 (Check::Keys, Event::Object) => {}
@@ -121,6 +96,37 @@ pub(super) fn scan(
         }
         Ok(())
     })
+}
+
+fn scan_contains(
+    v: &mut Validator<'_>,
+    n: &plan::Node,
+    value: &dyn Record,
+    path: &Path,
+    out: &mut Collector,
+) -> Result<(), Error> {
+    let (min, max) = n.contains_bounds().unwrap();
+    let mut matched = 0;
+    let mut index = 0u32;
+    let mut array = false;
+    value.read(&mut |event| {
+        match event {
+            Event::Array => array = true,
+            Event::Element(child) if array => {
+                matched += u64::from(v.contains_match(child, n, &mut path.clone().index(index))?);
+                if max.is_none() && matched >= min {
+                    return Ok(Break(()));
+                }
+                index = index.checked_add(1).ok_or(Error::InvalidRecordRange)?;
+            }
+            _ => return Ok(Break(())),
+        }
+        Ok(Continue(()))
+    })?;
+    if array {
+        record_eval::finish_contains(n, matched, path, out);
+    }
+    Ok(())
 }
 
 fn required(record: &dyn Record, path: &Path, out: &mut Collector) -> Result<(), Error> {

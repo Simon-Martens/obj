@@ -1514,3 +1514,107 @@ async fn multi_collection_sorted_annotate_and_relation_filtered_validate() {
     assert!(seen.contains(&("docs".into(), "d2".into(), Some(false))));
     assert!(seen.contains(&("people".into(), "ada".into(), None)));
 }
+
+#[tokio::test]
+async fn extension_rules_use_file_indexes_and_count_direct_elements() {
+    use obj_core::{Schema, SchemaMode, SchemaOptions};
+    let dir = Directory::new();
+    dir.write(
+        "a.json",
+        r#"{"n":0.3,"payload":"eyJpdGVtcyI6WzFdfQ","tags":["a"]}"#,
+    );
+    dir.write(
+        "b.json",
+        r#"{"n":0.31,"payload":"eyJpdGVtcyI6WzIsMl19","tags":[["a"]]}"#,
+    );
+    let loader = || {
+        JsonLoader::new(&dir.0)
+            .unwrap()
+            .index_field("n")
+            .unwrap()
+            .index_field("payload")
+            .unwrap()
+            .index_field("tags")
+            .unwrap()
+    };
+    let col = loader().build(Default::default()).await.unwrap();
+    let mut index = JsonIndex::new();
+    loader()
+        .build_into(&mut index, "docs", Default::default())
+        .await
+        .unwrap();
+    let compile = |s| {
+        Arc::new(
+            serde_json::from_str::<Schema>(s)
+                .unwrap()
+                .compile()
+                .unwrap(),
+        )
+    };
+    let schema = compile(
+        r#"{"type":"object","fields":{"n":{"type":"number","number":{"multiple_of":"0.1"}},"payload":{"type":"string","content":{"encoding":"base64url","media_type":"application/json","schema":{"type":"object","fields":{"items":{"type":"array","items":{"unique":true}}}}}}}}"#,
+    );
+    let options = SchemaOptions {
+        allow_scan: false,
+        ..Default::default()
+    };
+    let cancel = obj_core::CancelToken::none();
+    for summary in [
+        col.validate(schema.clone(), options.clone(), None, &cancel)
+            .await
+            .unwrap(),
+        index
+            .validate("docs", schema, options.clone(), None, &cancel)
+            .await
+            .unwrap(),
+    ] {
+        assert!(
+            summary
+                .by_rule
+                .iter()
+                .any(|r| r.route == obj_core::ValidationRoute::IndexUniqueness
+                    && r.violating_records == 1)
+        );
+        assert_eq!(
+            (
+                summary.checked,
+                summary.invalid,
+                summary.files_opened,
+                summary.candidates_scanned
+            ),
+            (2, 1, 0, 0)
+        );
+    }
+    let schema = compile(
+        r#"{"type":"object","fields":{"tags":{"type":"array","contains":{"type":"string"}}}}"#,
+    );
+    assert!(matches!(
+        col.validate(schema.clone(), options, None, &cancel).await,
+        Err(obj_core::Error::SchemaRequiresScan { .. })
+    ));
+    for (mode, ids) in [
+        (SchemaMode::ValidOnly, vec!["a"]),
+        (SchemaMode::InvalidOnly, vec!["b"]),
+        (SchemaMode::Annotate, vec!["a", "b"]),
+    ] {
+        let page = col
+            .query(Query::default())
+            .schema(
+                schema.clone(),
+                SchemaOptions {
+                    mode,
+                    ..Default::default()
+                },
+            )
+            .collect()
+            .await
+            .unwrap();
+        assert_eq!(
+            page.hits
+                .iter()
+                .map(|h| h.hit.id.as_str())
+                .collect::<Vec<_>>(),
+            ids
+        );
+    }
+}

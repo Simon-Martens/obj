@@ -421,6 +421,13 @@ pub(crate) fn encoded_number_is_integer(encoded: &[u8]) -> bool {
     i64::from_le_bytes(encoded[2..NUMBER_HEADER_BYTES].try_into().unwrap()) >= 0
 }
 
+/// Apply an exact schema divisor without materializing another decimal from the dictionary.
+pub(crate) fn encoded_number_is_multiple_of(encoded: &[u8], divisor: &NumberKey) -> bool {
+    let (_, exponent, digits) = decode_number_parts(encoded);
+    divisor.divides_coefficient(exponent, digits)
+}
+
+#[inline]
 fn decode_number_parts(encoded: &[u8]) -> (bool, i64, &str) {
     assert!(encoded.len() >= NUMBER_HEADER_BYTES);
     assert_eq!(encoded[0], TAG_NUMBER);
