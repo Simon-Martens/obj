@@ -33,6 +33,9 @@ pub(super) fn validate_url(value: &str) -> Result<(), &'static str> {
     }
     if let Some(rest) = rest.strip_prefix("//") {
         let authority = rest.split(['/', '?', '#']).next().unwrap();
+        if authority.is_empty() && scheme.eq_ignore_ascii_case("file") && rest.starts_with('/') {
+            return Ok(());
+        }
         return validate_authority(authority);
     }
     if rest.is_empty()

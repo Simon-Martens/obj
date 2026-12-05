@@ -288,15 +288,11 @@ impl Arguments {
             || self.no_fts
     }
 
-    /// Validate mutually exclusive modes and required inputs before opening collections.
+    /// Returns true if the caller explicitly activated schema validation or filtering.
     pub(crate) fn schema_requested(&self) -> bool {
-        self.validate
-            || self.schema.is_some()
-            || self.schema_mode.is_some()
-            || self.check_fs
-            || self.strict_schema_tags
-            || self.no_schema_scan
+        self.validate || self.schema.is_some() || self.schema_mode.is_some()
     }
+    /// Validate mutually exclusive modes and required inputs before opening collections.
     pub fn validate(&self) -> Result<(), String> {
         self.validate_export()?;
         if self.validate
@@ -318,6 +314,11 @@ impl Arguments {
             && (self.facet_null || self.facet_prefix.is_some() || self.facet_order.is_some())
         {
             return Err("facet options require --facets".into());
+        }
+        if !self.schema_requested()
+            && (self.check_fs || self.strict_schema_tags || self.no_schema_scan)
+        {
+            return Err("schema options require --validate, --schema, or --schema-mode".into());
         }
         if self.config.is_some() && !self.path.is_empty() {
             return Err("--config cannot be combined with --path".into());

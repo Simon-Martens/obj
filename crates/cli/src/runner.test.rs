@@ -1268,3 +1268,92 @@ fn schema_cli_summary_filtering_and_output_formats() {
     ]);
     assert!(annotated.contains("\"validation\""));
 }
+
+#[test]
+fn schema_cli_pretty_table_ndjson_and_error_paths() {
+    let dir = TempDir::new("schema_cli_extra");
+    fs::create_dir(dir.0.join("docs")).unwrap();
+    fs::write(dir.0.join("docs/good.json"), r#"{"n":1,"extra":"ok"}"#).unwrap();
+    fs::write(dir.0.join("docs/bad.json"), r#"{"n":"x","extra":2}"#).unwrap();
+    fs::write(
+        dir.0.join("unindexed.json"),
+        r#"{"type":"object","fields":{"extra":{"type":"string"}}}"#,
+    )
+    .unwrap();
+    let config = dir.0.join("obj.json");
+    fs::write(
+        &config,
+        r#"{"collections":{"docs":{"path":"docs","fields":["n"]}}}"#,
+    )
+    .unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let run = |flags: &[&str]| {
+        let mut argv = vec!["obj", "--config", config.to_str().unwrap()];
+        argv.extend(flags);
+        let args = Arguments::try_parse_from(argv).unwrap();
+        let mut out = Vec::new();
+        let code = rt.block_on(crate::run_cli(&args, &dir.0, &mut out));
+        (code, String::from_utf8(out).unwrap())
+    };
+    let (code, _) = run(&["--check-fs"]);
+    assert_eq!(code, crate::ExitCode::Arguments);
+
+    let (code, _) = run(&["--validate"]);
+    assert_eq!(code, crate::ExitCode::Operation);
+
+    let (code, _) = run(&[
+        "--validate",
+        "--schema",
+        "unindexed.json",
+        "--no-schema-scan",
+    ]);
+    assert_eq!(code, crate::ExitCode::Operation);
+
+    let (code, pretty) = run(&[
+        "--validate",
+        "--schema",
+        "unindexed.json",
+        "--format",
+        "json",
+        "--pretty",
+    ]);
+    assert_eq!(code, crate::ExitCode::VALIDATION_FAILED);
+    assert!(pretty.contains('\n'));
+    let parsed: serde_json::Value = serde_json::from_str(&pretty).unwrap();
+    assert_eq!(parsed[0]["invalid"], 1);
+
+    let (code, table) = run(&[
+        "--validate",
+        "--schema",
+        "unindexed.json",
+        "--format",
+        "table",
+    ]);
+    assert_eq!(code, crate::ExitCode::VALIDATION_FAILED);
+    assert!(table.contains("PATH") && table.contains("VIOLATIONS") && table.contains("1/2 valid"));
+
+    let (code, ndjson) = run(&[
+        "--validate",
+        "--schema",
+        "unindexed.json",
+        "--format",
+        "ndjson",
+    ]);
+    assert_eq!(code, crate::ExitCode::VALIDATION_FAILED);
+    let line: serde_json::Value = serde_json::from_str(ndjson.trim()).unwrap();
+    assert_eq!(line["collection"], "docs");
+
+    let (code, valid_only) = run(&[
+        "--schema",
+        "unindexed.json",
+        "--schema-mode",
+        "valid-only",
+        "--format",
+        "ids",
+    ]);
+    assert_eq!(code, crate::ExitCode::Success);
+    assert!(valid_only.starts_with("docs\tgood\t"));
+}

@@ -97,3 +97,78 @@ fn strict_syntax_numeric_bounds_and_unicode_lengths() {
         ViolationKind::WrongType { .. }
     ));
 }
+
+#[test]
+fn decimal_normalization_and_max_value_bytes_zero() {
+    assert!(
+        validate(
+            json!({"type": "number", "enum": [1, 2.5]}),
+            json!(1.00),
+            SchemaOptions::default(),
+        )
+        .valid
+    );
+    let dup = validate(
+        json!({"type": "array", "array": {"unique_items": true}}),
+        json!([1, 1.0]),
+        SchemaOptions::default(),
+    );
+    assert!(!dup.valid);
+    assert_eq!(
+        dup.violations[0].kind,
+        ViolationKind::DuplicateArrayItem { index: 1 }
+    );
+    let no_preview = validate(
+        json!({"type": "email"}),
+        json!("bad-email"),
+        SchemaOptions {
+            max_value_bytes: 0,
+            ..Default::default()
+        },
+    );
+    assert!(!no_preview.valid);
+    assert_eq!(no_preview.violations[0].actual_value, None);
+}
+
+#[test]
+fn check_values_false_keeps_structural_and_type_checks() {
+    let opts = SchemaOptions {
+        check_values: false,
+        ..Default::default()
+    };
+    let schema = json!({
+        "type": "object",
+        "additional_fields": false,
+        "fields": {
+            "email": { "type": "email", "required": true },
+            "n": { "type": "integer", "number": { "min": "100" } },
+            "tags": { "type": "array", "array": { "min_items": 3 } }
+        }
+    });
+    assert!(
+        validate(
+            schema.clone(),
+            json!({"email": "not-an-email", "n": 1, "tags": []}),
+            opts.clone(),
+        )
+        .valid
+    );
+    let bad = validate(schema, json!({"n": 1.5, "extra": 1}), opts);
+    assert!(!bad.valid);
+    let kinds: Vec<_> = bad.violations.iter().map(|v| &v.kind).collect();
+    assert!(
+        kinds
+            .iter()
+            .any(|k| matches!(k, ViolationKind::WrongType { .. }))
+    );
+    assert!(
+        kinds
+            .iter()
+            .any(|k| matches!(k, ViolationKind::UnexpectedField))
+    );
+    assert!(
+        kinds
+            .iter()
+            .any(|k| matches!(k, ViolationKind::MissingRequired))
+    );
+}

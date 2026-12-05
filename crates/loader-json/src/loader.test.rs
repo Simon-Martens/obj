@@ -1229,3 +1229,288 @@ async fn schema_integrity_and_filtered_pages_follow_live_rows() {
         .unwrap();
     assert_eq!(sorted.total, 2);
 }
+
+#[tokio::test]
+async fn standalone_file_collection_relation_and_query_modes() {
+    use obj_core::{CancelToken, FileDelivery, Schema, SchemaMode, SchemaOptions, ValidationRoute};
+
+    let dir = Directory::new();
+    dir.write("docs/a.json", r#"{"author":"p1","score":10}"#);
+    dir.write("docs/b.json", r#"{"author":"p2","score":2}"#);
+    let col = JsonLoader::new(dir.0.join("docs"))
+        .unwrap()
+        .index_relation("author", "people")
+        .unwrap()
+        .index_field("score")
+        .unwrap()
+        .build(Default::default())
+        .await
+        .unwrap();
+    let schema = Arc::new(
+        serde_json::from_str::<Schema>(
+            r#"{"type":"object","fields":{
+                "author":{"type":{"relation":{"target":"people"}}},
+                "score":{"type":"integer","number":{"min":"5"}}
+            }}"#,
+        )
+        .unwrap()
+        .compile()
+        .unwrap(),
+    );
+    let opts = SchemaOptions {
+        allow_scan: false,
+        ..Default::default()
+    };
+    let summary = col
+        .validate(schema.clone(), opts.clone(), None, &CancelToken::none())
+        .await
+        .unwrap();
+    assert_eq!((summary.checked, summary.valid, summary.invalid), (2, 1, 1));
+    assert_eq!((summary.files_opened, summary.candidates_scanned), (0, 0));
+    assert!(
+        summary
+            .by_rule
+            .iter()
+            .any(|r| r.route == ValidationRoute::IndexDictionary)
+    );
+    let valid = col
+        .query(Query::default())
+        .schema(
+            schema.clone(),
+            SchemaOptions {
+                mode: SchemaMode::ValidOnly,
+                ..opts.clone()
+            },
+        )
+        .collect()
+        .await
+        .unwrap();
+    assert_eq!(valid.hits.len(), 1);
+    assert_eq!(valid.hits[0].hit.id, "a");
+    assert_eq!(valid.summary.delivery_files_opened, 0);
+
+    let annotated = col
+        .query(Query::default())
+        .schema(
+            schema.clone(),
+            SchemaOptions {
+                mode: SchemaMode::Annotate,
+                ..opts.clone()
+            },
+        )
+        .delivery(FileDelivery::Bytes)
+        .collect()
+        .await
+        .unwrap();
+    assert_eq!(annotated.hits.len(), 2);
+    assert!(annotated.hits.iter().all(|h| h.payload.is_some()));
+    assert_eq!(
+        annotated
+            .hits
+            .iter()
+            .filter(|h| !h.validation.as_ref().unwrap().valid)
+            .count(),
+        1
+    );
+
+    let cancel_source = obj_core::CancelSource::new();
+    cancel_source.cancel();
+    let cancelled = cancel_source.token();
+    assert!(matches!(
+        col.validate(schema, opts, None, &cancelled).await,
+        Err(obj_core::Error::Cancelled)
+    ));
+}
+
+#[tokio::test]
+async fn persisted_file_collection_reopen_disables_seen_paths_shortcut() {
+    use obj_core::{CancelToken, Error, Schema, SchemaOptions};
+
+    let dir = Directory::new();
+    dir.write("docs/a.json", r#"{"name":"ok"}"#);
+    dir.write("docs/b.json", r#"{"name":"ok","extra":1}"#);
+    let make_loader = || {
+        JsonLoader::new(dir.0.join("docs"))
+            .unwrap()
+            .index_field("name")
+            .unwrap()
+    };
+    let col = make_loader().build(Default::default()).await.unwrap();
+    let index_dir = dir.0.join("idx");
+    col.save(&index_dir).unwrap();
+    let reopened = make_loader()
+        .open(Default::default(), &index_dir, Default::default())
+        .unwrap();
+    let schema = Arc::new(
+        serde_json::from_str::<Schema>(
+            r#"{"type":"object","additional_fields":false,"fields":{"name":{"type":"string"}}}"#,
+        )
+        .unwrap()
+        .compile()
+        .unwrap(),
+    );
+    let no_scan = SchemaOptions {
+        allow_scan: false,
+        ..Default::default()
+    };
+    assert!(matches!(
+        reopened
+            .validate(schema.clone(), no_scan, None, &CancelToken::none())
+            .await,
+        Err(Error::SchemaRequiresScan { .. })
+    ));
+    let scanned = reopened
+        .validate(schema, SchemaOptions::default(), None, &CancelToken::none())
+        .await
+        .unwrap();
+    assert_eq!((scanned.checked, scanned.valid, scanned.invalid), (2, 1, 1));
+    assert_eq!(scanned.candidates_scanned, 2);
+}
+
+#[tokio::test]
+async fn file_collection_refresh_and_raw_fallback_validation() {
+    use obj_core::{CancelToken, Schema, SchemaOptions};
+
+    let dir = Directory::new();
+    dir.write("docs/a.json", r#"{"code":"dup"}"#);
+    dir.write("docs/b.json", r#"{"code":"dup"}"#);
+    dir.write("docs/broken.json", "{not valid json");
+    let mut col = JsonLoader::new(dir.0.join("docs"))
+        .unwrap()
+        .index_field("code")
+        .unwrap()
+        .build(Default::default())
+        .await
+        .unwrap();
+    let schema = Arc::new(
+        serde_json::from_str::<Schema>(
+            r#"{"type":"object","fields":{"code":{"type":"string","unique":true}}}"#,
+        )
+        .unwrap()
+        .compile()
+        .unwrap(),
+    );
+    let opts = SchemaOptions {
+        allow_scan: false,
+        ..Default::default()
+    };
+    let before = col
+        .validate(schema.clone(), opts.clone(), None, &CancelToken::none())
+        .await
+        .unwrap();
+    assert_eq!(
+        (before.checked, before.invalid, before.files_opened),
+        (2, 2, 0)
+    );
+
+    dir.write("docs/b.json", r#"{"code":"unique"}"#);
+    col.refresh().await.unwrap();
+    let after = col
+        .validate(schema, opts, None, &CancelToken::none())
+        .await
+        .unwrap();
+    assert_eq!((after.checked, after.valid, after.invalid), (2, 2, 0));
+}
+
+#[tokio::test]
+async fn multi_collection_sorted_annotate_and_relation_filtered_validate() {
+    use obj_core::{CancelToken, FileDelivery, Schema, SchemaMode, SchemaOptions};
+
+    let dir = Directory::new();
+    dir.write("people/ada.json", r#"{"name":"Ada"}"#);
+    dir.write("people/bob.json", r#"{"name":"Bob"}"#);
+    dir.write("docs/real.txt", "asset");
+    dir.write(
+        "docs/d1.json",
+        r#"{"author":"ada","asset":"real.txt","n":2,"extra":"ok"}"#,
+    );
+    dir.write(
+        "docs/d2.json",
+        r#"{"author":"bob","asset":"missing.txt","n":1,"extra":99}"#,
+    );
+    let mut index = JsonIndex::new();
+    JsonLoader::new(dir.0.join("people"))
+        .unwrap()
+        .index_field("name")
+        .unwrap()
+        .build_into(&mut index, "people", Default::default())
+        .await
+        .unwrap();
+    JsonLoader::new(dir.0.join("docs"))
+        .unwrap()
+        .index_relation("author", "people")
+        .unwrap()
+        .index_field("asset")
+        .unwrap()
+        .index_field("n")
+        .unwrap()
+        .build_into(&mut index, "docs", Default::default())
+        .await
+        .unwrap();
+    let doc_schema = Arc::new(
+        serde_json::from_str::<Schema>(
+            r#"{"type":"object","fields":{
+                "asset":{"type":"file","path_check":"exists"},
+                "extra":{"type":"string"}
+            }}"#,
+        )
+        .unwrap()
+        .compile()
+        .unwrap(),
+    );
+    let filtered = index
+        .validate(
+            "docs",
+            doc_schema.clone(),
+            SchemaOptions {
+                check_filesystem: true,
+                ..Default::default()
+            },
+            Some(Arc::new(Query::parse(r#"author.name = "Ada""#).unwrap())),
+            &CancelToken::none(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (filtered.checked, filtered.valid, filtered.invalid),
+        (1, 1, 0)
+    );
+    assert_eq!(filtered.fs_stats_performed, 1);
+
+    let schemas: std::collections::BTreeMap<String, Arc<obj_core::CompiledSchema>> =
+        [("docs".into(), doc_schema)].into_iter().collect();
+    let count_annotate = index
+        .query_many(&["docs", "people"], Query::default())
+        .schemas(schemas.clone(), SchemaOptions::default())
+        .count()
+        .await
+        .unwrap();
+    assert_eq!(count_annotate, 4);
+
+    let mut seen = Vec::new();
+    index
+        .query_many(&["docs", "people"], Query::parse("SORT BY n DESC").unwrap())
+        .schemas(
+            schemas,
+            SchemaOptions {
+                mode: SchemaMode::Annotate,
+                ..Default::default()
+            },
+        )
+        .delivery(FileDelivery::Locator)
+        .for_each(|r| {
+            assert!(r.result.record.is_none());
+            assert!(r.result.payload.is_none());
+            seen.push((
+                r.collection.to_owned(),
+                r.result.hit.id.to_owned(),
+                r.result.validation.map(|v| v.valid),
+            ));
+        })
+        .await
+        .unwrap();
+    assert_eq!(seen.len(), 4);
+    assert!(seen.contains(&("docs".into(), "d1".into(), Some(true))));
+    assert!(seen.contains(&("docs".into(), "d2".into(), Some(false))));
+    assert!(seen.contains(&("people".into(), "ada".into(), None)));
+}

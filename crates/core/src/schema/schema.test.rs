@@ -419,3 +419,380 @@ fn decimal_enum_round_trip_preserves_exact_value() {
     let decoded: Schema = serde_json::from_str(&wire).unwrap();
     assert_eq!(schema.root.enum_values, decoded.root.enum_values);
 }
+
+#[test]
+fn standalone_collection_validates_indexed_relation_without_scan() {
+    use crate::{Collection, Path, Query, Settings, Value};
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    let row = |val: Value| Value::Object(BTreeMap::from([("author".into(), val)]));
+    let rows = [
+        row(Value::Relation {
+            collection: "people".into(),
+            id: "p1".into(),
+        }),
+        row(Value::Relation {
+            collection: "orgs".into(),
+            id: "o1".into(),
+        }),
+        row(Value::String("not-a-relation".into())),
+    ];
+    let col = Collection::build(&rows, Settings::new().field(Path::field("author"))).unwrap();
+    let schema = serde_json::from_value::<Schema>(json!({
+        "type": "object",
+        "fields": { "author": { "type": { "relation": { "target": "people" } } } }
+    }))
+    .unwrap()
+    .compile()
+    .unwrap();
+    let opts = SchemaOptions {
+        allow_scan: false,
+        mode: SchemaMode::InvalidOnly,
+        ..Default::default()
+    };
+    let summary = col.validate(&schema, &opts, None).unwrap();
+    assert_eq!((summary.checked, summary.valid, summary.invalid), (3, 1, 2));
+    assert_eq!(summary.candidates_scanned, 0);
+    assert_eq!(summary.by_rule[0].route, ValidationRoute::IndexDictionary);
+    let hits = col
+        .query(&Query::default())
+        .schema(&schema, opts)
+        .collect()
+        .unwrap();
+    assert_eq!(hits.hits.len(), 2);
+    assert!(matches!(
+        &hits.hits[0].validation.as_ref().unwrap().violations[0].kind,
+        ViolationKind::WrongRelationTarget { expected, actual }
+            if expected == "people" && actual == "orgs"
+    ));
+    assert!(matches!(
+        &hits.hits[1].validation.as_ref().unwrap().violations[0].kind,
+        ViolationKind::WrongType { .. }
+    ));
+}
+
+#[test]
+fn duplicate_value_reports_actual_value_across_segments_and_scopes() {
+    use crate::{Collection, Path, Query, Settings, Value};
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    let row = |tag: &str, code: Value| {
+        Value::Object(BTreeMap::from([
+            ("tag".into(), Value::String(tag.to_owned().into())),
+            ("code".into(), code),
+        ]))
+    };
+    let rows = [
+        row("a", Value::Number("1".into())),
+        row("b", Value::Number("1.00".into())),
+        row("a", Value::String("dup".into())),
+        row("a", Value::String("dup".into())),
+        row("a", Value::Null),
+        row("a", Value::Null),
+    ];
+    let schema = serde_json::from_value::<Schema>(json!({
+        "type": "object",
+        "fields": { "code": { "type": "any", "nullable": true, "unique": true } }
+    }))
+    .unwrap()
+    .compile()
+    .unwrap();
+    let indexed = Collection::build_segmented(
+        &rows,
+        Settings::new()
+            .field(Path::field("tag"))
+            .field(Path::field("code")),
+        2,
+    )
+    .unwrap();
+    let scanned = Collection::build_segmented(&rows, Settings::new(), 2).unwrap();
+    let query = Query::parse(r#"tag = "a""#).unwrap();
+    for (scope, expected_invalid) in [
+        (UniquenessScope::Collection, 3usize),
+        (UniquenessScope::QueryScope, 2usize),
+    ] {
+        let opts = SchemaOptions {
+            mode: SchemaMode::InvalidOnly,
+            uniqueness_scope: scope,
+            ..Default::default()
+        };
+        let a = indexed
+            .query(&query)
+            .schema(&schema, opts.clone())
+            .collect()
+            .unwrap();
+        let b = scanned
+            .query(&query)
+            .schema(&schema, opts)
+            .collect()
+            .unwrap();
+        assert_eq!(a.hits.len(), expected_invalid);
+        assert_eq!(
+            a.hits.iter().map(|h| h.ordinal).collect::<Vec<_>>(),
+            b.hits.iter().map(|h| h.ordinal).collect::<Vec<_>>()
+        );
+        for (ha, hb) in a.hits.iter().zip(&b.hits) {
+            assert_eq!(ha.validation, hb.validation);
+            let v = &ha.validation.as_ref().unwrap().violations[0];
+            assert!(matches!(
+                v.kind,
+                ViolationKind::DuplicateValue { occurrences: 2 }
+            ));
+            assert!(v.actual_value.is_some());
+        }
+    }
+}
+
+#[test]
+fn resident_query_modes_pagination_evidence_and_diagnostics() {
+    use crate::{Collection, EvidenceOptions, Path, Query, Settings};
+    use serde_json::json;
+
+    let rows = [
+        json!({"name": "a", "n": 10}),
+        json!({"name": "b", "n": 1}),
+        json!({"name": "c", "n": 20}),
+        json!({"name": "d", "n": 2}),
+        json!({"name": "e", "n": 30}),
+    ];
+    let col = Collection::build(
+        &rows,
+        Settings::new()
+            .field(Path::field("name"))
+            .field(Path::field("n")),
+    )
+    .unwrap();
+    let schema = serde_json::from_value::<Schema>(json!({
+        "type": "object",
+        "fields": { "n": { "type": "integer", "number": { "min": "10" } } }
+    }))
+    .unwrap()
+    .compile()
+    .unwrap();
+    let q = Query::parse("SORT BY n DESC").unwrap();
+    let valid_page = col
+        .query(&q)
+        .offset(1)
+        .limit(1)
+        .schema(
+            &schema,
+            SchemaOptions {
+                mode: SchemaMode::ValidOnly,
+                allow_scan: false,
+                ..Default::default()
+            },
+        )
+        .collect()
+        .unwrap();
+    assert_eq!(valid_page.summary.total, 3);
+    assert_eq!(valid_page.hits.len(), 1);
+    assert_eq!(valid_page.hits[0].ordinal, 2);
+    assert!(valid_page.hits[0].validation.as_ref().unwrap().valid);
+
+    let mut annotated = Vec::new();
+    let q_ev = Query::parse("n >= 1").unwrap();
+    let summary = col
+        .query(&q_ev)
+        .schema(
+            &schema,
+            SchemaOptions {
+                mode: SchemaMode::Annotate,
+                allow_scan: false,
+                ..Default::default()
+            },
+        )
+        .evidence(EvidenceOptions::default())
+        .for_each(|hit| {
+            annotated.push((
+                hit.ordinal,
+                hit.validation.unwrap().valid,
+                hit.evidence.is_some(),
+            ));
+        })
+        .unwrap();
+    assert_eq!(summary.total, 5);
+    assert_eq!(annotated.iter().filter(|(_, v, _)| !v).count(), 2);
+    assert!(annotated.iter().all(|(_, _, ev)| *ev));
+
+    let mut diag_hits = 0usize;
+    let diag = col
+        .query(&q_ev)
+        .schema(
+            &schema,
+            SchemaOptions {
+                mode: SchemaMode::InvalidOnly,
+                allow_scan: false,
+                ..Default::default()
+            },
+        )
+        .diagnostics(|_| {
+            diag_hits += 1;
+        })
+        .unwrap();
+    assert_eq!((diag.summary.total, diag_hits), (2, 2));
+}
+
+#[test]
+fn deep_nested_required_and_array_min_items_fast_path() {
+    use crate::{Collection, Path, Settings};
+    use serde_json::json;
+
+    let schema = serde_json::from_value::<Schema>(json!({
+        "type": "object",
+        "fields": {
+            "a": {
+                "type": "object",
+                "fields": {
+                    "b": {
+                        "type": "object",
+                        "nullable": true,
+                        "fields": { "c": { "type": "string", "required": true } }
+                    }
+                }
+            },
+            "tags": { "type": "array", "array": { "min_items": 1 } }
+        }
+    }))
+    .unwrap()
+    .compile()
+    .unwrap();
+    let rows = [
+        json!({"tags": ["ok"]}),
+        json!({"a": {}, "tags": ["ok"]}),
+        json!({"a": {"b": null}, "tags": ["ok"]}),
+        json!({"a": {"b": {}}, "tags": ["ok"]}),
+        json!({"a": {"b": {"c": "hi"}}, "tags": []}),
+    ];
+    let indexed = Collection::build(
+        &rows,
+        Settings::new()
+            .field(Path::field("a"))
+            .field(Path::from_keys(["a", "b"]))
+            .field(Path::from_keys(["a", "b", "c"]))
+            .field(Path::field("tags")),
+    )
+    .unwrap();
+    let scanned = Collection::build(&rows, Settings::new()).unwrap();
+    let opts = SchemaOptions {
+        allow_scan: false,
+        ..Default::default()
+    };
+    let a = indexed.validate(&schema, &opts, None).unwrap();
+    let b = scanned
+        .validate(&schema, &SchemaOptions::default(), None)
+        .unwrap();
+    assert_eq!(
+        (a.checked, a.valid, a.invalid, a.candidates_scanned),
+        (5, 3, 2, 0)
+    );
+    assert_eq!((a.valid, a.invalid), (b.valid, b.invalid));
+    assert!(a.by_rule.iter().any(|r| {
+        r.path == Path::field("tags")
+            && r.route == ValidationRoute::IndexBitmap
+            && r.violating_records == 1
+    }));
+}
+
+#[test]
+fn filesystem_policy_overrides_and_stat_deduplication() {
+    use crate::{Collection, Path, Settings};
+    use serde_json::json;
+
+    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let abs_cargo = manifest_dir.join("Cargo.toml").display().to_string();
+    let rows = [
+        json!({"f": "Cargo.toml", "d": "src", "abs": abs_cargo}),
+        json!({"f": "Cargo.toml", "d": "Cargo.toml", "abs": abs_cargo}),
+        json!({"f": "does-not-exist.txt", "d": "src", "abs": abs_cargo}),
+    ];
+    let col = Collection::build(
+        &rows,
+        Settings::new()
+            .field(Path::field("f"))
+            .field(Path::field("d"))
+            .field(Path::field("abs")),
+    )
+    .unwrap();
+    let schema = serde_json::from_value::<Schema>(json!({
+        "type": "object",
+        "fields": {
+            "f": { "type": "file", "path_check": "exists" },
+            "d": { "type": "directory", "path_check": "syntax_only" },
+            "abs": { "type": "file", "path_check": "exists" }
+        }
+    }))
+    .unwrap()
+    .compile()
+    .unwrap();
+    let opts = SchemaOptions {
+        allow_scan: false,
+        check_filesystem: true,
+        fs_base_dir: Some(manifest_dir),
+        ..Default::default()
+    };
+    let summary = col.validate(&schema, &opts, None).unwrap();
+    assert_eq!((summary.checked, summary.valid, summary.invalid), (3, 2, 1));
+    assert_eq!(summary.candidates_scanned, 0);
+    // "Cargo.toml", "does-not-exist.txt", and abs_cargo are only stat'd once each;
+    // "d" has path_check: syntax_only so it performs zero stats.
+    assert_eq!(summary.fs_stats_performed, 3);
+}
+
+#[test]
+fn schema_options_bounds_and_check_values_false() {
+    use crate::{Collection, Path, Settings};
+    use serde_json::json;
+
+    let schema = serde_json::from_value::<Schema>(json!({
+        "type": "object",
+        "fields": {
+            "email": { "type": "email", "required": true, "unique": true },
+            "n": { "type": "integer", "number": { "min": "10" }, "enum": [10, 20] }
+        }
+    }))
+    .unwrap()
+    .compile()
+    .unwrap();
+    let rows = [
+        json!({"email": "not-an-email", "n": 5}),
+        json!({"email": "not-an-email", "n": 1.5}),
+        json!({"n": 10}),
+    ];
+    let col = Collection::build(
+        &rows,
+        Settings::new()
+            .field(Path::field("email"))
+            .field(Path::field("n")),
+    )
+    .unwrap();
+    for bad_opts in [
+        SchemaOptions {
+            max_violations_per_record: 0,
+            ..Default::default()
+        },
+        SchemaOptions {
+            max_violations_per_record: SCHEMA_VIOLATIONS_MAX + 1,
+            ..Default::default()
+        },
+        SchemaOptions {
+            max_value_bytes: SCHEMA_VALUE_BYTES_MAX + 1,
+            ..Default::default()
+        },
+    ] {
+        assert!(matches!(
+            col.validate(&schema, &bad_opts, None),
+            Err(crate::Error::InvalidSchema(_))
+        ));
+    }
+    let type_only = SchemaOptions {
+        check_values: false,
+        allow_scan: false,
+        ..Default::default()
+    };
+    let summary = col.validate(&schema, &type_only, None).unwrap();
+    // Row 0 passes (string accepted for email when check_values=false, 5 is integer).
+    // Row 1 fails (1.5 is not integer). Row 2 fails (missing required email).
+    assert_eq!((summary.checked, summary.valid, summary.invalid), (3, 1, 2));
+}

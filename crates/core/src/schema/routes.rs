@@ -48,72 +48,87 @@ impl<'a> Coverage<'a> {
     ) -> Result<Vec<Rule<'a>>, Error> {
         let mut rules = Vec::new();
         for (id, node) in schema.nodes.iter().enumerate() {
-            if node.path.0.contains(&PathStep::Each) {
-                continue;
-            }
-            let path = &node.path.0;
-            let field = self.field(path);
-            let parent = path
-                .split_last()
-                .filter(|(_, p)| !p.is_empty())
-                .and_then(|(_, p)| self.field(p))
-                .filter(|f| !f.has_terminal_array);
-            let mut add = |check, route| {
-                rules.push(Rule {
-                    node: id,
-                    check,
-                    route,
-                    field,
-                    parent,
-                })
-            };
-            if node.field.required && !path.is_empty() {
-                let covered = field.is_some() && (path.len() == 1 || parent.is_some());
-                add(
-                    Check::Required,
-                    route(covered, ValidationRoute::IndexBitmap),
-                );
-            }
-            if !(path.is_empty() && node.field.kind == SchemaType::Object) {
-                add(Check::Value, self.value_route(node, field, options));
-            }
-            if !node.field.additional_fields {
-                let proven = self.complete_paths.is_some_and(|paths| {
-                    paths.iter().all(|p| {
-                        !p.0.starts_with(path) || p.0.get(path.len()).is_none_or(|step|
-                        matches!(step,PathStep::Key(name) if node.children.contains_key(name)))
-                    })
-                });
-                add(Check::Keys, route(proven, ValidationRoute::SeenPaths));
-            }
-            if let Some(array) = &node.field.array
-                && options.check_values
-            {
-                let simple = array.min_items.unwrap_or(0) <= 1
-                    && array.max_items.is_none()
-                    && !array.unique_items;
-                add(
-                    Check::Array,
-                    route(field.is_some() && simple, ValidationRoute::IndexBitmap),
-                );
-            }
-            if node.item.is_some() {
-                add(Check::Items, ValidationRoute::RecordScan);
-            }
-            if node.field.unique && options.check_values {
-                add(
-                    Check::Unique,
-                    route(
-                        field.is_some_and(|f| !f.has_terminal_array),
-                        ValidationRoute::IndexUniqueness,
-                    ),
-                );
+            if !node.path.0.contains(&PathStep::Each) {
+                self.plan_node(id, node, options, &mut rules);
             }
         }
         if !options.allow_scan {
             Self::require_coverage(schema, &rules)?;
         }
         Ok(rules)
+    }
+
+    fn plan_node(
+        &self,
+        id: usize,
+        node: &Node,
+        options: &SchemaOptions,
+        rules: &mut Vec<Rule<'a>>,
+    ) {
+        let path = &node.path.0;
+        let field = self.field(path);
+        let parent = path
+            .split_last()
+            .filter(|(_, p)| !p.is_empty())
+            .and_then(|(_, p)| self.field(p))
+            .filter(|f| !f.has_terminal_array);
+        let mut add = |check, route| {
+            rules.push(Rule {
+                node: id,
+                check,
+                route,
+                field,
+                parent,
+            })
+        };
+        if node.field.required && !path.is_empty() {
+            let covered = field.is_some() && (path.len() == 1 || parent.is_some());
+            add(
+                Check::Required,
+                route(covered, ValidationRoute::IndexBitmap),
+            );
+        }
+        if !(path.is_empty() && node.field.kind == SchemaType::Object) {
+            add(Check::Value, self.value_route(node, field, options));
+        }
+        if !node.field.additional_fields {
+            let proven = self.seen_paths_allow_only(path, node);
+            add(Check::Keys, route(proven, ValidationRoute::SeenPaths));
+        }
+        if let Some(array) = &node.field.array
+            && options.check_values
+        {
+            let simple = array.min_items.unwrap_or(0) <= 1
+                && array.max_items.is_none()
+                && !array.unique_items;
+            add(
+                Check::Array,
+                route(field.is_some() && simple, ValidationRoute::IndexBitmap),
+            );
+        }
+        if node.item.is_some() {
+            add(Check::Items, ValidationRoute::RecordScan);
+        }
+        if node.field.unique && options.check_values {
+            add(
+                Check::Unique,
+                route(
+                    field.is_some_and(|f| !f.has_terminal_array),
+                    ValidationRoute::IndexUniqueness,
+                ),
+            );
+        }
+    }
+
+    fn seen_paths_allow_only(&self, path: &[PathStep], node: &Node) -> bool {
+        self.complete_paths.is_some_and(|paths| {
+            paths.iter().all(|p| {
+                !p.0.starts_with(path)
+                    || p.0.get(path.len()).is_none_or(|step| {
+                        matches!(step, PathStep::Key(name) if node.children.contains_key(name))
+                    })
+            })
+        })
     }
 
     fn require_coverage(schema: &CompiledSchema, rules: &[Rule<'_>]) -> Result<(), Error> {
@@ -150,11 +165,12 @@ impl<'a> Coverage<'a> {
             OneOf(types) => types.as_slice(),
             ty => std::slice::from_ref(ty),
         };
-        if o.check_values
+        if self.relations
+            && o.check_values
             && o.check_relations
             && types.iter().any(|ty| matches!(ty, Relation { .. }))
         {
-            return route(self.relations, IndexRelation);
+            return IndexRelation;
         }
         if matches!(n.field.kind, Integer | OneOf(_))
             || o.check_values

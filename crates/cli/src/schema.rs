@@ -46,9 +46,6 @@ impl ActiveSchemas {
                 "no schema configured; pass --schema <FILE> or configure schema in obj.json".into(),
             );
         }
-        if !(args.validate || args.schema.is_some() || args.schema_mode.is_some()) {
-            return Ok(None);
-        }
         Ok(Some(Self {
             schemas,
             options: SchemaOptions {
@@ -110,11 +107,18 @@ pub(crate) async fn summarize(
         }
     }
     if args.format == OutputFormat::Json {
-        writeln!(writer, "{}", serde_json::Value::Array(summaries)).map_err(|e| e.to_string())?;
+        let array = serde_json::Value::Array(summaries);
+        let encoded = if args.pretty {
+            serde_json::to_string_pretty(&array)
+        } else {
+            serde_json::to_string(&array)
+        }
+        .map_err(|e| e.to_string())?;
+        writeln!(writer, "{encoded}").map_err(|e| e.to_string())?;
     }
     writer.flush().map_err(|e| e.to_string())?;
     Ok(if invalid {
-        ExitCode::Arguments
+        ExitCode::VALIDATION_FAILED
     } else {
         ExitCode::Success
     })

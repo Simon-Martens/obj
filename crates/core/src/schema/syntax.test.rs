@@ -81,3 +81,52 @@ fn syntax_limits_and_repeated_metadata_probes() {
     ));
     assert_eq!(fs.stats_performed, 1);
 }
+
+#[test]
+fn url_email_and_path_edge_cases() {
+    for valid_url in [
+        "https://user:pass@example.org:8080/a/b?k=v#frag",
+        "http://127.0.0.1:0/",
+        "custom+scheme-1.0:opaque/value",
+        "file:///tmp/example.json",
+    ] {
+        assert_eq!(validate_url(valid_url), Ok(()), "{valid_url}");
+    }
+    for invalid_url in [
+        " https://example.org",
+        "https://example.org ",
+        "https://example.org/a b",
+        "https://user@host:abc/",
+        "https://-bad.example.org",
+        "file://",
+        "https://[::1]/bad\tpath",
+    ] {
+        assert!(validate_url(invalid_url).is_err(), "{invalid_url}");
+    }
+    for valid_email in [
+        "a@b.co",
+        "first.last+tag_1@sub-domain.example.org",
+        &format!("{}@example.org", "a".repeat(64)),
+    ] {
+        assert_eq!(validate_email(valid_email), Ok(()), "{valid_email}");
+    }
+    for invalid_email in [
+        "",
+        "@example.org",
+        "a@",
+        "a.@example.org",
+        "a b@example.org",
+        "a@-example.org",
+        "a@example.c",
+        "a@ex_ample.org",
+        "ü@example.org",
+    ] {
+        assert!(validate_email(invalid_email).is_err(), "{invalid_email}");
+    }
+    assert!(validate_path_syntax(".", true).is_ok());
+    assert!(validate_path_syntax("..", true).is_ok());
+    assert!(validate_path_syntax("dir/file.txt", false).is_ok());
+    assert!(validate_path_syntax("dir/file.txt/", false).is_err());
+    assert!(validate_path_syntax("", false).is_err());
+    assert!(validate_path_syntax("a\rb", false).is_err());
+}

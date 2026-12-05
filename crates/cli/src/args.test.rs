@@ -164,3 +164,53 @@ fn validates_tag_flags_and_allows_tag_only_queries() {
         );
     }
 }
+
+#[test]
+fn rejects_schema_modifier_flags_without_activation() {
+    for argv in [
+        vec!["obj", "--check-fs"],
+        vec!["obj", "--strict-schema-tags"],
+        vec!["obj", "--no-schema-scan"],
+        vec!["obj", "--check-fs", "n = 1"],
+    ] {
+        let err = Arguments::try_parse_from(&argv)
+            .unwrap()
+            .validate()
+            .unwrap_err();
+        assert!(err.contains("schema options require"), "{argv:?}: {err}");
+    }
+    for argv in [
+        vec!["obj", "--validate", "--check-fs"],
+        vec!["obj", "--schema", "s.json", "--no-schema-scan"],
+        vec![
+            "obj",
+            "--schema-mode",
+            "invalid-only",
+            "--strict-schema-tags",
+        ],
+    ] {
+        Arguments::try_parse_from(&argv)
+            .unwrap()
+            .validate()
+            .unwrap();
+    }
+}
+
+#[test]
+fn rejects_validate_with_conflicting_modes() {
+    for flag in [
+        vec!["--tui"],
+        vec!["--fields"],
+        vec!["--facets", "a"],
+        vec!["--query-file", "q.txt"],
+        vec!["--output", "out.json"],
+    ] {
+        let mut argv = vec!["obj", "--validate"];
+        argv.extend(flag);
+        let rejected = match Arguments::try_parse_from(&argv) {
+            Err(_) => true,
+            Ok(parsed) => parsed.validate().is_err(),
+        };
+        assert!(rejected, "{argv:?}");
+    }
+}

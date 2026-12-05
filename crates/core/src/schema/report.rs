@@ -184,17 +184,16 @@ impl<'a> Execution<'a> {
                 self.options.strict_scalar_tags,
             )
         };
-        if let Some(count) = key
-            .as_ref()
-            .and_then(|k| self.counts[i].0.get(k))
-            .filter(|n| **n > 1)
+        if let Some(key) = key.as_ref()
+            && let Some(count) = self.counts[i].0.get(key).filter(|n| **n > 1)
         {
+            let value = duplicate_actual_value(key);
             local.push(
                 &n.path,
                 ViolationKind::DuplicateValue {
                     occurrences: *count,
                 },
-                None,
+                value.as_deref(),
             );
         }
         Ok(())
@@ -322,6 +321,27 @@ fn forward_key(seg: &FieldSegment, slot: u32, strict: bool) -> Option<plan::Enum
         .and_then(|k| unique::canonical(k, &seg.relation_targets, strict))
 }
 
+fn duplicate_actual_value(key: &plan::EnumKey) -> Option<String> {
+    match key {
+        plan::EnumKey::Relation(collection, id) => Some(format!("{collection}:{id}")),
+        plan::EnumKey::Scalar(scalar) => match scalar {
+            ScalarKey::Bool(v) => Some(v.to_string()),
+            ScalarKey::Number(n) => Some(n.to_decimal_string()),
+            ScalarKey::String(s)
+            | ScalarKey::Id(s)
+            | ScalarKey::Url(s)
+            | ScalarKey::Email(s)
+            | ScalarKey::File(s)
+            | ScalarKey::Directory(s) => Some(s.clone()),
+            ScalarKey::Date(v) => Some(v.to_string()),
+            ScalarKey::Time(v) => Some(v.to_string()),
+            ScalarKey::Datetime(v) => Some(v.to_string()),
+            ScalarKey::Ip(v) => Some(v.to_string()),
+            _ => None,
+        },
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn indexed_report(
     r: &Rule<'_>,
@@ -335,18 +355,7 @@ fn indexed_report(
 ) -> Result<(), Error> {
     let seg = &r.field.unwrap().segments()[s];
     if r.check == Check::Required {
-        if seg
-            .present
-            .as_ref()
-            .is_some_and(|present| !present.contains(slot))
-            && r.parent.is_none_or(|parent| {
-                let store = parent.segments()[s].store.as_flat();
-                store.contains_key_slot(&ScalarKey::EmptyObject, slot)
-                    || store.contains_key_slot(&ScalarKey::NonEmptyObject, slot)
-            })
-        {
-            out.push(&n.path, ViolationKind::MissingRequired, None);
-        }
+        report_missing_required(r, seg, s, slot, n, out);
         return Ok(());
     }
     let store = seg.store.as_flat();
@@ -370,28 +379,58 @@ fn indexed_report(
                 );
             }
         } else {
-            let mut bytes = Vec::new();
-            flat::encode_key(&k, &mut bytes);
-            if let Some(kind) = index_eval::key_failure(&bytes, seg, n, options, fs, relations)? {
-                let val = if k.is_container() {
-                    None
-                } else {
-                    Some(crate::storage::field::scalar_key_to_value(
-                        &k,
-                        &seg.relation_targets,
-                    ))
-                };
-                out.push(
-                    &n.path,
-                    kind,
-                    val.as_ref().and_then(|v| match v {
-                        crate::Value::Number(n) => Some(n.as_ref()),
-                        v => v.scalar_text(),
-                    }),
-                );
-            }
+            report_indexed_value(&k, seg, n, options, fs, relations, out)?;
         }
     }
+    Ok(())
+}
+
+fn report_missing_required(
+    r: &Rule<'_>,
+    seg: &FieldSegment,
+    s: usize,
+    slot: u32,
+    n: &plan::Node,
+    out: &mut Collector,
+) {
+    let missing = seg
+        .present
+        .as_ref()
+        .is_some_and(|present| !present.contains(slot));
+    let parent_is_object = r.parent.is_none_or(|parent| {
+        let store = parent.segments()[s].store.as_flat();
+        store.contains_key_slot(&ScalarKey::EmptyObject, slot)
+            || store.contains_key_slot(&ScalarKey::NonEmptyObject, slot)
+    });
+    if missing && parent_is_object {
+        out.push(&n.path, ViolationKind::MissingRequired, None);
+    }
+}
+
+fn report_indexed_value(
+    k: &ScalarKey,
+    seg: &FieldSegment,
+    n: &plan::Node,
+    options: &SchemaOptions,
+    fs: &mut FsStatCache,
+    relations: Option<&dyn RelationLookup>,
+    out: &mut Collector,
+) -> Result<(), Error> {
+    let mut bytes = Vec::new();
+    flat::encode_key(k, &mut bytes);
+    let Some(kind) = index_eval::key_failure(&bytes, seg, n, options, fs, relations)? else {
+        return Ok(());
+    };
+    let val = (!k.is_container())
+        .then(|| crate::storage::field::scalar_key_to_value(k, &seg.relation_targets));
+    out.push(
+        &n.path,
+        kind,
+        val.as_ref().and_then(|v| match v {
+            crate::Value::Number(n) => Some(n.as_ref()),
+            v => v.scalar_text(),
+        }),
+    );
     Ok(())
 }
 

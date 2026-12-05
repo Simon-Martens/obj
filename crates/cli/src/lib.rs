@@ -25,8 +25,14 @@ use crate::runner::{OpenedWorkspace, QueryLineSource, build_query};
 pub enum ExitCode {
     Success = 0,
     Operation = 1,
+    /// Invalid CLI arguments, or schema validation found invalid records (`--validate`).
     Arguments = 2,
     Cancelled = 130,
+}
+
+impl ExitCode {
+    /// Exit code `2` when `--validate` reports one or more invalid records.
+    pub const VALIDATION_FAILED: Self = Self::Arguments;
 }
 
 /// Run the non-interactive CLI pipeline against `cwd`, writing formatted output to `writer`.
