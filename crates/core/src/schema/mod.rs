@@ -1,4 +1,7 @@
+mod index_eval;
 mod plan;
+mod record_eval;
+mod scalar;
 pub use plan::CompiledSchema;
 mod syntax;
 mod wire;

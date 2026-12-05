@@ -12,19 +12,19 @@ use crate::{
 
 use super::{KeyBounds, Posting, Slots};
 
-const TAG_NULL: u8 = 0;
-const TAG_BOOL: u8 = 1;
-const TAG_NUMBER: u8 = 2;
-pub(super) const TAG_STRING: u8 = 3;
-pub(super) const TAG_EMPTY_ARRAY: u8 = 4;
-pub(super) const TAG_NON_EMPTY_ARRAY: u8 = 5;
-const TAG_EMPTY_OBJECT: u8 = 6;
+pub(crate) const TAG_NULL: u8 = 0;
+pub(crate) const TAG_BOOL: u8 = 1;
+pub(crate) const TAG_NUMBER: u8 = 2;
+pub(crate) const TAG_STRING: u8 = 3;
+pub(crate) const TAG_EMPTY_ARRAY: u8 = 4;
+pub(crate) const TAG_NON_EMPTY_ARRAY: u8 = 5;
+pub(crate) const TAG_EMPTY_OBJECT: u8 = 6;
 pub(crate) const TAG_NON_EMPTY_OBJECT: u8 = 7;
-const TAG_DATE: u8 = 8;
-const TAG_TIME: u8 = 9;
-const TAG_DATETIME: u8 = 10;
-const TAG_IP_V4: u8 = 11;
-const TAG_IP_V6: u8 = 12;
+pub(crate) const TAG_DATE: u8 = 8;
+pub(crate) const TAG_TIME: u8 = 9;
+pub(crate) const TAG_DATETIME: u8 = 10;
+pub(crate) const TAG_IP_V4: u8 = 11;
+pub(crate) const TAG_IP_V6: u8 = 12;
 pub(crate) const TAG_ID: u8 = 13;
 pub(crate) const TAG_URL: u8 = 14;
 pub(crate) const TAG_EMAIL: u8 = 15;
@@ -1059,6 +1059,18 @@ impl FlatFieldStore {
         assert!(buf.len() - offset >= size_of::<u32>());
         let raw: [u8; 4] = buf[offset..offset + 4].try_into().unwrap();
         u32::from_le_bytes(raw) as usize
+    }
+
+    /// Lowest wire tag present in this segment dictionary.
+    pub(crate) fn first_key_tag(&self) -> Option<u8> {
+        (self.count > 0).then(|| self.key_slice(0)[0])
+    }
+
+    /// Highest wire tag present in this segment dictionary.
+    pub(crate) fn last_key_tag(&self) -> Option<u8> {
+        self.count
+            .checked_sub(1)
+            .map(|i| self.key_slice(i as usize)[0])
     }
 
     fn key_slice(&self, index: usize) -> &[u8] {

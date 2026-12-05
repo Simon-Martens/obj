@@ -292,6 +292,11 @@ pub(crate) struct FieldIndex {
 }
 
 impl FieldIndex {
+    /// Whether this path selected values through an implicit array traversal.
+    pub(crate) fn has_repeated_targets(&self) -> bool {
+        self.stores.iter().any(|segment| segment.repeated_targets)
+    }
+
     /// True when every segment has a single-valued flat forward column (at most one key per slot).
     ///
     /// Rejects multivalued/array fields and duplicate JSON object keys

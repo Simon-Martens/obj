@@ -64,3 +64,27 @@ fn relations_merge_deduplicate_and_rollback_cleanly() {
         ]
     );
 }
+
+#[test]
+fn completeness_survives_node_cap_and_merge() {
+    let mut trie = SeenPathTrie::default();
+    for i in 0..32 {
+        let parent = trie.enter(0, &i.to_string()).unwrap();
+        for j in 0..127 {
+            trie.enter(parent, &j.to_string()).unwrap();
+        }
+    }
+    assert!(trie.is_complete());
+    #[cfg(feature = "file-ingestion")]
+    let checkpoint = trie.checkpoint();
+    assert!(trie.enter(0, "overflow").is_none());
+    assert!(!trie.is_complete());
+    let mut merged = SeenPathTrie::default();
+    merged.merge(&trie);
+    assert!(!merged.is_complete());
+    #[cfg(feature = "file-ingestion")]
+    {
+        trie.rollback(checkpoint);
+        assert!(trie.is_complete());
+    }
+}

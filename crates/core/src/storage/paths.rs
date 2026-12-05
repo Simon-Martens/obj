@@ -24,6 +24,7 @@ pub(crate) struct SeenCheckpoint {
     dynamic: usize,
     relations: usize,
     targets: usize,
+    capped: bool,
 }
 
 /// A bounded worker-local trie. Node zero denotes the root.
@@ -33,9 +34,15 @@ pub(crate) struct SeenPathTrie {
     relation_targets: RelationTargets,
     dynamic_count: usize,
     relation_count: usize,
+    capped: bool,
 }
 
 impl SeenPathTrie {
+    /// Only a complete trie proves that an unlisted child name never occurred.
+    pub(crate) fn is_complete(&self) -> bool {
+        !self.capped && self.dynamic_count == 0
+    }
+
     pub(crate) fn enter(&mut self, parent: usize, key: &str) -> Option<usize> {
         if self.nodes.is_empty() {
             self.nodes.push(Node::default());
@@ -57,6 +64,7 @@ impl SeenPathTrie {
                     return None;
                 }
                 if self.nodes.len() > SEEN_PATHS_MAX {
+                    self.capped = true;
                     return None;
                 }
                 let id = self.nodes.len();
@@ -112,7 +120,7 @@ impl SeenPathTrie {
 
     #[cfg(feature = "file-ingestion")]
     pub(crate) fn revision(&self) -> usize {
-        self.nodes.len() + self.dynamic_count + self.relation_count
+        self.nodes.len() + self.dynamic_count + self.relation_count + usize::from(self.capped)
     }
 
     #[cfg(feature = "file-ingestion")]
@@ -122,6 +130,7 @@ impl SeenPathTrie {
             dynamic: self.dynamic_count,
             relations: self.relation_count,
             targets: self.relation_targets.len(),
+            capped: self.capped,
         }
     }
 
@@ -131,6 +140,7 @@ impl SeenPathTrie {
         if checkpoint == self.checkpoint() {
             return;
         }
+        self.capped = checkpoint.capped;
         let trim_relations = self.relation_count != checkpoint.relations;
         self.nodes.truncate(checkpoint.nodes);
         for node in &mut self.nodes {
@@ -154,6 +164,7 @@ impl SeenPathTrie {
     }
 
     pub(crate) fn merge(&mut self, other: &Self) {
+        self.capped |= other.capped;
         if !other.nodes.is_empty() {
             let remap: Vec<u32> = other
                 .relation_targets

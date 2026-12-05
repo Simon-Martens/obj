@@ -280,3 +280,30 @@ fn obj_json_parses_url_email_file_and_directory_field_types() {
     );
     assert!(ws.collections[0].make_loader().is_ok());
 }
+
+#[test]
+fn validation_schemas_resolve_relative_to_obj_json() {
+    let tmp = TempDir::new("schema");
+    fs::create_dir_all(tmp.0.join("data")).unwrap();
+    fs::write(tmp.0.join("schema.json"), r#"{"type":"integer"}"#).unwrap();
+    let config = tmp.0.join("obj.json");
+    let args =
+        Arguments::try_parse_from(["obj", "-p", tmp.0.to_str().unwrap(), "year > 0"]).unwrap();
+    let resolve = |settings| {
+        let collection = format!(r#"{{"path":"data",{settings}}}"#);
+        fs::write(
+            &config,
+            format!(r#"{{"collections":{{"books":{collection}}}}}"#),
+        )
+        .unwrap();
+        WorkspaceConfig::resolve(&args, &tmp.0)
+    };
+    for setting in [
+        r#""schema_file":"schema.json""#,
+        r#""schema":{"type":"integer"}"#,
+    ] {
+        assert!(resolve(setting).unwrap().collections[0].schema.is_some());
+    }
+    assert!(resolve(r#""schema_file":"schema.json","schema":{}"#).is_err());
+    assert!(resolve(r#""schema":{"type":"integer","items":{}}"#).is_err());
+}

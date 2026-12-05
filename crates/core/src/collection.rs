@@ -210,6 +210,7 @@ impl BuildOptions {
 
 /// An immutable collection borrowing decoded records in input order.
 pub struct Collection<'a, R> {
+    pub(crate) seen_paths_complete: bool,
     pub(crate) seen_paths: Vec<Path>,
     pub(crate) seen_relations: Vec<(Path, Vec<String>)>,
     pub(crate) records: Records<'a, R>,

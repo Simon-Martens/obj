@@ -99,6 +99,10 @@ impl From<RecordIdModeConfig> for obj_loader_json::RecordIdMode {
 #[serde(deny_unknown_fields)]
 struct CollectionConfigFile {
     #[serde(default)]
+    schema: Option<obj_core::Schema>,
+    #[serde(default)]
+    schema_file: Option<PathBuf>,
+    #[serde(default)]
     tags: Vec<String>,
     #[serde(default)]
     sub_records: Vec<SubRecordConfigFile>,
@@ -136,6 +140,8 @@ fn default_true() -> bool {
 /// Fully validated runtime specification for one JSON collection.
 #[derive(Clone, Debug)]
 pub struct CollectionSpec {
+    /// Runtime validation schema configured for this collection.
+    pub schema: Option<std::sync::Arc<obj_core::CompiledSchema>>,
     pub tags: Vec<String>,
     pub sub_records: Vec<obj_loader_json::SubRecordRule>,
     pub folder_rules: Vec<obj_loader_json::FolderRule>,
@@ -254,10 +260,13 @@ fn collection_from_config(
     } else {
         entry.extensions
     };
+    let schema = collection_schema(entry.schema, entry.schema_file, base_dir)
+        .map_err(|error| format!("collection `{name}`: {error}"))?;
     let configured = entry.locale.as_deref().or(workspace_locale);
     Ok(CollectionSpec {
         name,
         path: dir,
+        schema,
         default_collation: default_collation(args, configured)?,
         tags: entry.tags,
         sub_records: convert_sub_records(entry.sub_records),
@@ -283,6 +292,27 @@ fn collection_from_config(
         field_labels: entry.fields,
         columns: entry.columns,
     })
+}
+
+fn collection_schema(
+    inline: Option<obj_core::Schema>,
+    file: Option<PathBuf>,
+    base_dir: &Path,
+) -> Result<Option<std::sync::Arc<obj_core::CompiledSchema>>, String> {
+    let schema = match (inline, file) {
+        (Some(_), Some(_)) => return Err("schema and schema_file are mutually exclusive".into()),
+        (Some(schema), None) => schema,
+        (None, None) => return Ok(None),
+        (None, Some(path)) => {
+            let path = resolve_against(base_dir, &path);
+            let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?
+        }
+    };
+    schema
+        .compile()
+        .map(|s| Some(std::sync::Arc::new(s)))
+        .map_err(|e| e.to_string())
 }
 
 fn convert_sub_records(rules: Vec<SubRecordConfigFile>) -> Vec<obj_loader_json::SubRecordRule> {
@@ -317,6 +347,7 @@ fn adhoc_collection(
     Ok(CollectionSpec {
         name,
         path: dir,
+        schema: None,
         default_collation: collation,
         tags: Vec::new(),
         sub_records: Vec::new(),
