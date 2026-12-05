@@ -596,6 +596,7 @@ impl<'a> WorkerSegment<'a> {
 
 fn segment(piece: Piece) -> Segment {
     Segment {
+        disk_identity: None,
         disk_id: 0,
         rows: piece.rows,
         indexes: piece.index,

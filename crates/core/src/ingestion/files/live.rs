@@ -413,6 +413,7 @@ impl Publisher {
             loader,
             settings: self.settings.clone(),
             options: self.options,
+            cache_options: super::CacheOptions::default(),
             indexes,
             segments,
             state,

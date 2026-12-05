@@ -449,7 +449,7 @@ fn run_save_cache(
     let (loader, opens) = make_loader(&cfg.data_dir)?;
     let settings = review_settings(cfg.auto_fts);
     let build_started = Instant::now();
-    let col = rt.block_on(FileCollection::build(
+    let mut col = rt.block_on(FileCollection::build(
         loader,
         settings,
         BuildOptions::default(),

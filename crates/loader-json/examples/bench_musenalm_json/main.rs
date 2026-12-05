@@ -1744,7 +1744,7 @@ fn run_save_cache(
     assert!(!index_dir.as_os_str().is_empty());
     let schemas = fixture::schemas()?;
     assert_eq!(schemas.len(), EXPECTED_COLLECTIONS);
-    let built = build_json_index(runtime, schemas, build)?;
+    let mut built = build_json_index(runtime, schemas, build)?;
 
     let save_started = Instant::now();
     built.index.save(index_dir)?;
@@ -2279,7 +2279,7 @@ fn prepare_relocated_workspace(
 ) -> Result<PreparedRelocation, Box<dyn std::error::Error>> {
     assert!(!subset_cases.is_empty());
     let workspace = copy_relocate_workspace(&ws_a.join("data"))?;
-    let built = build_json_index(runtime, workspace.schemas, build)?;
+    let mut built = build_json_index(runtime, workspace.schemas, build)?;
     let before_refs: Vec<_> = built.index.collections().collect();
     let before_query = run_query_pass(runtime, subset_cases, &before_refs, None)?;
     assert!(before_query.all_page_sizes_ok);

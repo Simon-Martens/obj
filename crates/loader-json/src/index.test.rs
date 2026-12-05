@@ -271,7 +271,7 @@ fn json_index_way1_and_way2_three_collections_parity() {
 
     runtime().block_on(async {
         let orig = build_three_collection_index(&ws).await;
-        orig.save(&index_dir).unwrap();
+        orig.clone().save(&index_dir).unwrap();
         assert!(index_dir.join("index.bin").is_file());
         for name in ["agents", "entries", "contents"] {
             assert!(index_dir.join("collections").join(name).is_dir());
@@ -686,7 +686,7 @@ fn json_loader_parent_dir_path_roundtrips_save_open_refresh_and_mutations() {
     );
 
     runtime().block_on(async {
-        let built = FileCollection::build(loader, settings.clone(), BuildOptions::default())
+        let mut built = FileCollection::build(loader, settings.clone(), BuildOptions::default())
             .await
             .unwrap();
         built.save(&cache_dir).unwrap();
@@ -739,7 +739,7 @@ fn facets_follow_live_records_and_seen_paths_survive_cache_lifecycle() {
     runtime().block_on(async {
         let ws = Workspace::new("facets");
         seed_three_collections(&ws);
-        let index = build_three_collection_index(&ws).await;
+        let mut index = build_three_collection_index(&ws).await;
         assert!(
             index
                 .collection("contents")
@@ -1132,7 +1132,7 @@ fn standalone_cache_rejects_a_changed_loader_schema() {
                 .with_field_type(field("day"), obj_core::FieldType::Date)
                 .unwrap()
         };
-        let collection = FileCollection::build(typed(), settings.clone(), Default::default())
+        let mut collection = FileCollection::build(typed(), settings.clone(), Default::default())
             .await
             .unwrap();
         collection.save(ws.path("cache")).unwrap();
@@ -1644,7 +1644,7 @@ fn json_loader_unified_schema_build_open_and_build_into() {
         );
         let schema = || unified_loader(&ws);
         let build = BuildOptions::default();
-        let col = schema().build(build).await.unwrap();
+        let mut col = schema().build(build).await.unwrap();
         assert_unified_schema(&col).await;
         let cache = ws.path("cache");
         col.save(&cache).unwrap();
@@ -1761,6 +1761,43 @@ fn author_extractor(loader: JsonLoader) -> Result<JsonLoader, Error> {
     })
 }
 
+fn assert_extractor_open_errors(ws: &Workspace, build: BuildOptions, cache: CacheOptions) {
+    assert!(matches!(
+        JsonIndex::open(ws.path("saved"), build, cache),
+        Err(obj_core::OpenError::SchemaChanged)
+    ));
+    let changed = JsonIndex::open_with(ws.path("saved"), build, cache, |_, loader, settings| {
+        settings.loader_version = "2".into();
+        author_extractor(loader)
+    });
+    assert!(matches!(changed, Err(obj_core::OpenError::SchemaChanged)));
+    // Setting loader_version via the loader builder inside open_with must also be respected.
+    let changed_via_loader =
+        JsonIndex::open_with(ws.path("saved"), build, cache, |_, loader, _| {
+            author_extractor(loader.loader_version("2"))
+        });
+    assert!(matches!(
+        changed_via_loader,
+        Err(obj_core::OpenError::SchemaChanged)
+    ));
+    // Registering an extra custom FTS extractor not present in the persisted cache must fail fast.
+    let extra_extractor = JsonIndex::open_with(ws.path("saved"), build, cache, |_, loader, _| {
+        author_extractor(loader)?.custom_fts("extra", |_, _| Ok(()))
+    });
+    assert!(matches!(
+        extra_extractor,
+        Err(obj_core::OpenError::SchemaChanged)
+    ));
+    // Errors returned by the configure callback itself must not be swallowed into SchemaChanged.
+    let bad_config = JsonIndex::open_with(ws.path("saved"), build, cache, |_, loader, _| {
+        loader.custom_fts("bad.name", |_, _| Ok(()))
+    });
+    assert!(matches!(
+        bad_config,
+        Err(obj_core::OpenError::InvalidSettings(_))
+    ));
+}
+
 #[tokio::test]
 async fn staged_and_reopened_named_indexes_use_attached_extractors() {
     let ws = Workspace::new("named-fts");
@@ -1797,42 +1834,9 @@ async fn staged_and_reopened_named_indexes_use_attached_extractors() {
         .build_into_cache(&mut builder, "people")
         .await
         .unwrap();
-    let index = builder.finish().unwrap();
+    let mut index = builder.finish().unwrap();
     index.save(ws.path("saved")).unwrap();
-    assert!(matches!(
-        JsonIndex::open(ws.path("saved"), build, cache),
-        Err(obj_core::OpenError::SchemaChanged)
-    ));
-    let changed = JsonIndex::open_with(ws.path("saved"), build, cache, |_, loader, settings| {
-        settings.loader_version = "2".into();
-        author_extractor(loader)
-    });
-    assert!(matches!(changed, Err(obj_core::OpenError::SchemaChanged)));
-    // Setting loader_version via the loader builder inside open_with must also be respected.
-    let changed_via_loader =
-        JsonIndex::open_with(ws.path("saved"), build, cache, |_, loader, _| {
-            author_extractor(loader.loader_version("2"))
-        });
-    assert!(matches!(
-        changed_via_loader,
-        Err(obj_core::OpenError::SchemaChanged)
-    ));
-    // Registering an extra custom FTS extractor not present in the persisted cache must fail fast.
-    let extra_extractor = JsonIndex::open_with(ws.path("saved"), build, cache, |_, loader, _| {
-        author_extractor(loader)?.custom_fts("extra", |_, _| Ok(()))
-    });
-    assert!(matches!(
-        extra_extractor,
-        Err(obj_core::OpenError::SchemaChanged)
-    ));
-    // Errors returned by the configure callback itself must not be swallowed into SchemaChanged.
-    let bad_config = JsonIndex::open_with(ws.path("saved"), build, cache, |_, loader, _| {
-        loader.custom_fts("bad.name", |_, _| Ok(()))
-    });
-    assert!(matches!(
-        bad_config,
-        Err(obj_core::OpenError::InvalidSettings(_))
-    ));
+    assert_extractor_open_errors(&ws, build, cache);
     // Calling `.settings(...)` after `.custom_fts(...)` preserves registered custom FTS names.
     let preserved = author_extractor(load())
         .unwrap()
@@ -1849,28 +1853,32 @@ async fn staged_and_reopened_named_indexes_use_attached_extractors() {
         })
         .unwrap();
     for index in [&index, &reopened] {
-        let people = index.collection("people").unwrap();
-        for query in [
-            r#"author:"Ada/Lovelace""#,
-            r#"author:"ADA/LOVELACE":i"#,
-            "author:/ada.lovelace/i",
-        ] {
-            assert_eq!(
-                run_bytes(people, Query::parse(query).unwrap())
-                    .await
-                    .0
-                    .len(),
-                1
-            );
-        }
-        for query in [r#"author:"omitted""#, r#""Ada/Lovelace""#] {
-            assert!(
-                run_bytes(people, Query::parse(query).unwrap())
-                    .await
-                    .0
-                    .is_empty()
-            );
-        }
+        assert_author_queries(index).await;
+    }
+}
+
+async fn assert_author_queries(index: &JsonIndex) {
+    let people = index.collection("people").unwrap();
+    for query in [
+        r#"author:"Ada/Lovelace""#,
+        r#"author:"ADA/LOVELACE":i"#,
+        "author:/ada.lovelace/i",
+    ] {
+        assert_eq!(
+            run_bytes(people, Query::parse(query).unwrap())
+                .await
+                .0
+                .len(),
+            1
+        );
+    }
+    for query in [r#"author:"omitted""#, r#""Ada/Lovelace""#] {
+        assert!(
+            run_bytes(people, Query::parse(query).unwrap())
+                .await
+                .0
+                .is_empty()
+        );
     }
 }
 
@@ -2035,5 +2043,102 @@ async fn json_index_persists_and_queries_url_email_file_and_directory_types() {
     assert_eq!(
         facets.buckets[0].value,
         obj_core::Value::Directory("/tmp/a".into())
+    );
+}
+
+async fn shared_json_files(index: &JsonIndex, names: &[&str]) -> Vec<String> {
+    let mut files = Vec::new();
+    let summary = index
+        .query_many(names, Query::default())
+        .for_each(|row| {
+            let file = row.result.hit.path.file_name().unwrap().to_str().unwrap();
+            files.push(format!("{}/{file}", row.collection));
+        })
+        .await
+        .unwrap();
+    files.sort();
+    assert!(summary.complete);
+    assert_eq!(files.len() as u64, summary.total);
+    files
+}
+
+async fn build_shared_json_fixture(ws: &Workspace, cache: &Path, options: BuildOptions) {
+    let mut index = JsonIndex::new();
+    for name in ["entries", "authors"] {
+        ws.write(&format!("{name}/one.json"), r#"{"title":"initial"}"#);
+        index
+            .build_collection(
+                name,
+                JsonLoader::new(ws.path(name)).unwrap(),
+                Settings::default(),
+                options,
+            )
+            .await
+            .unwrap();
+    }
+    index.save(cache).unwrap();
+}
+
+#[tokio::test]
+async fn shared_json_index_background_refresh_compact_save_workflow() {
+    let ws = Workspace::new("shared-index");
+    let cache = ws.path("cache");
+    let options = BuildOptions::default();
+    build_shared_json_fixture(&ws, &cache, options).await;
+    let shared = SharedJsonIndex::open(&cache, options, CacheOptions::default()).unwrap();
+    let extra = shared.snapshot().collection("authors").unwrap().clone();
+    ws.write("entries/two.json", r#"{"title":"new"}"#);
+    let (entered_tx, entered) = tokio::sync::oneshot::channel();
+    let (release, release_rx) = tokio::sync::oneshot::channel();
+    let writer = shared.clone();
+    let dir = cache.clone();
+    let task = tokio::spawn(async move {
+        let mut guard = writer.write().await;
+        guard
+            .collection_mut("entries")
+            .unwrap()
+            .refresh()
+            .await
+            .unwrap();
+        entered_tx.send(()).unwrap();
+        release_rx.await.unwrap();
+        guard
+            .collection_mut("entries")
+            .unwrap()
+            .compact(CompactPolicy::default())
+            .await
+            .unwrap();
+        guard.save(&dir).await.unwrap();
+        guard.commit();
+    });
+    entered.await.unwrap();
+    assert_eq!(
+        shared_json_files(&shared.snapshot(), &["entries", "authors"]).await,
+        ["authors/one.json", "entries/one.json"]
+    );
+    let mut insert = Box::pin(shared.insert_collection("extra", extra));
+    tokio::select! { biased;
+        _ = &mut insert => panic!("guard still holds the gate"),
+        () = std::future::ready(()) => {}
+    }
+    release.send(()).unwrap();
+    task.await.unwrap();
+    assert!(insert.await.is_none());
+    let expected = [
+        "authors/one.json",
+        "entries/one.json",
+        "entries/two.json",
+        "extra/one.json",
+    ];
+    let names = ["authors", "entries", "extra"];
+    assert_eq!(
+        shared_json_files(&shared.snapshot(), &names).await,
+        expected
+    );
+    shared.save(&cache).await.unwrap();
+    let reopened = SharedJsonIndex::open(&cache, options, CacheOptions::default()).unwrap();
+    assert_eq!(
+        shared_json_files(&reopened.snapshot(), &names).await,
+        expected
     );
 }

@@ -17,7 +17,7 @@ mod scan;
 mod spans;
 mod types;
 
-pub use index::JsonIndex;
+pub use index::{JsonIndex, SharedJsonCollection, SharedJsonIndex};
 
 use obj_core::{
     BuildOptions, Error, FieldType, FileCollection, FileLoader, Path as FieldPath, Record,

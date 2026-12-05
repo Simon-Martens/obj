@@ -864,7 +864,7 @@ fn roundtrip_full_parity_all_scalar_keys_fts_tombstones_and_failures() {
             orig.catalog().metadata("dup-id")[0].handle,
             orig.catalog().metadata("multi-00")[0].handle,
         ];
-        orig.save(&cache.0).unwrap();
+        orig.clone().save(&cache.0).unwrap();
         let reopened = FileCollection::open(
             PersistJsonLoader::new(&data),
             roundtrip_settings(),
@@ -1113,7 +1113,7 @@ async fn assert_open_err_then_rebuild_and_open(
     check_err(&err);
     assert_eq!(tracker.disk_opens(), 0);
 
-    let rebuilt = FileCollection::build(
+    let mut rebuilt = FileCollection::build(
         PersistJsonLoader::new(data),
         settings.clone(),
         opts(1, Some(64)),
@@ -1320,7 +1320,7 @@ fn zero_copy_mmap_verification_contrasts_in_memory_and_loaded_segments() {
         ..Default::default()
     };
     runtime().block_on(async {
-        let in_mem = FileCollection::build(
+        let mut in_mem = FileCollection::build(
             PersistJsonLoader::new(&data),
             settings.clone(),
             opts(1, Some(64)),
@@ -1605,7 +1605,7 @@ fn persisted_open_refresh_touch_edit_add_delete_save_reopen() {
     }
 
     runtime().block_on(async {
-        let initial = FileCollection::build(
+        let mut initial = FileCollection::build(
             PersistJsonLoader::new(&data),
             base_settings(),
             opts(1, Some(64)),
@@ -1658,6 +1658,23 @@ fn persisted_open_refresh_touch_edit_add_delete_save_reopen() {
     });
 }
 
+fn assert_owned_segment_buffers(owned: &FileCollection<PersistJsonLoader>) {
+    assert!(!owned.catalog.sources.chunks.is_empty());
+    for seg in &owned.catalog.sources.chunks {
+        for field_seg in seg.indexes.fields_slice() {
+            let Store::Flat(store) = field_seg.store_ref() else {
+                panic!("expected FlatFieldStore");
+            };
+            assert!(!store.is_mapped(), "use_mmap=false must use owned buffers");
+        }
+        let text = seg.indexes.text_ref().expect("FTS enabled");
+        assert!(
+            !text.is_mapped(),
+            "use_mmap=false must use owned FTS buffers"
+        );
+    }
+}
+
 #[test]
 fn open_without_mmap_loads_owned_buffers_with_full_parity() {
     assert!(CacheOptions::default().use_mmap);
@@ -1674,7 +1691,7 @@ fn open_without_mmap_loads_owned_buffers_with_full_parity() {
         )
         .await
         .unwrap();
-        built.save(&cache.0).unwrap();
+        built.clone().save(&cache.0).unwrap();
 
         let owned = FileCollection::open(
             PersistJsonLoader::new(&data),
@@ -1687,20 +1704,7 @@ fn open_without_mmap_loads_owned_buffers_with_full_parity() {
             },
         )
         .unwrap();
-        assert!(!owned.catalog.sources.chunks.is_empty());
-        for seg in &owned.catalog.sources.chunks {
-            for field_seg in seg.indexes.fields_slice() {
-                let Store::Flat(store) = field_seg.store_ref() else {
-                    panic!("expected FlatFieldStore");
-                };
-                assert!(!store.is_mapped(), "use_mmap=false must use owned buffers");
-            }
-            let text = seg.indexes.text_ref().expect("FTS enabled");
-            assert!(
-                !text.is_mapped(),
-                "use_mmap=false must use owned FTS buffers"
-            );
-        }
+        assert_owned_segment_buffers(&owned);
         let queries = [
             Query::parse(r#"group = "alpha""#).unwrap(),
             Query::parse("score >= 20 && score <= 60").unwrap(),
@@ -1764,7 +1768,7 @@ fn open_refresh_and_remove_match_paths_containing_parent_dir_components() {
 
     runtime().block_on(async {
         let (build_loader, _) = make_dotdot_loader();
-        let built = FileCollection::build(build_loader, base_settings(), opts(1, Some(64)))
+        let mut built = FileCollection::build(build_loader, base_settings(), opts(1, Some(64)))
             .await
             .unwrap();
         built.save(&cache.0).unwrap();
@@ -1802,7 +1806,7 @@ fn open_uses_persisted_file_order_and_sort_by_path_handles_shared_and_mixed_pare
     let _docs = write_numbered_docs(&data, 20);
 
     runtime().block_on(async {
-        let built = FileCollection::build(
+        let mut built = FileCollection::build(
             PersistJsonLoader::new(&data),
             base_settings(),
             opts(1, Some(64)),
@@ -2166,6 +2170,25 @@ impl FileLoader for RelationTestLoader {
     }
 }
 
+fn open_relation_fixture(
+    data: &TestDir,
+    cache: &TestDir,
+    settings: &Settings,
+    use_mmap: bool,
+) -> FileCollection<RelationTestLoader> {
+    FileCollection::open(
+        RelationTestLoader(data.0.clone()),
+        settings.clone(),
+        Default::default(),
+        &cache.0,
+        CacheOptions {
+            use_mmap,
+            verify_segment_checksums: true,
+        },
+    )
+    .unwrap()
+}
+
 #[test]
 fn persisted_file_relations_survive_incremental_adds_tombstones_and_compaction() {
     runtime().block_on(async {
@@ -2178,24 +2201,12 @@ fn persisted_file_relations_survive_incremental_adds_tombstones_and_compaction()
             ..Default::default()
         };
         let build = || RelationTestLoader(data.0.clone());
-        let col = FileCollection::build(build(), settings.clone(), Default::default())
+        let mut col = FileCollection::build(build(), settings.clone(), Default::default())
             .await
             .unwrap();
         col.save(&cache.0).unwrap();
         for use_mmap in [false, true] {
-            let open = || {
-                FileCollection::open(
-                    build(),
-                    settings.clone(),
-                    Default::default(),
-                    &cache.0,
-                    CacheOptions {
-                        use_mmap,
-                        verify_segment_checksums: true,
-                    },
-                )
-                .unwrap()
-            };
+            let open = || open_relation_fixture(&data, &cache, &settings, use_mmap);
             let mut col = open();
             let path = "z".parse().unwrap();
             assert_eq!(col.relations().count(), 1);
@@ -2239,7 +2250,7 @@ fn persisted_file_relations_survive_incremental_adds_tombstones_and_compaction()
                 1
             );
             fs::remove_file(added).unwrap();
-            let restored = FileCollection::build(build(), settings.clone(), Default::default())
+            let mut restored = FileCollection::build(build(), settings.clone(), Default::default())
                 .await
                 .unwrap();
             restored.save(&cache.0).unwrap();
@@ -2585,7 +2596,7 @@ async fn open_corrupt_manifest_meta_and_catalog_checksums() {
     let cache = TestDir::new("bad-sections-cache");
     data.write("a.json", br#"{"id":"a"}"#);
     let build = opts(1, Some(64));
-    let col = FileCollection::build(PersistJsonLoader::new(&data), base_settings(), build)
+    let mut col = FileCollection::build(PersistJsonLoader::new(&data), base_settings(), build)
         .await
         .unwrap();
     col.save(&cache.0).unwrap();
@@ -2677,7 +2688,7 @@ async fn build_to_cache_matches_build_save_open_across_all_features() {
             FileCollection::build(PersistJsonLoader::new(&data), roundtrip_settings(), build)
                 .await
                 .unwrap();
-        heap.save(&reference.0).unwrap();
+        heap.clone().save(&reference.0).unwrap();
         let expected = reopen(&reference);
         let mut col = stream_build(&data, &cache, build, open, &crate::CancelToken::none())
             .await
@@ -2909,7 +2920,7 @@ async fn overlapping_writers_preserve_staging_and_prior_cache() {
     write_numbered_docs(&data, 2);
     let cancel = crate::CancelToken::none();
     let options = opts(1, Some(64));
-    let live = stream_build(&data, &cache, options, CacheOptions::default(), &cancel)
+    let mut live = stream_build(&data, &cache, options, CacheOptions::default(), &cancel)
         .await
         .unwrap();
     let staged = super::persist::stage_collection_to_cache(
@@ -3353,4 +3364,195 @@ async fn file_build_stream_and_open_validate_custom_index_declarations() {
         let reopened = FileCollection::open(loader(), settings, options, &cache.0, open).err();
         assert!(matches!(reopened, Some(OpenError::InvalidSettings(_))));
     }
+}
+
+/// Check every sealed segment has the requested backing, including newly produced deltas.
+pub(super) fn assert_segment_backing<L>(col: &FileCollection<L>, mapped: bool) {
+    assert!(!col.catalog.sources.chunks.is_empty());
+    for segment in &col.catalog.sources.chunks {
+        let fts = segment.indexes.text_ref().expect("fixture enables FTS");
+        assert_eq!(fts.is_mapped(), mapped);
+        for field in segment.indexes.fields_slice() {
+            assert_eq!(
+                matches!(field.store_ref(), Store::Flat(s) if s.is_mapped()),
+                mapped
+            );
+        }
+    }
+    if mapped {
+        assert!(col.catalog.unchanged_base().is_some());
+        let routes = col.catalog.routes.read().unwrap();
+        assert!(routes.ids_empty());
+        assert!(routes.paths.is_empty());
+    }
+}
+
+async fn build_for_remap(data: &TestDir) -> FileCollection<PersistJsonLoader> {
+    FileCollection::build(
+        PersistJsonLoader::new(data),
+        base_settings(),
+        opts(1, Some(64)),
+    )
+    .await
+    .unwrap()
+}
+
+fn reopen_for_remap(
+    data: &TestDir,
+    cache: &TestDir,
+    options: CacheOptions,
+) -> FileCollection<PersistJsonLoader> {
+    FileCollection::open(
+        PersistJsonLoader::new(data),
+        base_settings(),
+        opts(1, Some(64)),
+        &cache.0,
+        options,
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn save_remaps_built_and_delta_segments_to_mmap() {
+    let data = TestDir::new("remap-delta");
+    let cache = TestDir::new("remap-cache");
+    let docs = write_numbered_docs(&data, 64);
+    let mut col = build_for_remap(&data).await;
+    assert_segment_backing(&col, false);
+    assert!(col.catalog.unchanged_base().is_none());
+    col.save(&cache.0).unwrap();
+    assert_segment_backing(&col, true);
+    assert!(col.saved_at().is_some());
+    let path = cache.path("seg_00000001.idx");
+    let stamp = file_stamp(&path);
+    fs::write(&docs[0].0, br#"{"id":"updated"}"#).unwrap();
+    data.write("new.json", br#"{"id":"new"}"#);
+    let changes = col.refresh().await.unwrap();
+    assert_eq!((changes.files_updated, changes.files_added), (1, 1));
+    let (last, bases) = col.catalog.sources.chunks.split_last().unwrap();
+    assert!(!last.indexes.text_ref().unwrap().is_mapped());
+    assert!(!bases.is_empty());
+    assert!(
+        bases
+            .iter()
+            .all(|s| s.indexes.text_ref().unwrap().is_mapped())
+    );
+    col.save(&cache.0).unwrap();
+    assert_segment_backing(&col, true);
+    assert_eq!(stamp, file_stamp(&path));
+    let opened = reopen_for_remap(&data, &cache, CacheOptions::default());
+    assert_query_parity(&col, &opened, Query::default()).await;
+}
+
+#[tokio::test]
+async fn save_remaps_compacted_segments_to_mmap() {
+    let data = TestDir::new("remap-compact");
+    let cache = TestDir::new("remap-cache");
+    let docs = write_numbered_docs(&data, 32);
+    let mut col = build_for_remap(&data).await;
+    col.save(&cache.0).unwrap();
+    for (path, _) in &docs[..16] {
+        assert_eq!(col.remove_file(path), Some(1));
+    }
+    assert!(
+        col.compact(CompactPolicy::default())
+            .await
+            .unwrap()
+            .segments_rebuilt
+            > 0
+    );
+    assert_segment_backing(&col, false);
+    col.save(&cache.0).unwrap();
+    assert_segment_backing(&col, true);
+    let opened = reopen_for_remap(&data, &cache, CacheOptions::default());
+    assert_query_parity(&col, &opened, Query::default()).await;
+}
+
+#[tokio::test]
+async fn save_preserves_name_path_root_and_state() {
+    let data = TestDir::new("remap-name");
+    let cache = TestDir::new("remap-cache");
+    let mut col = build_for_remap(&data)
+        .await
+        .with_name("entries")
+        .with_path_root(&data.0);
+    col.save(&cache.0).unwrap();
+    assert_eq!(col.name(), Some("entries"));
+    assert_eq!(col.path_root.as_deref(), Some(data.0.as_path()));
+    assert_eq!(col.state(), &BuildState::Complete);
+}
+
+#[tokio::test]
+async fn save_respects_use_mmap_false() {
+    let data = TestDir::new("remap-owned");
+    let cache = TestDir::new("remap-cache");
+    let docs = write_numbered_docs(&data, 3);
+    build_for_remap(&data).await.save(&cache.0).unwrap();
+    let options = CacheOptions {
+        use_mmap: false,
+        verify_segment_checksums: false,
+    };
+    let mut col = reopen_for_remap(&data, &cache, options);
+    fs::write(&docs[0].0, br#"{"id":"replacement"}"#).unwrap();
+    col.refresh().await.unwrap();
+    col.save(&cache.0).unwrap();
+    assert_segment_backing(&col, false);
+    assert_eq!(col.cache_options(), options);
+    assert_eq!(
+        col.saved_at(),
+        reopen_for_remap(&data, &cache, options).saved_at()
+    );
+    assert!(col.saved_at().is_some());
+}
+
+#[tokio::test]
+async fn persisted_forks_restore_segments_with_changed_header_or_length() {
+    let data = TestDir::new("persisted-forks");
+    let cache = TestDir::new("fork-cache");
+    // Only the ID bytes differ so the first replacement exercises the header comparison alone.
+    let settings = Settings {
+        auto_fts: false,
+        ..Default::default()
+    };
+    let options = opts(1, Some(64));
+    let mut first = FileCollection::build(PersistJsonLoader::new(&data), settings.clone(), options)
+        .await
+        .unwrap();
+    first.save(&cache.0).unwrap();
+    let mut second = first.clone();
+    first
+        .add(br#"{"id":"prior"}"#.to_vec(), "prior")
+        .await
+        .unwrap();
+    second
+        .add(br#"{"id":"later"}"#.to_vec(), "later")
+        .await
+        .unwrap();
+    first.save(&cache.0).unwrap();
+    let segment = first.catalog.sources.chunks.last().unwrap();
+    let path = cache.path(&format!("seg_{:08}.idx", segment.disk_id));
+    let prior = fs::read(&path).unwrap();
+    second.save(&cache.0).unwrap();
+    let later = fs::read(&path).unwrap();
+    assert_eq!(prior.len(), later.len());
+    let header = super::persist::SEG_HEADER_BYTES;
+    assert_ne!(&prior[..header], &later[..header]);
+    first.save(&cache.0).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), prior);
+    // Keep the header identical while changing the length on a separate inode.
+    let mut longer = prior.clone();
+    longer.push(0);
+    fs::rename(cache.write("longer", &longer), &path).unwrap();
+    first.save(&cache.0).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), prior);
+    let reopened = FileCollection::open(
+        PersistJsonLoader::new(&data),
+        settings,
+        options,
+        &cache.0,
+        CacheOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(reopened.catalog().metadata("prior").len(), 1);
+    assert!(reopened.catalog().metadata("later").is_empty());
 }

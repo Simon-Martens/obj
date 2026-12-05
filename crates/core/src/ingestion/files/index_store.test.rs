@@ -954,3 +954,117 @@ async fn file_index_cache_builder_preserves_relations_and_atomicity_on_failure()
     assert_eq!(fs::read(dir.join("index.bin")).unwrap(), top);
     assert_eq!(open().query("contents", query()).count().await.unwrap(), 1);
 }
+
+async fn build_remap_index(ws: &TestDir) -> FileIndex<TestIndexLoader> {
+    let mut index = FileIndex::new();
+    for name in ["a", "b"] {
+        ws.write(
+            &format!("{name}/one.json"),
+            make_doc(name, "team", 1, "body").as_bytes(),
+        );
+        index
+            .build_collection(
+                name,
+                TestIndexLoader::new(ws.path(name), "json", true),
+                super::persist_tests::base_settings(),
+                opts(64),
+            )
+            .await
+            .unwrap();
+    }
+    assert_eq!(index.len(), 2);
+    assert_eq!(index.revision(), 2);
+    index
+}
+
+#[tokio::test]
+async fn index_save_remaps_all_collections_to_mmap() {
+    let ws = TestDir::new("remap-index");
+    let dir = ws.path("cache");
+    let mut index = build_remap_index(&ws).await;
+    for pass in 0..2 {
+        if pass == 1 {
+            ws.write(
+                "a/one.json",
+                make_doc("changed", "next", 2, "edited").as_bytes(),
+            );
+            let summary = index.collection_mut("a").unwrap().refresh().await.unwrap();
+            assert_eq!(summary.files_updated, 1);
+        }
+        index.save(&dir).unwrap();
+        let opened =
+            FileIndex::<TestIndexLoader>::open(&dir, opts(64), CacheOptions::default()).unwrap();
+        for (name, col) in index.collections() {
+            super::persist_tests::assert_segment_backing(col, true);
+            assert_eq!(col.name(), Some(name));
+            assert_eq!(col.path_root.as_deref(), Some(ws.path(name).as_path()));
+            let query = Query::default();
+            let results = query_ids_and_bytes(col, query.clone()).await;
+            assert_eq!(
+                results,
+                query_ids_and_bytes(opened.collection(name).unwrap(), query).await
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn index_save_error_leaves_index_unmodified() {
+    let ws = TestDir::new("remap-locked");
+    let mut index = build_remap_index(&ws).await;
+    let before = index.clone();
+    let _lock = super::persist_codec::cache_writer(&ws.0).unwrap();
+    assert!(index.save(&ws.0).is_err());
+    assert_eq!(
+        (index.revision(), index.len()),
+        (before.revision(), before.len())
+    );
+    for (name, col) in before.collections() {
+        let current = index.collection(name).unwrap();
+        assert!(Arc::ptr_eq(&col.catalog, &current.catalog));
+        assert_eq!(
+            query_ids_and_bytes(col, Query::default()).await,
+            query_ids_and_bytes(current, Query::default()).await
+        );
+    }
+}
+
+#[tokio::test]
+async fn late_index_reopen_failure_preserves_earlier_collections_and_heap_timestamp() {
+    let ws = TestDir::new("index-reopen-failure");
+    let dir = ws.path("cache");
+    let mut index = build_remap_index(&ws).await;
+    index.save(&dir).unwrap();
+    let options = CacheOptions {
+        use_mmap: false,
+        verify_segment_checksums: true,
+    };
+    let owned = FileIndex::<TestIndexLoader>::open(&dir, opts(64), options).unwrap();
+    index.insert_collection("aa", owned.collection("a").unwrap().clone());
+    index.save(&dir).unwrap();
+    let heap = index.collection("aa").unwrap();
+    assert_eq!(heap.cache_options(), options);
+    super::persist_tests::assert_segment_backing(heap, false);
+    let persisted = FileIndex::<TestIndexLoader>::open(&dir, opts(64), options).unwrap();
+    assert_eq!(
+        heap.saved_at(),
+        persisted.collection("aa").unwrap().saved_at()
+    );
+    let before = index.clone();
+    // Replace the directory entry atomically so existing mmap readers retain the valid inode.
+    let path = dir.join("collections/b/seg_00000001.idx");
+    let mut bytes = fs::read(&path).unwrap();
+    // Preserve the reusable header and length, but break row decoding during the last reopen.
+    let start = super::persist::SEG_HEADER_BYTES;
+    bytes[start..start + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    fs::rename(ws.write("bad-segment", &bytes), path).unwrap();
+    assert!(matches!(index.save(&dir), Err(Error::Storage(_))));
+    for (name, col) in before.collections() {
+        let current = index.collection(name).unwrap();
+        assert!(Arc::ptr_eq(&col.catalog, &current.catalog));
+        assert_eq!(
+            query_ids_and_bytes(col, Query::default()).await,
+            query_ids_and_bytes(current, Query::default()).await
+        );
+    }
+}

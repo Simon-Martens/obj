@@ -20,6 +20,52 @@ async fn check(collection: &FileCollection<JsonLoader>, filter: &str, want: &[&s
     assert_eq!(summary.scan_files_opened, 0, "{filter}");
 }
 
+async fn check_projected_delivery(col: &FileCollection<JsonLoader>) {
+    for mode in [
+        FileDelivery::Locator,
+        FileDelivery::Bytes,
+        FileDelivery::Record,
+        FileDelivery::BytesAndRecord,
+    ] {
+        col.query(Query::parse("#rare").unwrap())
+            .delivery(mode)
+            .for_each(|result| {
+                assert_eq!(
+                    OwnedFileHit::from(&result.hit).tags,
+                    ["items", "rare", "quoted tag"]
+                );
+                if let Some(bytes) = result.payload {
+                    assert_eq!(bytes, ROWS[0].as_bytes());
+                }
+            })
+            .await
+            .unwrap();
+    }
+    let mut scanned = Vec::new();
+    let summary = col
+        .query(Query::parse("note = 'Straße'").unwrap())
+        .delivery(FileDelivery::BytesAndRecord)
+        .for_each(|result| {
+            scanned.push(result.hit.id.to_owned());
+            assert_eq!(result.payload.unwrap(), ROWS[0].as_bytes());
+            assert!(result.record.is_some());
+        })
+        .await
+        .unwrap();
+    assert_eq!(scanned, ["root", "item", "other", "a"]);
+    assert_eq!(summary.candidates_scanned, 4);
+    assert_eq!(summary.payload_bytes_reused, 4 * ROWS[0].len() as u64);
+    for id in &scanned {
+        let handle = col.catalog().metadata(id)[0].handle;
+        assert_eq!(
+            col.load_value(handle).await.unwrap(),
+            col.load_value(col.catalog().metadata("root")[0].handle)
+                .await
+                .unwrap()
+        );
+    }
+}
+
 #[test]
 fn projected_rows_query_delivery_and_reopen() {
     let folder = Folder::new();
@@ -27,7 +73,7 @@ fn projected_rows_query_delivery_and_reopen() {
     runtime().block_on(async {
         for mapped in [false, true] {
             let loader = projected(&folder);
-            let col = if mapped {
+            let mut col = if mapped {
                 // This fixture owns the path and keeps its bytes immutable until the mapping drops.
                 unsafe {
                     FileCollection::build_mapped(loader, Settings::default(), workers(1)).await
@@ -65,49 +111,7 @@ fn projected_rows_query_delivery_and_reopen() {
                     .len(),
                 3
             );
-            for mode in [
-                FileDelivery::Locator,
-                FileDelivery::Bytes,
-                FileDelivery::Record,
-                FileDelivery::BytesAndRecord,
-            ] {
-                col.query(Query::parse("#rare").unwrap())
-                    .delivery(mode)
-                    .for_each(|result| {
-                        assert_eq!(
-                            OwnedFileHit::from(&result.hit).tags,
-                            ["items", "rare", "quoted tag"]
-                        );
-                        if let Some(bytes) = result.payload {
-                            assert_eq!(bytes, ROWS[0].as_bytes());
-                        }
-                    })
-                    .await
-                    .unwrap();
-            }
-            let mut scanned = Vec::new();
-            let summary = col
-                .query(Query::parse("note = 'Straße'").unwrap())
-                .delivery(FileDelivery::BytesAndRecord)
-                .for_each(|result| {
-                    scanned.push(result.hit.id.to_owned());
-                    assert_eq!(result.payload.unwrap(), ROWS[0].as_bytes());
-                    assert!(result.record.is_some());
-                })
-                .await
-                .unwrap();
-            assert_eq!(scanned, ["root", "item", "other", "a"]);
-            assert_eq!(summary.candidates_scanned, 4);
-            assert_eq!(summary.payload_bytes_reused, 4 * ROWS[0].len() as u64);
-            for id in &scanned {
-                let handle = col.catalog().metadata(id)[0].handle;
-                assert_eq!(
-                    col.load_value(handle).await.unwrap(),
-                    col.load_value(col.catalog().metadata("root")[0].handle)
-                        .await
-                        .unwrap()
-                );
-            }
+            check_projected_delivery(&col).await;
             col.save(&cache.0).unwrap();
             for use_mmap in [false, true] {
                 let reopened = FileCollection::open(
@@ -336,38 +340,40 @@ fn indexed_tag_membership_agrees_with_unindexed_array_predicates() {
     });
 }
 
-#[test]
-fn mixed_segment_file_failure_rolls_back_tags_and_preserves_valid_files() {
-    struct HalfFailingTaggedLoader(Vec<PathBuf>);
-    impl FileLoader for HalfFailingTaggedLoader {
-        type Scratch = ();
-        async fn discover(&self, sender: Discovery) -> Result<(), Error> {
-            sender.ordered(self.0.clone().into_iter()).await
-        }
-        async fn records(
-            &self,
-            input: FileInput<'_>,
-            _: &mut (),
-            mut emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error> + Send,
-        ) -> Result<(), Error> {
-            let range = 0..input.version.len;
-            if input.path.file_name().is_some_and(|n| n == "good.json") {
-                emit(range, "ok", &["good"], &true)
-            } else {
-                emit(range, "doomed", &["poison", "good"], &true)?;
-                Err(Error::InvalidRecordRange)
-            }
-        }
-        fn decode(
-            &self,
-            _: FileHit<'_>,
-            _: &[u8],
-            _: &mut (),
-            emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
-        ) -> Result<(), Error> {
-            emit(&true)
+/// Emits one tagged row before reporting failure on the second file.
+struct HalfFailingTaggedLoader(Vec<PathBuf>);
+impl FileLoader for HalfFailingTaggedLoader {
+    type Scratch = ();
+    async fn discover(&self, sender: Discovery) -> Result<(), Error> {
+        sender.ordered(self.0.clone().into_iter()).await
+    }
+    async fn records(
+        &self,
+        input: FileInput<'_>,
+        _: &mut (),
+        mut emit: impl FnMut(Range<u64>, &str, &[&str], &dyn Record) -> Result<(), Error> + Send,
+    ) -> Result<(), Error> {
+        let range = 0..input.version.len;
+        if input.path.file_name().is_some_and(|n| n == "good.json") {
+            emit(range, "ok", &["good"], &true)
+        } else {
+            emit(range, "doomed", &["poison", "good"], &true)?;
+            Err(Error::InvalidRecordRange)
         }
     }
+    fn decode(
+        &self,
+        _: FileHit<'_>,
+        _: &[u8],
+        _: &mut (),
+        emit: &mut dyn FnMut(&dyn Record) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        emit(&true)
+    }
+}
+
+#[test]
+fn mixed_segment_file_failure_rolls_back_tags_and_preserves_valid_files() {
     let dir = Folder::new();
     let cache = Folder::new();
     let good = dir.0.join("good.json");
@@ -378,7 +384,7 @@ fn mixed_segment_file_failure_rolls_back_tags_and_preserves_valid_files() {
         for fallback in [false, true] {
             let mut opts = workers(1);
             opts.index_failed_as_raw_text = fallback;
-            let col = FileCollection::build(
+            let mut col = FileCollection::build(
                 HalfFailingTaggedLoader(vec![good.clone(), bad.clone()]),
                 Settings::default(),
                 opts,

@@ -63,6 +63,7 @@ impl Job {
                 assert!(!rows.is_empty());
                 assert_eq!(rows.len(), index.count as usize);
                 Ok(Arc::new(Segment {
+                    disk_identity: None,
                     disk_id: 0,
                     rows,
                     indexes: index,
@@ -81,6 +82,7 @@ impl Job {
                 rows.remap_tags(&lengths, &remaps, indexes.tags.as_deref());
                 let rows = rows.seal(indexes.tags.is_some())?;
                 Ok(Arc::new(Segment {
+                    disk_identity: None,
                     disk_id: 0,
                     indexes,
                     rows,

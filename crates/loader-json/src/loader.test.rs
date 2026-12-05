@@ -1335,7 +1335,7 @@ async fn persisted_file_collection_reopen_disables_seen_paths_shortcut() {
             .index_field("name")
             .unwrap()
     };
-    let col = make_loader().build(Default::default()).await.unwrap();
+    let mut col = make_loader().build(Default::default()).await.unwrap();
     let index_dir = dir.0.join("idx");
     col.save(&index_dir).unwrap();
     let reopened = make_loader()

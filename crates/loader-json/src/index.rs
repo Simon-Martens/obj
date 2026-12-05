@@ -14,6 +14,12 @@ const _: () = {
 /// Multi-collection persistent index backed by [`JsonLoader`] collections.
 pub type JsonIndex = FileIndex<JsonLoader>;
 
+/// Thread-safe single-writer handle over a [`JsonIndex`].
+pub type SharedJsonIndex = obj_core::SharedFileIndex<JsonLoader>;
+
+/// Thread-safe single-writer handle over a JSON [`obj_core::FileCollection`].
+pub type SharedJsonCollection = obj_core::SharedFileCollection<JsonLoader>;
+
 impl IndexLoader for JsonLoader {
     fn source_dir(&self) -> &Path {
         assert!(!self.directory.as_os_str().is_empty());

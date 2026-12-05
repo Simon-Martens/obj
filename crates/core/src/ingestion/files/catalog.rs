@@ -173,6 +173,8 @@ enum RecordTagsRepr<'a> {
 pub(super) struct Segment {
     /// Stable monotonic segment file ID (`seg_{disk_id:08}.idx`), `0` only while unpublished.
     pub disk_id: u64,
+    /// Original file length and header, available only for unmodified persisted segments.
+    pub(super) disk_identity: Option<(u64, [u8; super::persist::SEG_HEADER_BYTES])>,
     pub rows: super::mapped_catalog::MappedRows,
     pub indexes: SegmentIndexes,
 }

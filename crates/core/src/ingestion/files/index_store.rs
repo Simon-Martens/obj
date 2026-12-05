@@ -206,13 +206,13 @@ fn encode_index_entry_parts(
 
 fn serialize_index_manifest<L: IndexLoader>(
     index: &FileIndex<L>,
-    subdirs: &[(CollectionId, String)],
+    subdirs: &[(CollectionId, String, std::time::SystemTime)],
     revision: u64,
     index_norm: &Path,
 ) -> Result<Vec<u8>, Error> {
     assert_eq!(index.len(), subdirs.len());
     let mut body = Vec::new();
-    for (id, subdir) in subdirs {
+    for (id, subdir, _) in subdirs {
         let entry = index.entry(*id).expect("live collection id");
         encode_index_entry(
             &entry.name,
@@ -733,8 +733,9 @@ impl<L: IndexLoader> FileIndex<L> {
 
     /// Persist all collections and the top-level `index.bin` into `index_dir` with relative paths
     /// and full `fsync` durability. Creates `index_dir` if absent and removes orphaned collection
-    /// subdirectories after committing `index.bin`.
-    pub fn save(&self, index_dir: impl AsRef<Path>) -> Result<(), Error> {
+    /// subdirectories after committing `index.bin`. Collections using mmap switch to their
+    /// saved backing together, after every reopen succeeds.
+    pub fn save(&mut self, index_dir: impl AsRef<Path>) -> Result<(), Error> {
         let dir = index_dir.as_ref();
         assert!(!dir.as_os_str().is_empty());
         let collections_dir = dir.join("collections");
@@ -742,7 +743,7 @@ impl<L: IndexLoader> FileIndex<L> {
         let _writer = super::persist_codec::cache_writer(dir)?;
         fs::create_dir_all(&collections_dir)?;
         let index_norm = normalize_absolute(dir)?;
-        let mut subdirs = Vec::with_capacity(self.len());
+        let mut saved = Vec::with_capacity(self.len());
         let mut live_subdirs = HashSet::with_capacity(self.len());
         let mut lower_seen = HashSet::with_capacity(self.len());
         for (name, &id) in &self.by_name {
@@ -753,16 +754,52 @@ impl<L: IndexLoader> FileIndex<L> {
                 "case-insensitive subdir collision for collection {name:?}"
             );
             let col_dir = collections_dir.join(&subdir);
-            let _saved_at = col.save_with_base(&col_dir, col.loader().source_dir(), true)?;
+            let saved_at = col.save_with_base(&col_dir, col.loader().source_dir(), true)?;
             live_subdirs.insert(subdir.clone());
-            subdirs.push((id, subdir));
+            saved.push((id, subdir, saved_at));
         }
         sync_dir(&collections_dir)?;
-        let index_bytes = serialize_index_manifest(self, &subdirs, self.revision, &index_norm)?;
+        let index_bytes = serialize_index_manifest(self, &saved, self.revision, &index_norm)?;
         write_atomic(&dir.join("index.bin"), &index_bytes)?;
         sync_dir(dir)?;
         cleanup_orphan_subdirs(&collections_dir, &live_subdirs)?;
+        self.remap_saved_collections(&collections_dir, &saved)?;
         assert!(dir.join("index.bin").exists());
+        Ok(())
+    }
+
+    fn remap_saved_collections(
+        &mut self,
+        collections_dir: &Path,
+        saved: &[(CollectionId, String, std::time::SystemTime)],
+    ) -> Result<(), Error> {
+        assert_eq!(saved.len(), self.len());
+        assert!(collections_dir.is_dir());
+        let mut remapped = Vec::with_capacity(saved.len());
+        let mut heap_saved_at = Vec::new();
+        for (id, subdir, saved_at) in saved {
+            let col = self.collection_by_id(*id).expect("live collection id");
+            if col.cache_options().use_mmap {
+                let col_dir = collections_dir.join(subdir);
+                let reopened = col.reopen_saved(&col_dir, col.loader().source_dir(), true)?;
+                remapped.push((*id, reopened));
+            } else {
+                heap_saved_at.push((*id, *saved_at));
+            }
+        }
+        // Commit all in-memory swaps only after every collection reopened cleanly.
+        for (id, reopened) in remapped {
+            let entry = self.entries[id.0 as usize]
+                .as_mut()
+                .expect("live collection id");
+            entry.collection = reopened;
+        }
+        for (id, saved_at) in heap_saved_at {
+            let entry = self.entries[id.0 as usize]
+                .as_mut()
+                .expect("live collection id");
+            Arc::make_mut(&mut entry.collection.catalog).saved_at = Some(saved_at);
+        }
         Ok(())
     }
 

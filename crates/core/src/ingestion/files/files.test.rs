@@ -1792,7 +1792,7 @@ fn indexed_sort_range_seek_on_file_collection() {
         let dir = Folder::new();
         let cache = Folder::new();
         let files = page_fixture(&dir, 64, true).await;
-        files.save(&cache.0).unwrap();
+        files.clone().save(&cache.0).unwrap();
         let reopened = FileCollection::open(
             JsonLoader {
                 path_order: true,

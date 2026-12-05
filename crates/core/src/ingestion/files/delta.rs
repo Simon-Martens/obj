@@ -210,6 +210,7 @@ pub(super) fn clone_segment_with_file_map(
     let rows = segment.rows.remap_files(map_file)?;
     assert_eq!(rows.len(), segment.rows.len());
     Ok(Arc::new(Segment {
+        disk_identity: None,
         disk_id,
         rows,
         indexes: segment.indexes.clone(),
@@ -644,6 +645,7 @@ impl<'a> InlineBuilder<'a> {
         let indexes = self.builder.finish(index, false);
         let rows = self.rows.seal(indexes.tags.is_some())?;
         self.segments.push(Arc::new(Segment {
+            disk_identity: None,
             disk_id: 0,
             rows,
             indexes,
@@ -985,6 +987,7 @@ impl<L: FileLoader> FileCollection<L> {
         let indexes = builder.finish(index, false);
         let rows = row_builder.seal(indexes.tags.is_some())?;
         let segment = Arc::new(Segment {
+            disk_identity: None,
             disk_id: 0,
             rows,
             indexes,

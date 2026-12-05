@@ -95,10 +95,10 @@ pub use ingestion::Records;
 #[cfg(feature = "file-ingestion")]
 pub use ingestion::{
     CacheOptions, CompactPolicy, CompactSummary, DiscoveredFile, FileCatalog, FileCollection,
-    FileDelivery, FileIndex, FileIndexCacheBuilder, FileLoader, FileMutation, FilePage,
-    FileQuerySummary, FileResult, IndexLoader, OpenError, OwnedFileHit, OwnedFileResult,
-    OwnedRawFallbackResult, RawFallbackResult, RawQueryOptions, RecordTags, RefreshSummary,
-    RelationEdge,
+    FileCollectionWriteGuard, FileDelivery, FileIndex, FileIndexCacheBuilder, FileIndexWriteGuard,
+    FileLoader, FileMutation, FilePage, FileQuerySummary, FileResult, IndexLoader, OpenError,
+    OwnedFileHit, OwnedFileResult, OwnedRawFallbackResult, RawFallbackResult, RawQueryOptions,
+    RecordTags, RefreshSummary, RelationEdge, SharedFileCollection, SharedFileIndex,
 };
 #[cfg(feature = "file-ingestion")]
 pub use query::{

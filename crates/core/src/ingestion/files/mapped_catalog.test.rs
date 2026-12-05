@@ -69,7 +69,7 @@ async fn mapped_catalog_monotonic_and_non_monotonic_order() {
             let second = data.write("0.json", br#"{"id":"b"}"#);
             built.update_file(second).await.unwrap();
         }
-        built.save(&cache.0).unwrap();
+        built.clone().save(&cache.0).unwrap();
         let col = FileCollection::open(
             PersistJsonLoader::new(&data),
             base_settings(),
@@ -110,7 +110,7 @@ async fn mapped_catalog_binary_search_collisions_and_duplicates() {
         b"{\"id\":\"dup\"}\n{\"id\":\"other\"}\n{\"id\":\"dup\"}",
     );
     let other = data.write("y.json", br#"{"id":"third"}"#);
-    let col = FileCollection::build(
+    let mut col = FileCollection::build(
         PersistJsonLoader::new(&data),
         base_settings(),
         opts(1, Some(64)),

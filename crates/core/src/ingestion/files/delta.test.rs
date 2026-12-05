@@ -1300,7 +1300,7 @@ async fn build_save_and_reopen(
     cache: &TestDir,
 ) -> (FileCollection<CountingJsonLoader>, Arc<OpenTracker>) {
     let (loader, _) = CountingJsonLoader::new(data, true);
-    let built = FileCollection::build(loader, delta_settings(), opts(1, Some(64)))
+    let mut built = FileCollection::build(loader, delta_settings(), opts(1, Some(64)))
         .await
         .unwrap();
     built.save(&cache.0).unwrap();

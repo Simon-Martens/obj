@@ -14,6 +14,7 @@ mod persist;
 mod persist_codec;
 mod relpath;
 mod row_section;
+mod shared;
 pub use compact::{CompactPolicy, CompactSummary};
 pub use delivery::{
     FileDelivery, FilePage, FileQuerySummary, FileResult, OwnedFileHit, OwnedFileResult,
@@ -26,6 +27,9 @@ pub use index_store::{FileIndex, FileIndexCacheBuilder, IndexLoader, RelationEdg
 pub use live::{BuildProgress, BuildState, FileChanges, FileEntry, FileStatus, LiveBuild};
 pub use persist::{CacheOptions, OpenError};
 pub(crate) use relpath::canonical_key;
+pub use shared::{
+    FileCollectionWriteGuard, FileIndexWriteGuard, SharedFileCollection, SharedFileIndex,
+};
 mod read;
 mod tombstones;
 mod workers;
@@ -214,6 +218,7 @@ pub struct FileCollection<L> {
     pub(crate) catalog: Arc<FileCatalog>,
     pub(super) settings: Settings,
     pub(super) options: BuildOptions,
+    pub(super) cache_options: CacheOptions,
     pub(crate) indexes: Vec<Index>,
     pub(crate) segments: Vec<SegmentRange>,
     pub(crate) workers: usize,
@@ -230,6 +235,7 @@ impl<L> Clone for FileCollection<L> {
             catalog: self.catalog.clone(),
             settings: self.settings.clone(),
             options: self.options,
+            cache_options: self.cache_options,
             indexes: self.indexes.clone(),
             segments: self.segments.clone(),
             workers: self.workers,
@@ -583,3 +589,7 @@ mod persist_tests;
 #[cfg(test)]
 #[path = "index_store.test.rs"]
 mod index_store_tests;
+
+#[cfg(test)]
+#[path = "shared.test.rs"]
+mod shared_tests;

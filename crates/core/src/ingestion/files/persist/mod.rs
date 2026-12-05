@@ -51,7 +51,7 @@ const MANIFEST_KNOWN_FLAG_MASK: u32 = MANIFEST_SCHEMA_FLAG_MASK
     | MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR
     | MANIFEST_FLAG_IS_MONOTONIC
     | MANIFEST_FLAG_HAS_DUPLICATE_IDS;
-const SEG_HEADER_BYTES: usize = 32;
+pub(super) const SEG_HEADER_BYTES: usize = 32;
 const TOMB_HEADER_BYTES: usize = 24;
 const MANIFEST_HEADER_BYTES: usize = 128;
 
@@ -308,10 +308,12 @@ fn map_manifest_segments(
     Ok(MappedSegments { chunks, ranges })
 }
 
+#[allow(clippy::too_many_arguments)] // Carry the exact loader options validated during open.
 fn assemble_opened_collection<L: FileLoader>(
     loader: Arc<L>,
     settings: &Settings,
     options: BuildOptions,
+    cache_options: CacheOptions,
     path_order: bool,
     manifest: ParsedManifest,
     tombstones: Tombstones,
@@ -331,6 +333,7 @@ fn assemble_opened_collection<L: FileLoader>(
         loader,
         settings: settings.clone(),
         options,
+        cache_options,
         indexes,
         segments,
         workers: options.workers(usize::MAX).max(1),
@@ -399,19 +402,25 @@ pub(super) fn open_collection_with_base<L: FileLoader>(
     .map_err(|e| OpenError::CorruptCache(e.to_string()))?;
     let mapped = map_manifest_segments(&manifest, settings, cache_dir, cache_options)?;
     Ok(assemble_opened_collection(
-        loader, settings, options, path_order, manifest, tombstones, mapped,
+        loader,
+        settings,
+        options,
+        cache_options,
+        path_order,
+        manifest,
+        tombstones,
+        mapped,
     ))
 }
 
 impl<L: FileLoader> FileCollection<L> {
-    pub(super) fn save_with_base(
+    fn write_cache_files(
         &self,
         cache_dir: &Path,
         base_dir: &Path,
         relative_to_source_dir: bool,
     ) -> Result<SystemTime, Error> {
-        fs::create_dir_all(cache_dir)?;
-        let _writer = super::persist_codec::cache_writer(cache_dir)?;
+        assert!(cache_dir.is_dir());
         let base_norm = normalize_absolute(base_dir)?;
         let existing_uid = read_existing_collection_uid(&cache_dir.join("manifest.bin"));
         let overwrite_segments = existing_uid != Some(self.catalog.collection_uid);
@@ -422,11 +431,7 @@ impl<L: FileLoader> FileCollection<L> {
             assert!(segment.disk_id > 0);
             live_ids.insert(segment.disk_id);
             let path = segment_file_path(cache_dir, segment.disk_id);
-            if overwrite_segments || !path.exists() {
-                let bytes = serialize_segment(segment)?;
-                write_atomic(&path, &bytes)?;
-                wrote_segment = true;
-            }
+            wrote_segment |= write_segment_if_changed(&path, segment, overwrite_segments)?;
         }
         if wrote_segment {
             sync_dir(cache_dir)?;
@@ -450,18 +455,79 @@ impl<L: FileLoader> FileCollection<L> {
         write_atomic(&cache_dir.join("manifest.bin"), &manifest_bytes)?;
         sync_dir(cache_dir)?;
         cleanup_orphaned_segments(cache_dir, &live_ids)?;
+        assert!(cache_dir.join("manifest.bin").exists());
         Ok(saved_at)
     }
 
+    pub(super) fn save_with_base(
+        &self,
+        cache_dir: &Path,
+        base_dir: &Path,
+        relative_to_source_dir: bool,
+    ) -> Result<SystemTime, Error> {
+        assert!(!cache_dir.as_os_str().is_empty());
+        fs::create_dir_all(cache_dir)?;
+        let _writer = super::persist_codec::cache_writer(cache_dir)?;
+        self.write_cache_files(cache_dir, base_dir, relative_to_source_dir)
+    }
+
+    pub(super) fn reopen_saved(
+        &self,
+        cache_dir: &Path,
+        base_dir: &Path,
+        relative_to_source_dir: bool,
+    ) -> Result<Self, Error> {
+        assert!(self.cache_options.use_mmap);
+        assert!(cache_dir.join("manifest.bin").is_file());
+        let remap_options = CacheOptions {
+            verify_segment_checksums: false,
+            use_mmap: true,
+        };
+        let mut reopened = open_collection_with_base(
+            self.loader.clone(),
+            &self.settings,
+            self.options,
+            cache_dir,
+            base_dir,
+            relative_to_source_dir,
+            remap_options,
+        )
+        .map_err(|e| Error::Storage(e.to_string()))?;
+        reopened.name = self.name.clone();
+        reopened.path_root = self.path_root.clone();
+        reopened.state = self.state.clone();
+        reopened.cache_options = self.cache_options;
+        assert_eq!(reopened.catalog.collection_uid, self.catalog.collection_uid);
+        assert_eq!(reopened.catalog.revision, self.catalog.revision);
+        Ok(reopened)
+    }
+
     /// Persist any unsaved sealed segments, tombstones, and manifest into `cache_dir` with full
-    /// `fsync` durability. Creates `cache_dir` if absent; existing immutable segments for the same
-    /// collection lineage are reused without rewriting.
-    pub fn save(&self, cache_dir: impl AsRef<Path>) -> Result<(), Error> {
+    /// `fsync` durability. Creates `cache_dir` if absent; existing immutable segments for the
+    /// same collection lineage are reused without rewriting.
+    ///
+    /// When `cache_options().use_mmap` is `true` (the default), replaces the live in-memory
+    /// segments and catalog with zero-copy `mmap` views of the saved cache before releasing the
+    /// cache directory lock, freeing heap delta and catalog memory.
+    pub fn save(&mut self, cache_dir: impl AsRef<Path>) -> Result<(), Error> {
         let dir = cache_dir.as_ref();
         assert!(!dir.as_os_str().is_empty());
-        let _saved_at = self.save_with_base(dir, dir, false)?;
+        fs::create_dir_all(dir)?;
+        let _writer = super::persist_codec::cache_writer(dir)?;
+        let saved_at = self.write_cache_files(dir, dir, false)?;
+        if self.cache_options.use_mmap {
+            let reopened = self.reopen_saved(dir, dir, false)?;
+            *self = reopened;
+        } else {
+            Arc::make_mut(&mut self.catalog).saved_at = Some(saved_at);
+        }
         assert!(dir.join("manifest.bin").exists());
         Ok(())
+    }
+
+    /// Cache opening and post-save remapping options for this collection.
+    pub fn cache_options(&self) -> CacheOptions {
+        self.cache_options
     }
 
     /// Synchronously open a persisted collection from `cache_dir` via zero-copy `mmap`, resolving
@@ -507,6 +573,53 @@ impl<L: FileLoader> FileCollection<L> {
     pub(super) fn path_order(&self) -> bool {
         self.catalog.path_order
     }
+}
+
+/// Compare the fixed header on the same open file whose length we inspected.
+fn matches_existing_segment(
+    path: &Path,
+    expected_len: u64,
+    expected_header: &[u8; SEG_HEADER_BYTES],
+) -> bool {
+    assert!(expected_len >= SEG_HEADER_BYTES as u64);
+    debug_assert_eq!(&expected_header[..8], SEG_MAGIC);
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    if !file.metadata().is_ok_and(|meta| meta.len() == expected_len) {
+        return false;
+    }
+    let mut header = [0; SEG_HEADER_BYTES];
+    file.read_exact(&mut header).is_ok() && header == *expected_header
+}
+
+/// Divergent snapshots can allocate the same disk ID to different segment contents.
+fn write_segment_if_changed(
+    path: &Path,
+    segment: &Segment,
+    overwrite: bool,
+) -> Result<bool, Error> {
+    assert!(segment.disk_id > 0);
+    if !overwrite
+        && let Some((len, header)) = &segment.disk_identity
+        && matches_existing_segment(path, *len, header)
+    {
+        return Ok(false);
+    }
+    let bytes = serialize_segment(segment)?;
+    assert!(bytes.len() >= SEG_HEADER_BYTES);
+    if !overwrite
+        && segment.disk_identity.is_none()
+        && matches_existing_segment(
+            path,
+            bytes.len() as u64,
+            bytes[..SEG_HEADER_BYTES].try_into().unwrap(),
+        )
+    {
+        return Ok(false);
+    }
+    write_atomic(path, &bytes)?;
+    Ok(true)
 }
 
 fn read_existing_collection_uid(path: &Path) -> Option<u64> {

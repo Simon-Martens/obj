@@ -507,17 +507,15 @@ fn read_segment_tags(
         directory, postings,
     ))))
 }
-pub(super) fn open_mapped_segment(
-    path: &Path,
-    disk_id: u64,
+
+/// Validate the segment header before taking slices from its backing.
+fn read_segment_header(
+    cursor: &mut Cursor<'_>,
+    raw: &[u8],
     expected_count: u32,
     settings: &Settings,
-    file_count: usize,
-    cache_options: CacheOptions,
-) -> Result<Arc<Segment>, Error> {
-    let backing = load_segment_backing(path, cache_options.use_mmap)?;
-    let raw = backing.as_slice();
-    let mut cursor = Cursor::new(raw, 0);
+    verify_checksum: bool,
+) -> Result<(u32, u32, u32), Error> {
     if cursor.read_bytes(8)? != SEG_MAGIC || cursor.read_u32()? != SEG_FORMAT_VERSION {
         return Err(Error::Storage("invalid segment magic or version".into()));
     }
@@ -536,27 +534,61 @@ pub(super) fn open_mapped_segment(
     {
         return Err(Error::Storage("segment header mismatch".into()));
     }
-    if cache_options.verify_segment_checksums
-        && fnv1a_64(&raw[SEG_HEADER_BYTES..]) != stored_checksum
-    {
+    if verify_checksum && fnv1a_64(&raw[SEG_HEADER_BYTES..]) != stored_checksum {
         return Err(Error::Storage("segment checksum mismatch".into()));
     }
+    assert_eq!(record_count, expected_count);
+    assert_eq!(field_count as usize, settings.fields.len());
+    Ok((record_count, field_count, flags))
+}
+
+fn read_fallback_mask(
+    cursor: &mut Cursor<'_>,
+    count: u32,
+    flags: u32,
+) -> Result<Option<Arc<crate::storage::Slots>>, Error> {
+    assert!(count > 0);
+    if flags & SEG_FLAG_HAS_RAW_FALLBACK == 0 {
+        return Ok(None);
+    }
+    let len = cursor.read_u32()? as usize;
+    let mask = try_decode_slots(cursor.read_bytes(len)?, count)?;
+    if mask.is_empty() {
+        return Err(Error::Storage("empty raw fallback mask".into()));
+    }
+    debug_assert!(mask.len() <= count as u64);
+    Ok(Some(Arc::new(mask)))
+}
+
+pub(super) fn open_mapped_segment(
+    path: &Path,
+    disk_id: u64,
+    expected_count: u32,
+    settings: &Settings,
+    file_count: usize,
+    cache_options: CacheOptions,
+) -> Result<Arc<Segment>, Error> {
+    let backing = load_segment_backing(path, cache_options.use_mmap)?;
+    let raw = backing.as_slice();
+    let mut cursor = Cursor::new(raw, 0);
+    let (record_count, field_count, flags) = read_segment_header(
+        &mut cursor,
+        raw,
+        expected_count,
+        settings,
+        cache_options.verify_segment_checksums,
+    )?;
+    let disk_identity = Some((
+        raw.len() as u64,
+        raw[..SEG_HEADER_BYTES].try_into().unwrap(),
+    ));
     let section = slice_segment_rows(
         &mut cursor,
         &backing,
         record_count,
         flags & SEG_FLAG_HAS_TAGS != 0,
     )?;
-    let raw = if flags & SEG_FLAG_HAS_RAW_FALLBACK != 0 {
-        let len = cursor.read_u32()? as usize;
-        let mask = try_decode_slots(cursor.read_bytes(len)?, record_count)?;
-        if mask.is_empty() {
-            return Err(Error::Storage("empty raw fallback mask".into()));
-        }
-        Some(Arc::new(mask))
-    } else {
-        None
-    };
+    let raw = read_fallback_mask(&mut cursor, record_count, flags)?;
     let targets = read_segment_targets(&mut cursor, flags)?;
     let tags = read_segment_tags(&mut cursor, flags, record_count)?;
     let rows = MappedRows::from_bytes(
@@ -574,7 +606,7 @@ pub(super) fn open_mapped_segment(
         &mut cursor,
         record_count,
         field_count as usize,
-        has_fts,
+        flags & 1 != 0,
         custom_count,
     )?;
     let mut indexes = build_mapped_indexes(
@@ -588,6 +620,7 @@ pub(super) fn open_mapped_segment(
     indexes.raw_fallback = raw;
     assert_eq!(rows.len(), indexes.count as usize);
     Ok(Arc::new(Segment {
+        disk_identity,
         disk_id,
         rows,
         indexes,
