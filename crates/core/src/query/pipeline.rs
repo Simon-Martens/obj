@@ -9,12 +9,13 @@
 use std::{sync::Arc, time::Instant};
 
 use crate::{
-    ExecuteError, FileCollection, FileIndex, FileLoader, FileQuerySummary, FileResult, IndexLoader,
-    RawFallbackResult,
+    Error, ExecuteError, FileCollection, FileDelivery, FileIndex, FileLoader, FileQuerySummary,
+    FileResult, IndexLoader, Query, RawFallbackResult,
 };
 
 use super::{
     evidence::PreparedEvidence,
+    file_filter::ResolvedRelations,
     files::{DeliveryStage, ScannedSelection},
     plan,
     relation_cache::RelationRanker,
@@ -30,11 +31,9 @@ pub(super) async fn execute_standalone<'a, L: FileLoader, E>(
 ) -> Result<FileQuerySummary, ExecuteError<E>> {
     config.cancel.check()?;
     let started = Instant::now();
-    let raw_opts = config.raw.as_ref().and_then(|r| r.evidence);
-    freeze_evidence_clock(&mut config.query, config.evidence.or(raw_opts));
-    let prepare = |opts| PreparedEvidence::new(&config.query, opts, true);
-    let prepared = config.evidence.map(prepare).transpose()?;
-    let raw_evidence = raw_opts.map(prepare).transpose()?;
+    let raw_ev_opts = config.raw.as_ref().and_then(|r| r.evidence);
+    freeze_evidence_clock(&mut config.query, config.evidence.or(raw_ev_opts));
+    let (prepared, raw_evidence) = prepare_evidence(&config.query, config.evidence, raw_ev_opts)?;
     let internal = evidence_delivery(config.delivery, prepared.as_ref());
     let bound = prepared.as_ref().or(raw_evidence.as_ref());
     let (route, filter) = col.section_filter(&config.query, bound, None, &config.cancel)?;
@@ -51,17 +50,19 @@ pub(super) async fn execute_standalone<'a, L: FileLoader, E>(
         .scan_stage(route, filter.clone(), internal, config.raw.as_ref(), false)
         .await?;
 
-    let raw_page = match config.raw.as_ref() {
-        Some(options) if !raw_hits.is_empty() => col.raw_page(raw_hits, &filter, options)?,
-        _ => Vec::new(),
-    };
+    let raw_page = select_raw_page(col, raw_hits, &filter, config.raw.as_ref())?;
     let (total, page) = col
         .select_local_page(filter, &sort_plan, hits, deferred, strategy, &mut scan)
         .await?;
-    let mut summary = col.file_summary(total, page.len(), &scan);
-    summary.raw_total = raw_total;
-    summary.raw_emitted = raw_page.len() as u64;
-
+    let summary = assemble_summary(
+        col,
+        total,
+        page.len(),
+        raw_total,
+        raw_page.len(),
+        &scan,
+        None,
+    );
     let stage = DeliveryStage {
         started,
         delivery: config.delivery,
@@ -92,16 +93,14 @@ pub(super) async fn execute_indexed<'a, L: IndexLoader, E>(
 
     let started = Instant::now();
     Arc::make_mut(&mut config.query).now_utc_ns = Some(plan::clock(&config.query));
-    let raw_opts = config.raw.as_ref().and_then(|r| r.evidence);
-    let with_evidence = config.evidence.is_some() || raw_opts.is_some();
+    let raw_ev_opts = config.raw.as_ref().and_then(|r| r.evidence);
+    let with_evidence = config.evidence.is_some() || raw_ev_opts.is_some();
     let mut relations = index
         .resolve(col, &config.query, 0, with_evidence, &config.cancel)
         .await?;
     let related_sort = index.has_relation_sort(col, &config.query);
 
-    let prepare = |opts| PreparedEvidence::new(&config.query, opts, true);
-    let prepared = config.evidence.map(prepare).transpose()?;
-    let raw_evidence = raw_opts.map(prepare).transpose()?;
+    let (prepared, raw_evidence) = prepare_evidence(&config.query, config.evidence, raw_ev_opts)?;
     let internal = evidence_delivery(
         config.delivery,
         prepared
@@ -130,10 +129,7 @@ pub(super) async fn execute_indexed<'a, L: IndexLoader, E>(
         )
         .await?;
 
-    let raw_page = match config.raw.as_ref() {
-        Some(options) if !raw_hits.is_empty() => col.raw_page(raw_hits, &filter, options)?,
-        _ => Vec::new(),
-    };
+    let raw_page = select_raw_page(col, raw_hits, &filter, config.raw.as_ref())?;
     let ranker = RelationRanker { index, source: col };
     let (total, page) = if related_sort {
         ranker.rank(&filter, &hits, &mut scan).await?
@@ -155,12 +151,15 @@ pub(super) async fn execute_indexed<'a, L: IndexLoader, E>(
             .await?;
     }
 
-    let mut summary = col.file_summary(total, page.len(), &scan);
-    summary.raw_total = raw_total;
-    summary.raw_emitted = raw_page.len() as u64;
-    summary.scan_files_opened += relations.opened;
-    summary.candidates_scanned += relations.scanned;
-
+    let summary = assemble_summary(
+        col,
+        total,
+        page.len(),
+        raw_total,
+        raw_page.len(),
+        &scan,
+        Some(&relations),
+    );
     let stage = DeliveryStage {
         started,
         delivery: config.delivery,
@@ -174,11 +173,53 @@ pub(super) async fn execute_indexed<'a, L: IndexLoader, E>(
         .await
 }
 
+type PreparedPair<'a> = (Option<PreparedEvidence<'a>>, Option<PreparedEvidence<'a>>);
+
+fn prepare_evidence<'a>(
+    query: &'a Query<'static>,
+    structured: Option<crate::EvidenceOptions>,
+    raw: Option<crate::EvidenceOptions>,
+) -> Result<PreparedPair<'a>, Error> {
+    let build = |opts| PreparedEvidence::new(query, opts, true);
+    Ok((
+        structured.map(build).transpose()?,
+        raw.map(build).transpose()?,
+    ))
+}
+
+fn select_raw_page<L: FileLoader>(
+    col: &FileCollection<L>,
+    raw_hits: Vec<usize>,
+    filter: &super::file_filter::FileFilter,
+    raw: Option<&crate::RawQueryOptions>,
+) -> Result<Vec<usize>, Error> {
+    match raw {
+        Some(options) if !raw_hits.is_empty() => col.raw_page(raw_hits, filter, options),
+        _ => Ok(Vec::new()),
+    }
+}
+
+fn assemble_summary<L: FileLoader>(
+    col: &FileCollection<L>,
+    total: u64,
+    emitted: usize,
+    raw_total: u64,
+    raw_emitted: usize,
+    scan: &crate::ingestion::scan::ScanOutput,
+    relations: Option<&ResolvedRelations>,
+) -> FileQuerySummary {
+    let mut summary = col.file_summary(total, emitted, scan);
+    summary.raw_total = raw_total;
+    summary.raw_emitted = raw_emitted as u64;
+    if let Some(rel) = relations {
+        summary.scan_files_opened += rel.opened;
+        summary.candidates_scanned += rel.scanned;
+    }
+    summary
+}
+
 /// Evidence and planning must see one instant even when both result sections request evidence.
-fn freeze_evidence_clock(
-    query: &mut Arc<crate::Query<'static>>,
-    options: Option<crate::EvidenceOptions>,
-) {
+fn freeze_evidence_clock(query: &mut Arc<Query<'static>>, options: Option<crate::EvidenceOptions>) {
     if query.now_utc_ns.is_none() && options.is_some() {
         Arc::make_mut(query).now_utc_ns =
             Some(crate::DatetimeKey::from_system_time(std::time::SystemTime::now()).0);
@@ -186,14 +227,14 @@ fn freeze_evidence_clock(
 }
 
 fn evidence_delivery(
-    delivery: crate::FileDelivery,
+    delivery: FileDelivery,
     prepared: Option<&PreparedEvidence<'_>>,
-) -> crate::FileDelivery {
+) -> FileDelivery {
     if prepared.is_none_or(|p| p.catalog_only()) || delivery.needs_record() {
         delivery
     } else if delivery.exposes_bytes() {
-        crate::FileDelivery::BytesAndRecord
+        FileDelivery::BytesAndRecord
     } else {
-        crate::FileDelivery::Record
+        FileDelivery::Record
     }
 }

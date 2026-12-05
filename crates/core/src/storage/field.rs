@@ -293,6 +293,32 @@ impl FieldIndex {
         logical_ordinal: u64,
         scratch: &mut Vec<ScalarKey>,
     ) -> Result<Option<ScalarKey>, Error> {
+        self.forward_sort_key_inner(segment, slot, logical_ordinal, true, scratch)
+    }
+
+    #[cfg(feature = "file-ingestion")]
+    /// Read one single-valued sort key for multi-collection merge, preserving container keys on
+    /// secondary sort columns so callers reject them only when primary-key ties occur.
+    pub(crate) fn forward_merge_sort_key(
+        &self,
+        segment: usize,
+        slot: u32,
+        logical_ordinal: u64,
+        reject_containers: bool,
+        scratch: &mut Vec<ScalarKey>,
+    ) -> Result<Option<ScalarKey>, Error> {
+        self.forward_sort_key_inner(segment, slot, logical_ordinal, reject_containers, scratch)
+    }
+
+    #[cfg(feature = "file-ingestion")]
+    fn forward_sort_key_inner(
+        &self,
+        segment: usize,
+        slot: u32,
+        logical_ordinal: u64,
+        reject_containers: bool,
+        scratch: &mut Vec<ScalarKey>,
+    ) -> Result<Option<ScalarKey>, Error> {
         assert!(!self.is_multivalued);
         assert!(!self.has_terminal_array);
         let seg = self
@@ -305,7 +331,7 @@ impl FieldIndex {
         let Some(key) = scratch.pop() else {
             return Ok(None);
         };
-        if key.is_container() {
+        if reject_containers && key.is_container() {
             return Err(Error::ContainerSortKey {
                 ordinal: logical_ordinal,
             });

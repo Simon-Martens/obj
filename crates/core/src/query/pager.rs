@@ -127,6 +127,24 @@ impl<T: Ord> TopKHeap<T> {
     }
 }
 
+/// In-place cancellable heapsort using `compare`, checking `cancel` every stride.
+#[cfg(feature = "file-ingestion")]
+pub(crate) fn sort_cancellable_by<T>(
+    cancel: &CancelToken,
+    items: &mut [T],
+    compare: impl Fn(&T, &T) -> Ordering,
+) -> Result<(), Error> {
+    let try_cmp = |a: &T, b: &T| Ok::<_, Error>(compare(a, b));
+    cancel.check()?;
+    heapify_try(cancel, items, &try_cmp)?;
+    for last in (1..items.len()).rev() {
+        cancel.check_stride(last)?;
+        items.swap(0, last);
+        sift_down_try(&mut items[..last], 0, &try_cmp)?;
+    }
+    cancel.check()
+}
+
 /// Select the smallest `end` items in ascending order using a fallible comparator while validating
 /// every item in `items` and honouring cooperative cancellation.
 pub(crate) fn select_top_try<T>(

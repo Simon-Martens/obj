@@ -57,13 +57,6 @@ enum Job {
 }
 
 impl Job {
-    fn new_repack() -> Self {
-        Self::Repack {
-            rows: RowSectionBuilder::default(),
-            slices: Vec::new(),
-        }
-    }
-
     fn seal(self, workers: usize) -> Result<Arc<Segment>, Error> {
         match self {
             Self::Whole { rows, index } => {
@@ -163,12 +156,10 @@ fn plan_jobs(pieces: Vec<Piece>, records: u32, bytes: usize) -> Result<Vec<Job>,
         }
     }
     if !open_rows.is_empty() {
-        let mut job = Job::new_repack();
-        if let Job::Repack { rows, slices } = &mut job {
-            *rows = open_rows;
-            *slices = open_slices;
-        }
-        jobs.push(job);
+        jobs.push(Job::Repack {
+            rows: open_rows,
+            slices: open_slices,
+        });
     }
     Ok(jobs)
 }

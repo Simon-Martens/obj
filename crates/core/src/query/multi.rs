@@ -405,7 +405,7 @@ fn plan_forward_sorts<'idx, L: IndexLoader>(
         match &sort.path {
             Target::Metadata(f) => plans.push(ForwardPlan::Metadata(*f)),
             Target::Data(path) => {
-                if path.0.contains(&PathStep::Each) {
+                if path.0.iter().any(|s| !matches!(s, PathStep::Key(_))) {
                     return None;
                 }
                 if let Some(len) = relation_prefix(col, &path.0) {
@@ -454,7 +454,7 @@ fn extract_record_sort_key(
                 return Ok(Break(()));
             }
             (Event::Field(name, child), PathStep::Key(key)) if name == key => child,
-            (Event::Array, PathStep::Key(_)) => return Ok(Break(())),
+            (Event::Array | Event::Element(_), PathStep::Key(_)) => return Ok(Break(())),
             (Event::Element(child), PathStep::Index(target)) => {
                 if index == u64::from(*target) {
                     child
@@ -602,8 +602,13 @@ async fn execute_sorted<'idx, L: IndexLoader, E>(
     summary.candidates_scanned += extractor.candidates_scanned();
     summary.scan_files_opened += extractor.files_opened();
 
-    sort_ranked(&mut struct_candidates, &compiled, &config.cancel)?;
-    sort_ranked(&mut raw_candidates, &compiled, &config.cancel)?;
+    let cmp = |a: &RankedHit<'_>, b: &RankedHit<'_>| {
+        compare_key_slices(&a.keys, &b.keys, &compiled)
+            .then_with(|| a.collection.cmp(&b.collection))
+            .then_with(|| a.ordinal.cmp(&b.ordinal))
+    };
+    super::pager::sort_cancellable_by(&config.cancel, &mut struct_candidates, cmp)?;
+    super::pager::sort_cancellable_by(&config.cancel, &mut raw_candidates, cmp)?;
     validate_tied_keys(&struct_candidates, query, &compiled, &config.cancel)?;
 
     let struct_bounds = page_bounds(struct_candidates.len() as u64, query.offset, query.limit);
@@ -700,9 +705,13 @@ fn extract_forward_keys(
     for (key_idx, plan) in plans.iter().enumerate() {
         let key = match plan {
             ForwardPlan::Metadata(f) => meta.key(*f, hit)?,
-            ForwardPlan::LocalField(field) => {
-                field.forward_sort_key(h.segment, h.slot, hit.ordinal, scratch)?
-            }
+            ForwardPlan::LocalField(field) => field.forward_merge_sort_key(
+                h.segment,
+                h.slot,
+                hit.ordinal,
+                key_idx == 0,
+                scratch,
+            )?,
             ForwardPlan::RelationHop { field, tail_start } => {
                 if let Some((collection, id)) =
                     field.forward_relation_hop(h.segment, h.slot, scratch)?
@@ -791,46 +800,6 @@ async fn resolve_pending_hops<L: IndexLoader>(
         };
     }
     Ok(())
-}
-
-/// Cancellable heapsort preserving `(keys, collection, ordinal)` total order.
-fn sort_ranked(
-    rows: &mut [RankedHit<'_>],
-    compiled: &[CompiledSort],
-    cancel: &CancelToken,
-) -> Result<(), Error> {
-    let cmp = |a: &RankedHit<'_>, b: &RankedHit<'_>| {
-        compare_key_slices(&a.keys, &b.keys, compiled)
-            .then_with(|| a.collection.cmp(&b.collection))
-            .then_with(|| a.ordinal.cmp(&b.ordinal))
-    };
-    let sift = |rows: &mut [RankedHit<'_>], mut root: usize| {
-        while root < rows.len() / 2 {
-            let left = 2 * root + 1;
-            let right = left + 1;
-            let child = if right < rows.len() && cmp(&rows[left], &rows[right]).is_lt() {
-                right
-            } else {
-                left
-            };
-            if !cmp(&rows[root], &rows[child]).is_lt() {
-                break;
-            }
-            rows.swap(root, child);
-            root = child;
-        }
-    };
-    cancel.check()?;
-    for root in (0..rows.len() / 2).rev() {
-        cancel.check_stride(root)?;
-        sift(rows, root);
-    }
-    for end in (1..rows.len()).rev() {
-        cancel.check_stride(end)?;
-        rows.swap(0, end);
-        sift(&mut rows[..end], 0);
-    }
-    cancel.check()
 }
 
 fn validate_tied_keys(

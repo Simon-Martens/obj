@@ -558,7 +558,7 @@ impl<L: IndexLoader> RelationRanker<'_, L> {
             match &sort.path {
                 Target::Metadata(field) => plans.push(SourceSortPlan::Metadata(*field)),
                 Target::Data(path) => {
-                    if path.0.contains(&PathStep::Each) {
+                    if path.0.iter().any(|s| !matches!(s, PathStep::Key(_))) {
                         return None;
                     }
                     if let Some(len) = relation_prefix(self.source, &path.0) {
