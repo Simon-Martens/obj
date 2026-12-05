@@ -456,9 +456,7 @@ fn length_matches(
     let mut len = None;
     selected.read(&mut |event| {
         match event {
-            Event::Text(s) | Event::Id(s) | Event::Relation { id: s, .. } => {
-                len = Some(s.chars().count() as u64)
-            }
+            e if let Some(s) = e.string_text() => len = Some(s.chars().count() as u64),
             Event::Array => {
                 len = Some(0);
                 return Ok(Continue(()));
@@ -562,7 +560,12 @@ impl BoundValue<'_> {
                     .then(|| CidrRange::parse(s).map(B::Cidr))
                     .flatten()
             }),
-            FieldType::Auto | FieldType::Id => None,
+            FieldType::Auto
+            | FieldType::Id
+            | FieldType::Url
+            | FieldType::Email
+            | FieldType::File
+            | FieldType::Directory => None,
         }
     }
 }
@@ -654,9 +657,9 @@ fn event_matches(
         };
         return event_matches(header, comparison, &bound, folded);
     }
-    let header = match header {
-        Event::Id(id) | Event::Relation { id, .. } => Event::Text(id),
-        other => other,
+    let header = match header.string_text() {
+        Some(text) => Event::Text(text),
+        None => header,
     };
     let order = match (header, value) {
         (Event::Text(text), BoundValue::Pattern(pattern)) => {
@@ -702,10 +705,22 @@ pub(super) fn compare_fields(
         Event::Bool(value) => BoundValue::Bool(value),
         Event::Number(number) => BoundValue::Number(crate::model::NumberKey::parse(number)?),
         Event::Relation { collection, id } => BoundValue::Relation { collection, id },
-        Event::Id(text) | Event::Text(text) if comparison.is_contains() => {
+        Event::Id(text)
+        | Event::Url(text)
+        | Event::Email(text)
+        | Event::File(text)
+        | Event::Directory(text)
+        | Event::Text(text)
+            if comparison.is_contains() =>
+        {
             BoundValue::Pattern(Pattern::new(text, comparison.contains_case()))
         }
-        Event::Id(text) | Event::Text(text) => BoundValue::Text(text),
+        Event::Id(text)
+        | Event::Url(text)
+        | Event::Email(text)
+        | Event::File(text)
+        | Event::Directory(text)
+        | Event::Text(text) => BoundValue::Text(text),
         Event::Array | Event::Object => {
             let comparable = matches!(
                 (left_header, right_header),

@@ -278,7 +278,12 @@ impl<W: Write> OutputWriter<W> {
                 .map(|b| {
                     (
                         match &b.value {
-                            Value::Id(_) | Value::Relation { .. } => compact_scalar(&b.value),
+                            Value::Id(_)
+                            | Value::Url(_)
+                            | Value::Email(_)
+                            | Value::File(_)
+                            | Value::Directory(_)
+                            | Value::Relation { .. } => compact_scalar(&b.value),
                             value => serde_json::to_string(&value.as_serializable()).unwrap(),
                         },
                         b.count,
@@ -847,14 +852,27 @@ pub fn compact_scalar(value: &Value) -> String {
         Value::Relation { collection, id } => {
             format!("{collection}:{id}").replace(['\n', '\r', '\t'], " ")
         }
-        Value::String(s) | Value::Id(s) => s.replace(['\n', '\r', '\t'], " "),
+        Value::String(s)
+        | Value::Id(s)
+        | Value::Url(s)
+        | Value::Email(s)
+        | Value::File(s)
+        | Value::Directory(s) => s.replace(['\n', '\r', '\t'], " "),
         Value::Array(items) => {
             if items.is_empty() {
                 "[]".into()
-            } else if items
-                .iter()
-                .all(|v| matches!(v, Value::String(_) | Value::Number(_)))
-            {
+            } else if items.iter().all(|v| {
+                matches!(
+                    v,
+                    Value::String(_)
+                        | Value::Id(_)
+                        | Value::Url(_)
+                        | Value::Email(_)
+                        | Value::File(_)
+                        | Value::Directory(_)
+                        | Value::Number(_)
+                )
+            }) {
                 let joined = items
                     .iter()
                     .take(4)

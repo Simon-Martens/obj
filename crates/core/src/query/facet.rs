@@ -187,7 +187,6 @@ struct PrefixFilter<'a> {
 /// Search bounds and prefix matcher shared by all segments.
 struct Prefix<'a> {
     lower: ScalarKey,
-    lower_id: ScalarKey,
     filter: PrefixFilter<'a>,
 }
 
@@ -214,7 +213,6 @@ impl<'a> Prefix<'a> {
         let lower_text = sensitive.unwrap_or_default();
         Self {
             lower: ScalarKey::String(lower_text.into()),
-            lower_id: ScalarKey::Id(lower_text.into()),
             filter: PrefixFilter {
                 sensitive,
                 folded,
@@ -295,7 +293,12 @@ fn count_flat_forward_masked(
             }
             if has_prefix {
                 let matched = match &key {
-                    ScalarKey::String(s) | ScalarKey::Id(s) => filter.matches_text(s),
+                    ScalarKey::String(s)
+                    | ScalarKey::Id(s)
+                    | ScalarKey::Url(s)
+                    | ScalarKey::Email(s)
+                    | ScalarKey::File(s)
+                    | ScalarKey::Directory(s) => filter.matches_text(s),
                     ScalarKey::Relation { target, id } => {
                         filter.matches_relation(seg.relation_targets.name(*target), id)
                     }
@@ -379,7 +382,6 @@ fn count_prefixed_segment(
     cancel: &CancelToken,
 ) -> Result<(), Error> {
     let string_bounds = (Included(&prefix.lower), Excluded(&ScalarKey::EmptyArray));
-    let lower_id = &prefix.lower_id;
     let filter = &mut prefix.filter;
     let store = seg.store.as_flat();
     count_flat_range(
@@ -393,7 +395,7 @@ fn count_prefixed_segment(
         totals,
         cancel,
     )?;
-    count_flat_typed_prefix(store, seg, remap, mask, lower_id, filter, totals, cancel)?;
+    count_flat_typed_prefix(store, seg, remap, mask, filter, totals, cancel)?;
     Ok(())
 }
 
@@ -441,28 +443,29 @@ fn count_flat_range(
     Ok(())
 }
 
-/// Zero-copy prefix scan over `TAG_ID` and `TAG_RELATION` keys in a flat dictionary.
+/// Zero-copy prefix scan over typed string-like and `TAG_RELATION` keys in a flat dictionary.
 #[allow(clippy::too_many_arguments)]
 fn count_flat_typed_prefix(
     store: &flat::FlatFieldStore,
     seg: &FieldSegment,
     remap: &[Option<u32>],
     mask: Option<&Slots>,
-    lower_id: &ScalarKey,
     filter: &mut PrefixFilter,
     totals: &mut BTreeMap<ScalarKey, u64>,
     cancel: &CancelToken,
 ) -> Result<(), Error> {
-    use crate::storage::field::{DOMAIN_ID, DOMAIN_RELATION, relation_bounds};
-    if seg.domain_flags & DOMAIN_ID != 0 {
-        let hi = ScalarKey::Relation {
-            target: 0,
-            id: String::new(),
-        };
-        let bounds = (Included(lower_id), Excluded(&hi));
-        for (i, (key, posting)) in store.raw_range(bounds).enumerate() {
+    use crate::storage::field::{
+        DOMAIN_RELATION, TYPED_TEXT_DOMAIN_FLAGS, relation_bounds, typed_text_bounds,
+    };
+    let lower_text = filter.sensitive.unwrap_or_default();
+    for flag in TYPED_TEXT_DOMAIN_FLAGS {
+        if seg.domain_flags & flag == 0 {
+            continue;
+        }
+        let (lo, _, hi) = typed_text_bounds(flag, lower_text).expect("known typed text domain");
+        for (i, (key, posting)) in store.raw_range((Included(&lo), hi.as_ref())).enumerate() {
             cancel.check_stride(i)?;
-            let s = std::str::from_utf8(&key[1..]).expect("validated id key");
+            let s = std::str::from_utf8(&key[1..]).expect("validated typed text key");
             if filter.sensitive.is_some_and(|p| !s.starts_with(p)) {
                 break;
             }
@@ -597,6 +600,10 @@ fn page<'a>(
                 ScalarKey::Datetime(v) => Value::Datetime(v),
                 ScalarKey::Ip(v) => Value::Ip(v),
                 ScalarKey::Id(s) => Value::Id(s.into()),
+                ScalarKey::Url(s) => Value::Url(s.into()),
+                ScalarKey::Email(s) => Value::Email(s.into()),
+                ScalarKey::File(s) => Value::File(s.into()),
+                ScalarKey::Directory(s) => Value::Directory(s.into()),
                 ScalarKey::Relation { target, id } => Value::Relation {
                     collection: target_name(target).to_owned().into(),
                     id: id.into(),

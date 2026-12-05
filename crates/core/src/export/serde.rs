@@ -51,7 +51,12 @@ fn initial<S: Serializer>(s: S, event: Event<'_>) -> Result<SerState<S>, S::Erro
             }
             model::serialize_number(n, s)
         }
-        Event::Text(t) | Event::Id(t) => s.serialize_str(t),
+        Event::Text(t)
+        | Event::Id(t)
+        | Event::Url(t)
+        | Event::Email(t)
+        | Event::File(t)
+        | Event::Directory(t) => s.serialize_str(t),
         Event::Relation { collection, id } => {
             let mut map = s.serialize_map(Some(2))?;
             map.serialize_entry("collection", collection)?;

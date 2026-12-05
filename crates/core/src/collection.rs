@@ -28,6 +28,10 @@ pub enum FieldType {
     Datetime,
     Ip,
     Id,
+    Url,
+    Email,
+    File,
+    Directory,
 }
 impl FieldType {
     /// Parse a loader-provided string as a native domain scalar.
@@ -38,6 +42,10 @@ impl FieldType {
             Self::Datetime => crate::Event::Datetime(crate::DatetimeKey::parse(text)?),
             Self::Ip => crate::Event::Ip(crate::IpKey::parse(text)?),
             Self::Id => crate::Event::Id(text),
+            Self::Url => crate::Event::Url(text),
+            Self::Email => crate::Event::Email(text),
+            Self::File => crate::Event::File(text),
+            Self::Directory => crate::Event::Directory(text),
             Self::Auto => return None,
         })
     }

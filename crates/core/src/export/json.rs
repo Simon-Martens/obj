@@ -232,7 +232,12 @@ fn first(
     match event {
         Event::Null => w.write_all(b"null")?,
         Event::Bool(b) => w.write_all(if b { b"true" } else { b"false" })?,
-        Event::Text(s) | Event::Id(s) => write_json_string(s, w)?,
+        Event::Text(s)
+        | Event::Id(s)
+        | Event::Url(s)
+        | Event::Email(s)
+        | Event::File(s)
+        | Event::Directory(s) => write_json_string(s, w)?,
         Event::Number(n) => {
             if !is_valid_json_number(n) {
                 return Err(Error::Number(NumberError::InvalidToken).into());

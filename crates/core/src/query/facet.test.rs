@@ -95,6 +95,10 @@ fn relation_prefix_matches_colon_ids_and_qualified_names() {
             .into(),
         ),
         Value::Object([("ref".into(), Value::Id("urn:doc:7".into()))].into()),
+        Value::Object([("ref".into(), Value::Url("urn:url:1".into()))].into()),
+        Value::Object([("ref".into(), Value::Email("urn:mail@example.org".into()))].into()),
+        Value::Object([("ref".into(), Value::File("urn:file.txt".into()))].into()),
+        Value::Object([("ref".into(), Value::Directory("urn:dir".into()))].into()),
         Value::Object([("ref".into(), Value::String("urn:plain".into()))].into()),
     ];
     let settings = Settings {
@@ -104,11 +108,15 @@ fn relation_prefix_matches_colon_ids_and_qualified_names() {
     };
     let col = Collection::build_segmented(&rows, settings.clone(), 2).unwrap();
     for (prefix, case, expected) in [
-        ("urn:", CaseSensitivity::Sensitive, 4),
-        ("URN:", CaseSensitivity::Insensitive, 4),
+        ("urn:", CaseSensitivity::Sensitive, 8),
+        ("URN:", CaseSensitivity::Insensitive, 8),
         ("books:urn:", CaseSensitivity::Sensitive, 1),
         ("BOOKS:URN:", CaseSensitivity::Insensitive, 1),
         ("urn:isbn", CaseSensitivity::Sensitive, 1),
+        ("urn:url:", CaseSensitivity::Sensitive, 1),
+        ("URN:MAIL@", CaseSensitivity::Insensitive, 1),
+        ("urn:file", CaseSensitivity::Sensitive, 1),
+        ("URN:DIR", CaseSensitivity::Insensitive, 1),
     ] {
         let mut req = FacetRequest::new("ref".parse().unwrap());
         req.prefix = Some(prefix.into());
@@ -119,6 +127,14 @@ fn relation_prefix_matches_colon_ids_and_qualified_names() {
             "prefix={prefix} case={case:?}"
         );
     }
+    let page = col
+        .facets(&FacetRequest::new("ref".parse().unwrap()))
+        .unwrap();
+    let values: Vec<_> = page.buckets.iter().map(|b| &b.value).collect();
+    assert!(values.contains(&&Value::Url("urn:url:1".into())));
+    assert!(values.contains(&&Value::Email("urn:mail@example.org".into())));
+    assert!(values.contains(&&Value::File("urn:file.txt".into())));
+    assert!(values.contains(&&Value::Directory("urn:dir".into())));
 }
 
 #[test]

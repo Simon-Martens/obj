@@ -41,9 +41,17 @@ impl TypeTrie {
             return None;
         }
         let mut trie = Self {
-            has_reformatted: types
-                .values()
-                .any(|ty| !matches!(ty, FieldType::Auto | FieldType::Id)),
+            has_reformatted: types.values().any(|ty| {
+                !matches!(
+                    ty,
+                    FieldType::Auto
+                        | FieldType::Id
+                        | FieldType::Url
+                        | FieldType::Email
+                        | FieldType::File
+                        | FieldType::Directory
+                )
+            }),
             ..Default::default()
         };
         let mut rules = types

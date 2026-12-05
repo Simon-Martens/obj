@@ -237,3 +237,46 @@ fn musenalm_configures_six_tagged_collections_with_relations() {
     let series = cfg.collections.iter().find(|c| c.name == "series").unwrap();
     assert_eq!(series.relations.len(), 2);
 }
+
+#[test]
+fn obj_json_parses_url_email_file_and_directory_field_types() {
+    let tmp = TempDir::new("typed-strings");
+    fs::create_dir_all(tmp.0.join("data")).unwrap();
+    fs::write(
+        tmp.0.join("obj.json"),
+        r#"{
+            "collections": {
+                "docs": {
+                    "path": "data",
+                    "field_types": {
+                        "homepage": "url",
+                        "contact": "email",
+                        "attachment": "file",
+                        "folder": "directory"
+                    }
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+    let args = Arguments::try_parse_from(["obj", "-p", tmp.0.to_str().unwrap(), "--tui"]).unwrap();
+    let ws = WorkspaceConfig::resolve(&args, &tmp.0).unwrap();
+    let types = &ws.collections[0].field_types;
+    assert_eq!(
+        types.get(&"homepage".parse().unwrap()),
+        Some(&obj_core::FieldType::Url)
+    );
+    assert_eq!(
+        types.get(&"contact".parse().unwrap()),
+        Some(&obj_core::FieldType::Email)
+    );
+    assert_eq!(
+        types.get(&"attachment".parse().unwrap()),
+        Some(&obj_core::FieldType::File)
+    );
+    assert_eq!(
+        types.get(&"folder".parse().unwrap()),
+        Some(&obj_core::FieldType::Directory)
+    );
+    assert!(ws.collections[0].make_loader().is_ok());
+}

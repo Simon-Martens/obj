@@ -268,3 +268,39 @@ fn relation_rules_preserve_borrowed_text_and_raw_rejection() {
         })
     );
 }
+
+#[test]
+fn url_email_file_and_directory_types_preserve_raw_spans_and_variants() {
+    use obj_core::FieldType;
+    let fields = [
+        ("site", FieldType::Url),
+        ("mail", FieldType::Email),
+        ("doc", FieldType::File),
+        ("root", FieldType::Directory),
+    ]
+    .map(|(p, ty)| (p.parse().unwrap(), ty))
+    .into_iter()
+    .collect();
+    let trie = TypeTrie::compile(&fields, &Default::default()).unwrap();
+    let bytes = br#"{"site":"https://example.org","mail":"a@b.c","doc":"/a/b.json","root":"/a"}"#;
+    let mut layout = Layout::default();
+    let row = SonicRecord::parse(Path::new("r.json"), bytes, &mut layout, Some(&trie)).unwrap();
+    assert_eq!(
+        row.unescaped_raw(),
+        Some(std::str::from_utf8(bytes).unwrap())
+    );
+    let value = Value::from_record(&row).unwrap();
+    for (p, expected) in [
+        ("site", Value::Url("https://example.org".into())),
+        ("mail", Value::Email("a@b.c".into())),
+        ("doc", Value::File("/a/b.json".into())),
+        ("root", Value::Directory("/a".into())),
+    ] {
+        let path = p.parse().unwrap();
+        assert_eq!(
+            obj_core::extract_field(&row, &path).unwrap(),
+            Some(expected.clone())
+        );
+        assert_eq!(value.get(&path), Some(&expected));
+    }
+}

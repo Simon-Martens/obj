@@ -10,7 +10,7 @@ use super::{CacheOptions, SEG_FORMAT_VERSION, SEG_HEADER_BYTES, SEG_MAGIC};
 use crate::ingestion::files::{
     catalog::Segment,
     mapped_catalog::{MappedRows, ROW_LOC_BYTES, word},
-    persist_codec::{Cursor, fnv1a_64, push_u32, push_u64},
+    persist_codec::{Cursor, fnv1a_64, push_u16, push_u32, push_u64},
 };
 use crate::{
     Error, Settings,
@@ -28,7 +28,7 @@ const SEG_FLAG_HAS_TAGS: u32 = 1 << 3;
 const _: () = assert!(SEG_FLAG_HAS_TAGS == 8);
 
 struct FieldDirEntry {
-    domain_flags: u8,
+    domain_flags: u16,
     present: Option<crate::storage::Slots>,
     flags: u8,
     key_count: u32,
@@ -155,7 +155,7 @@ fn write_field_directories(
             store.layout();
         let blob_len = store.as_raw_bytes().len() as u64;
         body.push(field.flags_byte());
-        body.push(field.domain_flags);
+        push_u16(body, field.domain_flags);
         body.extend(present);
         push_u32(body, key_count);
         push_u32(body, key_data_rel as u32);
@@ -193,7 +193,7 @@ pub(super) fn serialize_segment(segment: &Segment) -> Result<Vec<u8>, Error> {
         .chain(custom_text.iter().map(Arc::as_ref));
     let presence: Vec<_> = fields.iter().map(encode_presence).collect();
     let field_dir_bytes =
-        fields.len() * (2 + 5 * 4 + 8 * 2) + presence.iter().map(Vec::len).sum::<usize>();
+        fields.len() * (3 + 5 * 4 + 8 * 2) + presence.iter().map(Vec::len).sum::<usize>();
     let fts_dir_bytes = (usize::from(has_fts) + custom_text.len()) * 3 * (4 * 2 + 8 * 2);
     let mut blob_offset = (body.len() + field_dir_bytes + fts_dir_bytes) as u64;
 
@@ -297,8 +297,8 @@ fn read_segment_directories(
     let mut field_dirs = Vec::with_capacity(field_count);
     for _ in 0..field_count {
         let flags = cursor.read_u8()?;
-        let domain_flags = cursor.read_u8()?;
-        if flags > 127 || domain_flags > 63 {
+        let domain_flags = cursor.read_u16()?;
+        if flags > 127 || domain_flags > crate::storage::field::DOMAIN_FLAGS_MAX {
             return Err(Error::Storage("invalid field flags".into()));
         }
         let present = if flags & 8 == 0 {

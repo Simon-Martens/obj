@@ -308,7 +308,7 @@ impl Ord for RemappedKey<'_> {
 #[derive(Default)]
 struct ObservedKeys {
     flags: u8,
-    domain_flags: u8,
+    domain_flags: u16,
 }
 
 impl ObservedKeys {

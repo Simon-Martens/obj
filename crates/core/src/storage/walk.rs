@@ -403,14 +403,7 @@ impl VisitSink for IndexSink<'_> {
     }
 
     fn scalar_text(&mut self, scalar: Event<'_>) {
-        if let (
-            Some(text),
-            Event::Text(span)
-            | Event::Id(span)
-            | Event::Relation { id: span, .. }
-            | Event::Number(span),
-        ) = (&mut self.text, scalar)
-        {
+        if let (Some(text), Some(span)) = (&mut self.text, scalar.text_span()) {
             let start = self.measure.then(Instant::now);
             text.add_span(self.batch.count, span);
             if let Some(start) = start {
@@ -442,7 +435,13 @@ fn walk_text_and_paths(
                 }
                 sink.scalar_text(event);
             }
-            Event::Text(_) | Event::Id(_) | Event::Number(_) => {
+            Event::Text(_)
+            | Event::Id(_)
+            | Event::Url(_)
+            | Event::Email(_)
+            | Event::File(_)
+            | Event::Directory(_)
+            | Event::Number(_) => {
                 sink.scalar_text(event);
             }
             e if let Some(text) = e.domain_text() => sink.scalar_text(Event::Text(&text)),

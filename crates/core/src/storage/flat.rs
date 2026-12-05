@@ -26,9 +26,17 @@ const TAG_DATETIME: u8 = 10;
 const TAG_IP_V4: u8 = 11;
 const TAG_IP_V6: u8 = 12;
 pub(crate) const TAG_ID: u8 = 13;
-pub(crate) const TAG_RELATION: u8 = 14;
+pub(crate) const TAG_URL: u8 = 14;
+pub(crate) const TAG_EMAIL: u8 = 15;
+pub(crate) const TAG_FILE: u8 = 16;
+pub(crate) const TAG_DIRECTORY: u8 = 17;
+pub(crate) const TAG_RELATION: u8 = 18;
 pub(crate) const RELATION_HEADER_BYTES: usize = 1 + size_of::<u32>();
-const _: () = assert!(TAG_IP_V6 < TAG_ID && TAG_ID < TAG_RELATION && RELATION_HEADER_BYTES == 5);
+const _: () = {
+    assert!(TAG_IP_V6 < TAG_ID && TAG_ID < TAG_URL && TAG_URL < TAG_EMAIL);
+    assert!(TAG_EMAIL < TAG_FILE && TAG_FILE < TAG_DIRECTORY && TAG_DIRECTORY < TAG_RELATION);
+    assert!(RELATION_HEADER_BYTES == 5);
+};
 
 const NUMBER_HEADER_BYTES: usize = 1 + 1 + size_of::<i64>();
 
@@ -151,15 +159,22 @@ pub(crate) struct FlatFieldBuilder {
 }
 
 #[cfg(feature = "file-ingestion")]
-pub(super) fn domain_flag(tag: u8) -> u8 {
-    use super::field::{DOMAIN_DATE, DOMAIN_DATETIME, DOMAIN_IP, DOMAIN_TIME};
+pub(super) fn domain_flag(tag: u8) -> u16 {
+    use super::field::{
+        DOMAIN_DATE, DOMAIN_DATETIME, DOMAIN_DIRECTORY, DOMAIN_EMAIL, DOMAIN_FILE, DOMAIN_ID,
+        DOMAIN_IP, DOMAIN_RELATION, DOMAIN_TIME, DOMAIN_URL,
+    };
     match tag {
         TAG_DATE => DOMAIN_DATE,
         TAG_TIME => DOMAIN_TIME,
         TAG_DATETIME => DOMAIN_DATETIME,
         TAG_IP_V4 | TAG_IP_V6 => DOMAIN_IP,
-        TAG_ID => super::field::DOMAIN_ID,
-        TAG_RELATION => super::field::DOMAIN_RELATION,
+        TAG_ID => DOMAIN_ID,
+        TAG_URL => DOMAIN_URL,
+        TAG_EMAIL => DOMAIN_EMAIL,
+        TAG_FILE => DOMAIN_FILE,
+        TAG_DIRECTORY => DOMAIN_DIRECTORY,
+        TAG_RELATION => DOMAIN_RELATION,
         _ => 0,
     }
 }
@@ -167,6 +182,10 @@ pub(super) fn domain_flag(tag: u8) -> u8 {
 pub(super) fn key_tag(key: &ScalarKey) -> u8 {
     let tag = match key {
         ScalarKey::Id(_) => TAG_ID,
+        ScalarKey::Url(_) => TAG_URL,
+        ScalarKey::Email(_) => TAG_EMAIL,
+        ScalarKey::File(_) => TAG_FILE,
+        ScalarKey::Directory(_) => TAG_DIRECTORY,
         ScalarKey::Relation { .. } => TAG_RELATION,
         ScalarKey::Null => TAG_NULL,
         ScalarKey::Bool(_) => TAG_BOOL,
@@ -308,7 +327,12 @@ pub(crate) fn encode_key(key: &ScalarKey, out: &mut Vec<u8>) {
             out.extend_from_slice(&target.to_be_bytes());
             out.extend_from_slice(id.as_bytes());
         }
-        ScalarKey::String(text) | ScalarKey::Id(text) => {
+        ScalarKey::String(text)
+        | ScalarKey::Id(text)
+        | ScalarKey::Url(text)
+        | ScalarKey::Email(text)
+        | ScalarKey::File(text)
+        | ScalarKey::Directory(text) => {
             out.push(key_tag(key));
             out.extend_from_slice(text.as_bytes());
         }
@@ -364,12 +388,22 @@ pub(crate) fn encode_event(
             out.extend_from_slice(&target.to_be_bytes());
             out.extend_from_slice(id.as_bytes());
         }
-        Event::Text(text) | Event::Id(text) => {
-            out.push(if matches!(event, Event::Id(_)) {
-                TAG_ID
-            } else {
-                TAG_STRING
-            });
+        Event::Text(text)
+        | Event::Id(text)
+        | Event::Url(text)
+        | Event::Email(text)
+        | Event::File(text)
+        | Event::Directory(text) => {
+            let tag = match event {
+                Event::Text(_) => TAG_STRING,
+                Event::Id(_) => TAG_ID,
+                Event::Url(_) => TAG_URL,
+                Event::Email(_) => TAG_EMAIL,
+                Event::File(_) => TAG_FILE,
+                Event::Directory(_) => TAG_DIRECTORY,
+                _ => unreachable!(),
+            };
+            out.push(tag);
             out.extend_from_slice(text.as_bytes());
         }
         v if let Some(key) = v.domain_key() => encode_key(&key, out),
@@ -445,7 +479,12 @@ pub(crate) fn cmp_encoded_to_key(encoded: &[u8], target: &ScalarKey) -> Ordering
         ScalarKey::Number(number) => {
             NumberKey::cmp_parts(decode_number_parts(encoded), number.parts())
         }
-        ScalarKey::String(text) | ScalarKey::Id(text) => encoded[1..].cmp(text.as_bytes()),
+        ScalarKey::String(text)
+        | ScalarKey::Id(text)
+        | ScalarKey::Url(text)
+        | ScalarKey::Email(text)
+        | ScalarKey::File(text)
+        | ScalarKey::Directory(text) => encoded[1..].cmp(text.as_bytes()),
         ScalarKey::Relation { target, id } => encoded[1..RELATION_HEADER_BYTES]
             .cmp(&target.to_be_bytes())
             .then_with(|| encoded[RELATION_HEADER_BYTES..].cmp(id.as_bytes())),
@@ -455,6 +494,12 @@ pub(crate) fn cmp_encoded_to_key(encoded: &[u8], target: &ScalarKey) -> Ordering
         ScalarKey::Ip(crate::IpKey::V4(v)) => encoded[1..].cmp(&(*v).to_be_bytes()),
         ScalarKey::Ip(crate::IpKey::V6(v)) => encoded[1..].cmp(&(*v).to_be_bytes()),
     }
+}
+
+fn decode_utf8(bytes: &[u8]) -> String {
+    std::str::from_utf8(bytes)
+        .expect("encoded text key is valid UTF-8")
+        .to_owned()
 }
 
 /// Decode an encoded `ScalarKey` slice back into an owned `ScalarKey`.
@@ -495,18 +540,16 @@ pub(crate) fn decode_key(encoded: &[u8]) -> ScalarKey {
         TAG_IP_V6 => ScalarKey::Ip(crate::IpKey::V6(u128::from_be_bytes(
             encoded[1..].try_into().expect("fixed domain key width"),
         ))),
-        TAG_ID => ScalarKey::Id(std::str::from_utf8(&encoded[1..]).expect("valid ID").into()),
+        TAG_ID => ScalarKey::Id(decode_utf8(&encoded[1..])),
+        TAG_URL => ScalarKey::Url(decode_utf8(&encoded[1..])),
+        TAG_EMAIL => ScalarKey::Email(decode_utf8(&encoded[1..])),
+        TAG_FILE => ScalarKey::File(decode_utf8(&encoded[1..])),
+        TAG_DIRECTORY => ScalarKey::Directory(decode_utf8(&encoded[1..])),
         TAG_RELATION => ScalarKey::Relation {
             target: u32::from_be_bytes(encoded[1..RELATION_HEADER_BYTES].try_into().unwrap()),
-            id: std::str::from_utf8(&encoded[RELATION_HEADER_BYTES..])
-                .expect("valid ID")
-                .into(),
+            id: decode_utf8(&encoded[RELATION_HEADER_BYTES..]),
         },
-        TAG_STRING => ScalarKey::String(
-            std::str::from_utf8(&encoded[1..])
-                .expect("encoded string key is valid UTF-8")
-                .to_owned(),
-        ),
+        TAG_STRING => ScalarKey::String(decode_utf8(&encoded[1..])),
         TAG_EMPTY_ARRAY => {
             assert_eq!(encoded.len(), 1);
             ScalarKey::EmptyArray
@@ -983,7 +1026,7 @@ impl FlatFieldStore {
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| Error::Storage("invalid typed key offsets".into()))?;
             let text = match key[0] {
-                TAG_ID => Some(&key[1..]),
+                TAG_ID | TAG_URL | TAG_EMAIL | TAG_FILE | TAG_DIRECTORY => Some(&key[1..]),
                 TAG_RELATION => {
                     let target = key
                         .get(1..RELATION_HEADER_BYTES)

@@ -31,6 +31,10 @@ fn record_json_encodes_all_scalar_domain_and_container_events() {
         Event::Ip(crate::IpKey::V4(1)),
         Event::Ip(crate::IpKey::V6(1)),
         Event::Id("rec-42"),
+        Event::Url("https://example.com/a"),
+        Event::Email("user@example.com"),
+        Event::File("/var/data/doc.json"),
+        Event::Directory("/var/data"),
         Event::Relation {
             collection: "authors",
             id: "a1",
@@ -48,6 +52,10 @@ fn record_json_encodes_all_scalar_domain_and_container_events() {
     let s = record_to_json_string(&record).unwrap();
     let json: serde_json::Value = serde_json::from_str(&s).unwrap();
     assert_eq!(json[7], text);
+    assert_eq!(json[14], "https://example.com/a");
+    assert_eq!(json[15], "user@example.com");
+    assert_eq!(json[16], "/var/data/doc.json");
+    assert_eq!(json[17], "/var/data");
     assert!(s.contains("-0,1.20,1e500,1234567890123456789012345678901234567890"));
     assert!(s.contains(r#"{"collection":"authors","id":"a1"}"#));
     let opts = JsonOptions {

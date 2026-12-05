@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 
 use crate::JsonLoader;
 
-const JSON_LOADER_CONFIG_VERSION: u8 = 5;
+const JSON_LOADER_CONFIG_VERSION: u8 = 6;
 
 const _: () = {
-    assert!(JSON_LOADER_CONFIG_VERSION == 5);
+    assert!(JSON_LOADER_CONFIG_VERSION == 6);
 };
 
 /// Multi-collection persistent index backed by [`JsonLoader`] collections.
@@ -184,7 +184,7 @@ fn decode_folder_rules(bytes: &mut &[u8]) -> Result<Vec<crate::FolderRule>, Erro
     Ok(rules)
 }
 
-/// Shared deterministic encoding for config v4 and the per-collection schema fingerprint.
+/// Shared deterministic encoding for config v6 and the per-collection schema fingerprint.
 pub(super) fn append_types(types: &BTreeMap<FieldPath, FieldType>, out: &mut Vec<u8>) {
     out.extend_from_slice(&(types.len() as u64).to_le_bytes());
     for (path, ty) in types {
@@ -225,6 +225,10 @@ fn decode_types(bytes: &mut &[u8]) -> Result<BTreeMap<FieldPath, FieldType>, Err
             [3] => FieldType::Datetime,
             [4] => FieldType::Ip,
             [5] => FieldType::Id,
+            [6] => FieldType::Url,
+            [7] => FieldType::Email,
+            [8] => FieldType::File,
+            [9] => FieldType::Directory,
             _ => return Err(config_error()),
         };
         if types.insert(path, ty).is_some() {

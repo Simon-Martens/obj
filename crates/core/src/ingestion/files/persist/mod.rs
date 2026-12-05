@@ -40,7 +40,7 @@ const SEG_MAGIC: &[u8; 8] = b"OBJSEG01";
 const TOMB_MAGIC: &[u8; 8] = b"OBJTMB01";
 const MANIFEST_MAGIC: &[u8; 8] = b"OBJMNF01";
 const TOMB_FORMAT_VERSION: u32 = 1;
-const SEG_FORMAT_VERSION: u32 = 10;
+const SEG_FORMAT_VERSION: u32 = 11;
 const MANIFEST_FORMAT_VERSION: u32 = 13;
 const MANIFEST_FLAG_INDEX_FAILED_RAW: u32 = 1 << 3;
 /// Stored paths are relative to the loader's source directory rather than the cache directory.
@@ -66,7 +66,7 @@ const _: () = {
     assert!(TOMB_HEADER_BYTES == 24);
     assert!(MANIFEST_HEADER_BYTES == 128);
     assert!(TOMB_FORMAT_VERSION == 1);
-    assert!(SEG_FORMAT_VERSION == 10);
+    assert!(SEG_FORMAT_VERSION == 11);
     assert!(MANIFEST_FORMAT_VERSION == 13);
     assert!(MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR == 4);
 };

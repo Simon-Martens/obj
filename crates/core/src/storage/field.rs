@@ -19,18 +19,38 @@ pub(super) fn posting_slot(slot: u32, element: bool) -> u32 {
     if element { ELEMENT_BASE + slot } else { slot }
 }
 
-pub(crate) const DOMAIN_DATE: u8 = 1;
-pub(crate) const DOMAIN_TIME: u8 = 2;
-pub(crate) const DOMAIN_DATETIME: u8 = 4;
-pub(crate) const DOMAIN_IP: u8 = 8;
+pub(crate) const DOMAIN_DATE: u16 = 1 << 0;
+pub(crate) const DOMAIN_TIME: u16 = 1 << 1;
+pub(crate) const DOMAIN_DATETIME: u16 = 1 << 2;
+pub(crate) const DOMAIN_IP: u16 = 1 << 3;
+pub(crate) const DOMAIN_ID: u16 = 1 << 4;
+pub(crate) const DOMAIN_RELATION: u16 = 1 << 5;
+pub(crate) const DOMAIN_URL: u16 = 1 << 6;
+pub(crate) const DOMAIN_EMAIL: u16 = 1 << 7;
+pub(crate) const DOMAIN_FILE: u16 = 1 << 8;
+pub(crate) const DOMAIN_DIRECTORY: u16 = 1 << 9;
+pub(crate) const DOMAIN_TEXT_TYPED: u16 =
+    DOMAIN_ID | DOMAIN_URL | DOMAIN_EMAIL | DOMAIN_FILE | DOMAIN_DIRECTORY;
+pub(crate) const DOMAIN_STRING_LIKE: u16 = DOMAIN_TEXT_TYPED | DOMAIN_RELATION;
+pub(crate) const DOMAIN_FLAGS_MAX: u16 = (1 << 10) - 1;
+pub(crate) const TYPED_TEXT_DOMAIN_FLAGS: [u16; 5] = [
+    DOMAIN_ID,
+    DOMAIN_URL,
+    DOMAIN_EMAIL,
+    DOMAIN_FILE,
+    DOMAIN_DIRECTORY,
+];
 
-pub(crate) const DOMAIN_ID: u8 = 16;
-pub(crate) const DOMAIN_RELATION: u8 = 32;
+const _: () = {
+    assert!(DOMAIN_FLAGS_MAX == 1023);
+    assert!(DOMAIN_TEXT_TYPED.count_ones() == 5);
+    assert!(DOMAIN_STRING_LIKE.count_ones() == 6);
+};
 
 /// One worker's field dictionary and its observed ordering capability.
 #[derive(Clone)]
 pub(crate) struct FieldSegment {
-    pub(crate) domain_flags: u8,
+    pub(crate) domain_flags: u16,
     pub(crate) store: Arc<Store>,
     pub(super) scalar_order: bool,
     pub(crate) present: Option<Arc<Slots>>,
@@ -50,7 +70,7 @@ pub(crate) struct FieldSegment {
 #[cfg(feature = "file-ingestion")]
 #[derive(Clone, Copy)]
 pub(crate) struct FieldSegmentCheckpoint {
-    domain_flags: u8,
+    domain_flags: u16,
     scalar_order: bool,
     is_multivalued: bool,
     repeated_targets: bool,
@@ -121,7 +141,7 @@ impl FieldSegment {
     pub(crate) fn from_persisted(
         store: super::flat::FlatFieldStore,
         flags: u8,
-        domain_flags: u8,
+        domain_flags: u16,
         present: Option<Slots>,
         count: u32,
     ) -> Self {
@@ -132,12 +152,12 @@ impl FieldSegment {
     pub(super) fn from_store(
         store: Store,
         flags: u8,
-        domain_flags: u8,
+        domain_flags: u16,
         present: Option<Slots>,
         count: u32,
     ) -> Self {
         assert!(flags < 128);
-        assert!(domain_flags < 64);
+        assert!(domain_flags <= DOMAIN_FLAGS_MAX);
         let segment = Self {
             domain_flags,
             store: Arc::new(store),
@@ -187,7 +207,7 @@ impl FieldSegment {
     }
 
     pub(super) fn finish_order(&mut self) {
-        if self.domain_flags & (DOMAIN_ID | DOMAIN_RELATION) == 0 {
+        if self.domain_flags & DOMAIN_STRING_LIKE == 0 {
             return;
         }
         self.scalar_order &=
@@ -212,6 +232,10 @@ impl FieldSegment {
             Event::Datetime(_) => DOMAIN_DATETIME,
             Event::Ip(_) => DOMAIN_IP,
             Event::Id(_) => DOMAIN_ID,
+            Event::Url(_) => DOMAIN_URL,
+            Event::Email(_) => DOMAIN_EMAIL,
+            Event::File(_) => DOMAIN_FILE,
+            Event::Directory(_) => DOMAIN_DIRECTORY,
             Event::Relation { .. } => DOMAIN_RELATION,
             _ => 0,
         };
@@ -257,7 +281,7 @@ impl FieldSegment {
 /// Ordered field postings, one dictionary per covered segment.
 #[derive(Clone)]
 pub(crate) struct FieldIndex {
-    pub(crate) domain_flags: u8,
+    pub(crate) domain_flags: u16,
     stores: Vec<FieldSegment>,
     has_non_empty_object: bool,
     // Sorted, deduplicated target collection names observed across all covered segments.
@@ -336,10 +360,7 @@ impl FieldIndex {
                 ordinal: logical_ordinal,
             });
         }
-        Ok(Some(match key {
-            ScalarKey::Id(id) | ScalarKey::Relation { id, .. } => ScalarKey::String(id),
-            other => other,
-        }))
+        Ok(Some(key.into_sort_key()))
     }
 
     /// Read a single-valued relation target `(collection_name, id)` for `(segment, slot)`.
@@ -445,7 +466,7 @@ impl FieldIndex {
             names.dedup();
             self.relation_targets = names;
         }
-        let typed = self.domain_flags & (DOMAIN_ID | DOMAIN_RELATION) != 0;
+        let typed = self.domain_flags & DOMAIN_STRING_LIKE != 0;
         let ordered = !typed
             || (self.domain_flags.count_ones() == 1
                 && !self
@@ -480,7 +501,7 @@ impl FieldIndex {
         }
         if let Some(kind) = predicate.modifier {
             use crate::Modifier::*;
-            if (kind == Length && self.domain_flags & (DOMAIN_ID | DOMAIN_RELATION) != 0)
+            if (kind == Length && self.domain_flags & DOMAIN_STRING_LIKE != 0)
                 || kind == Lower
                 || (kind == Length && self.has_terminal_array && !array_shape_suffices(predicate))
             {
@@ -531,8 +552,8 @@ impl FieldIndex {
         universal: bool,
     ) -> Result<Option<Prepared<'a>>, ScanReason> {
         if let BoundValue::Pattern(pattern) = value
-            && self.domain_flags & (DOMAIN_ID | DOMAIN_RELATION) != 0
-            && self.domain_flags & !(DOMAIN_ID | DOMAIN_RELATION) == 0
+            && self.domain_flags & DOMAIN_STRING_LIKE != 0
+            && self.domain_flags & !DOMAIN_STRING_LIKE == 0
             && self
                 .stores
                 .iter()
@@ -549,8 +570,8 @@ impl FieldIndex {
             let ranges = if let BoundValue::Text(s) = value
                 && self.domain_flags != 0
             {
-                if self.domain_flags & (DOMAIN_ID | DOMAIN_RELATION) != 0 {
-                    if self.domain_flags & !(DOMAIN_ID | DOMAIN_RELATION) != 0
+                if self.domain_flags & DOMAIN_STRING_LIKE != 0 {
+                    if self.domain_flags & !DOMAIN_STRING_LIKE != 0
                         || self
                             .stores
                             .iter()
@@ -672,15 +693,12 @@ impl FieldIndex {
             Comparison::Ge => ranges.push((Included(exact), last)),
             _ => unreachable!("text range comparison"),
         };
-        if seg.domain_flags & DOMAIN_ID != 0 {
-            add(
-                ScalarKey::Id(text.into()),
-                Included(ScalarKey::Id(String::new())),
-                Excluded(ScalarKey::Relation {
-                    target: 0,
-                    id: String::new(),
-                }),
-            );
+        for flag in TYPED_TEXT_DOMAIN_FLAGS {
+            if seg.domain_flags & flag != 0 {
+                let (exact, first, last) =
+                    typed_text_bounds(flag, text).expect("known typed text domain flag");
+                add(exact, first, last);
+            }
         }
         if seg.domain_flags & DOMAIN_RELATION != 0 {
             for i in 0..seg.relation_targets.len() {
@@ -932,7 +950,7 @@ impl FieldIndex {
         Ok(store.store.range(bounds)?)
     }
 
-    /// Derive dictionary bounds for a `Prepared::TextDomain` probe on a pure `Id` index.
+    /// Derive dictionary bounds for a `Prepared::TextDomain` probe on a single typed-text index.
     ///
     /// `Relation` keys carry segment-local `target: u32` IDs and must not be bounded globally.
     pub(super) fn text_domain_sort_bounds(
@@ -941,15 +959,10 @@ impl FieldIndex {
         text: &str,
         universal: bool,
     ) -> Option<super::SortBounds> {
-        if universal || self.domain_flags != DOMAIN_ID {
+        if universal {
             return None;
         }
-        let exact = ScalarKey::Id(text.into());
-        let first = Bound::Included(ScalarKey::Id(String::new()));
-        let last = Bound::Excluded(ScalarKey::Relation {
-            target: 0,
-            id: String::new(),
-        });
+        let (exact, first, last) = typed_text_bounds(self.domain_flags, text)?;
         let (low, high) = match comparison {
             Comparison::Eq => (Bound::Included(exact.clone()), Bound::Included(exact)),
             Comparison::Lt => (first, Bound::Excluded(exact)),
@@ -1085,9 +1098,13 @@ fn scan_flat_pattern(
     };
     for (key, posting) in store.raw_range(bounds) {
         let matched = match key[0] {
-            super::flat::TAG_ID => {
-                let id = std::str::from_utf8(&key[1..]).expect("validated id key");
-                pattern.matches(id, &mut scratch) == positive
+            super::flat::TAG_ID
+            | super::flat::TAG_URL
+            | super::flat::TAG_EMAIL
+            | super::flat::TAG_FILE
+            | super::flat::TAG_DIRECTORY => {
+                let text = std::str::from_utf8(&key[1..]).expect("validated typed text key");
+                pattern.matches(text, &mut scratch) == positive
             }
             super::flat::TAG_RELATION => {
                 let id = std::str::from_utf8(&key[super::flat::RELATION_HEADER_BYTES..])
@@ -1129,6 +1146,44 @@ fn matching_relation_rows(
         }
     }
     Ok(rows)
+}
+
+/// Return `(exact, first, next)` dictionary bounds for one typed-text scalar family.
+pub(crate) fn typed_text_bounds(
+    flag: u16,
+    text: &str,
+) -> Option<(ScalarKey, Bound<ScalarKey>, Bound<ScalarKey>)> {
+    use Bound::{Excluded, Included};
+    let s = || text.to_owned();
+    let e = String::new;
+    Some(match flag {
+        DOMAIN_ID => (
+            ScalarKey::Id(s()),
+            Included(ScalarKey::Id(e())),
+            Excluded(ScalarKey::Url(e())),
+        ),
+        DOMAIN_URL => (
+            ScalarKey::Url(s()),
+            Included(ScalarKey::Url(e())),
+            Excluded(ScalarKey::Email(e())),
+        ),
+        DOMAIN_EMAIL => (
+            ScalarKey::Email(s()),
+            Included(ScalarKey::Email(e())),
+            Excluded(ScalarKey::File(e())),
+        ),
+        DOMAIN_FILE => (
+            ScalarKey::File(s()),
+            Included(ScalarKey::File(e())),
+            Excluded(ScalarKey::Directory(e())),
+        ),
+        DOMAIN_DIRECTORY => (
+            ScalarKey::Directory(s()),
+            Included(ScalarKey::Directory(e())),
+            Excluded(ScalarKey::Relation { target: 0, id: e() }),
+        ),
+        _ => return None,
+    })
 }
 
 pub(crate) fn relation_bounds(target: u32) -> (Bound<ScalarKey>, Bound<ScalarKey>) {
@@ -1297,7 +1352,12 @@ fn field_key_bytes(key: &ScalarKey) -> u64 {
     1 + match key {
         ScalarKey::Bool(_) => 1,
         ScalarKey::Number(number) => number.payload_bytes(),
-        ScalarKey::String(text) | ScalarKey::Id(text) => text.len() as u64,
+        ScalarKey::String(text)
+        | ScalarKey::Id(text)
+        | ScalarKey::Url(text)
+        | ScalarKey::Email(text)
+        | ScalarKey::File(text)
+        | ScalarKey::Directory(text) => text.len() as u64,
         ScalarKey::Relation { id, .. } => 4 + id.len() as u64,
         ScalarKey::Date(_) | ScalarKey::Ip(crate::IpKey::V4(_)) => 4,
         ScalarKey::Time(_) => 8,
@@ -1447,6 +1507,10 @@ pub(crate) fn scalar_key_to_value(
         ScalarKey::Datetime(v) => Value::Datetime(*v),
         ScalarKey::Ip(v) => Value::Ip(*v),
         ScalarKey::Id(s) => Value::Id(s.clone().into()),
+        ScalarKey::Url(s) => Value::Url(s.clone().into()),
+        ScalarKey::Email(s) => Value::Email(s.clone().into()),
+        ScalarKey::File(s) => Value::File(s.clone().into()),
+        ScalarKey::Directory(s) => Value::Directory(s.clone().into()),
         ScalarKey::Relation { target, id } => Value::Relation {
             collection: targets.name(*target).to_owned().into(),
             id: id.clone().into(),

@@ -373,7 +373,13 @@ fn value_item(
     folded_prefix: Option<&str>,
 ) -> Option<Item> {
     let (match_text, insert) = match value {
-        Value::String(s) | Value::Id(s) | Value::Relation { id: s, .. } => {
+        Value::String(s)
+        | Value::Id(s)
+        | Value::Url(s)
+        | Value::Email(s)
+        | Value::File(s)
+        | Value::Directory(s)
+        | Value::Relation { id: s, .. } => {
             let insert = quoted_value(&s, pattern);
             (s.into_owned(), insert)
         }

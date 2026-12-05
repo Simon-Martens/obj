@@ -30,6 +30,10 @@ pub enum Literal<'a> {
     Number(Cow<'a, str>),
     String(Cow<'a, str>),
     Id(Cow<'a, str>),
+    Url(Cow<'a, str>),
+    Email(Cow<'a, str>),
+    File(Cow<'a, str>),
+    Directory(Cow<'a, str>),
     Relation {
         collection: Cow<'a, str>,
         id: Cow<'a, str>,
@@ -63,7 +67,12 @@ impl Serialize for SerializableValue<'_, '_> {
             Literal::Null => serializer.serialize_unit(),
             Literal::Bool(v) => serializer.serialize_bool(*v),
             Literal::Number(n) => serialize_number(n, serializer),
-            Literal::String(s) | Literal::Id(s) => serializer.serialize_str(s),
+            Literal::String(s)
+            | Literal::Id(s)
+            | Literal::Url(s)
+            | Literal::Email(s)
+            | Literal::File(s)
+            | Literal::Directory(s) => serializer.serialize_str(s),
             Literal::Relation { collection, id } => {
                 let mut map = serializer.serialize_map(Some(2))?;
                 map.serialize_entry("collection", collection)?;
@@ -127,6 +136,10 @@ impl Record for Literal<'_> {
             Self::Null => emit(Event::Null).map(|_| ()),
             Self::Bool(value) => emit(Event::Bool(*value)).map(|_| ()),
             Self::Id(id) => emit(Event::Id(id)).map(|_| ()),
+            Self::Url(url) => emit(Event::Url(url)).map(|_| ()),
+            Self::Email(email) => emit(Event::Email(email)).map(|_| ()),
+            Self::File(file) => emit(Event::File(file)).map(|_| ()),
+            Self::Directory(dir) => emit(Event::Directory(dir)).map(|_| ()),
             Self::Relation { collection, id } => {
                 emit(Event::relation(Some(collection), id)).map(|_| ())
             }
@@ -178,6 +191,10 @@ impl Literal<'static> {
                 Event::Number(n) => result = Some(Self::Number(Cow::Owned(n.to_owned()))),
                 Event::Text(s) => result = Some(Self::String(Cow::Owned(s.to_owned()))),
                 Event::Id(id) => result = Some(Self::Id(id.to_owned().into())),
+                Event::Url(url) => result = Some(Self::Url(url.to_owned().into())),
+                Event::Email(email) => result = Some(Self::Email(email.to_owned().into())),
+                Event::File(file) => result = Some(Self::File(file.to_owned().into())),
+                Event::Directory(dir) => result = Some(Self::Directory(dir.to_owned().into())),
                 Event::Relation { collection, id } => {
                     result = Some(Self::Relation {
                         collection: collection.to_owned().into(),
@@ -239,7 +256,13 @@ impl Literal<'_> {
     /// Text used when comparing or collating string-like scalar values.
     pub fn scalar_text(&self) -> Option<&str> {
         match self {
-            Self::String(s) | Self::Id(s) | Self::Relation { id: s, .. } => Some(s),
+            Self::String(s)
+            | Self::Id(s)
+            | Self::Url(s)
+            | Self::Email(s)
+            | Self::File(s)
+            | Self::Directory(s)
+            | Self::Relation { id: s, .. } => Some(s),
             _ => None,
         }
     }
@@ -249,7 +272,15 @@ impl Literal<'_> {
         let rank = |v: Option<&Self>| match v {
             Some(Self::Bool(_)) => 0u8,
             Some(Self::Number(_)) => 1,
-            Some(Self::String(_) | Self::Id(_) | Self::Relation { .. }) => 2,
+            Some(
+                Self::String(_)
+                | Self::Id(_)
+                | Self::Url(_)
+                | Self::Email(_)
+                | Self::File(_)
+                | Self::Directory(_)
+                | Self::Relation { .. },
+            ) => 2,
             Some(Self::Date(_)) => 3,
             Some(Self::Time(_)) => 4,
             Some(Self::Datetime(_)) => 5,
@@ -348,7 +379,13 @@ impl Literal<'_> {
                     ) => a == b && x == y,
                     (
                         value,
-                        Event::Id(right) | Event::Text(right) | Event::Relation { id: right, .. },
+                        Event::Id(right)
+                        | Event::Url(right)
+                        | Event::Email(right)
+                        | Event::File(right)
+                        | Event::Directory(right)
+                        | Event::Text(right)
+                        | Event::Relation { id: right, .. },
                     ) => value.scalar_text() == Some(right),
                     (Self::Number(left), Event::Number(right)) => {
                         // A field operand can come directly from a reader. Validate even a tie.

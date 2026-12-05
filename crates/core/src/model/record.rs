@@ -88,6 +88,10 @@ pub enum Event<'a> {
     Number(&'a str),
     Text(&'a str),
     Id(&'a str),
+    Url(&'a str),
+    Email(&'a str),
+    File(&'a str),
+    Directory(&'a str),
     Relation { collection: &'a str, id: &'a str },
     Array,
     Object,
@@ -129,10 +133,31 @@ impl<'a> Event<'a> {
         }
     }
 
-    /// Borrow the source spelling, including arbitrarily long identifiers.
+    /// Borrow the source spelling, including arbitrarily long identifiers and typed strings.
     pub fn text_span(self) -> Option<&'a str> {
         match self {
-            Self::Text(s) | Self::Number(s) | Self::Id(s) | Self::Relation { id: s, .. } => Some(s),
+            Self::Text(s)
+            | Self::Number(s)
+            | Self::Id(s)
+            | Self::Url(s)
+            | Self::Email(s)
+            | Self::File(s)
+            | Self::Directory(s)
+            | Self::Relation { id: s, .. } => Some(s),
+            _ => None,
+        }
+    }
+
+    /// Borrow string-like scalar text (plain strings, typed string scalars, and relation IDs).
+    pub(crate) fn string_text(self) -> Option<&'a str> {
+        match self {
+            Self::Text(s)
+            | Self::Id(s)
+            | Self::Url(s)
+            | Self::Email(s)
+            | Self::File(s)
+            | Self::Directory(s)
+            | Self::Relation { id: s, .. } => Some(s),
             _ => None,
         }
     }

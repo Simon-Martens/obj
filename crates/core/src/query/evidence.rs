@@ -298,12 +298,9 @@ impl Collector {
             &mut Path::default(),
             &mut |path, _, event| {
                 let domain = event.domain_text();
-                let s = match event {
-                    Event::Text(s)
-                    | Event::Id(s)
-                    | Event::Relation { id: s, .. }
-                    | Event::Number(s) => s,
-                    _ => match domain.as_deref() {
+                let s = match event.text_span() {
+                    Some(s) => s,
+                    None => match domain.as_deref() {
                         Some(s) => s,
                         None => return Ok(false),
                     },
@@ -452,35 +449,28 @@ impl Collector {
             MatchKind::Predicate
         };
         let domain = event.domain_text();
-        let text = match event {
-            Event::Text(s) | Event::Id(s) | Event::Relation { id: s, .. } | Event::Number(s) => {
-                Some(s)
-            }
-            _ => domain.as_deref(),
-        };
+        let text = event.text_span().or(domain.as_deref());
         let limit = self.options.max_spans_per_match;
-        let (ranges, more) = match (event, p.literal(), p.comparison) {
+        let (ranges, more) = match (event.string_text(), p.literal(), p.comparison) {
             (
-                Event::Text(s) | Event::Id(s) | Event::Relation { id: s, .. },
+                Some(s),
                 Some(BoundValue::Pattern(p)),
                 Comparison::Contains | Comparison::ContainsInsensitive,
             ) => spans::pattern(s, p, limit),
-            (
-                Event::Text(s) | Event::Id(s) | Event::Relation { id: s, .. },
-                Some(BoundValue::Text(_) | BoundValue::Folded(_)) | None,
-                Comparison::Eq,
-            ) if limit > 0 => (
-                vec![MatchSpan {
-                    start: 0,
-                    end: s.len(),
-                }],
-                false,
-            ),
-            (
-                Event::Text(_) | Event::Id(_) | Event::Relation { .. },
-                Some(BoundValue::Text(_) | BoundValue::Folded(_)) | None,
-                Comparison::Eq,
-            ) => (vec![], true),
+            (Some(s), Some(BoundValue::Text(_) | BoundValue::Folded(_)) | None, Comparison::Eq)
+                if limit > 0 =>
+            {
+                (
+                    vec![MatchSpan {
+                        start: 0,
+                        end: s.len(),
+                    }],
+                    false,
+                )
+            }
+            (Some(_), Some(BoundValue::Text(_) | BoundValue::Folded(_)) | None, Comparison::Eq) => {
+                (vec![], true)
+            }
             _ => (vec![], false),
         };
         self.push(target, index, kind, text, ranges, more);
@@ -575,6 +565,10 @@ fn walk(
                 | Event::Bool(_)
                 | Event::Text(_)
                 | Event::Id(_)
+                | Event::Url(_)
+                | Event::Email(_)
+                | Event::File(_)
+                | Event::Directory(_)
                 | Event::Relation { .. }
                 | Event::Number(_)
                 | Event::Date(_)

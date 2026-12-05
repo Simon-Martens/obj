@@ -61,6 +61,16 @@ fn all_sample_keys() -> Vec<ScalarKey> {
         ScalarKey::Ip(crate::IpKey::V4(u32::MAX)),
         ScalarKey::Ip(crate::IpKey::V6(0)),
         ScalarKey::Ip(crate::IpKey::V6(u128::MAX)),
+        ScalarKey::Id(String::new()),
+        ScalarKey::Id("id-1".into()),
+        ScalarKey::Url(String::new()),
+        ScalarKey::Url("https://example.com".into()),
+        ScalarKey::Email(String::new()),
+        ScalarKey::Email("a@example.com".into()),
+        ScalarKey::File(String::new()),
+        ScalarKey::File("/tmp/a.txt".into()),
+        ScalarKey::Directory(String::new()),
+        ScalarKey::Directory("/tmp/dir".into()),
     ]
 }
 
@@ -430,11 +440,11 @@ fn relation_wire_order_matches_native_key_order() {
         super::encode_key(left, &mut bytes);
         assert_eq!(&super::decode_key(&bytes), left);
         if let ScalarKey::Relation { target, id } = left {
-            assert_eq!(bytes[0], 14);
+            assert_eq!(bytes[0], super::TAG_RELATION);
             assert_eq!(&bytes[1..5], &target.to_be_bytes());
             assert_eq!(&bytes[5..], id.as_bytes());
         } else {
-            assert_eq!(bytes[0], 13);
+            assert_eq!(bytes[0], super::TAG_ID);
         }
         for right in &keys {
             let mut other = Vec::new();

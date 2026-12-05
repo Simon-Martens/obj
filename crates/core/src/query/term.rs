@@ -146,7 +146,12 @@ impl<'a> BoundValue<'a> {
             Literal::Null => BoundValue::Null,
             Literal::Bool(b) => BoundValue::Bool(*b),
             Literal::Number(n) => BoundValue::Number(NumberKey::parse(n)?),
-            Literal::Id(s) | Literal::String(s) => BoundValue::Text(s),
+            Literal::Id(s)
+            | Literal::Url(s)
+            | Literal::Email(s)
+            | Literal::File(s)
+            | Literal::Directory(s)
+            | Literal::String(s) => BoundValue::Text(s),
             Literal::Relation { .. } => unreachable!("bound above"),
             Literal::Array(_) | Literal::Object(_) => {
                 literal.validate(0)?;

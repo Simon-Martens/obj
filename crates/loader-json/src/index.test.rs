@@ -1976,3 +1976,64 @@ async fn spilled_tagged_duplicates_and_self_relations_round_trip() {
     );
     assert!(index.tag_counts_sync(Some(&[])).is_empty());
 }
+
+#[tokio::test]
+async fn json_index_persists_and_queries_url_email_file_and_directory_types() {
+    let ws = Workspace::new("typed-string-scalars");
+    ws.write(
+        "docs/a.json",
+        r#"{"site":"https://a.example","mail":"a@example.org","doc":"/tmp/a.txt","dir":"/tmp/a"}"#,
+    );
+    ws.write(
+        "docs/b.json",
+        r#"{"site":"https://b.example","mail":"b@example.org","doc":"/tmp/b.txt","dir":"/tmp/b"}"#,
+    );
+    let loader = JsonLoader::new(ws.path("docs"))
+        .unwrap()
+        .index_typed_field("site", FieldType::Url)
+        .unwrap()
+        .index_typed_field("mail", FieldType::Email)
+        .unwrap()
+        .index_typed_field("doc", FieldType::File)
+        .unwrap()
+        .index_typed_field("dir", FieldType::Directory)
+        .unwrap();
+    let cache = ws.path("cache");
+    let mut index = JsonIndex::new();
+    loader
+        .build_into(&mut index, "docs", BuildOptions::default())
+        .await
+        .unwrap();
+    index.save(&cache).unwrap();
+    let reopened =
+        JsonIndex::open(&cache, BuildOptions::default(), CacheOptions::default()).unwrap();
+    let col = reopened.collection("docs").unwrap();
+    let page = col
+        .query(Query::parse(r#"site = "https://a.example""#).unwrap())
+        .collect()
+        .await
+        .unwrap();
+    assert_eq!(page.hits.len(), 1);
+    let handle = page.hits[0].hit.handle;
+    for (name, expected) in [
+        ("site", obj_core::Value::Url("https://a.example".into())),
+        ("mail", obj_core::Value::Email("a@example.org".into())),
+        ("doc", obj_core::Value::File("/tmp/a.txt".into())),
+        ("dir", obj_core::Value::Directory("/tmp/a".into())),
+    ] {
+        let stored = col
+            .indexed_field_value(handle, &field(name))
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.as_scalar(), Some(&expected), "{name}");
+    }
+    let facets = col
+        .facets(&obj_core::FacetRequest::new(field("dir")))
+        .await
+        .unwrap();
+    assert_eq!(facets.distinct_total, 2);
+    assert_eq!(
+        facets.buckets[0].value,
+        obj_core::Value::Directory("/tmp/a".into())
+    );
+}

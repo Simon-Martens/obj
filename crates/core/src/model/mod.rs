@@ -41,6 +41,10 @@ pub(crate) enum ScalarKey {
     Datetime(DatetimeKey),
     Ip(IpKey),
     Id(String),
+    Url(String),
+    Email(String),
+    File(String),
+    Directory(String),
     Relation { target: u32, id: String },
 }
 
@@ -50,6 +54,19 @@ impl ScalarKey {
             self,
             Self::EmptyArray | Self::NonEmptyArray | Self::EmptyObject | Self::NonEmptyObject
         )
+    }
+
+    /// Normalize typed string-like scalar keys into plain strings for cross-type sorting.
+    pub(crate) fn into_sort_key(self) -> Self {
+        match self {
+            Self::Id(s)
+            | Self::Url(s)
+            | Self::Email(s)
+            | Self::File(s)
+            | Self::Directory(s)
+            | Self::Relation { id: s, .. } => Self::String(s),
+            other => other,
+        }
     }
 }
 #[cfg(any(feature = "file-ingestion", test))]
@@ -74,8 +91,21 @@ impl ScalarKey {
                 Event::Time(v) => Self::Time(v),
                 Event::Datetime(v) => Self::Datetime(v),
                 Event::Ip(v) => Self::Ip(v),
-                Event::Relation { id: s, .. } | Event::Id(s) if sort => Self::String(s.into()),
+                Event::Relation { id: s, .. }
+                | Event::Id(s)
+                | Event::Url(s)
+                | Event::Email(s)
+                | Event::File(s)
+                | Event::Directory(s)
+                    if sort =>
+                {
+                    Self::String(s.into())
+                }
                 Event::Id(s) => Self::Id(s.into()),
+                Event::Url(s) => Self::Url(s.into()),
+                Event::Email(s) => Self::Email(s.into()),
+                Event::File(s) => Self::File(s.into()),
+                Event::Directory(s) => Self::Directory(s.into()),
                 Event::Relation { .. } => {
                     return Err(Error::Reader(
                         "relation requires segment target table".into(),

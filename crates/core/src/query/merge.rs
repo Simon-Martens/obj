@@ -89,12 +89,12 @@ impl<'index> Merge<'index> {
             // Subtract emitted groups so the slots left at exhaustion are missing.
             segment.hits.slots.subtract(&slots);
             let key = match key.as_ref() {
-                ScalarKey::Id(_) | ScalarKey::Relation { .. } => match key.into_owned() {
-                    ScalarKey::Id(id) | ScalarKey::Relation { id, .. } => {
-                        Cow::Owned(ScalarKey::String(id))
-                    }
-                    _ => unreachable!(),
-                },
+                ScalarKey::Id(_)
+                | ScalarKey::Url(_)
+                | ScalarKey::Email(_)
+                | ScalarKey::File(_)
+                | ScalarKey::Directory(_)
+                | ScalarKey::Relation { .. } => Cow::Owned(key.into_owned().into_sort_key()),
                 _ => key,
             };
             self.heap.push(Group {

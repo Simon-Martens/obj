@@ -310,3 +310,33 @@ fn json_format_supports_fields_and_facets() {
         assert_eq!(page["buckets"], expected);
     }
 }
+
+#[test]
+fn compact_scalar_and_facet_table_render_url_email_file_and_directory() {
+    for (value, expected) in [
+        (
+            Value::Url("https://example.org".into()),
+            "https://example.org",
+        ),
+        (Value::Email("a@example.org".into()), "a@example.org"),
+        (Value::File("/tmp/doc.json".into()), "/tmp/doc.json"),
+        (Value::Directory("/tmp/docs".into()), "/tmp/docs"),
+    ] {
+        assert_eq!(compact_scalar(&value), expected);
+        let mut buf = Vec::new();
+        let mut out = OutputWriter::new(&mut buf, OutputFormat::Table, false);
+        out.write_facets(
+            1,
+            &"x".parse().unwrap(),
+            obj_core::FacetPage {
+                buckets: vec![obj_core::FacetBucket { value, count: 3 }],
+                distinct_total: 1,
+                truncated: false,
+                scanned_candidates: 0,
+            },
+        )
+        .unwrap();
+        let table = String::from_utf8(buf).unwrap();
+        assert!(table.contains(&format!("{expected} | 3")), "{table}");
+    }
+}

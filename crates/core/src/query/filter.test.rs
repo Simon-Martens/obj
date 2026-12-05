@@ -1392,3 +1392,77 @@ fn named_text_leaves_parse_alongside_modifiers_and_sorting() {
         assert!(crate::Query::parse(source).is_err(), "{source}");
     }
 }
+
+#[test]
+fn url_email_file_and_directory_scalars_query_sort_and_search_like_strings() {
+    use crate::{Value, diagnostics::SortRoute};
+    let rows = [
+        Value::Object(
+            [
+                ("url".into(), Value::Url("https://a.example/one".into())),
+                ("email".into(), Value::Email("alice@example.org".into())),
+                ("file".into(), Value::File("/data/alpha.txt".into())),
+                ("dir".into(), Value::Directory("/data/a".into())),
+                ("plain".into(), Value::String("alice@example.org".into())),
+            ]
+            .into(),
+        ),
+        Value::Object(
+            [
+                ("url".into(), Value::Url("https://b.example/two".into())),
+                ("email".into(), Value::Email("bob@example.org".into())),
+                ("file".into(), Value::File("/data/beta.txt".into())),
+                ("dir".into(), Value::Directory("/data/b".into())),
+                ("plain".into(), Value::String("other".into())),
+            ]
+            .into(),
+        ),
+    ];
+    let settings = Settings {
+        fields: ["url", "email", "file", "dir"].map(path).to_vec(),
+        auto_fts: true,
+        ..Default::default()
+    };
+    let col = Collection::build_segmented(&rows, settings, 1).unwrap();
+    for (q, expected, zero_scan) in [
+        (r#"url = "https://a.example/one""#, 1, true),
+        (r#"url != "https://a.example/one""#, 1, true),
+        (r#"email >= "bob@""#, 1, true),
+        (r#"file ~ "%alpha%""#, 1, true),
+        (r#"dir ~i "/DATA/B""#, 1, true),
+        ("email = plain", 1, false),
+        ("email:length = 15", 1, false),
+        (r#"file:lower = "/data/beta.txt""#, 1, false),
+        (r#""beta.txt""#, 1, false),
+        ("/example\\.org/", 2, false),
+    ] {
+        let diag = col
+            .query(&Query::parse(q).unwrap())
+            .diagnostics(|_| {})
+            .unwrap();
+        assert_eq!(diag.summary.total, expected, "{q}");
+        if zero_scan {
+            assert_eq!(diag.work_by_term[0].records_scanned, 0, "{q}");
+        }
+    }
+    for sort in [
+        "SORT BY url",
+        "SORT BY email DESC",
+        "SORT BY file",
+        "SORT BY dir DESC",
+    ] {
+        let diag = col
+            .query(&Query::parse(sort).unwrap())
+            .diagnostics(|_| {})
+            .unwrap();
+        assert!(
+            matches!(diag.explanation.sort, SortRoute::Indexed { .. }),
+            "{sort}"
+        );
+    }
+    let mut ordered = Vec::new();
+    col.query(&Query::parse("SORT BY dir DESC").unwrap())
+        .for_each(|h| ordered.push(h.ordinal))
+        .unwrap();
+    assert_eq!(ordered, [1, 0]);
+}

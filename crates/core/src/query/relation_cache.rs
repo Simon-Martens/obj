@@ -39,7 +39,13 @@ fn estimate(v: &Value) -> usize {
     base + match v {
         Value::Array(a) => a.iter().map(estimate).sum(),
         Value::Object(o) => o.iter().map(|(k, v)| k.capacity() + estimate(v) + 64).sum(),
-        Value::String(s) | Value::Id(s) | Value::Number(s) => s.len(),
+        Value::String(s)
+        | Value::Id(s)
+        | Value::Url(s)
+        | Value::Email(s)
+        | Value::File(s)
+        | Value::Directory(s)
+        | Value::Number(s) => s.len(),
         Value::Relation { collection, id } => collection.len() + id.len(),
         _ => 0,
     }

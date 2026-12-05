@@ -100,13 +100,12 @@ fn rank_key(ordinal: usize, record: &dyn Record, sort: &Sort) -> Result<Option<K
                     Event::Bool(b) => Key::Bool(b),
                     Event::Number(n) => Key::Number(NumberKey::parse(n)?),
                     e if let Some(key) = e.domain_key() => Key::Domain(key),
-                    Event::Text(s) | Event::Id(s) | Event::Relation { id: s, .. }
-                        if sort.collation.is_some() =>
-                    {
-                        Key::CollatedText(s.into())
-                    }
-                    Event::Text(s) | Event::Id(s) | Event::Relation { id: s, .. } => {
-                        Key::Text(Prefix::new(s))
+                    e if let Some(s) = e.string_text() => {
+                        if sort.collation.is_some() {
+                            Key::CollatedText(s.into())
+                        } else {
+                            Key::Text(Prefix::new(s))
+                        }
                     }
                     _ => {
                         return Err(Error::ContainerSortKey {
@@ -129,12 +128,12 @@ fn text(
         .data()
         .expect("resident data path")
         .visit(record, |v| {
-            v.read(&mut |e| match e {
-                Event::Text(text) | Event::Id(text) | Event::Relation { id: text, .. } => {
+            v.read(&mut |e| match e.string_text() {
+                Some(text) => {
                     emit(text)?;
                     Ok(Continue(()))
                 }
-                _ => Err(Error::Reader("inconsistent sort key".into())),
+                None => Err(Error::Reader("inconsistent sort key".into())),
             })
         })
 }

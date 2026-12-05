@@ -628,7 +628,7 @@ fn loader_fts_and_decode_share_canonical_domain_strings() {
 }
 
 #[test]
-fn json_loader_config_v5_round_trips_literal_steps_and_detects_truncation() {
+fn json_loader_config_v6_round_trips_literal_steps_and_detects_truncation() {
     use obj_core::{IndexLoader, PathStep};
     let dir = Directory::new();
     let path = FieldPath(vec![
@@ -641,10 +641,18 @@ fn json_loader_config_v5_round_trips_literal_steps_and_detects_truncation() {
         .with_field_type(path, FieldType::Ip)
         .unwrap()
         .with_field_type(FieldPath::default(), FieldType::Date)
+        .unwrap()
+        .with_field_type("u".parse().unwrap(), FieldType::Url)
+        .unwrap()
+        .with_field_type("e".parse().unwrap(), FieldType::Email)
+        .unwrap()
+        .with_field_type("f".parse().unwrap(), FieldType::File)
+        .unwrap()
+        .with_field_type("d".parse().unwrap(), FieldType::Directory)
         .unwrap();
     let mut encoded = Vec::new();
     loader.encode_config(&mut encoded).unwrap();
-    assert_eq!(encoded[0], 5);
+    assert_eq!(encoded[0], 6);
     let opened = JsonLoader::decode_config(dir.0.clone(), &encoded).unwrap();
     assert_eq!(
         opened.configured_field_types(),
@@ -758,7 +766,7 @@ fn configured_projections_preserve_source_slices_ids_and_config() {
         .unwrap();
     let mut config = Vec::new();
     loader.encode_config(&mut config).unwrap();
-    assert_eq!(config[0], 5);
+    assert_eq!(config[0], 6);
     let reopened = JsonLoader::decode_config(dir.0.clone(), &config).unwrap();
     let mut fingerprint = Vec::new();
     reopened.schema_fingerprint(&mut fingerprint);
@@ -921,7 +929,7 @@ async fn folder_rules_and_nested_sub_record_paths_round_trip() {
     }
     let mut encoded = Vec::new();
     loader.encode_config(&mut encoded).unwrap();
-    assert_eq!(encoded[0], 5);
+    assert_eq!(encoded[0], 6);
     let reopened = JsonLoader::decode_config(dir.0.clone(), &encoded).unwrap();
     assert_eq!(
         reopened.configured_folder_rules(),
