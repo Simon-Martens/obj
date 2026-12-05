@@ -414,6 +414,13 @@ pub(crate) fn encode_event(
     Ok(())
 }
 
+/// Read the normalized exponent without decoding the coefficient.
+pub(crate) fn encoded_number_is_integer(encoded: &[u8]) -> bool {
+    assert!(encoded.len() >= NUMBER_HEADER_BYTES);
+    assert_eq!(encoded[0], TAG_NUMBER);
+    i64::from_le_bytes(encoded[2..NUMBER_HEADER_BYTES].try_into().unwrap()) >= 0
+}
+
 fn decode_number_parts(encoded: &[u8]) -> (bool, i64, &str) {
     assert!(encoded.len() >= NUMBER_HEADER_BYTES);
     assert_eq!(encoded[0], TAG_NUMBER);

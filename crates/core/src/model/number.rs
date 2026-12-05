@@ -39,6 +39,13 @@ impl fmt::Display for NumberError {
 impl Error for NumberError {}
 
 impl NumberKey {
+    /// Whether this normalized decimal is a whole number, including zero.
+    pub fn is_integer(&self) -> bool {
+        debug_assert!(!self.coefficient.ends_with('0'));
+        debug_assert!(!self.coefficient.is_empty() || self.exponent == 0);
+        self.exponent >= 0
+    }
+
     pub(crate) fn to_decimal_string(&self) -> String {
         let (negative, exp, digits) = self.parts();
         if digits.is_empty() {

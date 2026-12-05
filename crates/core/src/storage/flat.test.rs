@@ -612,3 +612,24 @@ fn forward_from_bytes_rejects_corrupt_headers_and_entries() {
         }
     }
 }
+
+#[test]
+fn integer_classification_agrees_with_the_wire_header() {
+    for (token, whole) in [
+        ("0", true),
+        ("-0e-18", true),
+        ("1.0", true),
+        ("-120e-1", true),
+        ("1e999999", true),
+        ("-1.25", false),
+        ("1e-999999", false),
+    ] {
+        let number = NumberKey::parse(token).unwrap();
+        assert_eq!(number.is_integer(), whole, "{token}");
+        assert_eq!(
+            encoded_number_is_integer(&encoded(&num(token))),
+            whole,
+            "{token}"
+        );
+    }
+}
