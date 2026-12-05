@@ -188,22 +188,30 @@ struct HeapEntry {
 }
 
 /// A worker's share of the payload budget. Ranked queries evict worse entries when full.
-struct Retainer {
+pub(super) struct Retainer {
     strategy: RetainStrategy,
     free: RetainBudget,
     capacity: RetainBudget,
     heap: BinaryHeap<HeapEntry>,
-    retained: WorkerRetained,
+    pub(super) retained: WorkerRetained,
 }
 
 impl RetainBudget {
+    pub(super) fn share(self, workers: usize) -> Self {
+        assert!(workers > 0);
+        Self {
+            bytes: self.bytes / workers,
+            maps: self.maps / workers,
+        }
+    }
+
     fn fits(self, cost: Self) -> bool {
         self.bytes >= cost.bytes && self.maps >= cost.maps
     }
 }
 
 impl Retainer {
-    fn new(strategy: RetainStrategy, capacity: RetainBudget) -> Self {
+    pub(super) fn new(strategy: RetainStrategy, capacity: RetainBudget) -> Self {
         let strategy = if capacity.bytes == 0 && capacity.maps == 0 {
             RetainStrategy::None
         } else {
@@ -218,7 +226,7 @@ impl Retainer {
         }
     }
 
-    fn consider(
+    pub(super) fn consider(
         &mut self,
         ordinal: usize,
         logical: usize,
@@ -440,10 +448,7 @@ impl<L: FileLoader> FileCollection<L> {
         let active_workers = count.min(self.workers).max(1);
         assert!(active_workers > 0);
         assert!(active_workers <= self.workers);
-        let share = RetainBudget {
-            bytes: budget.bytes / active_workers,
-            maps: budget.maps / active_workers,
-        };
+        let share = budget.share(active_workers);
         let pass = Arc::new(ScanPass {
             loader: self.loader.clone(),
             catalog: self.catalog.clone(),

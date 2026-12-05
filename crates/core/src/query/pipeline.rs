@@ -278,13 +278,7 @@ async fn deliver<'a, L: FileLoader, E>(
                     r.validation = Some(if ex.options.mode == crate::SchemaMode::ValidOnly {
                         crate::ValidationResult::valid()
                     } else {
-                        ex.inspect(
-                            r.hit.handle.segment,
-                            r.hit.handle.slot,
-                            r.record,
-                            false,
-                            false,
-                        )?
+                        ex.inspect(r.hit.handle.segment, r.hit.handle.slot, r.record)?
                     });
                     if !delivery.needs_record() {
                         r.record = None;
@@ -313,8 +307,15 @@ async fn select<'a, L: FileLoader>(
     related_sort: bool,
 ) -> Result<ScannedSelection<'a>, Error> {
     let selected = if let Some(ex) = validation {
-        col.schema_selection(ex, filter.clone(), false, &config.cancel)
-            .await?
+        col.schema_selection(
+            ex,
+            &config.schema.as_ref().expect("attached schema").schema,
+            filter.clone(),
+            false,
+            Some((route, delivery, related_sort)),
+            &config.cancel,
+        )
+        .await?
     } else {
         None
     };

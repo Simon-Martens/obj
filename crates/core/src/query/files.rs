@@ -75,7 +75,7 @@ pub(super) struct DeliveryStage<'a> {
 }
 
 impl<'a> FileSortPlan<'a> {
-    fn resolve<L: FileLoader>(
+    pub(super) fn resolve<L: FileLoader>(
         collection: &'a FileCollection<L>,
         route: SortRoute,
         sorts: &[crate::Sort],
@@ -113,11 +113,11 @@ impl<'a> FileSortPlan<'a> {
         }
     }
 
-    fn needs_scan_sort(&self) -> bool {
+    pub(super) fn needs_scan_sort(&self) -> bool {
         matches!(self, Self::ComputedScan)
     }
 
-    fn retain_strategy(
+    pub(super) fn retain_strategy(
         &self,
         query: &Query<'_>,
         delivery: FileDelivery,
@@ -915,6 +915,33 @@ impl<L: FileLoader> FileCollection<L> {
         .map_err(flatten_callback)
     }
 
+    fn schema_raw_bounds(
+        &self,
+        hits: Vec<SegmentHits>,
+        filter: &FileFilter,
+        raw: bool,
+    ) -> Result<(Vec<SegmentHits>, Vec<usize>), Error> {
+        Ok(if raw && self.catalog.has_raw_fallback() {
+            let (mut all, mut pending) = self.collect_segment_bounds(filter)?;
+            for h in &mut all {
+                let s = h.segment.index() as usize;
+                h.slots.subtract(
+                    &self
+                        .catalog
+                        .live_structured_mask(s, h.segment.count())
+                        .unwrap_or_else(|| crate::storage::Slots::all(h.segment.count())),
+                );
+                if let Some(kept) = hits.get(s) {
+                    h.slots.union(&kept.slots);
+                }
+            }
+            pending.retain(|i| self.catalog.hit(*i).is_raw_fallback);
+            (all, pending)
+        } else {
+            (hits, Vec::new())
+        })
+    }
+
     pub(super) async fn scan_stage(
         &self,
         route: SortRoute,
@@ -924,29 +951,10 @@ impl<L: FileLoader> FileCollection<L> {
         relation_sort: bool,
         selection: Option<super::file_schema::Selection>,
     ) -> Result<ScannedSelection<'_>, Error> {
-        let (mut scanned, mut opened) = (0, 0);
+        let mut prior = None;
         let (mut hits, mut pending) = if let Some(sel) = selection {
-            scanned = sel.scanned;
-            opened = sel.opened;
-            if raw.is_some() && self.catalog.has_raw_fallback() {
-                let (mut all, mut pending) = self.collect_segment_bounds(&filter)?;
-                for h in &mut all {
-                    let s = h.segment.index() as usize;
-                    h.slots.subtract(
-                        &self
-                            .catalog
-                            .live_structured_mask(s, h.segment.count())
-                            .unwrap_or_else(|| crate::storage::Slots::all(h.segment.count())),
-                    );
-                    if let Some(kept) = sel.hits.get(s) {
-                        h.slots.union(&kept.slots);
-                    }
-                }
-                pending.retain(|i| self.catalog.hit(*i).is_raw_fallback);
-                (all, pending)
-            } else {
-                (sel.hits, Vec::new())
-            }
+            prior = Some(sel.scan);
+            self.schema_raw_bounds(sel.hits, &filter, raw.is_some())?
         } else {
             self.collect_segment_bounds(&filter)?
         };
@@ -958,23 +966,38 @@ impl<L: FileLoader> FileCollection<L> {
         let certain: u64 = hits.iter().map(|hit| hit.slots.len()).sum();
         let query = &filter.query;
         let sort_plan = FileSortPlan::resolve(self, route, &query.sort, relation_sort);
-        let (sort, deferred) = scan_order(query, &sort_plan, certain, &hits, &mut pending);
+        let (sort, mut deferred) = scan_order(query, &sort_plan, certain, &hits, &mut pending);
         let strategy = sort_plan.retain_strategy(query, delivery, &filter.compiled);
+        if let Some(p) = &prior
+            && !p.verified.is_empty()
+            && sort == ScanSort::All
+        {
+            let known: std::collections::HashSet<_> = p.verified.iter().map(|(i, _)| *i).collect();
+            pending.retain(|i| !known.contains(i));
+            deferred.retain(|i| !known.contains(i));
+        }
         let mut scan = self
             .scan_files(
                 filter.clone(),
                 pending,
                 sort,
                 strategy.clone(),
-                Default::default(),
+                prior
+                    .as_ref()
+                    .map(ScanOutput::budget_remaining)
+                    .unwrap_or_default(),
             )
             .await?;
-        scan.files_opened += opened;
-        scan.candidates_scanned += scanned;
         raw_total += self
             .catalog
             .split_raw_verified(&mut scan.verified, collect_raw.then_some(&mut raw_hits));
         self.include_verified_hits(&mut hits, &scan, &filter.cancel)?;
+        if let Some(p) = prior {
+            scan.verified.extend(p.verified);
+            scan.retained.extend(p.retained);
+            scan.files_opened += p.files_opened;
+            scan.candidates_scanned += p.candidates_scanned;
+        }
         Ok(ScannedSelection {
             sort_plan,
             hits,

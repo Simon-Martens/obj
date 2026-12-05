@@ -179,7 +179,7 @@ pub(super) fn check_key_into(
     id: usize,
     out: &mut Collector,
 ) -> Result<(), Error> {
-    let path = &mut v.schema.nodes[id].path.clone();
+    let path = &v.schema.nodes[id].path;
     let shape = match decoded {
         ScalarKey::NonEmptyObject | ScalarKey::EmptyObject => Some(Event::Object),
         ScalarKey::NonEmptyArray | ScalarKey::EmptyArray => Some(Event::Array),

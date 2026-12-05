@@ -741,8 +741,6 @@ async fn execute_sorted<'idx, L: IndexLoader, E>(
                         result.hit.handle.segment,
                         result.hit.handle.slot,
                         result.record,
-                        false,
-                        false,
                     )?);
                     if !config.delivery.needs_record() {
                         result.record = None;

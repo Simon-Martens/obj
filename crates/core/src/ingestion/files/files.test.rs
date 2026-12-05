@@ -2276,3 +2276,46 @@ mod custom_fts_scan;
 
 #[path = "tags.test.rs"]
 mod tags;
+
+#[test]
+fn schema_scan_keeps_all_windows_of_one_file_on_one_reader() {
+    let dir = Folder::new();
+    let rows: Vec<_> = (0..256)
+        .map(|i| format!(r#"{{"id":"{i}","n":{i}}}"#))
+        .collect();
+    let lines: Vec<_> = rows.iter().map(String::as_str).collect();
+    let schema = Arc::new(
+        serde_json::from_str::<crate::Schema>(
+            r#"{"type":"object","fields":{"n":{"type":"integer","unique":true}}}"#,
+        )
+        .unwrap()
+        .compile()
+        .unwrap(),
+    );
+    runtime().block_on(async {
+        let options = BuildOptions {
+            segment_records: Some(64),
+            ..workers(8)
+        };
+        let col = FileCollection::build(fixture(&dir, &lines), Settings::default(), options)
+            .await
+            .unwrap();
+        let summary = col
+            .validate(
+                schema,
+                crate::SchemaOptions::default(),
+                None,
+                &crate::CancelToken::none(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                summary.valid,
+                summary.candidates_scanned,
+                summary.files_opened
+            ),
+            (256, 256, 1)
+        );
+    });
+}

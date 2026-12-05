@@ -1685,3 +1685,348 @@ async fn temporal_bounds_validate_typed_and_text_indexes_without_opening_files()
         );
     }
 }
+
+#[tokio::test]
+async fn fused_schema_scan_reads_each_candidate_once_and_reuses_winning_bytes() {
+    use obj_core::{CancelToken, Schema, SchemaMode, SchemaOptions, UniquenessScope};
+    let dir = Directory::new();
+    for i in 0..256 {
+        let row = serde_json::json!({"note":if i%3==0{"other"}else{"needle"},
+            "gate":i%2==0,"rank":255-i,"ref":"000.json","code":i/2,"alias":i/2,
+            "a":1,"b":2,"c":3,"d":4,"r":0,"s":0,"t":0});
+        dir.write(&format!("{i:03}.json"), &row.to_string());
+    }
+    let schema = |unique: bool| {
+        let mut fields = serde_json::json!({"ref":{"type":"file","path_check":"exists"},
+            "gate":{"type":"bool","enum":[true]},"code":{"type":"integer","unique":unique},
+            "alias":{"type":"integer","unique":unique}});
+        for name in ["a", "b", "c", "d", "r", "s", "t"] {
+            fields[name] = serde_json::json!({"type":"integer"});
+        }
+        Arc::new(
+            serde_json::from_value::<Schema>(serde_json::json!({"type":"object","fields":fields}))
+                .unwrap()
+                .compile()
+                .unwrap(),
+        )
+    };
+    let cancel = CancelToken::none();
+    let mut previous = None;
+    for workers in [1, 8] {
+        let mut loader = dir.loader().auto_fts(false);
+        for field in ["a", "b", "c", "d", "gate", "code"] {
+            loader = loader.index_field(field).unwrap();
+        }
+        let col = loader
+            .build(BuildOptions {
+                max_workers: std::num::NonZeroUsize::new(workers),
+                segment_records: Some(64),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let unique = schema(true);
+        let full = col
+            .validate(unique.clone(), SchemaOptions::default(), None, &cancel)
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                full.checked,
+                full.invalid,
+                full.files_opened,
+                full.candidates_scanned,
+                full.fs_stats_performed
+            ),
+            (256, 256, 256, 256, 1)
+        );
+        for mode in [SchemaMode::ValidOnly, SchemaMode::InvalidOnly] {
+            let opts = SchemaOptions {
+                mode,
+                uniqueness_scope: UniquenessScope::QueryScope,
+                ..Default::default()
+            };
+            for delivery in [FileDelivery::Bytes, FileDelivery::Record] {
+                let mut query = Query::parse("note = \"needle\" SORT BY rank").unwrap();
+                query.limit = Some(16);
+                let page = col
+                    .query(query)
+                    .schema(unique.clone(), opts.clone())
+                    .delivery(delivery)
+                    .collect()
+                    .await
+                    .unwrap();
+                assert_eq!(page.summary.scan_files_opened, 256);
+                assert_eq!(page.summary.delivery_files_opened, 0);
+                assert_eq!(page.hits.len(), 16);
+                for hit in &page.hits {
+                    let i = hit.hit.id.parse::<usize>().unwrap();
+                    let valid = i % 2 == 0 && (i + 1) % 3 == 0;
+                    assert_eq!(valid, mode == SchemaMode::ValidOnly);
+                    assert_eq!(hit.validation.as_ref().unwrap().valid, valid);
+                }
+            }
+        }
+        let query = Query::parse("note = \"needle\"").unwrap();
+        let selected = col
+            .query(query.clone())
+            .schema(
+                schema(false),
+                SchemaOptions {
+                    mode: SchemaMode::ValidOnly,
+                    ..Default::default()
+                },
+            )
+            .delivery(FileDelivery::Bytes)
+            .collect()
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                selected.summary.total,
+                selected.summary.scan_files_opened,
+                selected.summary.delivery_files_opened
+            ),
+            (85, 128, 0)
+        );
+        let filtered = col
+            .validate(
+                unique.clone(),
+                SchemaOptions {
+                    uniqueness_scope: UniquenessScope::QueryScope,
+                    ..Default::default()
+                },
+                Some(Arc::new(query)),
+                &cancel,
+            )
+            .await
+            .unwrap();
+        let result = (
+            filtered.valid,
+            filtered.invalid,
+            filtered.by_rule,
+            filtered.fs_stats_performed,
+        );
+        if let Some(first) = &previous {
+            assert_eq!(first, &result);
+        }
+        previous = Some(result);
+    }
+}
+
+#[tokio::test]
+async fn schema_workers_agree_on_randomized_filtered_annotations_and_scoped_stats() {
+    use obj_core::{CancelToken, Schema, SchemaMode, SchemaOptions, UniquenessScope};
+    let dir = Directory::new();
+    let mut seed = 8093u32;
+    for i in 0..257 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let n = seed >> 16;
+        let hit = !n.is_multiple_of(4);
+        dir.write(
+            &format!("{i:03}.json"),
+            &serde_json::json!({
+                "note":if hit{"yes"}else{"no"},
+                "path":if hit{"000.json".to_string()}else{format!("nonmatch-{i}")},
+                "n": n%23, "keys":[n%179, n%241],
+                "content":if n.is_multiple_of(5){"{}"}else{"{\"flag\":false}"}
+            })
+            .to_string(),
+        );
+    }
+    let definition = serde_json::json!({"type":"object","fields":{
+        "path":{"type":"file","path_check":"exists"},
+        "n":{"type":"number","number":{"multiple_of":"3"}},
+        "keys":{"type":"array","items":{"type":"integer","unique":true}},
+        "content":{"type":"string","content":{"media_type":"application/json","schema":{
+            "type":"object","fields":{"flag":{"type":"bool","required":true}}}}}
+    }});
+    let schema = Arc::new(
+        serde_json::from_value::<Schema>(definition)
+            .unwrap()
+            .compile()
+            .unwrap(),
+    );
+    let query = Query::parse("note = \"yes\" SORT BY n DESC").unwrap();
+    let options = SchemaOptions {
+        uniqueness_scope: UniquenessScope::QueryScope,
+        max_violations_per_record: 2,
+        ..Default::default()
+    };
+    let mut reference = None;
+    for workers in [1, 8] {
+        let col = dir
+            .loader()
+            .auto_fts(false)
+            .index_field("path")
+            .unwrap()
+            .build(BuildOptions {
+                max_workers: std::num::NonZeroUsize::new(workers),
+                segment_records: Some(64),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let summary = col
+            .validate(
+                schema.clone(),
+                options.clone(),
+                Some(Arc::new(query.clone())),
+                &CancelToken::none(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(summary.fs_stats_performed, 1);
+        assert_eq!(summary.files_opened, 257);
+        let mut results = Vec::new();
+        for mode in [
+            SchemaMode::Annotate,
+            SchemaMode::InvalidOnly,
+            SchemaMode::ValidOnly,
+        ] {
+            let page = col
+                .query(query.clone())
+                .schema(
+                    schema.clone(),
+                    SchemaOptions {
+                        mode,
+                        ..options.clone()
+                    },
+                )
+                .delivery(FileDelivery::Record)
+                .collect()
+                .await
+                .unwrap();
+            results.push(
+                page.hits
+                    .into_iter()
+                    .map(|h| (h.hit.id, h.validation.unwrap()))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        let current = (
+            summary.checked,
+            summary.valid,
+            summary.invalid,
+            summary.by_rule,
+            results,
+        );
+        if let Some(first) = &reference {
+            assert_eq!(first, &current);
+        }
+        reference = Some(current);
+        let source = obj_core::CancelSource::new();
+        let cancel = source.token();
+        source.cancel();
+        assert!(matches!(
+            col.validate(schema.clone(), options.clone(), None, &cancel)
+                .await,
+            Err(Error::Cancelled)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn late_unique_winners_reopen_only_when_the_retention_budget_is_exhausted() {
+    use obj_core::{Schema, SchemaMode, SchemaOptions};
+    let dir = Directory::new();
+    let padding = "x".repeat(600 * 1024);
+    for i in 0..18 {
+        let row = serde_json::json!({"key":if i<16{i/2}else{i},"padding":padding});
+        dir.write(&format!("{i:02}.json"), &row.to_string());
+    }
+    let schema = Arc::new(
+        serde_json::from_value::<Schema>(serde_json::json!({
+            "type":"object","fields":{"key":{"type":"integer","unique":true}}
+        }))
+        .unwrap()
+        .compile()
+        .unwrap(),
+    );
+    let col = dir
+        .loader()
+        .auto_fts(false)
+        .build(BuildOptions {
+            max_workers: std::num::NonZeroUsize::new(1),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let page = col
+        .query(Query::parse("SORT BY key DESC").unwrap())
+        .schema(
+            schema,
+            SchemaOptions {
+                mode: SchemaMode::ValidOnly,
+                ..Default::default()
+            },
+        )
+        .delivery(FileDelivery::Bytes)
+        .collect()
+        .await
+        .unwrap();
+    assert_eq!(
+        page.hits
+            .iter()
+            .map(|h| h.hit.id.as_str())
+            .collect::<Vec<_>>(),
+        ["17", "16"]
+    );
+    assert_eq!(page.summary.scan_files_opened, 18);
+    assert_eq!(page.summary.delivery_files_opened, 2);
+    assert!(
+        page.hits
+            .iter()
+            .all(|h| h.payload.as_ref().unwrap().len() > padding.len())
+    );
+}
+
+#[tokio::test]
+async fn indexed_invalidity_prunes_pending_filter_before_a_file_open() {
+    use obj_core::{Schema, SchemaMode, SchemaOptions};
+    let dir = Directory::new();
+    for i in 0..32 {
+        dir.write(
+            &format!("{i}.json"),
+            &serde_json::json!({"n":i,"note":"yes"}).to_string(),
+        );
+    }
+    let col = dir
+        .loader()
+        .auto_fts(false)
+        .index_field("n")
+        .unwrap()
+        .build(Default::default())
+        .await
+        .unwrap();
+    let schema = Arc::new(
+        serde_json::from_value::<Schema>(serde_json::json!({
+            "type":"object","fields":{"n":{"type":"number","number":{"max":"30"}}}
+        }))
+        .unwrap()
+        .compile()
+        .unwrap(),
+    );
+    let page = col
+        .query(Query::parse("note = \"yes\"").unwrap())
+        .schema(
+            schema,
+            SchemaOptions {
+                mode: SchemaMode::InvalidOnly,
+                ..Default::default()
+            },
+        )
+        .delivery(FileDelivery::Record)
+        .collect()
+        .await
+        .unwrap();
+    assert_eq!(page.hits[0].hit.id, "31");
+    assert_eq!(
+        (
+            page.summary.total,
+            page.summary.scan_files_opened,
+            page.summary.delivery_files_opened
+        ),
+        (1, 1, 0)
+    );
+}

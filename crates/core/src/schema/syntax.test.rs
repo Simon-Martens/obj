@@ -130,3 +130,24 @@ fn url_email_and_path_edge_cases() {
     assert!(validate_path_syntax("", false).is_err());
     assert!(validate_path_syntax("a\rb", false).is_err());
 }
+
+#[test]
+#[cfg(feature = "file-ingestion")]
+fn workers_share_cached_paths_and_count_each_overflow_probe() {
+    use std::sync::{Arc, Mutex};
+    let mut fs = FsStatCache::default();
+    for i in 0..FS_STAT_CACHE_MAX - 1 {
+        fs.entries.insert(i.to_string().into(), FsStatus::NotFound);
+    }
+    let shared = Arc::new(Mutex::new(fs));
+    let mut first = FsStatCache::worker(shared.clone());
+    let mut second = FsStatCache::worker(shared.clone());
+    for w in [&mut first, &mut second] {
+        w.check("last-cacheable", false);
+        w.check("overflow", false);
+    }
+    let guard = shared.lock().unwrap();
+    assert_eq!(guard.entries.len(), FS_STAT_CACHE_MAX);
+    assert_eq!(guard.stats_performed, 3);
+    assert!(!first.entries.contains_key("overflow") && !second.entries.contains_key("overflow"));
+}

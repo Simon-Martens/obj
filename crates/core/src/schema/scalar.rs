@@ -9,7 +9,9 @@ use crate::{
 };
 
 /// Query-time relation resolution uses names because wire target identifiers are segment-local.
-pub(crate) trait RelationLookup: Sync {
+pub(crate) trait RelationLookup: Send + Sync {
+    #[cfg(feature = "file-ingestion")]
+    fn snapshot(&self) -> std::sync::Arc<dyn RelationLookup>;
     fn target_exists(&self, collection: &str, id: &str) -> bool;
 }
 
@@ -60,7 +62,7 @@ impl record_eval::Validator<'_> {
         &mut self,
         e: Event<'_>,
         id: usize,
-        path: &mut crate::Path,
+        path: &crate::Path,
         out: &mut record_eval::Collector,
     ) -> Result<(), Error> {
         let n = &self.schema.nodes[id];
@@ -83,7 +85,7 @@ impl record_eval::Validator<'_> {
             && !matches!(e, Event::Relation { .. })
             && let (Some(c), Some(s)) = (&n.field.content, e.string_text())
         {
-            content::check_content(self, n, c, s, path, out)?;
+            content::check_content(self, n, c, s, &mut path.clone(), out)?;
         }
         Ok(())
     }

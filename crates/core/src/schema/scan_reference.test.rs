@@ -1,4 +1,5 @@
-use super::{
+//! Original per-rule evaluator retained as an independent test oracle.
+use crate::schema::{
     record_eval::{Collector, Validator},
     routes::{Check, Rule},
     *,
@@ -47,11 +48,11 @@ pub(super) fn scan(
         }
         let mut len = 0u32;
         let mut array = false;
-        let mut items = super::record_eval::Frame::default();
+        let mut items = record_eval::Frame::default();
         value.read(&mut |e| {
             match (r.check, e) {
                 (Check::Value, e) => {
-                    v.check_event_into(e, r.node, &mut path.clone(), out)?;
+                    v.check_event_into(e, r.node, path, out)?;
                     return Ok(Break(()));
                 }
                 (Check::Keys, Event::Object) => {}

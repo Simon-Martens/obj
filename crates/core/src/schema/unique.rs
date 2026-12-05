@@ -219,3 +219,106 @@ pub(super) fn content_duplicate_slots(
     })?;
     Ok(bad)
 }
+
+/// Singletons store their location inline. Only duplicate keys need a list of records.
+#[derive(Clone, Debug)]
+pub(crate) enum KeyOccurrences {
+    Once(u32, u32),
+    Duplicate { count: u64, slots: Vec<(u32, u32)> },
+}
+
+/// Occurrences in one worker's disjoint set of records, grouped by canonical key.
+#[derive(Default)]
+pub(crate) struct UniqueAccumulator(BTreeMap<EnumKey, KeyOccurrences>);
+
+impl UniqueAccumulator {
+    pub(crate) fn record(&mut self, key: EnumKey, segment: u32, slot: u32) {
+        use std::collections::btree_map::Entry;
+        let location = (segment, slot);
+        match self.0.entry(key) {
+            Entry::Vacant(entry) => {
+                entry.insert(KeyOccurrences::Once(segment, slot));
+            }
+            Entry::Occupied(mut entry) => match entry.get_mut() {
+                KeyOccurrences::Once(s, i) => {
+                    let first = (*s, *i);
+                    let mut slots = vec![first];
+                    if first != location {
+                        slots.push(location);
+                    }
+                    debug_assert_eq!(slots.last(), Some(&location));
+                    entry.insert(KeyOccurrences::Duplicate { count: 2, slots });
+                }
+                KeyOccurrences::Duplicate { count, slots } => {
+                    debug_assert!(*count >= 2 && !slots.is_empty());
+                    *count += 1;
+                    if slots.last() != Some(&location) {
+                        slots.push(location);
+                    }
+                    debug_assert!(*count >= slots.len() as u64);
+                }
+            },
+        }
+    }
+
+    #[cfg(any(feature = "file-ingestion", test))]
+    pub(crate) fn merge(&mut self, other: Self) {
+        use std::collections::btree_map::Entry;
+        for (key, incoming) in other.0 {
+            match incoming {
+                KeyOccurrences::Once(s, i) => self.record(key, s, i),
+                KeyOccurrences::Duplicate {
+                    mut count,
+                    mut slots,
+                } => {
+                    debug_assert!(count >= 2 && !slots.is_empty());
+                    match self.0.entry(key) {
+                        Entry::Vacant(e) => {
+                            e.insert(KeyOccurrences::Duplicate { count, slots });
+                        }
+                        Entry::Occupied(mut e) => {
+                            match e.get_mut() {
+                                KeyOccurrences::Once(s, i) => {
+                                    slots.push((*s, *i));
+                                    count += 1;
+                                }
+                                KeyOccurrences::Duplicate {
+                                    count: n,
+                                    slots: previous,
+                                } => {
+                                    count += *n;
+                                    slots.append(previous);
+                                }
+                            }
+                            debug_assert!(count >= slots.len() as u64);
+                            e.insert(KeyOccurrences::Duplicate { count, slots });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn finalize(self, scope: &[Slots]) -> (Counts, Vec<Slots>) {
+        let mut counts = Counts::default();
+        let mut failed = vec![Slots::default(); scope.len()];
+        for (key, occurrence) in self.0 {
+            if let KeyOccurrences::Duplicate { count, slots } = occurrence {
+                debug_assert!(count >= 2 && count >= slots.len() as u64);
+                counts.0.insert(key, count);
+                for (segment, slot) in slots {
+                    let s = segment as usize;
+                    if scope[s].contains(slot) {
+                        failed[s].insert(slot);
+                    }
+                }
+            }
+        }
+        debug_assert_eq!(scope.len(), failed.len());
+        (counts, failed)
+    }
+}
+
+#[cfg(test)]
+#[path = "unique.test.rs"]
+mod tests;

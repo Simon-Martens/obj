@@ -141,8 +141,10 @@ enum FsStatus {
 
 /// Execution-local metadata cache. Probes beyond the capacity bypass insertion.
 #[derive(Default)]
-pub(super) struct FsStatCache {
+pub(crate) struct FsStatCache {
     pub(super) base_dir: Option<PathBuf>,
+    #[cfg(feature = "file-ingestion")]
+    shared: Option<std::sync::Arc<std::sync::Mutex<FsStatCache>>>,
     entries: HashMap<Box<str>, FsStatus>,
     pub(super) stats_performed: u64,
 }
@@ -155,25 +157,47 @@ impl FsStatCache {
         }
     }
 
-    pub(super) fn check(&mut self, value: &str, directory: bool) -> Option<ViolationKind> {
-        let status = match self.entries.get(value) {
-            Some(status) => status.clone(),
-            None => {
-                let path = self.base_dir.as_ref().map(|base| base.join(value));
-                let status = match std::fs::metadata(path.as_deref().unwrap_or(Path::new(value))) {
-                    Ok(meta) if meta.is_file() => FsStatus::File,
-                    Ok(meta) if meta.is_dir() => FsStatus::Directory,
-                    Ok(_) => FsStatus::Other,
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => FsStatus::NotFound,
-                    Err(e) => FsStatus::IoError(e.to_string()),
-                };
-                self.stats_performed += 1;
-                if self.entries.len() < FS_STAT_CACHE_MAX {
-                    self.entries.insert(value.into(), status.clone());
-                }
-                status
+    #[cfg(feature = "file-ingestion")]
+    pub(crate) fn worker(shared: std::sync::Arc<std::sync::Mutex<Self>>) -> Self {
+        debug_assert!(shared.lock().expect("stat cache poisoned").shared.is_none());
+        Self {
+            shared: Some(shared),
+            ..Self::default()
+        }
+    }
+
+    fn lookup(&mut self, value: &str) -> FsStatus {
+        if let Some(status) = self.entries.get(value) {
+            return status.clone();
+        }
+        debug_assert!(self.entries.len() <= FS_STAT_CACHE_MAX);
+        #[cfg(feature = "file-ingestion")]
+        if let Some(shared) = &self.shared {
+            let mut shared = shared.lock().expect("stat cache poisoned");
+            let status = shared.lookup(value);
+            if shared.entries.len() < FS_STAT_CACHE_MAX && self.entries.len() < FS_STAT_CACHE_MAX {
+                self.entries.insert(value.into(), status.clone());
             }
+            return status;
+        }
+        let path = self.base_dir.as_ref().map(|base| base.join(value));
+        let status = match std::fs::metadata(path.as_deref().unwrap_or(Path::new(value))) {
+            Ok(meta) if meta.is_file() => FsStatus::File,
+            Ok(meta) if meta.is_dir() => FsStatus::Directory,
+            Ok(_) => FsStatus::Other,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => FsStatus::NotFound,
+            Err(e) => FsStatus::IoError(e.to_string()),
         };
+        self.stats_performed += 1;
+        if self.entries.len() < FS_STAT_CACHE_MAX {
+            self.entries.insert(value.into(), status.clone());
+        }
+        debug_assert!(self.entries.len() <= FS_STAT_CACHE_MAX);
+        status
+    }
+
+    pub(super) fn check(&mut self, value: &str, directory: bool) -> Option<ViolationKind> {
+        let status = self.lookup(value);
         let expected = if directory { "directory" } else { "file" };
         let actual = match status {
             FsStatus::File => "file",

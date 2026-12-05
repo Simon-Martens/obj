@@ -3,7 +3,11 @@ mod content_json;
 mod extract;
 mod report;
 mod routes;
-mod scan_rule;
+mod scan_plan;
+pub(crate) use scan_plan::ScanBatch;
+#[cfg(feature = "file-ingestion")]
+pub(crate) use {scan_plan::WorkerContext, syntax::FsStatCache};
+
 mod unique;
 pub(crate) use report::Execution;
 pub(crate) use routes::Coverage;

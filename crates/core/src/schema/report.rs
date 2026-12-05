@@ -14,6 +14,7 @@ use crate::{
 
 /// Compiled coverage, distinct-value counts, and per-rule invalid bitmaps for one execution.
 pub(crate) struct Execution<'a> {
+    pub(crate) scan_plan: Option<std::sync::Arc<scan_plan::ScanPlan>>,
     schema: &'a CompiledSchema,
     pub options: &'a SchemaOptions,
     rules: Vec<Rule<'a>>,
@@ -49,7 +50,12 @@ impl<'a> Execution<'a> {
                 .clone()
                 .or_else(|| base.map(ToOwned::to_owned)),
         );
+        let scan_plan = rules
+            .iter()
+            .any(|r| r.route == ValidationRoute::RecordScan)
+            .then(|| std::sync::Arc::new(scan_plan::ScanPlan::build(schema, &rules)));
         Ok(Self {
+            scan_plan,
             schema,
             options,
             rules,
@@ -64,34 +70,15 @@ impl<'a> Execution<'a> {
         })
     }
     pub fn needs_scan(&self) -> bool {
-        self.rules
-            .iter()
-            .any(|r| r.route == ValidationRoute::RecordScan)
+        self.scan_plan.is_some()
     }
     pub fn scan_unique(&self) -> bool {
-        self.rules
-            .iter()
-            .any(|r| r.check == Check::Unique && r.route == ValidationRoute::RecordScan)
+        self.scan_plan
+            .as_ref()
+            .is_some_and(|p| !p.scan_unique_rules.is_empty())
     }
     pub fn has_unique(&self) -> bool {
         self.rules.iter().any(|r| r.check == Check::Unique)
-    }
-    pub fn count_record(&mut self, record: &dyn Record) -> Result<(), Error> {
-        for (i, r) in self.rules.iter().enumerate() {
-            if r.check == Check::Unique && r.route == ValidationRoute::RecordScan {
-                let _ = extract::visit(
-                    record,
-                    &self.schema.nodes[r.node].extract_steps,
-                    self.options.strict_scalar_tags,
-                    &mut crate::Path::root(),
-                    &mut |_, key| {
-                        *self.counts[i].0.entry(key).or_default() += 1;
-                        std::ops::ControlFlow::Continue(())
-                    },
-                )?;
-            }
-        }
-        Ok(())
     }
     pub fn prepare(
         &mut self,
@@ -100,7 +87,23 @@ impl<'a> Execution<'a> {
         bulk: bool,
         cancel: &CancelToken,
     ) -> Result<(), Error> {
+        self.prepare_rules(scope, unique_scope, bulk, cancel, |_| true)
+    }
+
+    fn prepare_rules(
+        &mut self,
+        scope: &[Slots],
+        unique_scope: &[Slots],
+        bulk: bool,
+        cancel: &CancelToken,
+        active: impl Fn(usize) -> bool,
+    ) -> Result<(), Error> {
+        debug_assert_eq!(scope.len(), unique_scope.len());
+        self.failed.resize_with(self.rules.len(), Vec::new);
         for (i, r) in self.rules.iter().enumerate() {
+            if !active(i) {
+                continue;
+            }
             cancel.check()?;
             if r.route == ValidationRoute::IndexUniqueness {
                 self.counts[i] = indexed_counts(
@@ -153,7 +156,7 @@ impl<'a> Execution<'a> {
                     failed.push(bad);
                 }
             }
-            self.failed.push(failed);
+            self.failed[i] = failed;
         }
         Ok(())
     }
@@ -235,17 +238,29 @@ impl<'a> Execution<'a> {
         s: usize,
         slot: u32,
         record: Option<&dyn Record>,
-        summary: bool,
-        short: bool,
     ) -> Result<ValidationResult, Error> {
-        let mut out = Collector::new(self.options, short)?;
+        let mut out = Collector::new(self.options, false)?;
+        if self.needs_scan() && record.is_none() {
+            return Err(Error::InvalidRecordRange);
+        }
+        let mut details = if let (Some(plan), Some(record)) = (&self.scan_plan, record) {
+            let mut v = Validator {
+                schema: self.schema,
+                options: self.options,
+                fs: &mut self.fs,
+                relations: self.relations,
+            };
+            scan_plan::eval_detailed(&mut v, plan, record)?
+        } else {
+            Default::default()
+        };
         for (i, r) in self.rules.iter().enumerate() {
             if r.route == ValidationRoute::SeenPaths
                 || self.failed[i].get(s).is_some_and(|m| !m.contains(slot))
             {
                 continue;
             }
-            let mut local = Collector::new(self.options, short)?;
+            let mut local = Collector::new(self.options, false)?;
             if r.check == Check::Unique {
                 self.report_duplicate(i, s, slot, record, &mut local)?;
             } else {
@@ -256,34 +271,22 @@ impl<'a> Execution<'a> {
                     relations: self.relations,
                 };
                 if r.route == ValidationRoute::RecordScan {
-                    scan_rule::scan(
-                        &mut v,
-                        r,
-                        record.ok_or(Error::InvalidRecordRange)?,
-                        &mut local,
-                    )?;
+                    if let Some(detail) = details.remove(&i) {
+                        local = detail;
+                    }
                 } else {
                     indexed_report(r, s, slot, &mut v, &mut local)?;
                 }
             }
             if !local.result.valid {
-                if summary {
-                    self.summary.by_rule[i].violating_records += 1;
-                }
                 for v in local.result.violations {
                     out.push(&v.path, v.kind, v.actual_value.as_deref());
                 }
                 out.result.truncated |= local.result.truncated;
-                if !summary && out.done() {
+                if out.done() {
                     break;
                 }
             }
-        }
-        if summary {
-            self.summary.checked += 1;
-            self.summary.valid += u64::from(out.result.valid);
-            self.summary.invalid += u64::from(!out.result.valid);
-            self.summary.fs_stats_performed = self.fs.stats_performed;
         }
         Ok(out.result)
     }
@@ -443,15 +446,137 @@ fn report_missing_required(
 }
 
 impl Execution<'_> {
-    pub fn summarize_segment(&mut self, segment: usize, scope: &Slots, bad: &Slots) {
-        self.summary.checked += scope.len();
-        self.summary.invalid += bad.len();
-        self.summary.valid += scope.len() - bad.len();
-        self.summary.fs_stats_performed = self.fs.stats_performed;
-        for (i, failed) in self.failed.iter().enumerate() {
-            if let Some(mask) = failed.get(segment) {
-                self.summary.by_rule[i].violating_records += mask.len();
+    pub(crate) fn scan_record(
+        &mut self,
+        batch: &mut scan_plan::ScanBatch,
+        record: &dyn Record,
+        location: (usize, u32),
+        checks: bool,
+        keys: bool,
+    ) -> Result<bool, Error> {
+        let plan = self.scan_plan.as_ref().expect("record scan planned");
+        let mut v = Validator {
+            schema: self.schema,
+            options: self.options,
+            fs: &mut self.fs,
+            relations: self.relations,
+        };
+        batch.record(plan, &mut v, record, location, checks, keys)
+    }
+
+    /// Intersect duplicate locations with final search scope and count every indexed failure once.
+    pub(crate) fn finish_scan(
+        &mut self,
+        scope: &[Slots],
+        batch: Option<scan_plan::ScanBatch>,
+        summary: bool,
+    ) -> Vec<Slots> {
+        debug_assert_eq!(self.failed.len(), self.rules.len());
+        let mut bad = vec![Slots::default(); scope.len()];
+        if let Some(batch) = batch {
+            for &(s, slot) in &batch.bad {
+                bad[s].insert(slot);
+            }
+            for (i, &n) in batch.counts.iter().enumerate() {
+                self.summary.by_rule[i].violating_records = n;
+            }
+            let plan = self.scan_plan.as_ref().unwrap();
+            for (&i, acc) in plan.scan_unique_rules.iter().zip(batch.unique) {
+                let (counts, failed) = acc.finalize(scope);
+                self.counts[i] = counts;
+                self.failed[i] = failed;
             }
         }
+        for (i, masks) in self.failed.iter().enumerate() {
+            for (s, m) in masks.iter().enumerate() {
+                bad[s].union(m);
+                if summary {
+                    self.summary.by_rule[i].violating_records += m.len();
+                }
+            }
+        }
+        if summary {
+            for (slots, invalid) in scope.iter().zip(&bad) {
+                debug_assert!(invalid.len() <= slots.len());
+                self.summary.checked += slots.len();
+                self.summary.invalid += invalid.len();
+                self.summary.valid += slots.len() - invalid.len();
+            }
+            self.summary.fs_stats_performed = self.fs.stats_performed;
+        }
+        bad
+    }
+}
+
+#[cfg(feature = "file-ingestion")]
+impl Execution<'_> {
+    pub(crate) fn prepare_phase_a(
+        &mut self,
+        scope: &[Slots],
+        unique: &[Slots],
+        pending: bool,
+        bulk: bool,
+        cancel: &CancelToken,
+    ) -> Result<Vec<bool>, Error> {
+        debug_assert_eq!(scope.len(), unique.len());
+        let deferred: Vec<_> = self
+            .rules
+            .iter()
+            .map(|r| {
+                pending
+                    && match r.route {
+                        ValidationRoute::IndexUniqueness => {
+                            self.options.uniqueness_scope == UniquenessScope::QueryScope
+                        }
+                        ValidationRoute::IndexDictionary => {
+                            self.schema.needs_stat(r.node, self.options)
+                        }
+                        _ => false,
+                    }
+            })
+            .collect();
+        self.prepare_rules(scope, unique, bulk, cancel, |i| !deferred[i])?;
+        debug_assert_eq!(deferred.len(), self.failed.len());
+        Ok(deferred)
+    }
+
+    pub(crate) fn prepare_phase_b(
+        &mut self,
+        scope: &[Slots],
+        unique: &[Slots],
+        bulk: bool,
+        deferred: &[bool],
+        cancel: &CancelToken,
+    ) -> Result<(), Error> {
+        debug_assert_eq!(deferred.len(), self.failed.len());
+        debug_assert_eq!(scope.len(), unique.len());
+        for masks in &mut self.failed {
+            for (mask, slots) in masks.iter_mut().zip(scope) {
+                mask.intersect(slots);
+            }
+        }
+        self.prepare_rules(scope, unique, bulk, cancel, |i| deferred[i])
+    }
+
+    pub(crate) fn worker_context(
+        &mut self,
+        schema: std::sync::Arc<CompiledSchema>,
+    ) -> scan_plan::WorkerContext {
+        debug_assert!(std::ptr::eq(self.schema, &*schema));
+        scan_plan::WorkerContext {
+            schema,
+            options: self.options.clone(),
+            plan: self.scan_plan.clone(),
+            fs: std::sync::Arc::new(std::sync::Mutex::new(std::mem::take(&mut self.fs))),
+            relations: self.relations.map(|r| r.snapshot()),
+        }
+    }
+    pub(crate) fn restore_cache(&mut self, context: scan_plan::WorkerContext) {
+        debug_assert_eq!(self.fs.stats_performed, 0);
+        debug_assert_eq!(std::sync::Arc::strong_count(&context.fs), 1);
+        self.fs = std::sync::Arc::into_inner(context.fs)
+            .expect("all scan workers joined")
+            .into_inner()
+            .expect("stat cache poisoned");
     }
 }

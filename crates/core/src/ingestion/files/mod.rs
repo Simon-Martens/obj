@@ -558,6 +558,7 @@ impl<L: FileLoader> FileCollection<L> {
 }
 
 pub(crate) mod scan;
+pub(crate) mod schema_scan;
 
 #[cfg(test)]
 #[path = "files.test.rs"]

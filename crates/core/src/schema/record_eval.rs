@@ -37,6 +37,9 @@ impl Collector {
     }
     pub(super) fn push(&mut self, path: &Path, kind: ViolationKind, value: Option<&str>) {
         self.result.valid = false;
+        if self.short {
+            return;
+        }
         if self.result.violations.len() == self.limit {
             self.result.truncated = true;
         } else {

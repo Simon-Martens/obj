@@ -15,6 +15,7 @@ pub struct CompiledSchema {
 #[derive(Clone, Debug)]
 pub(super) struct Node {
     pub path: Path,
+    pub parent: Option<usize>,
     pub extract_steps: Vec<ExtractStep>,
     pub direct: bool,
     pub field: FieldSchema,
@@ -86,7 +87,7 @@ impl Schema {
     /// Check all constraints and precompile numeric bounds, enumerations and regular expressions.
     pub fn compile(&self) -> Result<CompiledSchema, Error> {
         let mut compiled = CompiledSchema { nodes: Vec::new() };
-        compiled.add(&self.root, Path::root(), &mut Vec::new(), false, 0)?;
+        compiled.add(&self.root, Path::root(), &mut Vec::new(), false, 0, None)?;
         Ok(compiled)
     }
 }
@@ -99,6 +100,7 @@ impl CompiledSchema {
         steps: &mut Vec<ExtractStep>,
         in_contains: bool,
         content_depth: usize,
+        parent: Option<usize>,
     ) -> Result<usize, Error> {
         if steps.len() > SCHEMA_DEPTH_MAX || self.nodes.len() >= SCHEMA_RULES_MAX {
             return Err(invalid("schema exceeds depth or node count limit"));
@@ -106,29 +108,37 @@ impl CompiledSchema {
         check_node(field, in_contains)?;
         check_content(field, content_depth)?;
         let index = self.nodes.len();
-        self.nodes.push(make_node(field, path.clone(), steps)?);
+        self.nodes
+            .push(make_node(field, path.clone(), steps, parent)?);
         for (key, child) in &field.fields {
             steps.push(ExtractStep::Key(key.clone()));
-            let child = self.add(
-                child,
-                path.clone().key(key),
-                steps,
-                in_contains,
-                content_depth,
-            )?;
+            let path = path.clone().key(key);
+            let child = self.add(child, path, steps, in_contains, content_depth, Some(index))?;
             steps.pop();
             self.nodes[index].children.insert(key.clone(), child);
         }
         if let Some(item) = &field.items {
             steps.push(ExtractStep::Each);
-            self.nodes[index].item =
-                Some(self.add(item, path.clone().each(), steps, in_contains, content_depth)?);
+            self.nodes[index].item = Some(self.add(
+                item,
+                path.clone().each(),
+                steps,
+                in_contains,
+                content_depth,
+                Some(index),
+            )?);
             steps.pop();
         }
         if let Some(child) = &field.contains {
             steps.push(ExtractStep::Each);
-            self.nodes[index].contains =
-                Some(self.add(child, path.clone().each(), steps, true, content_depth)?);
+            self.nodes[index].contains = Some(self.add(
+                child,
+                path.clone().each(),
+                steps,
+                true,
+                content_depth,
+                Some(index),
+            )?);
             steps.pop();
         }
         if let Some(c) = &field.content
@@ -138,15 +148,27 @@ impl CompiledSchema {
                 encoding: c.encoding,
                 media_type: c.media_type.expect("compiled JSON content"),
             });
-            self.nodes[index].content_schema =
-                Some(self.add(child, path, steps, in_contains, content_depth + 1)?);
+            self.nodes[index].content_schema = Some(self.add(
+                child,
+                path,
+                steps,
+                in_contains,
+                content_depth + 1,
+                Some(index),
+            )?);
             steps.pop();
         }
+        debug_assert!(parent.is_none_or(|p| p < index));
         Ok(index)
     }
 }
 
-fn make_node(field: &FieldSchema, path: Path, steps: &[ExtractStep]) -> Result<Node, Error> {
+fn make_node(
+    field: &FieldSchema,
+    path: Path,
+    steps: &[ExtractStep],
+    parent: Option<usize>,
+) -> Result<Node, Error> {
     let bounds = number_bounds(field.number.as_ref())?;
     let regex = field
         .string
@@ -162,6 +184,7 @@ fn make_node(field: &FieldSchema, path: Path, steps: &[ExtractStep]) -> Result<N
     let (enumeration, strings) = enum_keys(field.enum_values.as_deref())?;
     Ok(Node {
         path,
+        parent,
         direct: steps.iter().all(|s| matches!(s, ExtractStep::Key(_))),
         extract_steps: steps.to_vec(),
         field: FieldSchema {
@@ -440,4 +463,33 @@ fn enum_keys(values: Option<&[Value]>) -> Result<(BTreeSet<EnumKey>, BTreeSet<St
         }
     }
     Ok((keys, strings))
+}
+
+#[cfg(feature = "file-ingestion")]
+impl CompiledSchema {
+    pub(super) fn needs_stat(&self, id: usize, options: &SchemaOptions) -> bool {
+        let n = &self.nodes[id];
+        let types = match &n.field.kind {
+            SchemaType::OneOf(t) => t.as_slice(),
+            t => std::slice::from_ref(t),
+        };
+        let exists = n
+            .field
+            .path_check
+            .map_or(options.check_filesystem, |p| p == PathCheck::Exists);
+        if exists
+            && types
+                .iter()
+                .any(|t| matches!(t, SchemaType::File | SchemaType::Directory))
+        {
+            return true;
+        }
+        n.children
+            .values()
+            .copied()
+            .chain(n.item)
+            .chain(n.contains)
+            .chain(n.content_schema)
+            .any(|child| self.needs_stat(child, options))
+    }
 }
