@@ -141,19 +141,23 @@ impl<'a> Predicate<'a> {
             (Length, Literal::Number(n)) if !comparison.is_contains() => {
                 BoundValue::Number(crate::model::NumberKey::parse(n)?)
             }
-            (Lower, Literal::String(s)) if comparison.is_contains() => {
-                comparison = match comparison {
-                    Comparison::Contains | Comparison::ContainsInsensitive => {
-                        Comparison::ContainsInsensitive
-                    }
-                    _ => Comparison::NotContainsInsensitive,
-                };
-                BoundValue::Pattern(Pattern::new(s, CaseSensitivity::Insensitive))
-            }
-            (Lower, Literal::String(s)) => {
-                let mut folded = String::new();
-                super::text::fold_into(s, &mut folded);
-                BoundValue::Folded(folded)
+            (Lower, lit)
+                if !matches!(lit, Literal::Relation { .. })
+                    && let Some(s) = lit.scalar_text() =>
+            {
+                if comparison.is_contains() {
+                    comparison = match comparison {
+                        Comparison::Contains | Comparison::ContainsInsensitive => {
+                            Comparison::ContainsInsensitive
+                        }
+                        _ => Comparison::NotContainsInsensitive,
+                    };
+                    BoundValue::Pattern(Pattern::new(s, CaseSensitivity::Insensitive))
+                } else {
+                    let mut folded = String::new();
+                    super::text::fold_into(s, &mut folded);
+                    BoundValue::Folded(folded)
+                }
             }
             _ => {
                 return Err(Error::InvalidPredicate(

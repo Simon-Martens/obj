@@ -377,16 +377,9 @@ impl Literal<'_> {
                             id: y,
                         },
                     ) => a == b && x == y,
-                    (
-                        value,
-                        Event::Id(right)
-                        | Event::Url(right)
-                        | Event::Email(right)
-                        | Event::File(right)
-                        | Event::Directory(right)
-                        | Event::Text(right)
-                        | Event::Relation { id: right, .. },
-                    ) => value.scalar_text() == Some(right),
+                    (value, event) if let Some(right) = event.string_text() => {
+                        value.scalar_text() == Some(right)
+                    }
                     (Self::Number(left), Event::Number(right)) => {
                         // A field operand can come directly from a reader. Validate even a tie.
                         let right_key = NumberKey::parse(right)?;

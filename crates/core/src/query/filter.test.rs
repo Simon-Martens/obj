@@ -1396,26 +1396,32 @@ fn named_text_leaves_parse_alongside_modifiers_and_sorting() {
 #[test]
 fn url_email_file_and_directory_scalars_query_sort_and_search_like_strings() {
     use crate::{Value, diagnostics::SortRoute};
+    let row = |u: &str, e: &str, f: &str, d: &str, p: &str| {
+        Value::Object(
+            [
+                ("url".into(), Value::Url(u.to_owned().into())),
+                ("email".into(), Value::Email(e.to_owned().into())),
+                ("file".into(), Value::File(f.to_owned().into())),
+                ("dir".into(), Value::Directory(d.to_owned().into())),
+                ("plain".into(), Value::String(p.to_owned().into())),
+            ]
+            .into(),
+        )
+    };
     let rows = [
-        Value::Object(
-            [
-                ("url".into(), Value::Url("https://a.example/one".into())),
-                ("email".into(), Value::Email("alice@example.org".into())),
-                ("file".into(), Value::File("/data/alpha.txt".into())),
-                ("dir".into(), Value::Directory("/data/a".into())),
-                ("plain".into(), Value::String("alice@example.org".into())),
-            ]
-            .into(),
+        row(
+            "https://a.example/one",
+            "alice@example.org",
+            "/data/alpha.txt",
+            "/data/a",
+            "alice@example.org",
         ),
-        Value::Object(
-            [
-                ("url".into(), Value::Url("https://b.example/two".into())),
-                ("email".into(), Value::Email("bob@example.org".into())),
-                ("file".into(), Value::File("/data/beta.txt".into())),
-                ("dir".into(), Value::Directory("/data/b".into())),
-                ("plain".into(), Value::String("other".into())),
-            ]
-            .into(),
+        row(
+            "https://b.example/two",
+            "bob@example.org",
+            "/data/beta.txt",
+            "/data/b",
+            "other",
         ),
     ];
     let settings = Settings {
@@ -1445,6 +1451,18 @@ fn url_email_file_and_directory_scalars_query_sort_and_search_like_strings() {
             assert_eq!(diag.work_by_term[0].records_scanned, 0, "{q}");
         }
     }
+    let lower_url = Query::parse_with("url:lower = $u", |_| {
+        Some(Literal::Url("HTTPS://A.EXAMPLE/ONE".into()))
+    })
+    .unwrap();
+    assert_eq!(
+        col.query(&lower_url)
+            .diagnostics(|_| {})
+            .unwrap()
+            .summary
+            .total,
+        1
+    );
     for sort in [
         "SORT BY url",
         "SORT BY email DESC",
