@@ -204,7 +204,7 @@ fn scoped_forward_facets_match_posting_counts_and_order() {
     }
 }
 
-/// Verify KnownField exposes observed scalar/container/domain types, relation targets, and Serialize.
+/// Verify KnownField exposes observed types, relation targets, and Serialize output.
 #[test]
 fn known_fields_report_observed_types_relations_and_serialize() {
     let rows = [

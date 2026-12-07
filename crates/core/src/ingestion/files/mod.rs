@@ -265,7 +265,7 @@ impl<L: FileLoader> FileCollection<L> {
         self.path_root = Some(relpath::metadata_root(root.as_ref()));
     }
 
-    /// Explicit path root override configured via [`Self::set_path_root`] or [`Self::with_path_root`].
+    /// Explicit path root override set via [`Self::set_path_root`] or [`Self::with_path_root`].
     pub fn path_root(&self) -> Option<&Path> {
         self.path_root.as_deref()
     }
@@ -280,7 +280,7 @@ impl<L: FileLoader> FileCollection<L> {
         u32::try_from(self.segments.len()).expect("segment count fits u32")
     }
 
-    /// True when discovered field paths are guaranteed exhaustive (neither capped nor `auto_fts == false`).
+    /// True when discovered field paths are exhaustive (uncapped and `auto_fts == true`).
     pub fn seen_paths_complete(&self) -> bool {
         self.catalog.seen_paths_complete
     }

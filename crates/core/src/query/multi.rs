@@ -118,6 +118,16 @@ impl MultiQuerySummary {
         self.payload_bytes_read += summary.payload_bytes_read;
     }
 
+    fn add_collection_io(&mut self, index: usize, summary: &FileQuerySummary) {
+        self.add_io(summary);
+        let col = &mut self.per_collection[index];
+        col.candidates_scanned += summary.candidates_scanned;
+        col.scan_files_opened += summary.scan_files_opened;
+        col.delivery_files_opened += summary.delivery_files_opened;
+        col.payload_bytes_reused += summary.payload_bytes_reused;
+        col.payload_bytes_read += summary.payload_bytes_read;
+    }
+
     fn add_collection(&mut self, collection: &str, summary: &FileQuerySummary, keep_emitted: bool) {
         self.total += summary.total;
         self.raw_total += summary.raw_total;
@@ -149,6 +159,41 @@ impl MultiQuerySummary {
                 .map(|c| c.raw_emitted)
                 .sum::<u64>(),
             self.raw_emitted
+        );
+        assert_eq!(
+            self.per_collection
+                .iter()
+                .map(|c| c.candidates_scanned)
+                .sum::<u64>(),
+            self.candidates_scanned
+        );
+        assert_eq!(
+            self.per_collection
+                .iter()
+                .map(|c| c.scan_files_opened)
+                .sum::<u64>(),
+            self.scan_files_opened
+        );
+        assert_eq!(
+            self.per_collection
+                .iter()
+                .map(|c| c.delivery_files_opened)
+                .sum::<u64>(),
+            self.delivery_files_opened
+        );
+        assert_eq!(
+            self.per_collection
+                .iter()
+                .map(|c| c.payload_bytes_reused)
+                .sum::<u64>(),
+            self.payload_bytes_reused
+        );
+        assert_eq!(
+            self.per_collection
+                .iter()
+                .map(|c| c.payload_bytes_read)
+                .sum::<u64>(),
+            self.payload_bytes_read
         );
     }
 }
@@ -754,6 +799,8 @@ async fn execute_sorted<'idx, L: IndexLoader, E>(
             ExecuteError::Query(err) | ExecuteError::Callback(err) => ExecuteError::Query(err),
         })?;
         summary.add_collection(target.name, &s, false);
+        let hop_scanned_before = extractor.candidates_scanned();
+        let hop_opened_before = extractor.files_opened();
         resolve_pending_hops(
             &mut extractor,
             &query.sort,
@@ -762,9 +809,13 @@ async fn execute_sorted<'idx, L: IndexLoader, E>(
             &config.cancel,
         )
         .await?;
+        let hop_scanned = extractor.candidates_scanned() - hop_scanned_before;
+        let hop_opened = extractor.files_opened() - hop_opened_before;
+        summary.candidates_scanned += hop_scanned;
+        summary.scan_files_opened += hop_opened;
+        summary.per_collection[ci].candidates_scanned += hop_scanned;
+        summary.per_collection[ci].scan_files_opened += hop_opened;
     }
-    summary.candidates_scanned += extractor.candidates_scanned();
-    summary.scan_files_opened += extractor.files_opened();
 
     let cmp = |a: &RankedHit<'_>, b: &RankedHit<'_>| {
         compare_key_slices(&a.keys, &b.keys, &compiled)
@@ -822,6 +873,8 @@ async fn execute_sorted<'idx, L: IndexLoader, E>(
                     .await?;
                 summary.scan_files_opened += ex.summary.files_opened;
                 summary.candidates_scanned += ex.summary.candidates_scanned;
+                summary.per_collection[ci].scan_files_opened += ex.summary.files_opened;
+                summary.per_collection[ci].candidates_scanned += ex.summary.candidates_scanned;
                 execution = Some(ex);
             }
             annotations.push(execution);
@@ -1089,7 +1142,7 @@ async fn attach_deferred_evidence<'a, L: IndexLoader>(
                 .map_err(|e| match e {
                     ExecuteError::Query(err) | ExecuteError::Callback(err) => err,
                 })?;
-            summary.add_io(&s);
+            summary.add_collection_io(ci, &s);
         }
     }
     Ok(())

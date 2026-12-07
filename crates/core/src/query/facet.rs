@@ -192,6 +192,16 @@ impl ObservedTypes {
 const _: () = {
     assert!(ObservedTypes::ALL_KNOWN_BITS == 0xFFFF);
     assert!(ObservedTypes::BIT_NAMES.len() == 16);
+    let mut union = 0u32;
+    let mut i = 0;
+    while i < ObservedTypes::BIT_NAMES.len() {
+        let bits = ObservedTypes::BIT_NAMES[i].0.bits();
+        assert!(bits.count_ones() == 1);
+        assert!(union & bits == 0);
+        union |= bits;
+        i += 1;
+    }
+    assert!(union == ObservedTypes::ALL_KNOWN_BITS);
 };
 
 impl serde::Serialize for ObservedTypes {
@@ -268,7 +278,9 @@ pub(super) fn known(
             entry.is_multivalued |= field_idx.is_multivalued();
             let targets = field_idx.relation_targets();
             if !targets.is_empty() {
-                entry.relation_targets = targets.to_vec();
+                entry.relation_targets.extend(targets.iter().cloned());
+                entry.relation_targets.sort();
+                entry.relation_targets.dedup();
             }
         }
     }

@@ -2144,7 +2144,7 @@ async fn shared_json_index_background_refresh_compact_save_workflow() {
     );
 }
 
-/// Verify config echo-back, inventory, build/open stats, manifest v14 round-trip, and v13 rejection.
+/// Verify config getters, inventory, build/open stats, manifest v14 round-trip, and v13 rejection.
 #[tokio::test]
 async fn introspection_getters_inventory_build_stats_and_manifest_roundtrip() {
     let ws = Workspace::new("introspect");
@@ -2249,7 +2249,7 @@ async fn introspection_getters_inventory_build_stats_and_manifest_roundtrip() {
     assert_eq!(err, obj_core::OpenError::IncompatibleVersion);
 }
 
-/// Verify MultiQuerySummary::per_collection, MultiIndexQuery::explain, and export_json/locator_only.
+/// Verify multi-collection per_collection stats, explain(), and export_json/locator_only.
 #[tokio::test]
 async fn multi_index_query_per_collection_stats_explain_and_export_json() {
     let ws = Workspace::new("multi-meta");
@@ -2316,7 +2316,7 @@ async fn multi_index_query_per_collection_stats_explain_and_export_json() {
         ..opts
     };
     let loc_summary = index
-        .query_many(&["a", "b"], limited)
+        .query_many(&["a", "b"], limited.clone())
         .export_json(&loc_opts, &mut loc_out)
         .await
         .unwrap();
@@ -2326,4 +2326,33 @@ async fn multi_index_query_per_collection_stats_explain_and_export_json() {
     assert!(loc_rows[0].get("data").is_none());
     assert_eq!(loc_rows[0]["collection"], "b");
     assert!(serde_json::to_value(&loc_summary).is_ok());
+
+    // Sorted export with deferred evidence must keep per_collection I/O sums exact.
+    let mut ev_out = Vec::new();
+    let ev_opts = obj_core::JsonExportOptions {
+        evidence: Some(Default::default()),
+        ..opts
+    };
+    let ev_summary = index
+        .query_many(&["a", "b"], limited)
+        .export_json(&ev_opts, &mut ev_out)
+        .await
+        .unwrap();
+    assert_eq!(ev_summary.emitted, 2);
+    assert_eq!(
+        ev_summary
+            .per_collection
+            .iter()
+            .map(|c| c.delivery_files_opened)
+            .sum::<u64>(),
+        ev_summary.delivery_files_opened
+    );
+    assert_eq!(
+        ev_summary
+            .per_collection
+            .iter()
+            .map(|c| c.payload_bytes_read)
+            .sum::<u64>(),
+        ev_summary.payload_bytes_read
+    );
 }

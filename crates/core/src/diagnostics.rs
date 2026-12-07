@@ -15,7 +15,7 @@ pub enum LoadOrigin {
     BuiltToCache,
 }
 
-/// Build or cache-open telemetry captured when a [`FileCollection`](crate::FileCollection) is created.
+/// Build or cache-open telemetry captured on [`FileCollection`](crate::FileCollection) creation.
 #[cfg(feature = "file-ingestion")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct FileBuildStats {

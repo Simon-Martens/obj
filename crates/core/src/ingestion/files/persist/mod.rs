@@ -349,6 +349,7 @@ fn assemble_opened_collection<L: FileLoader>(
     let files_discovered = manifest.files.len() as u64;
     let files_failed = manifest.failures.len() as u64;
     let files_indexed = files_discovered.saturating_sub(files_failed);
+    assert_eq!(files_indexed + files_failed, files_discovered);
     let physical = segments.last().map_or(0, |r| r.ordinals().end as u64);
     let live_records = physical.saturating_sub(tombstones.deleted_count());
     let workers_used = u32::try_from(options.workers(usize::MAX).max(1)).unwrap_or(u32::MAX);
