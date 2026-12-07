@@ -10,6 +10,12 @@ use std::{borrow::Cow, path::Path};
 
 pub(super) const DEPTH_MAX: usize = 128;
 
+/// Strip RFC 8259 insignificant whitespace around a borrowed JSON value slice.
+#[inline]
+pub(super) fn trim_json_ws(raw: &str) -> &str {
+    raw.trim_matches([' ', '\t', '\n', '\r'])
+}
+
 /// A validated JSON record with borrowed scalar spans and lazy compound values.
 pub(super) struct SonicRecord<'a> {
     types: Option<&'a TypeTrie>,
@@ -27,9 +33,7 @@ impl<'a> SonicRecord<'a> {
         layout: &'a mut Layout,
         types: Option<&'a TypeTrie>,
     ) -> Result<Self, Error> {
-        let raw = std::str::from_utf8(bytes)
-            .map_err(|e| invalid(path, e))?
-            .trim_matches([' ', '\t', '\n', '\r']);
+        let raw = trim_json_ws(std::str::from_utf8(bytes).map_err(|e| invalid(path, e))?);
         let escaped = memchr(b'\\', raw.as_bytes()).is_some();
         if escaped {
             validate_unicode_escapes(raw.as_bytes()).map_err(|e| invalid(path, e))?;
@@ -188,7 +192,7 @@ fn object(
             &Node {
                 types: child,
                 path,
-                raw: value.as_raw_str(),
+                raw: trim_json_ws(value.as_raw_str()),
                 lazy: Some(value),
                 escaped,
             },
@@ -210,15 +214,17 @@ impl Node<'_> {
 }
 impl Record for Node<'_> {
     fn read(&self, emit: &mut Visitor<'_>) -> Result<(), Error> {
-        match self.raw.as_bytes()[0] {
+        let raw = trim_json_ws(self.raw);
+        assert!(!raw.is_empty());
+        match raw.as_bytes()[0] {
             b'n' => {
                 let _ = emit(Event::Null)?;
             }
             b't' | b'f' => {
-                let _ = emit(Event::Bool(self.raw.as_bytes()[0] == b't'))?;
+                let _ = emit(Event::Bool(raw.as_bytes()[0] == b't'))?;
             }
             b'"' => {
-                let text = decoded(self.raw, self.path, self.escaped)?;
+                let text = decoded(raw, self.path, self.escaped)?;
                 let _ = emit(self.string_event(&text))?;
             }
             b'{' => {
@@ -237,7 +243,7 @@ impl Record for Node<'_> {
                         let child = self.types.and_then(|c| c.index(i));
                         if emit(Event::Element(&Node {
                             types: child,
-                            raw: value.as_raw_str(),
+                            raw: trim_json_ws(value.as_raw_str()),
                             lazy: Some(&value),
                             ..*self
                         }))?
@@ -249,7 +255,7 @@ impl Record for Node<'_> {
                 }
             }
             _ => {
-                let _ = emit(Event::Number(self.raw))?;
+                let _ = emit(Event::Number(raw))?;
             }
         }
         Ok(())

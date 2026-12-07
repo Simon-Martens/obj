@@ -35,7 +35,7 @@ impl Layout {
         let mut cursor = 0;
         for entry in sonic_rs::to_object_iter(raw) {
             let (key, value) = entry.map_err(|e| invalid(path, e))?;
-            let token = value.as_raw_str();
+            let token = crate::record::trim_json_ws(value.as_raw_str());
             let start = token.as_ptr() as usize - raw.as_ptr() as usize;
             let end = start + token.len();
             self.fields.push(Field {
@@ -97,7 +97,7 @@ impl Layout {
 }
 
 fn keep_container<'a>(value: LazyValue<'a>, children: &mut Vec<LazyValue<'a>>) -> Option<usize> {
-    let raw = value.as_raw_str();
+    let raw = crate::record::trim_json_ws(value.as_raw_str());
     if matches!(raw.as_bytes()[0], b'{' | b'[') && raw.len() > 2 {
         let index = children.len();
         children.push(value);
@@ -140,7 +140,7 @@ fn simple_value_len<'a>(
     }
     let mut de = sonic_rs::Deserializer::from_str(value);
     let value = LazyValue::deserialize(&mut de).ok()?;
-    let len = value.as_raw_str().len();
+    let len = crate::record::trim_json_ws(value.as_raw_str()).len();
     keep_container(value, children);
     Some(len)
 }

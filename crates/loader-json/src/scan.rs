@@ -51,7 +51,7 @@ fn contains(term: &TextFinder, node: Node<'_>, scratch: &mut String) -> Result<b
                         term,
                         Node {
                             types: child,
-                            raw: value.as_raw_str(),
+                            raw: crate::record::trim_json_ws(value.as_raw_str()),
                             lazy: Some(&value),
                             ..node
                         },
@@ -75,7 +75,7 @@ fn object_contains(term: &TextFinder, node: Node<'_>, scratch: &mut String) -> R
     let mut candidates = BTreeSet::new();
     for field in lazy.clone().into_object_iter().unwrap() {
         let (key, value) = field.map_err(|e| invalid(node.path, e))?;
-        let raw = value.as_raw_str();
+        let raw = crate::record::trim_json_ws(value.as_raw_str());
         let child = node.types.and_then(|c| c.key(&key));
         if contains(
             term,

@@ -304,3 +304,34 @@ fn url_email_file_and_directory_types_preserve_raw_spans_and_variants() {
         assert_eq!(value.get(&path), Some(&expected));
     }
 }
+
+/// Verify pretty-printed nested objects/arrays trim whitespace from sonic_rs lazy spans.
+#[test]
+fn pretty_printed_nested_values_trim_json_whitespace_and_export() {
+    let pretty = serde_json::to_vec_pretty(&serde_json::json!({
+        "code": "REC-0004",
+        "year": 1802,
+        "chapters": [
+            { "cid": "CH-1", "heading": "Vorrede", "pages": 12 },
+            { "cid": "CH-2", "heading": "Gedichte", "pages": -3 }
+        ]
+    }))
+    .unwrap();
+    let mut layout = Layout::default();
+    let row = SonicRecord::parse(Path::new("bundle.json"), &pretty, &mut layout, None).unwrap();
+    let mut out = Vec::new();
+    let mut writer = obj_core::JsonStreamWriter::new(
+        &mut out,
+        obj_core::JsonStreamFormat::JsonArray,
+        obj_core::RelationJsonMode::Object,
+    );
+    writer.write_record(&row).unwrap();
+    writer.finish().unwrap();
+    let exported: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    let expected: serde_json::Value = serde_json::from_slice(&pretty).unwrap();
+    assert_eq!(exported[0], expected);
+    assert_eq!(
+        Value::from_record(&row).unwrap(),
+        Value::from_record(&expected).unwrap()
+    );
+}

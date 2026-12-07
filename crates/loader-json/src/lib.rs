@@ -761,7 +761,9 @@ fn extract_sub_id(raw: &str, key: &str) -> Option<String> {
     if let Some(text) = value.as_str() {
         return (!text.is_empty()).then(|| text.to_owned());
     }
-    value.is_number().then(|| value.as_raw_str().to_owned())
+    value
+        .is_number()
+        .then(|| record::trim_json_ws(value.as_raw_str()).to_owned())
 }
 
 fn validated_sub_record(mut rule: SubRecordRule) -> Result<SubRecordRule, Error> {
