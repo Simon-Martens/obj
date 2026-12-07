@@ -214,7 +214,9 @@ Derive/implement `serde::Serialize` (using `obj-core`'s existing unconditional `
 - **Completion date:** `2026-12-07`
 - **Base commit:** `b9f520b255c54b14645ed3393a8689da89f9734c` (`main`)
 - **Integration branch:** `integration/lib-introspection-and-streaming-metadata`
-- **Implementation commit:** `79d2d242e64e9481dc0b859299937d4cf0f276cd`
+- **Implementation commits:**
+  - `79d2d242e64e9481dc0b859299937d4cf0f276cd` (initial implementation)
+  - `68d67092b84d44210f4f44b8923b2b16204d74d8` (post-review fixes: `per_collection` I/O attribution for deferred evidence / schema annotation / relation-hop sort resolution, 9-counter sum assertions, `KnownField::relation_targets` merge instead of overwrite, compile-time power-of-two/disjointness loop for `ObservedTypes`, paired `files_indexed + files_failed == files_discovered` check on open, and `<= 100`-column doc comments)
 - **Subtasks / contributing branches:** Implemented directly on `integration/lib-introspection-and-streaming-metadata` (single supervising/implementing agent).
 
 ## Summary of implemented changes
@@ -240,7 +242,7 @@ All library-only introspection, observed datatype tracking, build/open timing te
 
 ## Validation commands and outcomes
 
-All validation ran in `/home/simon/source/obj-integration-lib-introspection-and-streaming-metadata` on `79d2d242e64e9481dc0b859299937d4cf0f276cd`:
+All validation ran in `/home/simon/source/obj-integration-lib-introspection-and-streaming-metadata` on `68d67092b84d44210f4f44b8923b2b16204d74d8`:
 
 - `cargo fmt --all -- --check`: **PASS**
 - `cargo check -p obj-core --no-default-features --offline`: **PASS** (only 4 pre-existing `dead_code` warnings in `crates/core/src/query/pager.rs`)
