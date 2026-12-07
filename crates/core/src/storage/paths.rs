@@ -1,5 +1,5 @@
 use super::relations::RelationTargets;
-use crate::{Path, PathStep};
+use crate::{ObservedTypes, Path, PathStep};
 
 pub(crate) const SEEN_PATHS_MAX: usize = 4096;
 const SEEN_CHILDREN_MAX: usize = 128;
@@ -12,11 +12,13 @@ struct Node {
     children: Vec<(Box<str>, usize)>,
     // Sorted interned target collection IDs observed at this path, tagged with discovery sequence.
     relations: Vec<(u32, usize)>,
+    // Observed structural and semantic value types at this path.
+    types: ObservedTypes,
     // Sequence number when this node reached the child cap. Zero means open.
     dynamic: usize,
 }
 
-/// Snapshot of trie counters for rolling back paths and relations from a failed file.
+/// Snapshot of trie counters for rolling back paths, types, and relations from a failed file.
 #[cfg(feature = "file-ingestion")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct SeenCheckpoint {
@@ -24,6 +26,7 @@ pub(crate) struct SeenCheckpoint {
     dynamic: usize,
     relations: usize,
     targets: usize,
+    type_undo_len: usize,
     capped: bool,
 }
 
@@ -32,6 +35,8 @@ pub(crate) struct SeenCheckpoint {
 pub(crate) struct SeenPathTrie {
     nodes: Vec<Node>,
     relation_targets: RelationTargets,
+    #[cfg(feature = "file-ingestion")]
+    type_undo: Vec<(usize, ObservedTypes)>,
     dynamic_count: usize,
     relation_count: usize,
     capped: bool,
@@ -118,9 +123,40 @@ impl SeenPathTrie {
         }
     }
 
+    /// Record an observed value type bit at `node_id` in O(1) without heap work on steady state.
+    #[inline]
+    pub(crate) fn note_type(&mut self, node_id: usize, ty: ObservedTypes) {
+        if ty.is_empty() {
+            return;
+        }
+        if let Some(node) = self.nodes.get(node_id)
+            && node.types.contains(ty)
+        {
+            return;
+        }
+        self.note_type_slow(node_id, ty);
+    }
+
+    #[cold]
+    fn note_type_slow(&mut self, node_id: usize, ty: ObservedTypes) {
+        if node_id == 0 && self.nodes.is_empty() {
+            self.nodes.push(Node::default());
+        }
+        assert!(node_id < self.nodes.len());
+        let prev = self.nodes[node_id].types;
+        #[cfg(feature = "file-ingestion")]
+        self.type_undo.push((node_id, prev));
+        self.nodes[node_id].types = prev.union(ty);
+        assert!(self.nodes[node_id].types.contains(ty));
+    }
+
     #[cfg(feature = "file-ingestion")]
     pub(crate) fn revision(&self) -> usize {
-        self.nodes.len() + self.dynamic_count + self.relation_count + usize::from(self.capped)
+        self.nodes.len()
+            + self.dynamic_count
+            + self.relation_count
+            + self.type_undo.len()
+            + usize::from(self.capped)
     }
 
     #[cfg(feature = "file-ingestion")]
@@ -130,11 +166,12 @@ impl SeenPathTrie {
             dynamic: self.dynamic_count,
             relations: self.relation_count,
             targets: self.relation_targets.len(),
+            type_undo_len: self.type_undo.len(),
             capped: self.capped,
         }
     }
 
-    /// Discard just the paths and relations learned from a file whose loader eventually failed.
+    /// Discard just the paths, types, and relations learned from a file whose loader failed.
     #[cfg(feature = "file-ingestion")]
     pub(crate) fn rollback(&mut self, checkpoint: SeenCheckpoint) {
         if checkpoint == self.checkpoint() {
@@ -142,6 +179,12 @@ impl SeenPathTrie {
         }
         self.capped = checkpoint.capped;
         let trim_relations = self.relation_count != checkpoint.relations;
+        for &(node_id, prev) in self.type_undo[checkpoint.type_undo_len..].iter().rev() {
+            if node_id < checkpoint.nodes {
+                self.nodes[node_id].types = prev;
+            }
+        }
+        self.type_undo.truncate(checkpoint.type_undo_len);
         self.nodes.truncate(checkpoint.nodes);
         for node in &mut self.nodes {
             node.children.retain(|(_, child)| *child < checkpoint.nodes);
@@ -182,6 +225,7 @@ impl SeenPathTrie {
     }
 
     fn merge_node(&mut self, parent: usize, other: &Self, i: usize, remap: &[u32]) {
+        self.note_type(parent, other.nodes[i].types);
         for &(target, _) in &other.nodes[i].relations {
             self.note_relation_id(parent, remap[target as usize]);
         }
@@ -196,21 +240,35 @@ impl SeenPathTrie {
         }
     }
 
-    pub(crate) fn to_paths(&self) -> Vec<Path> {
+    pub(crate) fn to_paths_and_types(&self) -> (Vec<Path>, Vec<ObservedTypes>) {
         let count = self.nodes.len().saturating_sub(1);
-        let mut out = Vec::with_capacity(count);
+        let mut paths = Vec::with_capacity(count);
+        let mut types = Vec::with_capacity(count);
         if !self.nodes.is_empty() {
-            self.collect(0, &mut Path::default(), &mut out);
+            self.collect(0, &mut Path::default(), &mut paths, &mut types);
         }
-        debug_assert_eq!(out.len(), count);
-        out
+        assert_eq!(paths.len(), count);
+        assert_eq!(types.len(), count);
+        (paths, types)
     }
 
-    fn collect(&self, id: usize, path: &mut Path, out: &mut Vec<Path>) {
+    #[cfg(test)]
+    pub(crate) fn to_paths(&self) -> Vec<Path> {
+        self.to_paths_and_types().0
+    }
+
+    fn collect(
+        &self,
+        id: usize,
+        path: &mut Path,
+        paths: &mut Vec<Path>,
+        types: &mut Vec<ObservedTypes>,
+    ) {
         for (name, child) in &self.nodes[id].children {
             path.0.push(PathStep::Key(name.to_string()));
-            out.push(path.clone());
-            self.collect(*child, path, out);
+            paths.push(path.clone());
+            types.push(self.nodes[*child].types);
+            self.collect(*child, path, paths, types);
             path.0.pop();
         }
     }
@@ -243,19 +301,29 @@ impl SeenPathTrie {
     }
 
     #[cfg(feature = "file-ingestion")]
-    pub(crate) fn from_paths_and_relations(
+    pub(crate) fn from_paths_types_and_relations(
         paths: &[Path],
+        types: &[ObservedTypes],
         relations: &[(Path, Vec<String>)],
     ) -> Self {
+        assert_eq!(paths.len(), types.len());
         let mut trie = Self::default();
-        for path in paths {
+        for (path, &ty) in paths.iter().zip(types.iter()) {
             let mut id = 0;
+            let mut complete = true;
             for step in &path.0 {
-                let PathStep::Key(name) = step else { break };
+                let PathStep::Key(name) = step else {
+                    complete = false;
+                    break;
+                };
                 let Some(child) = trie.enter(id, name) else {
+                    complete = false;
                     break;
                 };
                 id = child;
+            }
+            if complete {
+                trie.note_type(id, ty);
             }
         }
         for (path, targets) in relations {

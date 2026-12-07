@@ -87,6 +87,7 @@ pub struct FileIndex<L: IndexLoader> {
     by_name: BTreeMap<Arc<str>, CollectionId>,
     entries: Vec<Option<CollectionEntry<L>>>,
     revision: u64,
+    open_stats: Option<crate::IndexOpenStats>,
 }
 
 impl<L: IndexLoader> Clone for FileIndex<L> {
@@ -96,6 +97,7 @@ impl<L: IndexLoader> Clone for FileIndex<L> {
             by_name: self.by_name.clone(),
             entries: self.entries.clone(),
             revision: self.revision,
+            open_stats: self.open_stats,
         }
     }
 }
@@ -369,7 +371,7 @@ fn cleanup_orphan_subdirs(
 }
 
 /// One declared or observed collection reference.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct RelationEdge {
     pub source: String,
     pub path: crate::Path,
@@ -531,9 +533,10 @@ impl<L: IndexLoader> FileIndexCacheBuilder<L> {
             by_name: BTreeMap::new(),
             entries: Vec::with_capacity(self.entries.len()),
             revision: self.entries.len() as u64,
+            open_stats: None,
         };
         for entry in self.entries.drain(..) {
-            let collection = open_collection_with_base(
+            let mut collection = open_collection_with_base(
                 entry.loader,
                 &entry.settings,
                 self.options,
@@ -543,6 +546,11 @@ impl<L: IndexLoader> FileIndexCacheBuilder<L> {
                 self.cache_options,
             )
             .map_err(|e| Error::Storage(e.to_string()))?;
+            if let Some(mut stats) = entry.staged.build_stats {
+                stats.cache_bytes_mapped =
+                    collection.build_stats.map_or(0, |s| s.cache_bytes_mapped);
+                collection.build_stats = Some(stats);
+            }
             let name: Arc<str> = entry.name.into();
             let collection = collection
                 .with_name(name.clone())
@@ -669,6 +677,7 @@ impl<L: IndexLoader> FileIndex<L> {
             by_name: BTreeMap::new(),
             entries: Vec::new(),
             revision: 0,
+            open_stats: None,
         }
     }
 
@@ -689,6 +698,7 @@ impl<L: IndexLoader> FileIndex<L> {
         cache_options: CacheOptions,
         mut configure: impl FnMut(&str, L, &mut Settings) -> Result<L, Error>,
     ) -> Result<Self, OpenError> {
+        let started = std::time::Instant::now();
         let dir = index_dir.as_ref();
         if dir.as_os_str().is_empty() {
             return Err(OpenError::MissingCache);
@@ -701,6 +711,7 @@ impl<L: IndexLoader> FileIndex<L> {
             by_name: BTreeMap::new(),
             entries: Vec::with_capacity(manifest.entries.len()),
             revision: manifest.revision,
+            open_stats: None,
         };
         for entry in manifest.entries {
             let source_dir = resolve_relative_path(&index_norm, &entry.source_dir_rel);
@@ -728,6 +739,10 @@ impl<L: IndexLoader> FileIndex<L> {
             let (_, prev) = index.insert_entry(name, col);
             assert!(prev.is_none());
         }
+        index.open_stats = Some(crate::IndexOpenStats {
+            total_ns: started.elapsed().as_nanos(),
+            collections_loaded: u32::try_from(index.len()).expect("collection count fits u32"),
+        });
         Ok(index)
     }
 
@@ -922,6 +937,16 @@ impl<L: IndexLoader> FileIndex<L> {
         for entry in self.entries.iter_mut().flatten() {
             entry.collection.path_root = self.root.clone();
         }
+    }
+
+    /// Explicit path root override set via [`Self::set_path_root`] or cache open.
+    pub fn path_root(&self) -> Option<&Path> {
+        self.root.as_deref()
+    }
+
+    /// Summary timing captured when this index was opened from cache.
+    pub fn open_stats(&self) -> Option<crate::IndexOpenStats> {
+        self.open_stats
     }
 
     pub fn revision(&self) -> u64 {

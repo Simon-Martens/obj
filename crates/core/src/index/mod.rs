@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// The selection indexed by one logical index instance.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub enum IndexTarget {
     Field(Path),
     WholeRecord,
@@ -20,7 +20,7 @@ pub enum IndexTarget {
 ///
 /// Coverage includes each slot in the listed segment prefix, including records
 /// whose field is missing. An empty collection covers zero segments and slots.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct IndexInfo {
     pub target: IndexTarget,
     pub equality: bool,

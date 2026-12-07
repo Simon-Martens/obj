@@ -87,10 +87,12 @@ pub use query::{
     CancelSource, CancelToken, CaseSensitivity, CollationStrength, CollectionPage, CollectionQuery,
     Comparison, CompiledCollation, Error, EvidenceOptions, ExecuteError, FacetBucket, FacetOrder,
     FacetPage, FacetRequest, FieldMatch, Hit, KnownField, MatchEvidence, MatchKind, MatchSpan,
-    MetadataField, Modifier, Operand, Quantifier, Query, QuerySummary, RegexFlags, Sort,
-    SortCollation, SortDirection, Target, Term, TextScratch, parse_filter, parse_filter_with,
+    MetadataField, Modifier, ObservedTypes, Operand, Quantifier, Query, QuerySummary, RegexFlags,
+    Sort, SortCollation, SortDirection, Target, Term, TextScratch, parse_filter, parse_filter_with,
 };
 
+#[cfg(feature = "file-ingestion")]
+pub use diagnostics::{FileBuildStats, IndexOpenStats, LoadOrigin};
 pub use ingestion::Records;
 #[cfg(feature = "file-ingestion")]
 pub use ingestion::{
@@ -102,6 +104,6 @@ pub use ingestion::{
 };
 #[cfg(feature = "file-ingestion")]
 pub use query::{
-    FieldColumn, FieldExtractor, FileQuery, IndexQuery, MultiFileResult, MultiIndexQuery,
-    MultiQuerySummary, MultiRawFallbackResult,
+    CollectionQueryStats, FieldColumn, FieldExtractor, FileQuery, IndexQuery, MultiFileResult,
+    MultiIndexQuery, MultiQuerySummary, MultiRawFallbackResult,
 };

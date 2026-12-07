@@ -88,3 +88,42 @@ fn completeness_survives_node_cap_and_merge() {
         assert!(trie.is_complete());
     }
 }
+
+/// Verify ObservedTypes bitmask tracking, failed-file rollback, worker merge, and bit validation.
+#[test]
+fn observed_types_record_rollback_and_merge_cleanly() {
+    assert!(ObservedTypes::from_bits(ObservedTypes::ALL_KNOWN_BITS).is_some());
+    assert!(ObservedTypes::from_bits(1 << 16).is_none());
+
+    let mut trie = SeenPathTrie::default();
+    let title = trie.enter(0, "title").unwrap();
+    trie.note_type(title, ObservedTypes::STRING);
+    trie.note_type(title, ObservedTypes::STRING);
+
+    #[cfg(feature = "file-ingestion")]
+    {
+        let cp = trie.checkpoint();
+        trie.note_type(title, ObservedTypes::NUMBER);
+        let temp = trie.enter(0, "temp").unwrap();
+        trie.note_type(temp, ObservedTypes::BOOL);
+        trie.rollback(cp);
+        let (paths, types) = trie.to_paths_and_types();
+        assert_eq!(paths, vec!["title".parse().unwrap()]);
+        assert_eq!(types, vec![ObservedTypes::STRING]);
+    }
+
+    let mut worker = SeenPathTrie::default();
+    let w_title = worker.enter(0, "title").unwrap();
+    worker.note_type(w_title, ObservedTypes::NULL);
+    let w_tags = worker.enter(0, "tags").unwrap();
+    worker.note_type(w_tags, ObservedTypes::ARRAY.union(ObservedTypes::STRING));
+    trie.merge(&worker);
+
+    let (paths, types) = trie.to_paths_and_types();
+    assert_eq!(
+        paths,
+        vec!["tags".parse().unwrap(), "title".parse().unwrap()]
+    );
+    assert_eq!(types[0], ObservedTypes::ARRAY.union(ObservedTypes::STRING));
+    assert_eq!(types[1], ObservedTypes::STRING.union(ObservedTypes::NULL));
+}

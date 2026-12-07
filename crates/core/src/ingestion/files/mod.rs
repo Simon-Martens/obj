@@ -222,6 +222,7 @@ pub struct FileCollection<L> {
     pub(crate) indexes: Vec<Index>,
     pub(crate) segments: Vec<SegmentRange>,
     pub(crate) workers: usize,
+    pub(crate) build_stats: Option<crate::FileBuildStats>,
     state: BuildState,
     failures: Vec<FailedFile>,
 }
@@ -239,6 +240,7 @@ impl<L> Clone for FileCollection<L> {
             indexes: self.indexes.clone(),
             segments: self.segments.clone(),
             workers: self.workers,
+            build_stats: self.build_stats,
             state: self.state.clone(),
             failures: self.failures.clone(),
         }
@@ -261,6 +263,31 @@ impl<L: FileLoader> FileCollection<L> {
     /// Override the loader's default base for relative metadata paths.
     pub fn set_path_root(&mut self, root: impl AsRef<Path>) {
         self.path_root = Some(relpath::metadata_root(root.as_ref()));
+    }
+
+    /// Explicit path root override configured via [`Self::set_path_root`] or [`Self::with_path_root`].
+    pub fn path_root(&self) -> Option<&Path> {
+        self.path_root.as_deref()
+    }
+
+    /// Build options passed when constructing or opening this collection.
+    pub fn build_options(&self) -> BuildOptions {
+        self.options
+    }
+
+    /// Number of sealed segments currently backing this collection.
+    pub fn segments_len(&self) -> u32 {
+        u32::try_from(self.segments.len()).expect("segment count fits u32")
+    }
+
+    /// True when discovered field paths are guaranteed exhaustive (neither capped nor `auto_fts == false`).
+    pub fn seen_paths_complete(&self) -> bool {
+        self.catalog.seen_paths_complete
+    }
+
+    /// Build or cache-open telemetry captured when this collection snapshot was created.
+    pub fn build_stats(&self) -> Option<crate::FileBuildStats> {
+        self.build_stats
     }
     pub fn start(
         loader: L,
@@ -560,6 +587,14 @@ impl<L: FileLoader> FileCollection<L> {
 
     pub fn indexes(&self) -> impl ExactSizeIterator<Item = &crate::IndexInfo> {
         self.indexes.iter().map(|i| &i.info)
+    }
+
+    /// Exact distinct-key, posting-membership, and byte-size inventory for every index.
+    pub fn inventory(&self) -> Result<Vec<crate::diagnostics::IndexInventory>, Error> {
+        self.indexes
+            .iter()
+            .map(crate::index::Index::inventory)
+            .collect()
     }
 }
 

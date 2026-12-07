@@ -61,7 +61,7 @@ const _: () = {
 };
 
 /// Indexed field paths, whole-record FTS toggle, named custom FTS indexes, and loader version.
-#[derive(serde::Deserialize, Clone, Debug, Eq, PartialEq)]
+#[derive(serde::Deserialize, serde::Serialize, Clone, Debug, Eq, PartialEq)]
 #[serde(default)]
 pub struct Settings {
     pub fields: Vec<Path>,
@@ -145,7 +145,7 @@ impl Settings {
 }
 
 /// Construction limits for a single collection.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct BuildOptions {
     /// Publish readable malformed files as searchable raw records.
     pub index_failed_as_raw_text: bool,
@@ -212,6 +212,7 @@ impl BuildOptions {
 pub struct Collection<'a, R> {
     pub(crate) seen_paths_complete: bool,
     pub(crate) seen_paths: Vec<Path>,
+    pub(crate) seen_path_types: Vec<crate::ObservedTypes>,
     pub(crate) seen_relations: Vec<(Path, Vec<String>)>,
     pub(crate) records: Records<'a, R>,
     pub(crate) segments: Vec<SegmentRange>,

@@ -493,8 +493,8 @@ impl<'idx, L: IndexLoader> IndexQuery<'idx, '_, L> {
 }
 
 impl<L: IndexLoader> FileIndex<L> {
-    /// Execute `query` on collection `name` with `FileDelivery::Record` and stream results
-    /// directly to JSON (supporting relation queries and optional match evidence).
+    /// Execute `query` on collection `name` and stream results directly to JSON
+    /// (supporting relation queries, locator-only mode, and optional match evidence).
     pub async fn export_json<W: std::io::Write>(
         &self,
         name: &str,
@@ -503,11 +503,17 @@ impl<L: IndexLoader> FileIndex<L> {
         cancel: &crate::CancelToken,
         writer: &mut W,
     ) -> Result<crate::FileQuerySummary, crate::ExecuteError<crate::JsonExportError>> {
-        let include_meta = options.include_metadata || options.evidence.is_some();
+        let include_meta =
+            options.include_metadata || options.evidence.is_some() || options.locator_only;
+        let delivery = if options.locator_only {
+            crate::FileDelivery::Locator
+        } else {
+            crate::FileDelivery::Record
+        };
         let mut stream = crate::JsonStreamWriter::new(writer, options.format, options.relations);
         let summary = self
             .query(name, query)
-            .delivery(crate::FileDelivery::Record)
+            .delivery(delivery)
             .evidence_opt(options.evidence)
             .cancel(cancel)
             .try_for_each(|res| stream.write_file_result(Some(name), &res, include_meta))

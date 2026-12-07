@@ -9,7 +9,7 @@ pub(crate) mod execute;
 pub use evidence::{EvidenceOptions, FieldMatch, MatchEvidence, MatchKind, MatchSpan};
 pub use execute::{CollectionPage, CollectionQuery};
 mod facet;
-pub use facet::{FacetBucket, FacetOrder, FacetPage, FacetRequest, KnownField};
+pub use facet::{FacetBucket, FacetOrder, FacetPage, FacetRequest, KnownField, ObservedTypes};
 mod merge;
 #[cfg(feature = "file-ingestion")]
 mod multi;
@@ -449,7 +449,7 @@ pub struct Hit<'a, R> {
 }
 
 /// Counts from a successful query. The exact total includes matches outside the page.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct QuerySummary {
     pub total: u64,
     pub emitted: u64,
@@ -482,7 +482,10 @@ mod files;
 #[cfg(feature = "file-ingestion")]
 pub use files::{FieldColumn, FileQuery};
 #[cfg(feature = "file-ingestion")]
-pub use multi::{MultiFileResult, MultiIndexQuery, MultiQuerySummary, MultiRawFallbackResult};
+pub use multi::{
+    CollectionQueryStats, MultiFileResult, MultiIndexQuery, MultiQuerySummary,
+    MultiRawFallbackResult,
+};
 #[cfg(feature = "file-ingestion")]
 pub use relation::IndexQuery;
 

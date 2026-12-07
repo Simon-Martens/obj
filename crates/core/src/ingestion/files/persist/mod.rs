@@ -10,7 +10,7 @@ use std::{
     io::Read,
     path::Path,
     sync::{Arc, OnceLock, RwLock},
-    time::SystemTime,
+    time::{Instant, SystemTime},
 };
 
 use super::{
@@ -41,16 +41,19 @@ const TOMB_MAGIC: &[u8; 8] = b"OBJTMB01";
 const MANIFEST_MAGIC: &[u8; 8] = b"OBJMNF01";
 const TOMB_FORMAT_VERSION: u32 = 1;
 const SEG_FORMAT_VERSION: u32 = 11;
-const MANIFEST_FORMAT_VERSION: u32 = 13;
+const MANIFEST_FORMAT_VERSION: u32 = 14;
 const MANIFEST_FLAG_INDEX_FAILED_RAW: u32 = 1 << 3;
 /// Stored paths are relative to the loader's source directory rather than the cache directory.
 const MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR: u32 = 1 << 2;
+/// Discovered field paths in `seen_paths` are exhaustive (`auto_fts` enabled and trie uncapped).
+const MANIFEST_FLAG_SEEN_PATHS_COMPLETE: u32 = 1 << 6;
 /// Flags that affect the persisted schema and require a matching collection configuration on open.
 const MANIFEST_SCHEMA_FLAG_MASK: u32 = 3 | MANIFEST_FLAG_INDEX_FAILED_RAW;
 const MANIFEST_KNOWN_FLAG_MASK: u32 = MANIFEST_SCHEMA_FLAG_MASK
     | MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR
     | MANIFEST_FLAG_IS_MONOTONIC
-    | MANIFEST_FLAG_HAS_DUPLICATE_IDS;
+    | MANIFEST_FLAG_HAS_DUPLICATE_IDS
+    | MANIFEST_FLAG_SEEN_PATHS_COMPLETE;
 pub(super) const SEG_HEADER_BYTES: usize = 32;
 const TOMB_HEADER_BYTES: usize = 24;
 const MANIFEST_HEADER_BYTES: usize = 128;
@@ -67,8 +70,17 @@ const _: () = {
     assert!(MANIFEST_HEADER_BYTES == 128);
     assert!(TOMB_FORMAT_VERSION == 1);
     assert!(SEG_FORMAT_VERSION == 11);
-    assert!(MANIFEST_FORMAT_VERSION == 13);
+    assert!(MANIFEST_FORMAT_VERSION == 14);
     assert!(MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR == 4);
+    assert!(MANIFEST_FLAG_SEEN_PATHS_COMPLETE == 64);
+    assert!(
+        (MANIFEST_FLAG_SEEN_PATHS_COMPLETE
+            & (MANIFEST_SCHEMA_FLAG_MASK
+                | MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR
+                | MANIFEST_FLAG_IS_MONOTONIC
+                | MANIFEST_FLAG_HAS_DUPLICATE_IDS))
+            == 0
+    );
 };
 
 /// Why opening a persisted index or collection failed.
@@ -101,7 +113,7 @@ impl fmt::Display for OpenError {
 impl std::error::Error for OpenError {}
 
 /// Persistence options for [`FileCollection::open`] and [`super::FileIndex::open`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct CacheOptions {
     /// Verify full FNV-1a checksums across all segment data blobs on open (touches all pages).
     pub verify_segment_checksums: bool,
@@ -318,6 +330,7 @@ fn assemble_opened_collection<L: FileLoader>(
     manifest: ParsedManifest,
     tombstones: Tombstones,
     mapped: MappedSegments,
+    open_total_ns: u128,
 ) -> FileCollection<L> {
     let indexes = SegmentIndexes::assemble(
         settings.clone(),
@@ -327,6 +340,31 @@ fn assemble_opened_collection<L: FileLoader>(
     let segments = mapped.ranges.clone();
     assert_eq!(segments.len(), tombstones.segment_count());
     assert_ne!(manifest.collection_uid, 0);
+    let cache_bytes_mapped = manifest.manifest_bytes
+        + mapped
+            .chunks
+            .iter()
+            .map(|c| c.disk_identity.map_or(0, |(len, _)| len))
+            .sum::<u64>();
+    let files_discovered = manifest.files.len() as u64;
+    let files_failed = manifest.failures.len() as u64;
+    let files_indexed = files_discovered.saturating_sub(files_failed);
+    let physical = segments.last().map_or(0, |r| r.ordinals().end as u64);
+    let live_records = physical.saturating_sub(tombstones.deleted_count());
+    let workers_used = u32::try_from(options.workers(usize::MAX).max(1)).unwrap_or(u32::MAX);
+    let build_stats = Some(crate::FileBuildStats {
+        origin: crate::LoadOrigin::OpenedCache,
+        total_ns: open_total_ns,
+        discover_ns: 0,
+        files_discovered,
+        files_indexed,
+        files_failed,
+        records: live_records,
+        segments: u32::try_from(segments.len()).expect("segment count fits u32"),
+        workers: workers_used,
+        source_bytes_read: 0,
+        cache_bytes_mapped,
+    });
     FileCollection {
         name: None,
         path_root: None,
@@ -337,11 +375,13 @@ fn assemble_opened_collection<L: FileLoader>(
         indexes,
         segments,
         workers: options.workers(usize::MAX).max(1),
+        build_stats,
         state: BuildState::Complete,
         failures: manifest.failures,
         catalog: Arc::new(FileCatalog {
-            seen_paths_complete: false,
+            seen_paths_complete: manifest.seen_paths_complete,
             seen_paths: manifest.seen_paths,
+            seen_path_types: manifest.seen_path_types,
             seen_relations: manifest.seen_relations,
             has_duplicate_ids: manifest.files.base().unwrap().has_duplicate_ids(),
             sources: Sources::new(manifest.files, mapped.chunks, mapped.ranges, false),
@@ -367,6 +407,7 @@ pub(super) fn open_collection_with_base<L: FileLoader>(
     relative_to_source_dir: bool,
     cache_options: CacheOptions,
 ) -> Result<FileCollection<L>, OpenError> {
+    let started = Instant::now();
     crate::collection::validate_settings(settings)
         .map_err(|e| OpenError::InvalidSettings(e.to_string()))?;
     loader
@@ -410,6 +451,7 @@ pub(super) fn open_collection_with_base<L: FileLoader>(
         manifest,
         tombstones,
         mapped,
+        started.elapsed().as_nanos(),
     ))
 }
 

@@ -17,6 +17,21 @@ pub struct FileVersion {
     pub created: Option<SystemTime>,
 }
 
+impl serde::Serialize for FileVersion {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let to_ms = |t: SystemTime| {
+            t.duration_since(std::time::UNIX_EPOCH)
+                .map_or(0u128, |d| d.as_millis())
+        };
+        let mut s = serializer.serialize_struct("FileVersion", 3)?;
+        s.serialize_field("len", &self.len)?;
+        s.serialize_field("modified_ms", &to_ms(self.modified))?;
+        s.serialize_field("created_ms", &self.created.map(to_ms))?;
+        s.end()
+    }
+}
+
 /// Stable within a build, including snapshots acquired before completion.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RecordHandle {
@@ -689,6 +704,7 @@ pub struct FileCatalog {
     pub(crate) seen_paths_complete: bool,
     pub(super) has_duplicate_ids: bool,
     pub(crate) seen_paths: Arc<[crate::Path]>,
+    pub(crate) seen_path_types: Arc<[crate::ObservedTypes]>,
     pub(crate) seen_relations: Arc<[(crate::Path, Vec<String>)]>,
     pub(crate) sources: Sources,
     pub(super) routes: Arc<RwLock<Routes>>,

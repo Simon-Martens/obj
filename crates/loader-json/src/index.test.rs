@@ -1554,6 +1554,7 @@ fn file_index_export_json_streams_typed_and_relation_queries() {
                     format,
                     relations,
                     include_metadata: true,
+                    locator_only: false,
                     evidence: Some(Default::default()),
                 };
                 let mut out = Vec::new();
@@ -2141,4 +2142,188 @@ async fn shared_json_index_background_refresh_compact_save_workflow() {
         shared_json_files(&reopened.snapshot(), &names).await,
         expected
     );
+}
+
+/// Verify config echo-back, inventory, build/open stats, manifest v14 round-trip, and v13 rejection.
+#[tokio::test]
+async fn introspection_getters_inventory_build_stats_and_manifest_roundtrip() {
+    let ws = Workspace::new("introspect");
+    ws.write("agents/a1.json", r#"{"name":"Goethe","born":1749}"#);
+    ws.write(
+        "entries/e1.json",
+        r#"{"title":"Faust","year":1808,"author":"a1","tags":["drama"]}"#,
+    );
+    ws.write("entries/e2.json", r#"{"title":null,"author":"a1"}"#);
+    let options = BuildOptions::default();
+    let loader = JsonLoader::new(ws.path("entries"))
+        .unwrap()
+        .recursive(true)
+        .extensions(["json", ".jsonld"])
+        .unwrap()
+        .tags(["entry"])
+        .unwrap()
+        .sub_record("items", ["item"])
+        .unwrap()
+        .index_field("title")
+        .unwrap()
+        .index_relation("author", "agents")
+        .unwrap();
+    assert!(loader.is_recursive());
+    assert_eq!(loader.configured_tags(), ["entry"]);
+    assert_eq!(loader.configured_sub_records().len(), 1);
+    assert_eq!(loader.configured_extensions().len(), 2);
+
+    let mut index = JsonIndex::new();
+    let agents = JsonLoader::new(ws.path("agents"))
+        .unwrap()
+        .index_field("name")
+        .unwrap()
+        .build(options)
+        .await
+        .unwrap();
+    let entries = loader.build(options).await.unwrap();
+    let built_stats = entries.build_stats().expect("built stats");
+    assert_eq!(built_stats.origin, obj_core::LoadOrigin::Built);
+    assert_eq!(built_stats.files_discovered, 2);
+    assert_eq!(built_stats.files_indexed, 2);
+    assert_eq!(built_stats.records, 2);
+    assert!(built_stats.source_bytes_read > 0);
+    assert_eq!(entries.build_options(), options);
+    assert_eq!(entries.segments_len(), 1);
+    assert!(entries.seen_paths_complete());
+    assert!(!entries.inventory().unwrap().is_empty());
+
+    assert!(index.insert_collection("agents", agents).is_none());
+    assert!(index.insert_collection("entries", entries).is_none());
+    let cache = ws.path("cache");
+    index.save(&cache).unwrap();
+
+    let reopened = JsonIndex::open(&cache, options, CacheOptions::default()).unwrap();
+    let open_stats = reopened.open_stats().expect("index open stats");
+    assert_eq!(open_stats.collections_loaded, 2);
+    assert!(reopened.path_root().is_some());
+    let re_entries = reopened.collection("entries").unwrap();
+    assert!(re_entries.seen_paths_complete());
+    assert!(re_entries.path_root().is_some());
+    let open_col_stats = re_entries.build_stats().expect("opened col stats");
+    assert_eq!(open_col_stats.origin, obj_core::LoadOrigin::OpenedCache);
+    assert!(open_col_stats.cache_bytes_mapped > 0);
+    let fields = re_entries.known_fields();
+    let title = fields
+        .iter()
+        .find(|f| f.path.to_string() == "title")
+        .unwrap();
+    assert_eq!(
+        title.observed_types,
+        obj_core::ObservedTypes::STRING.union(obj_core::ObservedTypes::NULL)
+    );
+    let author = fields
+        .iter()
+        .find(|f| f.path.to_string() == "author")
+        .unwrap();
+    assert_eq!(author.observed_types, obj_core::ObservedTypes::RELATION);
+    assert_eq!(author.relation_targets, vec!["agents"]);
+    let tags = fields
+        .iter()
+        .find(|f| f.path.to_string() == "tags")
+        .unwrap();
+    assert_eq!(
+        tags.observed_types,
+        obj_core::ObservedTypes::ARRAY.union(obj_core::ObservedTypes::STRING)
+    );
+    assert!(serde_json::to_value(open_col_stats).is_ok());
+    assert!(serde_json::to_value(re_entries.inventory().unwrap()).is_ok());
+    assert!(serde_json::to_value(re_entries.files().collect::<Vec<_>>()).is_ok());
+
+    // Downgrading manifest version to 13 must fail with IncompatibleVersion.
+    let manifest_path = cache
+        .join("collections")
+        .join("entries")
+        .join("manifest.bin");
+    let mut raw = std::fs::read(&manifest_path).unwrap();
+    raw[8..12].copy_from_slice(&13u32.to_le_bytes());
+    std::fs::write(&manifest_path, raw).unwrap();
+    let err = JsonIndex::open(&cache, options, CacheOptions::default())
+        .err()
+        .expect("v13 manifest must fail");
+    assert_eq!(err, obj_core::OpenError::IncompatibleVersion);
+}
+
+/// Verify MultiQuerySummary::per_collection, MultiIndexQuery::explain, and export_json/locator_only.
+#[tokio::test]
+async fn multi_index_query_per_collection_stats_explain_and_export_json() {
+    let ws = Workspace::new("multi-meta");
+    ws.write("a/1.json", r#"{"title":"Alpha","rank":2}"#);
+    ws.write("a/2.json", r#"{"title":"Gamma","rank":4}"#);
+    ws.write("b/1.json", r#"{"title":"Beta","rank":1}"#);
+    ws.write("b/2.json", r#"{"title":"Delta","rank":3}"#);
+    let mut index = JsonIndex::new();
+    for name in ["a", "b"] {
+        let col = JsonLoader::new(ws.path(name))
+            .unwrap()
+            .index_field("rank")
+            .unwrap()
+            .build(BuildOptions::default())
+            .await
+            .unwrap();
+        assert!(index.insert_collection(name, col).is_none());
+    }
+
+    let query = Query::parse("rank >= 1 SORT BY rank ASC").unwrap();
+    let plans = index
+        .query_many(&["a", "b"], query.clone())
+        .explain()
+        .unwrap();
+    assert_eq!(plans.len(), 2);
+    assert_eq!(plans[0].0, "a");
+    assert_eq!(plans[1].0, "b");
+    assert!(serde_json::to_value(&plans).is_ok());
+
+    let mut limited = query.clone();
+    limited.limit = Some(2);
+    let mut out = Vec::new();
+    let opts = obj_core::JsonExportOptions {
+        format: obj_core::JsonStreamFormat::JsonArray,
+        relations: obj_core::RelationJsonMode::Object,
+        include_metadata: true,
+        locator_only: false,
+        evidence: None,
+    };
+    let summary = index
+        .query_many(&["a", "b"], limited.clone())
+        .export_json(&opts, &mut out)
+        .await
+        .unwrap();
+    assert_eq!(summary.total, 4);
+    assert_eq!(summary.emitted, 2);
+    assert_eq!(summary.per_collection.len(), 2);
+    assert_eq!(summary.per_collection[0].collection, "a");
+    assert_eq!(summary.per_collection[0].total, 2);
+    assert_eq!(summary.per_collection[0].emitted, 1);
+    assert_eq!(summary.per_collection[1].collection, "b");
+    assert_eq!(summary.per_collection[1].total, 2);
+    assert_eq!(summary.per_collection[1].emitted, 1);
+    let rows: Vec<Value> = serde_json::from_slice(&out).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["collection"], "b");
+    assert_eq!(rows[0]["data"]["title"], "Beta");
+    assert_eq!(rows[1]["collection"], "a");
+    assert_eq!(rows[1]["data"]["title"], "Alpha");
+
+    let mut loc_out = Vec::new();
+    let loc_opts = obj_core::JsonExportOptions {
+        locator_only: true,
+        ..opts
+    };
+    let loc_summary = index
+        .query_many(&["a", "b"], limited)
+        .export_json(&loc_opts, &mut loc_out)
+        .await
+        .unwrap();
+    assert_eq!(loc_summary.delivery_files_opened, 0);
+    let loc_rows: Vec<Value> = serde_json::from_slice(&loc_out).unwrap();
+    assert_eq!(loc_rows.len(), 2);
+    assert!(loc_rows[0].get("data").is_none());
+    assert_eq!(loc_rows[0]["collection"], "b");
+    assert!(serde_json::to_value(&loc_summary).is_ok());
 }

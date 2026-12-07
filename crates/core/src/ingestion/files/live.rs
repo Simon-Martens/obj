@@ -3,9 +3,9 @@ use super::{catalog::*, failure::FailedFile, *};
 use std::{
     sync::{
         Mutex, OnceLock, RwLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::watch;
 
@@ -34,8 +34,25 @@ pub enum BuildState {
     Cancelled,
 }
 
+impl serde::Serialize for BuildState {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Building => serializer.serialize_str("building"),
+            Self::Complete => serializer.serialize_str("complete"),
+            Self::Cancelled => serializer.serialize_str("cancelled"),
+            Self::Failed(err) => {
+                use serde::ser::SerializeMap;
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("failed", &err.to_string())?;
+                map.end()
+            }
+        }
+    }
+}
+
 /// Status of a discovered file at a particular revision.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum FileStatus {
     /// Metadata is available. Reading, parsing, or publication is still in progress.
     Parsing,
@@ -45,10 +62,18 @@ pub enum FileStatus {
     Failed(FailedFile),
 }
 
+fn serialize_arc_path<S: serde::Serializer>(
+    path: &Arc<Path>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serde::Serialize::serialize(path.as_ref(), serializer)
+}
+
 /// One GUI file-list entry. The handle remains stable until the session is discarded.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct FileEntry {
     pub handle: usize,
+    #[serde(serialize_with = "serialize_arc_path")]
     pub path: Arc<Path>,
     pub version: Option<FileVersion>,
     pub status: FileStatus,
@@ -63,7 +88,7 @@ pub struct FileChanges {
 }
 
 /// Counters for GUI progress without copying catalog or file rows.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct BuildProgress {
     pub revision: u64,
     pub state: BuildState,
@@ -95,6 +120,7 @@ pub(super) struct State {
     pub ranges: Vec<SegmentRange>,
     pub failures: Vec<FailedFile>,
     pub(super) changes: Vec<(u64, usize)>,
+    pub(super) build_stats: Option<crate::FileBuildStats>,
 }
 
 /// Shared state owned by the session and its supervised workers.
@@ -102,6 +128,9 @@ pub(super) struct Publisher {
     pub(super) seen: Mutex<crate::storage::paths::SeenPathTrie>,
     /// A consumed session without receivers and internal delta builds have no change-log readers.
     pub(super) unobserved: AtomicBool,
+    pub(super) started: Instant,
+    pub(super) discover_ns: AtomicU64,
+    pub(super) workers_used: AtomicU32,
     pub state: Mutex<State>,
     pub routes: Arc<RwLock<Routes>>,
     pub notify: watch::Sender<u64>,
@@ -118,6 +147,9 @@ impl Publisher {
         Self {
             seen: Default::default(),
             unobserved: AtomicBool::new(false),
+            started: Instant::now(),
+            discover_ns: AtomicU64::new(0),
+            workers_used: AtomicU32::new(0),
             state: Mutex::new(State {
                 revision: 0,
                 next_segment_id: 1,
@@ -133,6 +165,7 @@ impl Publisher {
                 ranges: vec![],
                 failures: vec![],
                 changes: vec![],
+                build_stats: None,
             }),
             routes: Default::default(),
             notify: watch::channel(0).0,
@@ -325,12 +358,53 @@ impl Publisher {
             None
         };
         let completed_at = (status == BuildState::Complete).then(SystemTime::now);
+        let total_ns = self.started.elapsed().as_nanos();
         let mut state = self.state.lock().unwrap();
         if state.state == BuildState::Building {
+            if status == BuildState::Complete {
+                state.build_stats = Some(self.build_stats_locked(&state, total_ns));
+            }
             state.state = status;
             state.completed_at = completed_at;
             state.final_bases = bases;
             self.advance(&mut state, []);
+        }
+    }
+
+    fn build_stats_locked(&self, state: &State, total_ns: u128) -> crate::FileBuildStats {
+        let mut source_bytes_read = 0u64;
+        for id in 0..state.files.len() {
+            if let Some(version) = state.files.delta_source(id).version.get() {
+                source_bytes_read = source_bytes_read.saturating_add(version.len);
+            }
+        }
+        let files_discovered = state.files.len() as u64;
+        let files_failed = state.failures.len() as u64;
+        let files_indexed = files_discovered.saturating_sub(files_failed);
+        let records = state
+            .ranges
+            .last()
+            .map_or(0, |range| range.ordinals().end as u64);
+        let segments = u32::try_from(state.chunks.len() + state.spilled_segments.len())
+            .expect("segment count fits u32");
+        let workers = self.workers_used.load(Ordering::Relaxed);
+        assert!(files_indexed + files_failed == files_discovered);
+        crate::FileBuildStats {
+            origin: if self.spill.is_some() {
+                crate::LoadOrigin::BuiltToCache
+            } else {
+                crate::LoadOrigin::Built
+            },
+            total_ns,
+            discover_ns: u128::from(self.discover_ns.load(Ordering::Relaxed)),
+            files_discovered,
+            files_indexed,
+            files_failed,
+            records,
+            segments,
+            workers,
+            source_bytes_read,
+            cache_bytes_mapped: 0,
         }
     }
 
@@ -372,7 +446,17 @@ impl Publisher {
     }
 
     pub fn snapshot<L: FileLoader>(&self, loader: Arc<L>) -> FileCollection<L> {
-        let (sources, revision, next_segment_id, collection_uid, state, saved_at, failures, bases) = {
+        let (
+            sources,
+            revision,
+            next_segment_id,
+            collection_uid,
+            state,
+            saved_at,
+            failures,
+            bases,
+            build_stats,
+        ) = {
             let st = self.state.lock().unwrap();
             let sources = Sources::new(
                 st.files.clone(),
@@ -389,6 +473,7 @@ impl Publisher {
                 st.completed_at,
                 st.failures.clone(),
                 st.final_bases.clone(),
+                st.build_stats,
             )
         };
         let indexes = SegmentIndexes::assemble(
@@ -398,10 +483,12 @@ impl Publisher {
         );
         let segments = sources.ranges.clone();
         let tombstones = tombstones::Tombstones::new(segments.len());
-        let (seen_paths, seen_relations, seen_paths_complete) = {
+        let (seen_paths, seen_path_types, seen_relations, seen_paths_complete) = {
             let seen = self.seen.lock().unwrap();
+            let (paths, types) = seen.to_paths_and_types();
             (
-                seen.to_paths().into(),
+                paths.into(),
+                types.into(),
                 seen.to_relations().into(),
                 self.settings.auto_fts && seen.is_complete(),
             )
@@ -410,6 +497,7 @@ impl Publisher {
             name: None,
             path_root: None,
             workers: self.options.workers(usize::MAX).max(1),
+            build_stats,
             loader,
             settings: self.settings.clone(),
             options: self.options,
@@ -422,6 +510,7 @@ impl Publisher {
                 has_duplicate_ids: false,
                 seen_paths_complete,
                 seen_paths,
+                seen_path_types,
                 seen_relations,
                 sources,
                 routes: self.routes.clone(),

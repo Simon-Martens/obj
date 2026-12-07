@@ -2,10 +2,52 @@
 
 use crate::{IndexInfo, QuerySummary};
 
+/// How a [`FileCollection`](crate::FileCollection) snapshot was initially loaded.
+#[cfg(feature = "file-ingestion")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoadOrigin {
+    /// Built in memory from source files.
+    Built,
+    /// Opened from an existing persisted cache.
+    OpenedCache,
+    /// Streamed directly from source files to a cache directory and reopened.
+    BuiltToCache,
+}
+
+/// Build or cache-open telemetry captured when a [`FileCollection`](crate::FileCollection) is created.
+#[cfg(feature = "file-ingestion")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct FileBuildStats {
+    pub origin: LoadOrigin,
+    /// Wall-clock duration in nanoseconds for the build or cache open.
+    pub total_ns: u128,
+    /// Discovery phase wall-clock duration in nanoseconds (`0` when opened from cache).
+    pub discover_ns: u128,
+    pub files_discovered: u64,
+    pub files_indexed: u64,
+    pub files_failed: u64,
+    pub records: u64,
+    pub segments: u32,
+    pub workers: u32,
+    /// Total source bytes read during ingestion (`0` on cache open).
+    pub source_bytes_read: u64,
+    /// Total persisted cache bytes mapped or loaded (`0` on pure in-memory build).
+    pub cache_bytes_mapped: u64,
+}
+
+/// Summary timing captured when opening a multi-collection [`FileIndex`](crate::FileIndex).
+#[cfg(feature = "file-ingestion")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct IndexOpenStats {
+    pub total_ns: u128,
+    pub collections_loaded: u32,
+}
+
 /// Construction time excludes inventory collection. All durations are in nanoseconds.
 /// `total_ns` measures wall time. Field, FTS and finalization times sum work across
 /// workers and may overlap in wall time.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize)]
 pub struct BuildDiagnostics {
     pub records: u64,
     pub segments: u32,
@@ -23,7 +65,7 @@ pub struct BuildDiagnostics {
 /// Adjacent and skip-1 occurrences of the same pair are distinct keys.
 /// Memberships and payload bytes are summed across segment dictionaries. Each
 /// stored entry contributes its logical key bytes and stored posting bytes.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct IndexInventory {
     pub info: IndexInfo,
     pub distinct_keys: u64,
@@ -32,7 +74,7 @@ pub struct IndexInventory {
 }
 
 /// The access method for a term. Index identifiers are positions in the collection inventory.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 pub enum AccessRoute {
     Metadata,
     Exact { index: usize },
@@ -56,7 +98,7 @@ impl AccessRoute {
 }
 
 /// The reason a segment needs resident predicate evaluation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 pub enum ScanReason {
     UnindexedPath,
     UnsupportedComparison,
@@ -66,7 +108,7 @@ pub enum ScanReason {
 }
 
 /// How exact matches will be ordered before paging.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 pub enum SortRoute {
     Metadata,
     MetadataPrefix,
@@ -82,7 +124,7 @@ pub enum SortRoute {
 }
 
 /// Access choice for a term in caller order. Coverage starts at segment zero.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct ExplainedTerm {
     pub term_index: usize,
     pub route: AccessRoute,
@@ -90,14 +132,14 @@ pub struct ExplainedTerm {
 }
 
 /// The planned access for covered segments and the result order.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct Explanation {
     pub terms: Vec<ExplainedTerm>,
     pub sort: SortRoute,
 }
 
 /// Work observed for a term before and after filtering the incoming slots.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize)]
 pub struct TermWork {
     pub input_slots: u64,
     pub index_hits: u64,
@@ -119,7 +161,7 @@ impl TermWork {
 }
 
 /// One term's work in a segment. A skipped term charges zero work.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct SegmentObservation {
     pub term_index: usize,
     pub segment_index: u32,
@@ -129,7 +171,7 @@ pub struct SegmentObservation {
 }
 
 /// Actual work and delivery times from a successful diagnostic execution.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct QueryDiagnostics {
     pub explanation: Explanation,
     pub observations: Vec<SegmentObservation>,

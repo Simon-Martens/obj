@@ -48,7 +48,7 @@ pub struct FileMutation {
 }
 
 /// Counts and wall timings from an incremental mutation or [`FileCollection::refresh`] call.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize)]
 pub struct RefreshSummary {
     pub files_added: u64,
     pub files_updated: u64,
@@ -559,13 +559,16 @@ fn append_ingested_delta(
     failures: &mut Vec<FailedFile>,
     delta: IngestedDelta,
 ) -> Result<(u64, u32), Error> {
-    let mut seen = crate::storage::paths::SeenPathTrie::from_paths_and_relations(
+    let mut seen = crate::storage::paths::SeenPathTrie::from_paths_types_and_relations(
         &catalog.seen_paths,
+        &catalog.seen_path_types,
         &catalog.seen_relations,
     );
     seen.merge(&delta.seen);
     catalog.seen_paths_complete &= seen.is_complete();
-    catalog.seen_paths = seen.to_paths().into();
+    let (paths, types) = seen.to_paths_and_types();
+    catalog.seen_paths = paths.into();
+    catalog.seen_path_types = types.into();
     catalog.seen_relations = seen.to_relations().into();
     let base_file_id = catalog.sources.files.len();
     let base_physical = catalog.physical_len();
@@ -1007,13 +1010,16 @@ impl<L: FileLoader> FileCollection<L> {
 
     fn commit_inline_delta(&mut self, delta: InlineDelta) -> Result<Vec<RecordHandle>, Error> {
         let catalog = Arc::make_mut(&mut self.catalog);
-        let mut seen = crate::storage::paths::SeenPathTrie::from_paths_and_relations(
+        let mut seen = crate::storage::paths::SeenPathTrie::from_paths_types_and_relations(
             &catalog.seen_paths,
+            &catalog.seen_path_types,
             &catalog.seen_relations,
         );
         seen.merge(&delta.seen);
         catalog.seen_paths_complete &= seen.is_complete();
-        catalog.seen_paths = seen.to_paths().into();
+        let (paths, types) = seen.to_paths_and_types();
+        catalog.seen_paths = paths.into();
+        catalog.seen_path_types = types.into();
         catalog.seen_relations = seen.to_relations().into();
         let base_physical = catalog.physical_len();
         let stamp = catalog.source_revision;

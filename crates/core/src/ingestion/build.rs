@@ -183,10 +183,12 @@ impl<'a, R> Collection<'a, R> {
             seen.merge(&seg.seen);
         }
         let seen_paths_complete = settings.auto_fts && seen.is_complete();
+        let (seen_paths, seen_path_types) = seen.to_paths_and_types();
         let indexes = SegmentIndexes::assemble(settings, built, report);
         Ok(Self {
             seen_paths_complete,
-            seen_paths: seen.to_paths(),
+            seen_paths,
+            seen_path_types,
             seen_relations: seen.to_relations(),
             records,
             segments,

@@ -165,7 +165,7 @@ pub struct RawQueryOptions {
 }
 
 /// Counts, timings, and file I/O for one completed [query](crate::FileQuery).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct FileQuerySummary {
     /// Exact number of matching fallback records before raw pagination.
     pub raw_total: u64,

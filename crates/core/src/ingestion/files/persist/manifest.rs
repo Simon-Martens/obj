@@ -22,9 +22,9 @@ use super::super::{
 use super::{
     CacheOptions, FILE_STATUS_FAILED, FILE_STATUS_FAILED_RAW, FILE_STATUS_INDEXED,
     FILE_STATUS_INLINE, FILE_STATUS_UNPLACED, MANIFEST_FLAG_INDEX_FAILED_RAW,
-    MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR, MANIFEST_FORMAT_VERSION, MANIFEST_HEADER_BYTES,
-    MANIFEST_KNOWN_FLAG_MASK, MANIFEST_MAGIC, MANIFEST_SCHEMA_FLAG_MASK, OpenError, corrupt,
-    narrow,
+    MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR, MANIFEST_FLAG_SEEN_PATHS_COMPLETE,
+    MANIFEST_FORMAT_VERSION, MANIFEST_HEADER_BYTES, MANIFEST_KNOWN_FLAG_MASK, MANIFEST_MAGIC,
+    MANIFEST_SCHEMA_FLAG_MASK, OpenError, corrupt, narrow,
 };
 use crate::{
     Error, Settings,
@@ -32,8 +32,11 @@ use crate::{
 };
 
 pub(super) struct ParsedManifest {
+    pub(super) seen_paths_complete: bool,
     pub(super) seen_paths: Arc<[crate::Path]>,
+    pub(super) seen_path_types: Arc<[crate::ObservedTypes]>,
     pub(super) seen_relations: Arc<[(crate::Path, Vec<String>)]>,
+    pub(super) manifest_bytes: u64,
     pub(super) saved_at: SystemTime,
     pub(super) revision: u64,
     pub(super) next_segment_id: u64,
@@ -491,7 +494,12 @@ pub(super) fn serialize_manifest(
         push_u32(&mut meta, seg.indexes.count);
     }
     encode_failed_files_with_lookup(failures, base_norm, |p| catalog.lookup_path(p), &mut meta)?;
+    assert_eq!(catalog.seen_paths.len(), catalog.seen_path_types.len());
     crate::ingestion::files::persist_codec::encode_settings_fields(&catalog.seen_paths, &mut meta)?;
+    crate::ingestion::files::persist_codec::encode_seen_path_types(
+        &catalog.seen_path_types,
+        &mut meta,
+    )?;
     crate::ingestion::files::persist_codec::encode_seen_relations(
         &catalog.seen_relations,
         &mut meta,
@@ -503,6 +511,7 @@ pub(super) fn serialize_manifest(
             schema,
             saved_at,
             relative_to_source_dir,
+            seen_paths_complete: catalog.seen_paths_complete,
             file_count: catalog.sources.files.len(),
             collection_uid: catalog.collection_uid,
             revision: catalog.revision,
@@ -517,6 +526,7 @@ pub(super) struct ManifestHeaderInputs {
     pub(super) schema: ManifestSchema,
     pub(super) saved_at: SystemTime,
     pub(super) relative_to_source_dir: bool,
+    pub(super) seen_paths_complete: bool,
     pub(super) file_count: usize,
     pub(super) collection_uid: u64,
     pub(super) revision: u64,
@@ -531,6 +541,7 @@ pub(super) fn assemble_manifest_bytes(
         schema,
         saved_at,
         relative_to_source_dir,
+        seen_paths_complete,
         file_count,
         collection_uid,
         revision,
@@ -539,6 +550,11 @@ pub(super) fn assemble_manifest_bytes(
         | writer.flags
         | if relative_to_source_dir {
             MANIFEST_FLAG_PATHS_RELATIVE_TO_SOURCE_DIR
+        } else {
+            0
+        }
+        | if seen_paths_complete {
+            MANIFEST_FLAG_SEEN_PATHS_COMPLETE
         } else {
             0
         };
@@ -742,7 +758,15 @@ pub(super) fn parse_manifest(
         base_norm,
     )
     .map_err(corrupt)?;
-    let seen_paths = crate::ingestion::files::persist_codec::decode_settings_fields(&mut cursor)
+    let seen_paths: Arc<[crate::Path]> =
+        crate::ingestion::files::persist_codec::decode_settings_fields(&mut cursor)
+            .map_err(corrupt)?
+            .into();
+    let seen_path_types: Arc<[crate::ObservedTypes]> =
+        crate::ingestion::files::persist_codec::decode_seen_path_types(
+            &mut cursor,
+            seen_paths.len(),
+        )
         .map_err(corrupt)?
         .into();
     let seen_relations = crate::ingestion::files::persist_codec::decode_seen_relations(&mut cursor)
@@ -754,18 +778,23 @@ pub(super) fn parse_manifest(
     if cursor.remaining() != 0 {
         return Err(OpenError::CorruptCache("trailing manifest metadata".into()));
     }
+    let seen_paths_complete = word(raw, 12) & MANIFEST_FLAG_SEEN_PATHS_COMPLETE != 0;
     let collection_uid = wide(raw, 112);
     let revision = wide(raw, 120);
     if options.verify_segment_checksums {
         verify_catalog_checksum(raw, end)?;
     }
+    let manifest_bytes = raw.len() as u64;
     let base = MappedCatalog::new(backing, base_norm.into(), failure_map).map_err(corrupt)?;
     if options.verify_segment_checksums {
         base.validate_strict(total as usize).map_err(corrupt)?;
     }
     Ok(ParsedManifest {
+        seen_paths_complete,
         seen_paths,
+        seen_path_types,
         seen_relations,
+        manifest_bytes,
         saved_at,
         revision,
         next_segment_id,

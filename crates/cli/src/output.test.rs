@@ -243,6 +243,8 @@ fn json_format_supports_fields_and_facets() {
             indexed: true,
             scalar_order: true,
             is_multivalued: false,
+            observed_types: obj_core::ObservedTypes::ID,
+            relation_targets: Vec::new(),
         }],
         std::iter::once(&path),
         std::iter::empty(),

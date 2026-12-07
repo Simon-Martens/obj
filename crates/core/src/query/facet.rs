@@ -84,8 +84,131 @@ pub struct FacetPage {
     pub scanned_candidates: u64,
 }
 
+/// Structural and semantic value types observed at a field path during ingestion.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+pub struct ObservedTypes(u32);
+
+impl ObservedTypes {
+    pub const EMPTY: Self = Self(0);
+    pub const NULL: Self = Self(1 << 0);
+    pub const BOOL: Self = Self(1 << 1);
+    pub const NUMBER: Self = Self(1 << 2);
+    pub const STRING: Self = Self(1 << 3);
+    pub const ARRAY: Self = Self(1 << 4);
+    pub const OBJECT: Self = Self(1 << 5);
+    pub const DATE: Self = Self(1 << 6);
+    pub const TIME: Self = Self(1 << 7);
+    pub const DATETIME: Self = Self(1 << 8);
+    pub const IP: Self = Self(1 << 9);
+    pub const ID: Self = Self(1 << 10);
+    pub const URL: Self = Self(1 << 11);
+    pub const EMAIL: Self = Self(1 << 12);
+    pub const FILE: Self = Self(1 << 13);
+    pub const DIRECTORY: Self = Self(1 << 14);
+    pub const RELATION: Self = Self(1 << 15);
+    pub const ALL_KNOWN_BITS: u32 = (1 << 16) - 1;
+
+    const BIT_NAMES: [(Self, &'static str); 16] = [
+        (Self::NULL, "null"),
+        (Self::BOOL, "bool"),
+        (Self::NUMBER, "number"),
+        (Self::STRING, "string"),
+        (Self::ARRAY, "array"),
+        (Self::OBJECT, "object"),
+        (Self::DATE, "date"),
+        (Self::TIME, "time"),
+        (Self::DATETIME, "datetime"),
+        (Self::IP, "ip"),
+        (Self::ID, "id"),
+        (Self::URL, "url"),
+        (Self::EMAIL, "email"),
+        (Self::FILE, "file"),
+        (Self::DIRECTORY, "directory"),
+        (Self::RELATION, "relation"),
+    ];
+
+    /// Construct from persisted raw bitmask, rejecting unknown bits.
+    pub const fn from_bits(bits: u32) -> Option<Self> {
+        if bits & !Self::ALL_KNOWN_BITS != 0 {
+            return None;
+        }
+        Some(Self(bits))
+    }
+
+    /// Raw persisted bitmask value.
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub const fn contains(self, other: Self) -> bool {
+        (self.0 & other.0) == other.0
+    }
+
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// Map a streamed [`Event`](crate::Event) to its observed type bit.
+    #[inline]
+    pub const fn from_event(event: crate::Event<'_>) -> Self {
+        use crate::Event;
+        match event {
+            Event::Null => Self::NULL,
+            Event::Bool(_) => Self::BOOL,
+            Event::Number(_) => Self::NUMBER,
+            Event::Text(_) => Self::STRING,
+            Event::Array | Event::Element(_) => Self::ARRAY,
+            Event::Object | Event::Field(_, _) => Self::OBJECT,
+            Event::Date(_) => Self::DATE,
+            Event::Time(_) => Self::TIME,
+            Event::Datetime(_) => Self::DATETIME,
+            Event::Ip(_) => Self::IP,
+            Event::Id(_) => Self::ID,
+            Event::Url(_) => Self::URL,
+            Event::Email(_) => Self::EMAIL,
+            Event::File(_) => Self::FILE,
+            Event::Directory(_) => Self::DIRECTORY,
+            Event::Relation { .. } => Self::RELATION,
+        }
+    }
+
+    /// Return deterministic, bit-ordered names for all observed types.
+    pub fn names(self) -> Vec<&'static str> {
+        let mut out = Vec::with_capacity(self.0.count_ones() as usize);
+        for (bit, name) in Self::BIT_NAMES {
+            if self.contains(bit) {
+                out.push(name);
+            }
+        }
+        assert_eq!(out.len(), self.0.count_ones() as usize);
+        out
+    }
+}
+
+const _: () = {
+    assert!(ObservedTypes::ALL_KNOWN_BITS == 0xFFFF);
+    assert!(ObservedTypes::BIT_NAMES.len() == 16);
+};
+
+impl serde::Serialize for ObservedTypes {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let mut seq = serializer.serialize_seq(Some(self.0.count_ones() as usize))?;
+        for (bit, name) in Self::BIT_NAMES {
+            if self.contains(bit) {
+                seq.serialize_element(name)?;
+            }
+        }
+        seq.end()
+    }
+}
+
 /// One field path known to a collection (indexed or observed during ingestion).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct KnownField {
     /// Canonical dotted field path (arrays collapsed, e.g. `contributors.type`).
     pub path: Path,
@@ -95,33 +218,58 @@ pub struct KnownField {
     pub scalar_order: bool,
     /// True when the field index observed multiple values per record.
     pub is_multivalued: bool,
+    /// Structural and semantic value types observed at this path across ingested records.
+    pub observed_types: ObservedTypes,
+    /// Sorted target collection names observed for relation values at this path (empty if none).
+    pub relation_targets: Vec<String>,
 }
 
-pub(super) fn known(indexes: &[Index], seen: &[Path], segments: usize) -> Vec<KnownField> {
+pub(super) fn known(
+    indexes: &[Index],
+    seen: &[Path],
+    seen_types: &[ObservedTypes],
+    seen_relations: &[(Path, Vec<String>)],
+    segments: usize,
+) -> Vec<KnownField> {
+    assert_eq!(seen.len(), seen_types.len());
     let mut fields = BTreeMap::new();
-    for path in seen {
+    for (path, &observed_types) in seen.iter().zip(seen_types.iter()) {
         fields.insert(
             path,
             KnownField {
                 path: path.clone(),
                 indexed: false,
                 scalar_order: false,
-                is_multivalued: false,
+                is_multivalued: observed_types.contains(ObservedTypes::ARRAY),
+                observed_types,
+                relation_targets: Vec::new(),
             },
         );
+    }
+    for (path, targets) in seen_relations {
+        if let Some(entry) = fields.get_mut(path) {
+            entry.relation_targets = targets.clone();
+        }
     }
     for index in indexes {
         if let crate::IndexTarget::Field(path) = &index.info.target {
             let covered = index.info.covered_segments as usize == segments;
-            fields.insert(
-                path,
-                KnownField {
-                    path: path.clone(),
-                    indexed: covered,
-                    scalar_order: covered && index.info.scalar_order,
-                    is_multivalued: index.field_index().unwrap().is_multivalued(),
-                },
-            );
+            let field_idx = index.field_index().expect("field target uses field index");
+            let entry = fields.entry(path).or_insert_with(|| KnownField {
+                path: path.clone(),
+                indexed: false,
+                scalar_order: false,
+                is_multivalued: false,
+                observed_types: ObservedTypes::EMPTY,
+                relation_targets: Vec::new(),
+            });
+            entry.indexed = covered;
+            entry.scalar_order = covered && index.info.scalar_order;
+            entry.is_multivalued |= field_idx.is_multivalued();
+            let targets = field_idx.relation_targets();
+            if !targets.is_empty() {
+                entry.relation_targets = targets.to_vec();
+            }
         }
     }
     fields.into_values().collect()
@@ -670,7 +818,13 @@ impl FacetPage {
 impl<R> Collection<'_, R> {
     /// Enumerate observed and configured paths in path order.
     pub fn known_fields(&self) -> Vec<KnownField> {
-        known(&self.indexes, &self.seen_paths, self.segments.len())
+        known(
+            &self.indexes,
+            &self.seen_paths,
+            &self.seen_path_types,
+            &self.seen_relations,
+            self.segments.len(),
+        )
     }
     /// Enumerate scalar values from a covering field index.
     pub fn facets(&self, req: &FacetRequest) -> Result<FacetPage, Error> {

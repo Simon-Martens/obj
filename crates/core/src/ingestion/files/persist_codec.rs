@@ -479,6 +479,43 @@ fn decode_path(cursor: &mut Cursor<'_>) -> Result<crate::Path, Error> {
     Ok(crate::Path(steps))
 }
 
+/// Encode one `u32` [`ObservedTypes`](crate::ObservedTypes) bitmask per seen path.
+pub(super) fn encode_seen_path_types(
+    types: &[crate::ObservedTypes],
+    out: &mut Vec<u8>,
+) -> Result<(), Error> {
+    let count = u32::try_from(types.len())
+        .map_err(|_| Error::Storage("too many observed path types".into()))?;
+    push_u32(out, count);
+    for &ty in types {
+        push_u32(out, ty.bits());
+    }
+    assert!(out.len() >= 4);
+    Ok(())
+}
+
+/// Decode per-path [`ObservedTypes`](crate::ObservedTypes) bitmasks, verifying exact alignment.
+pub(super) fn decode_seen_path_types(
+    cursor: &mut Cursor<'_>,
+    expected_len: usize,
+) -> Result<Vec<crate::ObservedTypes>, Error> {
+    let count = cursor.read_u32()? as usize;
+    if count != expected_len || count.saturating_mul(4) > cursor.remaining() {
+        return Err(Error::Storage(
+            "seen path types count mismatch or truncated".into(),
+        ));
+    }
+    let mut types = Vec::with_capacity(count);
+    for _ in 0..count {
+        let raw = cursor.read_u32()?;
+        let ty = crate::ObservedTypes::from_bits(raw)
+            .ok_or_else(|| Error::Storage("unknown observed type bit in manifest".into()))?;
+        types.push(ty);
+    }
+    assert_eq!(types.len(), expected_len);
+    Ok(types)
+}
+
 /// Encode observed `(path, sorted_target_collections)` pairs for manifest persistence.
 pub(super) fn encode_seen_relations(
     relations: &[(crate::Path, Vec<String>)],

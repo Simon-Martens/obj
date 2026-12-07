@@ -35,8 +35,44 @@ pub struct MultiRawFallbackResult<'a, 'b> {
     pub result: RawFallbackResult<'a, 'b>,
 }
 
+/// Per-collection counts, timing, and I/O within a [`MultiQuerySummary`].
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize)]
+pub struct CollectionQueryStats {
+    pub collection: String,
+    pub total: u64,
+    pub emitted: u64,
+    pub raw_total: u64,
+    pub raw_emitted: u64,
+    pub complete: bool,
+    pub elapsed_ns: u128,
+    pub candidates_scanned: u64,
+    pub scan_files_opened: u64,
+    pub delivery_files_opened: u64,
+    pub payload_bytes_reused: u64,
+    pub payload_bytes_read: u64,
+}
+
+impl CollectionQueryStats {
+    fn from_summary(collection: &str, summary: &FileQuerySummary, keep_emitted: bool) -> Self {
+        Self {
+            collection: collection.to_owned(),
+            total: summary.total,
+            emitted: if keep_emitted { summary.emitted } else { 0 },
+            raw_total: summary.raw_total,
+            raw_emitted: if keep_emitted { summary.raw_emitted } else { 0 },
+            complete: summary.complete,
+            elapsed_ns: summary.elapsed_ns,
+            candidates_scanned: summary.candidates_scanned,
+            scan_files_opened: summary.scan_files_opened,
+            delivery_files_opened: summary.delivery_files_opened,
+            payload_bytes_reused: summary.payload_bytes_reused,
+            payload_bytes_read: summary.payload_bytes_read,
+        }
+    }
+}
+
 /// Aggregated counts, timing, and I/O telemetry for a multi-collection query.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize)]
 pub struct MultiQuerySummary {
     pub total: u64,
     pub emitted: u64,
@@ -50,10 +86,11 @@ pub struct MultiQuerySummary {
     pub delivery_files_opened: u64,
     pub payload_bytes_reused: u64,
     pub payload_bytes_read: u64,
+    pub per_collection: Vec<CollectionQueryStats>,
 }
 
 impl MultiQuerySummary {
-    fn from_single(summary: FileQuerySummary) -> Self {
+    fn from_single(collection: &str, summary: FileQuerySummary) -> Self {
         Self {
             total: summary.total,
             emitted: summary.emitted,
@@ -67,6 +104,9 @@ impl MultiQuerySummary {
             delivery_files_opened: summary.delivery_files_opened,
             payload_bytes_reused: summary.payload_bytes_reused,
             payload_bytes_read: summary.payload_bytes_read,
+            per_collection: vec![CollectionQueryStats::from_summary(
+                collection, &summary, true,
+            )],
         }
     }
 
@@ -78,11 +118,38 @@ impl MultiQuerySummary {
         self.payload_bytes_read += summary.payload_bytes_read;
     }
 
-    fn add_collection(&mut self, summary: &FileQuerySummary) {
+    fn add_collection(&mut self, collection: &str, summary: &FileQuerySummary, keep_emitted: bool) {
         self.total += summary.total;
         self.raw_total += summary.raw_total;
         self.complete &= summary.complete;
         self.add_io(summary);
+        self.per_collection.push(CollectionQueryStats::from_summary(
+            collection,
+            summary,
+            keep_emitted,
+        ));
+    }
+
+    fn assert_per_collection_totals(&self) {
+        assert_eq!(
+            self.per_collection.iter().map(|c| c.total).sum::<u64>(),
+            self.total
+        );
+        assert_eq!(
+            self.per_collection.iter().map(|c| c.emitted).sum::<u64>(),
+            self.emitted
+        );
+        assert_eq!(
+            self.per_collection.iter().map(|c| c.raw_total).sum::<u64>(),
+            self.raw_total
+        );
+        assert_eq!(
+            self.per_collection
+                .iter()
+                .map(|c| c.raw_emitted)
+                .sum::<u64>(),
+            self.raw_emitted
+        );
     }
 }
 
@@ -256,6 +323,44 @@ impl<'idx, L: IndexLoader> MultiIndexQuery<'idx, '_, L> {
         self.for_each_with_raw(emit, |_| {}).await
     }
 
+    /// Explain the access and sort plan for each targeted collection in order.
+    pub fn explain(&self) -> Result<Vec<(String, crate::diagnostics::Explanation)>, Error> {
+        let mut plans = Vec::with_capacity(self.collections.len());
+        for &name in self.collections {
+            plans.push((
+                name.to_owned(),
+                self.index.explain(name, &self.config.query)?,
+            ));
+        }
+        assert_eq!(plans.len(), self.collections.len());
+        Ok(plans)
+    }
+
+    /// Stream matching hits across all targeted collections directly to JSON without `Value`.
+    pub async fn export_json<W: std::io::Write>(
+        self,
+        options: &crate::JsonExportOptions,
+        writer: &mut W,
+    ) -> Result<MultiQuerySummary, ExecuteError<crate::JsonExportError>> {
+        let include_meta =
+            options.include_metadata || options.evidence.is_some() || options.locator_only;
+        let delivery = if options.locator_only {
+            FileDelivery::Locator
+        } else {
+            FileDelivery::Record
+        };
+        let mut stream = crate::JsonStreamWriter::new(writer, options.format, options.relations);
+        let summary = self
+            .delivery(delivery)
+            .evidence_opt(options.evidence)
+            .try_for_each(|hit| {
+                stream.write_file_result(Some(hit.collection), &hit.result, include_meta)
+            })
+            .await?;
+        stream.finish().map_err(ExecuteError::Callback)?;
+        Ok(summary)
+    }
+
     /// Count all structured matches across the selected collections.
     pub async fn count(mut self) -> Result<u64, Error> {
         self.config = self.config.into_count_only();
@@ -329,7 +434,7 @@ async fn execute_many<'idx, L: IndexLoader, E>(
             },
         )
         .await?;
-        return Ok(MultiQuerySummary::from_single(summary));
+        return Ok(MultiQuerySummary::from_single(name, summary));
     }
 
     // Freeze clock once so relative temporal bounds see one instant across all collections.
@@ -393,7 +498,7 @@ async fn execute_unsorted<'idx, L: IndexLoader, E>(
         if let Some(first) = s.first_hit_ns {
             summary.first_hit_ns.get_or_insert(before + first);
         }
-        summary.add_collection(&s);
+        summary.add_collection(name, &s, true);
         summary.emitted += s.emitted;
         summary.raw_emitted += s.raw_emitted;
         remaining_query.offset = remaining_query.offset.saturating_sub(s.total);
@@ -408,6 +513,7 @@ async fn execute_unsorted<'idx, L: IndexLoader, E>(
         }
     }
     summary.elapsed_ns = started.elapsed().as_nanos();
+    summary.assert_per_collection_totals();
     Ok(summary)
 }
 
@@ -647,7 +753,7 @@ async fn execute_sorted<'idx, L: IndexLoader, E>(
         .map_err(|e| match e {
             ExecuteError::Query(err) | ExecuteError::Callback(err) => ExecuteError::Query(err),
         })?;
-        summary.add_collection(&s);
+        summary.add_collection(target.name, &s, false);
         resolve_pending_hops(
             &mut extractor,
             &query.sort,
@@ -761,6 +867,10 @@ async fn execute_sorted<'idx, L: IndexLoader, E>(
         summary.payload_bytes_read += bytes;
         summary.delivery_files_opened += u64::from(opened);
         summary.emitted += 1;
+        let col_stats = &mut summary.per_collection[entry.collection];
+        col_stats.payload_bytes_read += bytes;
+        col_stats.delivery_files_opened += u64::from(opened);
+        col_stats.emitted += 1;
         summary
             .first_hit_ns
             .get_or_insert_with(|| started.elapsed().as_nanos());
@@ -768,7 +878,8 @@ async fn execute_sorted<'idx, L: IndexLoader, E>(
 
     for entry in raw_page {
         config.cancel.check()?;
-        let target = &targets[entry.collection];
+        let col_index = entry.collection;
+        let target = &targets[col_index];
         let name = target.name;
         let (bytes, opened) =
             deliver_single_raw_hit(target.col, entry, config.delivery, |result| {
@@ -781,12 +892,17 @@ async fn execute_sorted<'idx, L: IndexLoader, E>(
         summary.payload_bytes_read += bytes;
         summary.delivery_files_opened += u64::from(opened);
         summary.raw_emitted += 1;
+        let col_stats = &mut summary.per_collection[col_index];
+        col_stats.payload_bytes_read += bytes;
+        col_stats.delivery_files_opened += u64::from(opened);
+        col_stats.raw_emitted += 1;
         summary
             .first_hit_ns
             .get_or_insert_with(|| started.elapsed().as_nanos());
     }
 
     summary.elapsed_ns = started.elapsed().as_nanos();
+    summary.assert_per_collection_totals();
     Ok(summary)
 }
 

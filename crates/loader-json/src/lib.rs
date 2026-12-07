@@ -45,7 +45,7 @@ pub const FOLDER_RULES_MAX: usize = 64;
 
 /// Declarative rule emitting elements of a JSON array or object field (top-level or dotted path)
 /// as tagged records.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct SubRecordRule {
     pub field: String,
     pub id_field: Option<String>,
@@ -53,7 +53,8 @@ pub struct SubRecordRule {
 }
 
 /// Strategy for deriving a file's root record ID from its path under the loader directory.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RecordIdMode {
     /// Relative path under the loader root without the final extension (e.g. `"entries/abc"`).
     #[default]
@@ -63,7 +64,7 @@ pub enum RecordIdMode {
 }
 
 /// Per-subdirectory tags and sub-record extraction rules relative to `JsonLoader`'s root directory.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct FolderRule {
     pub path: String,
     pub tags: Vec<String>,
@@ -568,6 +569,26 @@ impl JsonLoader {
 
     pub fn configured_field_types(&self) -> &BTreeMap<FieldPath, FieldType> {
         &self.field_types
+    }
+
+    /// Root record tags configured via [`Self::tags`].
+    pub fn configured_tags(&self) -> &[String] {
+        &self.root_tags
+    }
+
+    /// Sub-record extraction rules configured via [`Self::sub_record`] / [`Self::sub_records`].
+    pub fn configured_sub_records(&self) -> &[SubRecordRule] {
+        &self.sub_records
+    }
+
+    /// Whether directory discovery traverses subdirectories.
+    pub fn is_recursive(&self) -> bool {
+        self.recursive
+    }
+
+    /// Accepted file extensions (without leading dots).
+    pub fn configured_extensions(&self) -> &[OsString] {
+        &self.extensions
     }
 
     /// Include matching files in subdirectories. Discovery skips symlink entries.

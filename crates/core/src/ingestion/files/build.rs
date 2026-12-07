@@ -282,6 +282,10 @@ async fn run_workers<L: FileLoader>(
     assert!(records > 0);
     assert!(bytes > 0);
     assert!(workers > 0);
+    publisher.workers_used.store(
+        u32::try_from(workers).unwrap_or(u32::MAX),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     let mut tasks = JoinSet::new();
     let mut spill_workers = publisher.spill.as_ref().map(|_| SpillWorkers::default());
     let shutdown = spill_workers
@@ -311,11 +315,18 @@ async fn run_workers<L: FileLoader>(
             tasks.spawn(work);
         }
     }
+    let discover_pub = publisher.clone();
     tasks.spawn(async move {
-        match paths {
+        let discover_start = std::time::Instant::now();
+        let result = match paths {
             Some(paths) => discovery.ordered(paths.into_iter()).await,
             None => loader.discover(discovery).await,
-        }
+        };
+        let elapsed = u64::try_from(discover_start.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        discover_pub
+            .discover_ns
+            .store(elapsed, std::sync::atomic::Ordering::Relaxed);
+        result
     });
     drop(rx);
     join_workers(&mut tasks, &publisher.cancel).await?;

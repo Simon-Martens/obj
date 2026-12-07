@@ -9,7 +9,8 @@ use crate::{
 use std::{fs::File, path::Path, sync::Arc};
 
 /// The reason a source did not contribute normal records.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum FailureKind {
     Open,
     Read,
@@ -18,13 +19,30 @@ pub enum FailureKind {
     InvalidRange,
 }
 
+fn serialize_arc_path<S: serde::Serializer>(
+    path: &Arc<Path>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serde::Serialize::serialize(path.as_ref(), serializer)
+}
+
+fn serialize_arc_str<S: serde::Serializer>(
+    text: &Arc<str>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(text.as_ref())
+}
+
 /// Plain-text search covers valid spans of the original bytes; corrupt sequences separate spans.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct FailedFile {
+    #[serde(serialize_with = "serialize_arc_path")]
     pub path: Arc<Path>,
     pub version: Option<FileVersion>,
     pub kind: FailureKind,
+    #[serde(serialize_with = "serialize_arc_str")]
     pub message: Arc<str>,
+    #[serde(skip)]
     grams: Option<Arc<[Gram]>>,
 }
 

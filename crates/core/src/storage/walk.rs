@@ -241,6 +241,12 @@ fn visit_record<S: VisitSink>(
     let mut container = None;
     let mut position = 0u64;
     row.read(&mut |event| {
+        if let Some(node_id) = node
+            && node_id != 0
+        {
+            sink.paths()
+                .note_type(node_id, crate::ObservedTypes::from_event(event));
+        }
         match event {
             Event::Array | Event::Object => {
                 container = Some(if matches!(event, Event::Array) {
@@ -423,6 +429,12 @@ fn walk_text_and_paths(
         return Err(Error::DepthLimit);
     }
     row.read(&mut |event| {
+        if let Some(node_id) = node
+            && node_id != 0
+        {
+            sink.paths()
+                .note_type(node_id, crate::ObservedTypes::from_event(event));
+        }
         match event {
             Event::Field(k, child) => {
                 let next = node.and_then(|id| sink.paths().enter(id, k));

@@ -37,7 +37,7 @@ impl Default for CompactPolicy {
 }
 
 /// Work performed by [`FileCollection::compact`].
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize)]
 pub struct CompactSummary {
     pub segments_before: u32,
     pub segments_after: u32,
@@ -741,6 +741,7 @@ impl<L: FileLoader> FileCollection<L> {
         self.catalog = Arc::new(FileCatalog {
             seen_paths_complete: self.catalog.seen_paths_complete,
             seen_paths: self.catalog.seen_paths.clone(),
+            seen_path_types: self.catalog.seen_path_types.clone(),
             seen_relations: self.catalog.seen_relations.clone(),
             sources: super::catalog::Sources::new(state.files, state.chunks, state.ranges, false),
             has_duplicate_ids: !state.routes.additional.is_empty(),

@@ -21,6 +21,9 @@ pub struct JsonExportOptions {
     /// `path`, `byte_start`, `byte_end`, `size`, `modified_ms`, `data`, optional `matches`).
     /// When false, emit each structured record payload directly.
     pub include_metadata: bool,
+    /// When true on file exports, use `FileDelivery::Locator` (zero payload I/O) and force
+    /// metadata envelope output without `data`.
+    pub locator_only: bool,
     /// Optional match evidence options. When `Some`, evidence is computed and included in
     /// hit envelopes (and forces metadata envelope output on file exports).
     pub evidence: Option<crate::EvidenceOptions>,

@@ -203,3 +203,80 @@ fn scoped_forward_facets_match_posting_counts_and_order() {
         }
     }
 }
+
+/// Verify KnownField exposes observed scalar/container/domain types, relation targets, and Serialize.
+#[test]
+fn known_fields_report_observed_types_relations_and_serialize() {
+    let rows = [
+        Value::Object(
+            [
+                ("title".into(), Value::String("Faust".into())),
+                ("year".into(), Value::Number("1808".into())),
+                (
+                    "tags".into(),
+                    Value::Array(vec![Value::String("drama".into())]),
+                ),
+                (
+                    "author".into(),
+                    Value::Relation {
+                        collection: "agents".into(),
+                        id: "goethe".into(),
+                    },
+                ),
+                ("note".into(), Value::Null),
+            ]
+            .into(),
+        ),
+        Value::Object(
+            [
+                ("title".into(), Value::Null),
+                ("note".into(), Value::Bool(true)),
+                (
+                    "author".into(),
+                    Value::Relation {
+                        collection: "people".into(),
+                        id: "schiller".into(),
+                    },
+                ),
+            ]
+            .into(),
+        ),
+    ];
+    let col = Collection::build(
+        &rows,
+        Settings::new()
+            .parse_field("title")
+            .unwrap()
+            .parse_field("author")
+            .unwrap(),
+    )
+    .unwrap();
+    let fields = col.known_fields();
+    let find = |name: &str| {
+        fields
+            .iter()
+            .find(|f| f.path.to_string() == name)
+            .expect(name)
+    };
+    assert_eq!(
+        find("title").observed_types,
+        ObservedTypes::STRING.union(ObservedTypes::NULL)
+    );
+    assert!(find("title").indexed);
+    assert_eq!(find("year").observed_types, ObservedTypes::NUMBER);
+    assert!(!find("year").indexed);
+    assert_eq!(
+        find("tags").observed_types,
+        ObservedTypes::ARRAY.union(ObservedTypes::STRING)
+    );
+    assert!(find("tags").is_multivalued);
+    assert_eq!(
+        find("note").observed_types,
+        ObservedTypes::NULL.union(ObservedTypes::BOOL)
+    );
+    assert_eq!(find("author").observed_types, ObservedTypes::RELATION);
+    assert_eq!(find("author").relation_targets, vec!["agents", "people"]);
+    let serialized = serde_json::to_value(&fields).unwrap();
+    assert_eq!(serialized[0]["path"], "author");
+    assert_eq!(serialized[0]["observed_types"], json!(["relation"]));
+}

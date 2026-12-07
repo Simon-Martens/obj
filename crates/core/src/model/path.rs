@@ -3,11 +3,17 @@
 pub struct Path(pub Vec<PathStep>);
 
 /// A single traversal step. An array step selects immediate elements in order.
-#[derive(serde::Deserialize, Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+#[derive(serde::Deserialize, serde::Serialize, Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum PathStep {
     Key(String),
     Each,
     Index(u32),
+}
+
+impl serde::Serialize for Path {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
 }
 
 impl Path {

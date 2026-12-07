@@ -51,6 +51,7 @@ pub(in super::super) struct StagedCollectionCache {
     writer: Option<File>,
     pub(in super::super) sink: Arc<SegmentSpillSink>,
     pub(in super::super) segment_ids: Vec<u64>,
+    pub(in super::super) build_stats: Option<crate::FileBuildStats>,
 }
 
 impl SegmentSpillSink {
@@ -234,8 +235,11 @@ impl StagedCollectionCache {
             )?;
         }
         drop(routes_paths);
-        crate::ingestion::files::persist_codec::encode_settings_fields(
-            &seen.to_paths(),
+        let (seen_paths, seen_path_types) = seen.to_paths_and_types();
+        assert_eq!(seen_paths.len(), seen_path_types.len());
+        crate::ingestion::files::persist_codec::encode_settings_fields(&seen_paths, &mut meta)?;
+        crate::ingestion::files::persist_codec::encode_seen_path_types(
+            &seen_path_types,
             &mut meta,
         )?;
         crate::ingestion::files::persist_codec::encode_seen_relations(
@@ -351,6 +355,7 @@ fn open_staged_cache(
         writer: Some(writer),
         sink,
         segment_ids: Vec::new(),
+        build_stats: None,
     })
 }
 
@@ -433,10 +438,12 @@ fn finish_staged_collection(
         staged.sink.stage_dir(),
     )?;
     staged.segment_ids = state.spilled_segments.iter().map(|&(id, _)| id).collect();
+    staged.build_stats = state.build_stats;
     let header = ManifestHeaderInputs {
         schema,
         saved_at: state.completed_at.unwrap(),
         relative_to_source_dir,
+        seen_paths_complete: publisher.settings.auto_fts && seen.is_complete(),
         file_count: state.files.len(),
         collection_uid: state.collection_uid,
         revision: state.revision,
@@ -469,6 +476,7 @@ impl<L: FileLoader> FileCollection<L> {
         cache_options: CacheOptions,
         cancel: &crate::CancelToken,
     ) -> Result<Self, Error> {
+        let started = std::time::Instant::now();
         let dir = cache_dir.as_ref();
         let loader = Arc::new(loader);
         let staged = stage_collection_to_cache(
@@ -484,11 +492,16 @@ impl<L: FileLoader> FileCollection<L> {
         cancel.check()?;
         staged.promote_segments()?;
         staged.promote_metadata_and_cleanup()?;
-        let reopened =
+        let mut reopened =
             open_collection_with_base(loader, &settings, options, dir, dir, false, cache_options)
-                .map_err(|e| Error::Storage(e.to_string()));
+                .map_err(|e| Error::Storage(e.to_string()))?;
+        if let Some(mut stats) = staged.build_stats {
+            stats.total_ns = started.elapsed().as_nanos();
+            stats.cache_bytes_mapped = reopened.build_stats.map_or(0, |s| s.cache_bytes_mapped);
+            reopened.build_stats = Some(stats);
+        }
         drop(staged);
-        reopened
+        Ok(reopened)
     }
 }
 

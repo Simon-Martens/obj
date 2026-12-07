@@ -481,7 +481,13 @@ impl<L: FileLoader> FileCollection<L> {
     }
     /// Enumerate observed and configured paths in path order.
     pub fn known_fields(&self) -> Vec<crate::KnownField> {
-        super::facet::known(&self.indexes, &self.catalog.seen_paths, self.segments.len())
+        super::facet::known(
+            &self.indexes,
+            &self.catalog.seen_paths,
+            &self.catalog.seen_path_types,
+            &self.catalog.seen_relations,
+            self.segments.len(),
+        )
     }
     /// Count live records for each scalar in a covering dictionary.
     pub async fn facets(&self, req: &crate::FacetRequest<'_>) -> Result<crate::FacetPage, Error> {
@@ -711,7 +717,7 @@ impl<L: FileLoader> FileCollection<L> {
         Ok(String::from_utf8(bytes).expect("JSON encoder emits valid UTF-8"))
     }
 
-    /// Execute `query` with `FileDelivery::Record` and stream matching results directly to JSON.
+    /// Execute `query` and stream matching results directly to JSON.
     pub async fn export_json<W: std::io::Write>(
         &self,
         query: impl Into<Arc<Query<'static>>>,
@@ -719,12 +725,18 @@ impl<L: FileLoader> FileCollection<L> {
         cancel: &crate::CancelToken,
         writer: &mut W,
     ) -> Result<FileQuerySummary, ExecuteError<crate::JsonExportError>> {
-        let include_meta = options.include_metadata || options.evidence.is_some();
+        let include_meta =
+            options.include_metadata || options.evidence.is_some() || options.locator_only;
+        let delivery = if options.locator_only {
+            FileDelivery::Locator
+        } else {
+            FileDelivery::Record
+        };
         let col_name = self.name.as_deref();
         let mut stream = crate::JsonStreamWriter::new(writer, options.format, options.relations);
         let summary = self
             .query(query)
-            .delivery(FileDelivery::Record)
+            .delivery(delivery)
             .evidence_opt(options.evidence)
             .cancel(cancel)
             .try_for_each(|res| stream.write_file_result(col_name, &res, include_meta))
